@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://skeptic.local/claude-settings.overlay.schema.json",
+  "$comment": "Overlay schema for Claude Code settings that extends the SchemaStore schema with provisional properties pending S4 confirmation. AI-2 composes this with claude-settings.schema.json when validating generated settings before launch.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "claude-settings.schema.json"
+    }
+  ],
+  "properties": {
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "blockReadsOutsideWorkingDirectories": {
+          "type": "boolean",
+          "description": "PROVISIONAL (pending S4 confirmation). When true, the Read, Grep, and Glob tools refuse paths outside the working directories in every permission mode, including bypassPermissions, apart from some of Claude Code's own files. Does not limit shell commands, MCP tools, or the programs hooks run; use sandboxing for those. A true in any settings file applies; false is the same as unset. This key appears 67 times in the installed 2.1.322 binary, so it likely exists, but the SchemaStore schema (as of 2026-12-04) sets additionalProperties: false on permissions without listing this key. S4 confirms against the installed claude."
+        },
+        "blockWritesOutsideWorkingDirectories": {
+          "type": "boolean",
+          "description": "Inherited from claude-settings.schema.json. Documented here for completeness. When true, the Write, Edit, and NotebookEdit tools refuse paths outside the working directories in every permission mode, including bypassPermissions."
+        }
+      }
+    }
+  },
+  "description": "Overlay schema that adds provisional properties to the Claude Code settings schema. Compose this with claude-settings.schema.json by: (1) validating against claude-settings.schema.json with additionalProperties checking temporarily disabled for the permissions object, then (2) validating the permissions.blockReadsOutsideWorkingDirectories key if present. If the base schema rejects the key, do not add it silently: invalid settings are ignored in -p."
+}

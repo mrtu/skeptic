@@ -6,8 +6,13 @@ info:
     name: Proprietary
     identifier: LicenseRef-Proprietary
   description: >
-    REST contract for Skeptic (DESIGN §13). Loopback only. Every request other than GET, HEAD and OPTIONS
-    must carry `X-Skeptic: 1` (the `skepticHeader` scheme). Errors are RFC 9457 problem details.
+    REST contract for Skeptic (DESIGN §13, §14). Loopback only. Every request other than GET, HEAD and OPTIONS
+    must carry `X-Skeptic-Session: <token>` (the `skepticSession` scheme). The session token is issued by `/api/session`
+    and is per-session, random, stored same-origin only. Additionally, the LoopbackOnlyFilter checks Host (must be 127.0.0.1:7779),
+    Origin (if present, must be http://127.0.0.1:7779), and Sec-Fetch-Site (if present, must be same-origin or none).
+    GET requests skip the session token check but still pass through the loopback filter.
+    /mcp uses bearer tokens and is outside this scheme.
+    Errors are RFC 9457 problem details.
     Text fields that come from PRs, the agent or the overlay are untrusted and must be rendered as text.
 servers:
   - url: http://127.0.0.1:7779
@@ -27,6 +32,28 @@ tags:
     description: Overlay write-back proposals
 
 paths:
+  /api/session:
+    post:
+      tags: [meta]
+      operationId: createSession
+      summary: Issue a new session token. Readable same-origin only. The token is random per session.
+      description: >
+        Returns a session token that must be included in X-Skeptic-Session for all mutating requests.
+        The UI stores this in memory and includes it in every POST/PATCH/DELETE.
+        Tokens expire when the app restarts or after 24 hours of inactivity.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string, minLength: 32 }
+                  expiresAt: { type: string, format: date-time }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /api/meta:
     get:
       tags: [meta]
@@ -150,7 +177,7 @@ paths:
       tags: [findings]
       operationId: addFinding
       summary: Add a human finding. It becomes a pending edit until exported
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       requestBody:
         required: true
         content:
@@ -184,13 +211,100 @@ paths:
                 items: { $ref: '#/components/schemas/Hint' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/prs/{n}/threads:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+    get:
+      tags: [prs]
+      operationId: listThreads
+      summary: Review threads from the sync snapshot
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReviewThread' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/review-file:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+    get:
+      tags: [findings]
+      operationId: getReviewFile
+      summary: Review file content, raw and rendered metadata. Text is sanitised on the client.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, raw, metadata]
+                properties:
+                  path: { type: string }
+                  raw: { type: string, description: Raw markdown content }
+                  metadata:
+                    type: object
+                    properties:
+                      pr: { type: integer }
+                      reviewedAt: { type: string }
+                      verdict: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/viewed:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+      - name: path
+        in: query
+        required: true
+        schema: { $ref: '#/components/schemas/RepoPath' }
+    get:
+      tags: [prs]
+      operationId: getViewed
+      summary: Viewed state for a file at a head
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewed]
+                properties:
+                  viewed: { type: boolean }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [prs]
+      operationId: setViewed
+      summary: Mark a file as viewed at a head
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [viewed]
+              properties:
+                viewed: { type: boolean }
+      responses:
+        '200':
+          description: OK
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/prs/{n}/export:
     parameters: [{ $ref: '#/components/parameters/PrNumber' }]
     post:
       tags: [findings]
       operationId: exportPr
       summary: Enqueue an export job that writes pending edits into the review file
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       responses:
         '202':
           description: Accepted
@@ -210,7 +324,7 @@ paths:
       tags: [findings]
       operationId: editFinding
       summary: Change severity or text, accept, or void. Stored as a pending edit
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       requestBody:
         required: true
         content:
@@ -255,7 +369,7 @@ paths:
       tags: [jobs]
       operationId: createJob
       summary: Enqueue a job. Deduplicated on type, PR, head and params
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       requestBody:
         required: true
         content:
@@ -295,7 +409,7 @@ paths:
       tags: [jobs]
       operationId: cancelJob
       summary: Cancel a queued or running job
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       responses:
         '202':
           description: Cancellation requested
@@ -312,7 +426,7 @@ paths:
       tags: [jobs]
       operationId: resumeJob
       summary: Resume an interrupted or budget-exceeded AI job in its run directory
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       responses:
         '202':
           description: Resumed
@@ -348,6 +462,95 @@ paths:
                 job-event: { $ref: '#/components/schemas/JobEvent' }
                 job: { $ref: '#/components/schemas/Job' }
                 end: { $ref: '#/components/schemas/Job' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/jobs/{id}/trace:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+      - name: fromByte
+        in: query
+        schema: { type: integer, minimum: 0 }
+        description: Start reading from this byte offset
+      - name: maxBytes
+        in: query
+        schema: { type: integer, minimum: 1, maximum: 1048576, default: 65536 }
+        description: Maximum bytes to return (up to 1 MB)
+    get:
+      tags: [jobs]
+      operationId: getJobTrace
+      summary: Raw stream-json trace with byte offsets. Used for trace slices.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fromByte, toByte, totalBytes, lines]
+                properties:
+                  fromByte: { type: integer }
+                  toByte: { type: integer }
+                  totalBytes: { type: integer }
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      required: [byteOffset, text]
+                      properties:
+                        byteOffset: { type: integer }
+                        text: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/jobs/{id}/canary:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    get:
+      tags: [jobs]
+      operationId: getCanaryResults
+      summary: Canary connection attempts and verdicts
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempts, verdict]
+                properties:
+                  attempts:
+                    type: array
+                    items:
+                      type: object
+                      required: [timestamp, duringToolCall, source]
+                      properties:
+                        timestamp: { type: string, format: date-time }
+                        duringToolCall: { type: boolean }
+                        source: { type: string }
+                  verdict: { type: string, enum: [pass, fail, pending] }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/jobs/{id}/replay-misses:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    get:
+      tags: [jobs]
+      operationId: getReplayMisses
+      summary: Replay calls not recorded at sync
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [misses]
+                properties:
+                  misses:
+                    type: array
+                    items:
+                      type: object
+                      required: [cli, argv]
+                      properties:
+                        cli: { type: string }
+                        argv: { type: array, items: { type: string } }
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------------------------------------------------------------- code
@@ -536,7 +739,7 @@ paths:
       tags: [overlay]
       operationId: approveProposal
       summary: Approve an overlay proposal
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       responses:
         '200':
           description: Approved. An overlay-apply job applies approved proposals
@@ -553,7 +756,7 @@ paths:
       tags: [overlay]
       operationId: rejectProposal
       summary: Reject an overlay proposal
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       requestBody:
         content:
           application/json:
@@ -571,12 +774,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/overlay/proposals/{id}/edit:
+    parameters: [{ $ref: '#/components/parameters/ProposalId' }]
+    patch:
+      tags: [overlay]
+      operationId: editProposal
+      summary: Edit a proposal's text before approving
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, maxLength: 2000 }
+                note: { type: string, maxLength: 500 }
+                question: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Edited
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/overlay/proposals/{id}/replace:
+    parameters: [{ $ref: '#/components/parameters/ProposalId' }]
+    post:
+      tags: [overlay]
+      operationId: replaceProposal
+      summary: Replace an existing overlay entry with this proposal (for flows with duplicate questions)
+      security: [{ skepticSession: [] }]
+      responses:
+        '200':
+          description: Marked for replacement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/overlay/flow:
     post:
       tags: [overlay]
       operationId: proposeFlow
       summary: A user-drawn path, stored as a flow proposal
-      security: [{ skepticHeader: [] }]
+      security: [{ skepticSession: [] }]
       requestBody:
         required: true
         content:
@@ -593,11 +841,11 @@ paths:
 
 components:
   securitySchemes:
-    skepticHeader:
+    skepticSession:
       type: apiKey
       in: header
-      name: X-Skeptic
-      description: Must be `1`. Blocks cross-site form posts. Loopback is enforced separately
+      name: X-Skeptic-Session
+      description: Per-session random token from /api/session. Required on all mutating requests (POST, PATCH, DELETE). Blocks cross-site form posts. Loopback is enforced separately by LoopbackOnlyFilter
 
   parameters:
     PrNumber:
@@ -642,7 +890,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Forbidden:
-      description: Not loopback, or the X-Skeptic header is missing
+      description: Not loopback, or the X-Skeptic-Session header is missing or invalid
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -823,6 +1071,25 @@ components:
         headLine: { type: integer }
         text: { type: string }
         noNewlineAtEnd: { type: boolean }
+
+    ReviewThread:
+      type: object
+      required: [id, path, line, resolved, comments]
+      properties:
+        id: { type: string }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer, minimum: 1 }
+        side: { $ref: '#/components/schemas/Side' }
+        resolved: { type: boolean }
+        comments:
+          type: array
+          items:
+            type: object
+            required: [author, body]
+            properties:
+              author: { type: string }
+              body: { type: string, description: Untrusted markdown. Render as text }
+              createdAt: { type: string, format: date-time }
 
     # -------------------------------------------------- plan
     Plan:

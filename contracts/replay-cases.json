@@ -1,0 +1,128 @@
+{
+  "$comment": "Shared test fixture of gh and linear argv cases for AI-1 (shim and recorder tests) and CLI-1 (allow list conformance). Drawn from the skill's real usage in pr_context.sh and other scripts.",
+  "allowed": [
+    {
+      "cli": "gh",
+      "argv": ["auth", "status"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "view", "18287", "--json", "number,title,headRefOid,baseRefName,author,body,state,updatedAt"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "list", "--head", "feature-branch", "--json", "number,title"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "list", "--base", "master", "--json", "number,title"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "diff", "18287"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "checks", "18287", "--json", "name,conclusion,detailsUrl"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "status", "--json", "currentBranch,createdBy,reviewDecision"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "repos/netspringio/netspring/pulls/18287"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "repos/netspringio/netspring/commits/a3b7947"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads{nodes{id,path,line,isResolved,comments{nodes{author{login},body,createdAt}}}}}}", "-F", "owner=netspringio", "-F", "name=netspring", "-F", "number=18287"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=query{viewer{login}}", "-F", "owner=netspringio"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["search", "prs", "--review-requested=@me", "--state=open", "--json", "number,title"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["repo", "view", "netspringio/netspring", "--json", "defaultBranchRef"]
+    },
+    {
+      "cli": "linear",
+      "argv": ["issue", "view", "OA-1234", "--format=json"]
+    }
+  ],
+  "refused": [
+    {
+      "cli": "gh",
+      "argv": ["pr", "review", "18287", "--approve"],
+      "reason": "Write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "review", "18287", "--comment", "--body", "LGTM"],
+      "reason": "Write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "create", "--title", "New feature", "--body", "Description"],
+      "reason": "Write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "merge", "18287"],
+      "reason": "Write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "-X", "POST", "repos/netspringio/netspring/issues"],
+      "reason": "-X POST not allowed"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "--method", "PATCH", "repos/netspringio/netspring/pulls/18287"],
+      "reason": "--method other than GET"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "repos/netspringio/netspring/pulls/18287", "-f", "state=closed"],
+      "reason": "-f flag on non-GraphQL endpoint"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "--input", "payload.json", "repos/netspringio/netspring/issues"],
+      "reason": "--input not allowed"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=mutation{updatePullRequest(input:{pullRequestId:\"PR_123\",title:\"New\"}){pullRequest{id}}}"],
+      "reason": "GraphQL mutation"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=mutation UpdatePR($id:ID!){updatePullRequest(input:{pullRequestId:$id}){pullRequest{id}}}", "-F", "id=PR_123"],
+      "reason": "GraphQL mutation with variables"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=#comment\nmutation{closeIssue(input:{issueId:\"I_123\"}){issue{id}}}"],
+      "reason": "GraphQL mutation after comment"
+    },
+    {
+      "cli": "linear",
+      "argv": ["issue", "update", "OA-1234", "--state", "done"],
+      "reason": "Write verb"
+    },
+    {
+      "cli": "linear",
+      "argv": ["issue", "create", "--title", "New issue"],
+      "reason": "Write verb"
+    }
+  ]
+}
