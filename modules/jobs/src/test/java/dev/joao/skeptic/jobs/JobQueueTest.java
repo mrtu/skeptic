@@ -542,8 +542,8 @@ class JobQueueTest {
         assertThat(job1Started.await(2, TimeUnit.SECONDS)).isTrue();
         assertThat(job2Completed.await(2, TimeUnit.SECONDS)).isTrue();
 
-        assertThat(queue.findById(job1.id()).get().status()).isEqualTo(JobStatus.FAILED);
-        assertThat(queue.findById(job2.id()).get().status()).isEqualTo(JobStatus.SUCCEEDED);
+        awaitStatus(queue, job1.id(), JobStatus.FAILED);
+        awaitStatus(queue, job2.id(), JobStatus.SUCCEEDED);
     }
 
     @Test
@@ -585,7 +585,8 @@ class JobQueueTest {
         // Job2 should complete (lock was released after job1 finished)
         assertThat(job2Completed.await(2, TimeUnit.SECONDS)).isTrue();
 
-        assertThat(queue.findById(job2.id()).get().status()).isEqualTo(JobStatus.SUCCEEDED);
+        // The handler returns before the queue records the outcome
+        awaitStatus(queue, job2.id(), JobStatus.SUCCEEDED);
     }
 
     @Test
