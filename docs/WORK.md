@@ -44,8 +44,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | APP-6 | M1 |  | todo |  |  |
 | WF-1 | M1 |  | todo |  |  |
 | WF-2 | M1 |  | todo |  |  |
-| UI-1 | M1 |  | ready |  |  |
-| UI-2 | M1 | yes | ready |  |  |
+| UI-1 | M1 |  | in-progress |  |  |
+| UI-2 | M1 | yes | in-progress |  |  |
 | SKL-1 | M1 |  | todo |  |  |
 | GIT-2 | M2 |  | todo |  |  |
 | RVF-3 | M2 |  | todo |  |  |
