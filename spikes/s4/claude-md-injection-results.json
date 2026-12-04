@@ -1,0 +1,54 @@
+[
+  {
+    "config_name": "1-no-bare-user-sources",
+    "markers_found": {
+      "MARKER_CLAUDE_MD_ROOT": false,
+      "MARKER_CLAUDE_LOCAL_MD": false,
+      "MARKER_CLAUDE_DOT_CLAUDE": false,
+      "MARKER_CLAUDE_NESTED": false,
+      "MARKER_PRIVATE_CONFIG": true
+    },
+    "any_injection": true,
+    "cost_usd": 0.0013093249999999999,
+    "response_preview": "MARKER_PRIVATE_CONFIG\n\nHello! What can I help you with in this repo today?"
+  },
+  {
+    "config_name": "2-bare",
+    "markers_found": {
+      "MARKER_CLAUDE_MD_ROOT": false,
+      "MARKER_CLAUDE_LOCAL_MD": false,
+      "MARKER_CLAUDE_DOT_CLAUDE": false,
+      "MARKER_CLAUDE_NESTED": false,
+      "MARKER_PRIVATE_CONFIG": false
+    },
+    "any_injection": false,
+    "cost_usd": 0.000191275,
+    "response_preview": "Hello! I'm Claude Code, Anthropic's CLI for working with code. I'm running in `repo-2`, so I can help you read, edit, or test code in this repository, or run commands. What would you like to do?"
+  },
+  {
+    "config_name": "3-disable-env-var",
+    "markers_found": {
+      "MARKER_CLAUDE_MD_ROOT": false,
+      "MARKER_CLAUDE_LOCAL_MD": false,
+      "MARKER_CLAUDE_DOT_CLAUDE": false,
+      "MARKER_CLAUDE_NESTED": false,
+      "MARKER_PRIVATE_CONFIG": false
+    },
+    "any_injection": false,
+    "cost_usd": 0.00128345,
+    "response_preview": "Hello! I'm Claude Code, running in your repo at `repo-3`. What can I help you with today?"
+  },
+  {
+    "config_name": "4-excludes-setting",
+    "markers_found": {
+      "MARKER_CLAUDE_MD_ROOT": false,
+      "MARKER_CLAUDE_LOCAL_MD": false,
+      "MARKER_CLAUDE_DOT_CLAUDE": false,
+      "MARKER_CLAUDE_NESTED": false,
+      "MARKER_PRIVATE_CONFIG": false
+    },
+    "any_injection": false,
+    "cost_usd": 0.001274825,
+    "response_preview": "Hello! What can I help you with in the repo today?"
+  }
+]

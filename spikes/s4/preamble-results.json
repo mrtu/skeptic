@@ -1,0 +1,29 @@
+[
+  {
+    "config_name": "1-with-skill-tool",
+    "skill_expanded": false,
+    "preamble_output": "",
+    "preamble_sandboxed": null,
+    "canary_hit": false,
+    "cost_usd": 0.00039640499999999996,
+    "response_preview": "I did not load a skill. I have no skill-loading tool in this session, and I found no `preamble-test` command or skill file to load.\n\nI checked the working directory (`/private/var/folders/md/jdnj35w56"
+  },
+  {
+    "config_name": "2-no-skill-tool",
+    "skill_expanded": false,
+    "preamble_output": "",
+    "preamble_sandboxed": null,
+    "canary_hit": false,
+    "cost_usd": 0.0007231450000000001,
+    "response_preview": "I can't acknowledge loading a skill, because I don't have one. Nothing in this session defines a `preamble-test` skill, and I didn't receive any preamble output.\n\nWhat I checked in `/private/var/folde"
+  },
+  {
+    "config_name": "3-no-bare",
+    "skill_expanded": false,
+    "preamble_output": "",
+    "preamble_sandboxed": null,
+    "canary_hit": false,
+    "cost_usd": 0.001984325,
+    "response_preview": "I loaded the `preamble-test` skill. I didn't see any preamble command output, though. The skill body contains two literal lines, `PREAMBLE_CANARY_BLOCKED` and `PREAMBLE_SECRET_BLOCKED`, and the skill "
+  }
+]
