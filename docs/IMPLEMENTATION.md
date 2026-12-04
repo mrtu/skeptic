@@ -334,7 +334,7 @@ Wave 0   FND-1 ─► FND-2 FND-3 (coordinator) · FND-4 · FND-5 · FND-6      
          S4 ─► S5        S1 ─► S6        S3        S2 (after FND-5)
 
 Wave 1   M1 modules:  CLI-1  GIT-1  RVF-1  RVF-2  FIN-1  AI-1  AI-2  AI-3
-                      MCP-1  MCP-2  JOB-1  APP-1  UI-1  UI-2  SKL-1
+                      MCP-1  MCP-2  JOB-1  APP-1  UI-1  UI-2  SKL-1  ANA-0
          Free slots:  IDX-1  GRF-1  GRF-2  ANA-1  ANA-3  OVL-1           (depend only on core)
 
 Wave 2   M1 wiring:   AI-4  WF-1  APP-2  APP-5  APP-6  ─►  WF-2  ─►  M1 exit
