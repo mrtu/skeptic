@@ -84,4 +84,3 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 ## Open questions
 
 - `permissions.blockReadsOutsideWorkingDirectories` is missing from the SchemaStore settings schema (see `contracts/README.md`). S4 settles it.
-- Push to `git@github.com:mrtu/skeptic.git` is denied for the local SSH key (`optz-many-hats`). Pushing waits on access.
