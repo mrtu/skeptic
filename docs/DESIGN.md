@@ -572,7 +572,7 @@ argv claude -p "/code-review 18287"
 ```
 
 - `allowRead` must also cover the tool paths the scripts need (`/opt/homebrew`, `/usr`, system Python). S4 settles the final list.
-- `~/.skeptic/repo` is readable because the per-job clone uses its objects.
+- `~/.skeptic/repo` is readable because the per-job clone uses its objects. Its objects must outlive force-pushes: the main clone runs with `gc.auto=0`, and Skeptic keeps a ref `refs/skeptic/pinned/<N>/<sha>` for every head it pins, deleted only when no job, finding anchor or snapshot uses that head.
 - **Effect:**
   - Bash has no network at all, and can write only to `work/`, `repo/` and `TMPDIR` (which sits inside `work/`).
   - The file tools can read only the working directories (`repo/`, `work/`, the skill copy) and write only to `work/`.
@@ -729,14 +729,19 @@ Recording and replaying CLI calls needs no skill edit. `--fixture` stays a test 
 - **Classpath:** for each artefact in `maven_install.json` at the indexed commit, the jar from the Bazel repository cache by sha256. Skeptic never runs Bazel to index. A missing jar degrades resolution and is reported.
 - **Parsing:** JDT `ASTParser`, JLS 21 (from `.bazelrc`).
   - Settings: `setResolveBindings(true)`, `setBindingsRecovery(true)`, `setEnvironment(classpath, null, null, true)`.
-  - All 1,848 files go in **one** `createASTs` call, so types resolve across files whatever their directory.
+  - All files go in **one** `createASTs` call, so types resolve across files whatever their directory.
+  - Classpath entries are linked as `<artefact>-<version>.jar`, because the Bazel cache names every file `file` and JDT picks the archive format from the extension.
 - **Extracted:**
   - Declarations: types, methods, constructors, fields, lambdas, anonymous classes.
   - References: calls, constructor calls, method references, field access, type uses. Each has a target, the enclosing symbol, position and confidence.
   - Override edges.
-  - Generated `@Value.Immutable` types are not in the source tree. Calls to them resolve as unresolved types, which S1 measures.
+- **Generated sources (S1).** netspring's Immutables types (`*T`, from `@PolymonImmutableStyle`) are not in the source tree. Without them strict resolution drops from 99.8% to 74%. Before binding, Skeptic generates them per commit with `javac -proc:only --release 21`:
+  - Input: files declaring `@Value.Immutable`, `@Value.Enclosing` or a style, plus `package-info.java`, plus the files they import or reference in the same package, two hops. Passing every file makes javac skip processing, and passing only annotated files loses imports.
+  - The processor jar is pinned by Skeptic configuration (coordinate and sha256), never taken from the PR's `maven_install.json`, because the PR controls that file.
+  - javac exits 1 because of unresolved symbols elsewhere. Success is judged by the generated files, not the exit code.
+  - Other generators (`JdbiSqlCatalog`, gRPC stubs) are not run in v1. Their residual errors are reported per commit.
 - **Storage:** per commit. Blob-level sharing of declarations is a later optimisation if index size requires it.
-- **Budget (S1):** a full commit in under 3 minutes and 4 GB heap. Base, head and nightly master are each a full index.
+- **Budget (S1):** a full commit in under 3 minutes and 4 GB heap. Measured on master: 4 s generation, 13 s bind, 2.1 GB. Base, head and nightly master are each a full index.
 
 ### 9.3 Symbol IDs
 

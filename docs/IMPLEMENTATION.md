@@ -258,8 +258,8 @@ S4 and S5 call Vertex, so they need a budget agreed with the user before they st
 | MCP-2 | M | `modules/mcp` (`submit/`) | FND-3 | `submit_finding`, `submit_disposition`, `submit_hint`, and the overlay tools storing to `ProposalSink` (advertised only from M4). Validation from DESIGN §8.2 with fix-it messages for the agent | One test per validation rule. Handlers call only `SubmissionSink` and `ProposalSink` |
 | JOB-1 | L | `modules/jobs` | - | Job table, queue, dedup with params hash, priority, executors (2 and 1), PR writer lock that queues, stage results, states (DESIGN §5.2), cancellation, start-up recovery, cost-cap ledger, `JobEvents` | Two reviews on one PR run one after the other. Restart turns running jobs into `interrupted`. Cap arithmetic tests |
 | APP-1 (sec) | M | `modules/app` (`config/`, `security/`, `wiring/`) | - | `SkepticProperties`, session token filter, CSP and security headers, module migration orchestration, one wiring class per module | Header tests. Cross-site and non-loopback requests refused |
-| APP-2 | M | `modules/app` (`api/jobs`, `api/prs`) | JOB-1, APP-1 | Jobs and PR endpoints, SSE progress | OpenAPI contract test |
-| APP-5 (sec) | S | `modules/app` (`mcp/`) | S3, MCP-1 | MCP transport at `/mcp`, bearer token check | Token rejection unit test. `claude -p` lists the tools (`live`) |
+| APP-2 | M | `modules/app` (`api/jobs`, `api/prs`) | JOB-1, APP-1, CLI-1, WF-1 | Jobs and PR endpoints, SSE progress | OpenAPI contract test |
+| APP-5 (sec) | S | `modules/app` (`mcp/`) | S3, S5, MCP-1 | MCP transport at `/mcp`, bearer token check | Token rejection unit test. `claude -p` lists the tools (`live`) |
 | APP-6 | M | `bin/skeptic`, `ops/` | APP-2 | `bin/skeptic review <N> [--effort] [--wait]` with streamed progress and the final file path. Launchd plist and install script | CLI tests against a test app. Manual install check |
 | WF-1 | M | `modules/workflows` (`sync/`, `snapshot/`) | CLI-1, GIT-1, AI-1, JOB-1, ANA-0 | Sync handler (DESIGN §6.1): refs, job clone, recording runs, `PrSnapshots`, diff summary, facts pack tier 1 | Integration test on the fixture repo with `fixtures/gh` |
 | WF-2 | L | `modules/workflows` (`review/`) | WF-1, AI-4, FIN-1, RVF-2, MCP-2 | Review handler: run directory, launch, assertions, reconcile (head check, lint, one repair, parse, merge, promote), queued overlay findings stored for M4 | `fake-claude` scenarios end to end: success, repair, `needs-attention`, `aborted`, budget exceeded, cancel, resume |
@@ -397,6 +397,8 @@ Example with 5 slots, up to the M1 exit:
 
 - A WP edits only the paths in its brief's `owns` list, plus its own tests and its own `fixtures/<module>/` subfolder. `bin/check-ownership` enforces this.
 - `core`, `contracts/`, shared fixtures, `build-logic/`, `settings.gradle.kts` and `gradle/libs.versions.toml` belong to the coordinator.
+- In the WP tables, "`modules/ai` (`replay/`)" means `modules/ai/src/{main,test}/java/dev/joao/skeptic/ai/internal/replay/**` plus `modules/ai/src/main/resources/ai/replay/**`. The brief lists the exact globs.
+- A module's root API package, `README.md` and `build.gradle.kts` belong to its first WP in the table (for example AI-1 for `ai`). Later WPs ask that WP's owner, or the coordinator once it has merged, for changes.
 - Designed-out hotspots:
   - Module list fixed in FND-1.
   - Version catalogue seeded with every known dependency.
