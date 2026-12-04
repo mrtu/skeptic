@@ -1,0 +1,207 @@
+import { describe, it, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { SafeMarkdown } from './SafeMarkdown'
+
+describe('SafeMarkdown', () => {
+  it('renders plain markdown text', () => {
+    const markdown = '# Hello\n\nThis is a **test**.'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello')
+    expect(screen.getByText(/This is a/)).toBeInTheDocument()
+  })
+
+  it('blocks raw HTML script tags', () => {
+    const markdown = 'Hello <script>alert("xss")</script> world'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    // Script tag should not be rendered
+    expect(document.querySelector('script')).toBeNull()
+    // Text content should be safe
+    expect(screen.getByText(/Hello/)).toBeInTheDocument()
+  })
+
+  it('blocks javascript: URLs in links', () => {
+    const markdown = '[Click me](javascript:alert("xss"))'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    // Should not render as a link
+    expect(screen.queryByRole('link')).toBeNull()
+    // Should show blocked message
+    expect(screen.getByText(/blocked link/)).toBeInTheDocument()
+  })
+
+  it('blocks data: URLs in links', () => {
+    const markdown = '[Click me](data:text/html,<script>alert("xss")</script>)'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByText(/blocked link/)).toBeInTheDocument()
+  })
+
+  it('shows full URL next to link text', () => {
+    const markdown = '[GitHub](https://github.com)'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const link = screen.getByRole('link')
+    // The href is the parsed URL, which adds the root path
+    expect(link).toHaveAttribute('href', 'https://github.com/')
+    expect(link).toHaveTextContent('GitHub [https://github.com/]')
+  })
+
+  it('adds rel="noopener noreferrer" to links', () => {
+    const markdown = '[Link](https://example.com)'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('allows data: URIs in images', () => {
+    const markdown = '![alt text](data:image/png;base64,iVBORw0KGgo=)'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const img = screen.getByRole('img')
+    expect(img).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=')
+    expect(img).toHaveAttribute('alt', 'alt text')
+  })
+
+  it('blocks remote images and shows link instead', () => {
+    const markdown = '![remote](https://evil.com/image.png)'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    // Should not render as img
+    expect(screen.queryByRole('img')).toBeNull()
+    // Should show blocked message with link
+    expect(screen.getByText(/remote image blocked/)).toBeInTheDocument()
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('href', 'https://evil.com/image.png')
+  })
+
+  it('handles reference-style links', () => {
+    const markdown = '[link][ref]\n\n[ref]: https://example.com'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('href', 'https://example.com/')
+    expect(link).toHaveTextContent('link [https://example.com/]')
+  })
+
+  it('handles autolinks', () => {
+    const markdown = '<https://example.com>'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('href', 'https://example.com/')
+  })
+
+  it('handles HTML entities', () => {
+    const markdown = 'Hello &lt;script&gt; world'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.getByText(/Hello <script> world/)).toBeInTheDocument()
+  })
+
+  it('handles very long lines without breaking', () => {
+    const longLine = 'a'.repeat(10000)
+    const markdown = `# Title\n\n${longLine}`
+
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Title')
+    expect(screen.getByText(longLine)).toBeInTheDocument()
+  })
+
+  it('handles GitHub-flavored markdown tables', () => {
+    const markdown = `| Header 1 | Header 2 |
+|----------|----------|
+| Cell 1   | Cell 2   |`
+
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByText('Header 1')).toBeInTheDocument()
+    expect(screen.getByText('Cell 1')).toBeInTheDocument()
+  })
+
+  it('handles strikethrough text', () => {
+    const markdown = '~~deleted text~~'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    const deleted = screen.getByText('deleted text')
+    expect(deleted.tagName).toBe('DEL')
+  })
+
+  it('handles task lists', () => {
+    const markdown = '- [x] Done\n- [ ] Todo'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.getByText(/Done/)).toBeInTheDocument()
+    expect(screen.getByText(/Todo/)).toBeInTheDocument()
+  })
+
+  it('blocks inline HTML tags', () => {
+    const markdown = 'Hello <div onclick="alert(1)">world</div>'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    // No div should be rendered
+    expect(screen.getByText(/Hello/)).toBeInTheDocument()
+    expect(document.querySelector('div[onclick]')).toBeNull()
+  })
+
+  it('handles images with no source', () => {
+    const markdown = '![alt text]()'
+    render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  describe('hostile URLs', () => {
+    const hostileLinks = [
+      '[x](JaVaScRiPt:alert(1))',
+      '[x](JAVASCRIPT:alert(1))',
+      '[x]( javascript:alert(1))',
+      '[x](<\tjavascript:alert(1)>)',
+      '[x](java&#x09;script:alert(1))',
+      '[x](&#106;avascript:alert(1))',
+      '[x](vbscript:msgbox(1))',
+      '[x](data:text/html,<script>alert(1)</script>)',
+      '[x][r]\n\n[r]: JavaScript:alert(1)',
+      '![x](javascript:alert(1))',
+      '![x](JaVaScRiPt:alert(1))',
+    ]
+
+    it.each(hostileLinks)('never renders a non-http href or src for %s', (markdown) => {
+      const { container } = render(<SafeMarkdown>{markdown.replace(/\\n/g, '\n')}</SafeMarkdown>)
+      container.querySelectorAll('[href]').forEach((el) => {
+        expect(el.getAttribute('href')).toMatch(/^(https?:|mailto:)/)
+      })
+      container.querySelectorAll('[src]').forEach((el) => {
+        expect(el.getAttribute('src')).toMatch(
+          /^(data:image\/(png|jpeg|gif|webp);base64,|http:\/\/localhost)/,
+        )
+      })
+    })
+
+    it('blocks SVG data images, which are not raster', () => {
+      const { container } = render(
+        <SafeMarkdown>{'![x](data:image/svg+xml,<svg onload="alert(1)"></svg>)'}</SafeMarkdown>,
+      )
+      expect(container.querySelector('img')).toBeNull()
+    })
+
+    it('blocks protocol-relative remote images', () => {
+      const { container } = render(<SafeMarkdown>{'![x](//evil.example/a.png)'}</SafeMarkdown>)
+      expect(container.querySelector('img')).toBeNull()
+      expect(container.querySelector('a')?.getAttribute('href')).toBe('http://evil.example/a.png')
+    })
+
+    it('shows the parsed URL, so the shown text matches the real target', () => {
+      const { container } = render(<SafeMarkdown>{'[docs](HTTPS://Example.COM/a)'}</SafeMarkdown>)
+      const a = container.querySelector('a')
+      expect(a?.getAttribute('href')).toBe('https://example.com/a')
+      expect(a?.textContent).toContain('[https://example.com/a]')
+    })
+  })
+})

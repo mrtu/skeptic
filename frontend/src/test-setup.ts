@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { setupServer } from 'msw/node'
 import { handlers } from './mocks/handlers'
+import '@testing-library/jest-dom'
 
 const server = setupServer(...handlers)
 

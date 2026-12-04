@@ -14,6 +14,7 @@
     "ts-lint": "yarn generate:api && vite build --mode development && tsc -b",
     "test": "yarn generate:api && vitest run",
     "test:watch": "vitest",
+    "e2e": "VITE_USE_MOCK=1 yarn build && playwright test",
     "generate:api": "openapi-typescript ../contracts/openapi.yaml -o src/api/schema.d.ts",
     "lint:openapi": "redocly lint --config ../contracts/redocly.yaml ../contracts/openapi.yaml",
     "check-csp": "node check-csp.js"
@@ -26,12 +27,16 @@
     "monaco-editor": "^0.52.2",
     "openapi-fetch": "^0.13.6",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@redocly/cli": "^1.27.1",
     "@tanstack/router-plugin": "^1.170.0",
     "@testing-library/dom": "^10.4.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.1.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
