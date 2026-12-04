@@ -20,24 +20,24 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
 | S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
-| S5 | W0 |  | todo |  |  |
+| S5 | W0 |  | in-progress |  |  |
 | S3 | W0 |  | merged |  | S3b: live PASS with claude 2.1.322 (stateless transport, no initialize, protocol 2026-07-28 in `_meta`). $0.0056 |
 | S1 | W0 |  | merged | 977b6bb | S1b: 3 commits over 6 months, 99.64-99.78% strict, 13-14 s, under 2.2 GB. Immutables pinned by coordinate and SHA-256. Precision 30/30. IntelliJ check moves to M3 exit |
 | S6 | W0 |  | merged | 977b6bb | S6b: bindings find 574 fetcher registrations, filters, advice, migrations. Root versus type classification not achieved, so the 95% root match is unproven. IDX-2 must track wiring builders |
 | ANA-0 | M1 |  | todo |  | Facts pack tier 1 |
 | S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
-| CLI-1 | M1 | yes | todo |  |  |
+| CLI-1 | M1 | yes | in-progress |  |  |
 | GIT-1 | M1 | yes | todo |  |  |
-| RVF-1 | M1 |  | todo |  |  |
+| RVF-1 | M1 |  | in-progress |  |  |
 | RVF-2 | M1 |  | todo |  |  |
 | FIN-1 | M1 |  | todo |  |  |
 | AI-1 | M1 | yes | todo |  |  |
-| AI-2 | M1 | yes | todo |  |  |
+| AI-2 | M1 | yes | in-progress |  |  |
 | AI-3 | M1 |  | todo |  |  |
 | AI-4 | M1 | yes | todo |  |  |
 | MCP-1 | M1 |  | todo |  |  |
 | MCP-2 | M1 |  | todo |  |  |
-| JOB-1 | M1 |  | todo |  |  |
+| JOB-1 | M1 |  | in-progress |  |  |
 | APP-1 | M1 | yes | todo |  |  |
 | APP-2 | M1 |  | todo |  |  |
 | APP-5 | M1 | yes | todo |  |  |
