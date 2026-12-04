@@ -35,19 +35,19 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | AI-2 | M1 | yes | merged | df227e9 | Run directory builder, schema-validated settings, mcp.json, skill copy with hash, addendum. Security review fixed: symlinks in the skill fail the build, project CLAUDE.md fences escaped, mcp.json 0600, single-pass placeholders with an unresolved check. `rundir` README text pending in `modules/ai/README.md` (AI-1 owns it) |
 | AI-3 | M1 |  | in-progress |  |  |
 | AI-4 | M1 | yes | todo |  |  |
-| MCP-1 | M1 |  | in-progress |  |  |
+| MCP-1 | M1 | yes | in-progress |  |  |
 | MCP-2 | M1 |  | todo |  |  |
 | JOB-1 | M1 |  | merged | 79e1c33 | Queue with Condition signalling, PR and global locks, recovery, cost caps, events. Coordinator replaced the remaining fixed sleeps with condition waits and restored contracts/replay-cases.json (stale squash had reverted it) |
 | APP-1 | M1 | yes | merged | 2b7a9e1 | Properties, CSP from `contracts/csp.txt`, headers on every response incl. rejections, constant-time session token, Origin and Sec-Fetch-Site on `/api` and `/mcp`, migrations per module, Core and Store wiring. Second review done, findings fixed |
 | APP-2 | M1 |  | todo |  |  |
 | APP-5 | M1 | yes | todo |  |  |
 | APP-6 | M1 |  | todo |  |  |
-| WF-1 | M1 |  | in-progress |  |  |
+| WF-1 | M1 | yes | in-progress |  |  |
 | WF-2 | M1 |  | todo |  |  |
 | UI-1 | M1 |  | merged | b502caf | Queue, job list, job detail with SSE, paged trace viewer, denial, canary and replay panels. Coordinator fixed SSE: the effect reopened the stream on every refetch, and onerror closed it so it never reconnected. Events deduped by sequence |
 | UI-2 | M1 | yes | merged | dd6eb86 | Safe markdown, PR review page, findings list and panel, Playwright CSP tests. Security review found case and whitespace `javascript:` bypasses. Coordinator rewrote URL handling as a parsed allow list (http, https, mailto, raster data images, same-origin), fixed the image fallback that put raw `src` in an href, and made the e2e tests able to fail (Playwright has no securitypolicyviolation event, and the negative control passed with no violations). `yarn e2e` added to bin/check |
 | SKL-1 | M1 |  | todo |  |  |
-| GIT-2 | M2 |  | in-progress |  |  |
+| GIT-2 | M2 |  | merged | bec7bc3 | Three-dot `DiffSource` with a unified diff parser (renames, binary, modes, no newline, C-quoted paths), `LineMapper` from hunks. Coordinator found the mapper used the merge-base diff, so mapping after a force-push was wrong, and it crashed on files missing from the source commit: added GitContract cases, switched to the direct diff, added source-file and end-of-file checks, moved tests into owned packages |
 | RVF-3 | M2 |  | todo |  |  |
 | FIN-2 | M2 |  | todo |  |  |
 | FIN-3 | M2 |  | todo |  |  |
