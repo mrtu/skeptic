@@ -1,0 +1,22 @@
+package dev.joao.skeptic.core.model;
+
+/**
+ * Lines a finding points at, pinned to a commit and side.
+ *
+ * @param quotedSha256 SHA-256 (lowercase hex) of the quoted lines joined with {@code \n}, used to detect
+ *     drift when the anchor is mapped to another commit
+ * @param derived true when Skeptic computed the anchor (for example by mapping it to a newer head) rather
+ *     than the agent or the user stating it
+ */
+public record Anchor(
+        CommitSha commit,
+        RepoPath path,
+        Side side,
+        LineRange lines,
+        String quotedSha256,
+        AnchorRole role,
+        boolean derived) {
+    public Anchor {
+        Checks.require(quotedSha256.matches("[0-9a-f]{64}"), "quotedSha256 must be lowercase hex SHA-256");
+    }
+}

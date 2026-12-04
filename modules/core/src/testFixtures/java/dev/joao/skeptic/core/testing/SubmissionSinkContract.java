@@ -1,0 +1,210 @@
+package dev.joao.skeptic.core.testing;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.joao.skeptic.core.finding.AnchorInput;
+import dev.joao.skeptic.core.finding.DispositionSubmission;
+import dev.joao.skeptic.core.finding.FindingOrigin;
+import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.finding.FindingSubmission;
+import dev.joao.skeptic.core.finding.FindingView;
+import dev.joao.skeptic.core.finding.FlowStep;
+import dev.joao.skeptic.core.finding.HintKind;
+import dev.joao.skeptic.core.finding.HintSubmission;
+import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.finding.SubmissionResult;
+import dev.joao.skeptic.core.finding.SubmissionSink;
+import dev.joao.skeptic.core.git.DiffSource;
+import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.AnchorRole;
+import dev.joao.skeptic.core.model.Disposition;
+import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.Introduced;
+import dev.joao.skeptic.core.model.LineRange;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.core.model.Side;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Validation and storage rules every {@link SubmissionSink} and {@link FindingQuery} pair must follow
+ * (DESIGN §8.2). The PR changes line 3 of {@code Svc.java}, and line 1 is unchanged.
+ */
+public abstract class SubmissionSinkContract {
+    /** A sink and query over the same store. */
+    public record Findings(SubmissionSink sink, FindingQuery query) {}
+
+    /** An empty store whose submissions are validated against {@code git} and {@code diffs}. */
+    protected abstract Findings create(GitObjects git, DiffSource diffs);
+
+    static final PrNumber PR = PrNumber.of(101);
+    static final RepoPath SVC = RepoPath.of("Svc.java");
+    static final FindingFileId W1 = new FindingFileId(PR, Severity.WARNING, 1);
+    static final FindingFileId B1 = new FindingFileId(PR, Severity.BLOCKER, 1);
+
+    protected Findings findings;
+    protected ReviewScope scope;
+
+    @BeforeEach
+    void setUp() {
+        InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
+                .commit("base", List.of(), Map.of("Svc.java", "class Svc {\n  int a;\n  int b;\n}\n"))
+                .change("head", "base", Map.of("Svc.java", "class Svc {\n  int a;\n  long b;\n}\n"))
+                .build());
+        findings = create(git, git);
+        scope = new ReviewScope(
+                JobId.of("01J00000000000000000000000"), PR, git.sha("base"), git.sha("head"), Set.of(B1));
+    }
+
+    static AnchorInput primary(int line, String quoted) {
+        return new AnchorInput(Side.HEAD, SVC, LineRange.line(line), quoted, AnchorRole.PRIMARY);
+    }
+
+    static FindingSubmission finding(FindingFileId id, Introduced introduced, AnchorInput... anchors) {
+        return new FindingSubmission(
+                id,
+                id.letter(),
+                "b overflows",
+                introduced,
+                List.of(anchors),
+                List.of(new FlowStep(Optional.empty(), Optional.of(SVC), OptionalInt.of(3), "here", false)));
+    }
+
+    private static List<String> errors(SubmissionResult r) {
+        assertThat(r).isInstanceOf(SubmissionResult.Rejected.class);
+        return ((SubmissionResult.Rejected) r).errors();
+    }
+
+    @Test
+    void acceptsAValidFindingAndStoresIt() {
+        SubmissionResult r =
+                findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
+        assertThat(r).isInstanceOf(SubmissionResult.Accepted.class);
+        FindingKey key = FindingKey.of(((SubmissionResult.Accepted) r).key());
+        FindingView view = findings.query().finding(key).orElseThrow();
+        assertThat(view.fileId()).contains(W1);
+        assertThat(view.origin()).isEqualTo(FindingOrigin.SUBMISSION);
+        assertThat(view.status()).isEqualTo(FindingStatus.DRAFT);
+        assertThat(view.anchors()).singleElement().satisfies(a -> {
+            assertThat(a.commit()).isEqualTo(scope.head());
+            assertThat(a.lines()).isEqualTo(LineRange.line(3));
+        });
+        assertThat(view.flow()).hasSize(1);
+        assertThat(findings.query().findings(PR)).extracting(FindingView::key).containsExactly(key);
+    }
+
+    @Test
+    void resubmittingTheSameIdReplacesIt() {
+        findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
+        findings.sink()
+                .submitFinding(
+                        scope,
+                        new FindingSubmission(
+                                W1,
+                                Severity.WARNING,
+                                "renamed",
+                                Introduced.INTRODUCED,
+                                List.of(primary(3, "  long b;")),
+                                List.of()));
+        assertThat(findings.query().findings(PR)).extracting(FindingView::title).containsExactly("renamed");
+    }
+
+    @Test
+    void ordersBySeverity() {
+        findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
+        findings.sink()
+                .submitFinding(
+                        scope,
+                        finding(
+                                new FindingFileId(PR, Severity.BLOCKER, 2),
+                                Introduced.INTRODUCED,
+                                primary(3, "  long b;")));
+        assertThat(findings.query().findings(PR))
+                .extracting(FindingView::severity)
+                .containsExactly(Severity.BLOCKER, Severity.WARNING);
+    }
+
+    @Test
+    void rejectsAnIdForAnotherPr() {
+        var other = new FindingFileId(PrNumber.of(999), Severity.WARNING, 1);
+        assertThat(errors(findings.sink()
+                        .submitFinding(scope, finding(other, Introduced.INTRODUCED, primary(3, "  long b;")))))
+                .anyMatch(e -> e.contains("999"));
+    }
+
+    @Test
+    void rejectsQuotedTextThatDoesNotMatch() {
+        assertThat(errors(findings.sink()
+                        .submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  int b;")))))
+                .anyMatch(e -> e.contains("quoted"));
+    }
+
+    @Test
+    void rejectsLinesPastTheEndOfTheFile() {
+        assertThat(errors(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(40, "x")))))
+                .isNotEmpty();
+    }
+
+    @Test
+    void requiresExactlyOnePrimaryAnchor() {
+        var related = new AnchorInput(Side.HEAD, SVC, LineRange.line(1), "class Svc {", AnchorRole.RELATED);
+        assertThat(errors(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, related))))
+                .isNotEmpty();
+    }
+
+    @Test
+    void primaryAnchorMustTouchTheDiffUnlessPreExisting() {
+        assertThat(errors(findings.sink()
+                        .submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(1, "class Svc {")))))
+                .anyMatch(e -> e.contains("outside the diff"));
+        assertThat(findings.sink()
+                        .submitFinding(scope, finding(W1, Introduced.PRE_EXISTING, primary(1, "class Svc {"))))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+    }
+
+    @Test
+    void baseAnchorsAreCheckedAtTheMergeBase() {
+        var base = new AnchorInput(Side.BASE, SVC, LineRange.line(3), "  int b;", AnchorRole.PRIMARY);
+        assertThat(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, base)))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+    }
+
+    @Test
+    void dispositionsMustReferToPreviousFindings() {
+        assertThat(findings.sink()
+                        .submitDisposition(
+                                scope, new DispositionSubmission(B1, Disposition.FIXED, "Svc.java:3 now long")))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+        assertThat(errors(findings.sink()
+                        .submitDisposition(scope, new DispositionSubmission(W1, Disposition.FIXED, "x"))))
+                .isNotEmpty();
+        assertThat(errors(
+                        findings.sink().submitDisposition(scope, new DispositionSubmission(B1, Disposition.OPEN, " "))))
+                .isNotEmpty();
+    }
+
+    @Test
+    void hintsAreLimitedInLength() {
+        assertThat(findings.sink()
+                        .submitHint(
+                                scope,
+                                new HintSubmission(
+                                        HintKind.RISK, Optional.empty(), Optional.empty(), "check overflow")))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+        String tooLong = "x".repeat(HintSubmission.MAX_TEXT + 1);
+        assertThat(errors(findings.sink()
+                        .submitHint(
+                                scope, new HintSubmission(HintKind.RISK, Optional.empty(), Optional.empty(), tooLong))))
+                .isNotEmpty();
+    }
+}

@@ -1,0 +1,170 @@
+package dev.joao.skeptic.core.testing;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
+
+import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.Confidence;
+import dev.joao.skeptic.core.code.Edge;
+import dev.joao.skeptic.core.code.EntryPath;
+import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.ReferenceKind;
+import dev.joao.skeptic.core.code.SymbolFact;
+import dev.joao.skeptic.core.code.SymbolKind;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * What {@link CodeIntel} must compute from {@link CodeFacts} (DESIGN §9.4), over this graph at {@link #HEAD}:
+ *
+ * <pre>
+ * Api#handle (GraphQL query) ─► Service#run ─► Store#save   (interface)
+ * ServiceTest#runs (test) ───►  Service#run      ▲ overridden by SqlStore#save, MemStore#save
+ * Outer#call ─► Api#handle                       Service#run ─ref─► Service#helper
+ * </pre>
+ *
+ * At {@link #BASE}, {@code Service#run} called {@code SqlStore#save} directly instead of the interface.
+ */
+public abstract class CodeIntelContract {
+    public static final CommitSha BASE = CommitSha.of("b".repeat(40));
+    public static final CommitSha HEAD = CommitSha.of("e".repeat(40));
+
+    static final String API = "x.Api#handle()";
+    static final String RUN = "x.Service#run()";
+    static final String HELPER = "x.Service#helper()";
+    static final String SAVE = "x.Store#save()";
+    static final String SQL_SAVE = "x.SqlStore#save()";
+    static final String MEM_SAVE = "x.MemStore#save()";
+    static final String TEST = "x.ServiceTest#runs()";
+    static final String OUTER = "x.Outer#call()";
+
+    /** A {@link CodeIntel} over {@code facts}. */
+    protected abstract CodeIntel intel(CodeFacts facts);
+
+    protected CodeIntel intel;
+
+    @BeforeEach
+    void buildGraph() {
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        for (CommitSha c : new CommitSha[] {BASE, HEAD}) {
+            facts.at(c)
+                    .type("x.Api", "Api.java", 1, 10)
+                    .method(API, "Api.java", 2, 5)
+                    .type("x.Service", "Service.java", 1, 20)
+                    .method(RUN, "Service.java", 2, 8)
+                    .method(HELPER, "Service.java", 10, 12)
+                    .iface("x.Store", "Store.java", 1, 3)
+                    .method(SAVE, "Store.java", 2, 2)
+                    .type("x.SqlStore", "SqlStore.java", 1, 5)
+                    .method(SQL_SAVE, "SqlStore.java", 2, 4)
+                    .type("x.MemStore", "MemStore.java", 1, 5)
+                    .method(MEM_SAVE, "MemStore.java", 2, 4)
+                    .type("x.ServiceTest", "ServiceTest.java", 1, 9)
+                    .method(TEST, "ServiceTest.java", 2, 6)
+                    .type("x.Outer", "Outer.java", 1, 9)
+                    .method(OUTER, "Outer.java", 2, 6)
+                    .override(SQL_SAVE, SAVE)
+                    .override(MEM_SAVE, SAVE)
+                    .call(API, RUN, "Api.java", 3)
+                    .call(TEST, RUN, "ServiceTest.java", 4)
+                    .call(OUTER, API, "Outer.java", 4)
+                    .methodRef(RUN, HELPER, "Service.java", 5)
+                    .entryPoint(API, EntryPointKind.GRAPHQL_QUERY, "GraphQL query handle")
+                    .entryPoint(TEST, EntryPointKind.TEST, "Test ServiceTest#runs");
+        }
+        facts.at(BASE).call(RUN, SQL_SAVE, "Service.java", 4);
+        facts.at(HEAD).call(RUN, SAVE, "Service.java", 4);
+        intel = intel(facts);
+    }
+
+    private static SymbolId s(String id) {
+        return SymbolId.of(id);
+    }
+
+    @Test
+    void definitionAndHoverResolveTheInnermostSymbol() {
+        assertThat(intel.definition(HEAD, RepoPath.of("Service.java"), 11, 5))
+                .map(SymbolFact::id)
+                .contains(s(HELPER));
+        assertThat(intel.hover(HEAD, RepoPath.of("Service.java"), 11, 5))
+                .hasValueSatisfying(h -> assertThat(h.symbol().kind()).isEqualTo(SymbolKind.METHOD));
+    }
+
+    @Test
+    void callersOfAnInterfaceMethodAreResolved() {
+        assertThat(intel.callers(HEAD, s(SAVE), 1))
+                .extracting(CallSite::caller, CallSite::confidence, CallSite::via, CallSite::depth)
+                .containsExactly(tuple(s(RUN), Confidence.RESOLVED, Optional.empty(), 1));
+    }
+
+    @Test
+    void callersOfAnImplementationIncludeDispatchThroughTheInterface() {
+        assertThat(intel.callers(HEAD, s(SQL_SAVE), 1))
+                .extracting(CallSite::caller, CallSite::confidence, CallSite::via)
+                .containsExactly(tuple(s(RUN), Confidence.DISPATCH, Optional.of(s(SAVE))));
+    }
+
+    @Test
+    void callersGoBreadthFirstAndStopAtEntryPoints() {
+        assertThat(intel.callers(HEAD, s(SQL_SAVE), 8))
+                .extracting(CallSite::caller, CallSite::depth)
+                .containsExactlyInAnyOrder(tuple(s(RUN), 1), tuple(s(API), 2), tuple(s(TEST), 2));
+    }
+
+    @Test
+    void callersRespectDepth() {
+        assertThat(intel.callers(HEAD, s(SQL_SAVE), 1))
+                .extracting(CallSite::caller)
+                .containsExactly(s(RUN));
+    }
+
+    @Test
+    void calleesIncludeMethodReferences() {
+        assertThat(intel.callees(HEAD, s(RUN)))
+                .extracting(CallSite::callee, CallSite::kind)
+                .containsExactly(tuple(s(SAVE), ReferenceKind.CALL), tuple(s(HELPER), ReferenceKind.METHOD_REF));
+    }
+
+    @Test
+    void overridesGoBothWays() {
+        assertThat(intel.overrides(HEAD, s(SAVE)))
+                .extracting(SymbolFact::id)
+                .containsExactlyInAnyOrder(s(SQL_SAVE), s(MEM_SAVE));
+        assertThat(intel.overrides(HEAD, s(MEM_SAVE)))
+                .extracting(SymbolFact::id)
+                .containsExactly(s(SAVE));
+    }
+
+    @Test
+    void oneShortestPathPerEntryPoint() {
+        assertThat(intel.pathsToEntryPoints(HEAD, s(MEM_SAVE), 8))
+                .extracting(p -> p.entryPoint().symbol(), p -> p.steps().size())
+                .containsExactlyInAnyOrder(tuple(s(API), 2), tuple(s(TEST), 2));
+        EntryPath viaApi = intel.pathsToEntryPoints(HEAD, s(MEM_SAVE), 8).stream()
+                .filter(p -> p.entryPoint().symbol().equals(s(API)))
+                .findFirst()
+                .orElseThrow();
+        assertThat(viaApi.steps())
+                .extracting(CallSite::caller, CallSite::callee)
+                .containsExactly(tuple(s(API), s(RUN)), tuple(s(RUN), s(MEM_SAVE)));
+    }
+
+    @Test
+    void noPathsBeyondMaxDepth() {
+        assertThat(intel.pathsToEntryPoints(HEAD, s(MEM_SAVE), 1)).isEmpty();
+    }
+
+    @Test
+    void graphDiffComparesEdges() {
+        var diff = intel.graphDiff(BASE, HEAD, Optional.empty());
+        assertThat(diff.added()).containsExactly(new Edge(s(RUN), s(SAVE), ReferenceKind.CALL));
+        assertThat(diff.removed()).containsExactly(new Edge(s(RUN), s(SQL_SAVE), ReferenceKind.CALL));
+        assertThat(intel.graphDiff(BASE, HEAD, Optional.of(s(API))).added()).isEmpty();
+    }
+}

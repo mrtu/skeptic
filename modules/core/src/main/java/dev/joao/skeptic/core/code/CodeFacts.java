@@ -1,0 +1,46 @@
+package dev.joao.skeptic.core.code;
+
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Raw facts from the Java index for one commit: declarations, references, overrides and entry points.
+ * Every query is scoped to a commit. Queries on a commit that is not indexed return empty results, so
+ * callers check {@link #status} first when the difference matters.
+ *
+ * <p><b>Provisional until spike S1 reports.</b>
+ *
+ * <p>Implementation: {@code index}. Fake: {@code InMemoryCodeFacts}. Contract: {@code CodeFactsContract}.
+ */
+public interface CodeFacts {
+    Optional<IndexStatus> status(CommitSha commit);
+
+    Optional<SymbolFact> symbol(CommitSha commit, SymbolId id);
+
+    /** The innermost symbol whose declaration contains the position. Columns are 1-based. */
+    Optional<SymbolId> symbolAt(CommitSha commit, RepoPath path, int line, int column);
+
+    /** Every symbol declared in a file, outermost first, then in source order. */
+    List<SymbolFact> symbolsIn(CommitSha commit, RepoPath path);
+
+    /** Symbols whose simple name or id contains {@code query}, case-insensitively, at most {@code limit}. */
+    List<SymbolFact> search(CommitSha commit, String query, int limit);
+
+    /** References whose target is {@code id}, sorted by path then line. */
+    List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id);
+
+    /** References made from inside {@code id} (not nested lambdas or classes), in source order. */
+    List<ReferenceFact> referencesFrom(CommitSha commit, SymbolId id);
+
+    /** Methods that directly override {@code id}, i.e. one level down. */
+    Set<SymbolId> overriddenBy(CommitSha commit, SymbolId id);
+
+    /** Methods that {@code id} directly overrides, i.e. one level up. */
+    Set<SymbolId> overrides(CommitSha commit, SymbolId id);
+
+    List<EntryPointFact> entryPoints(CommitSha commit);
+}

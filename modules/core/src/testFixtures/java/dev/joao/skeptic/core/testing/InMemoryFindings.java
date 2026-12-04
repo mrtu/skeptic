@@ -1,0 +1,204 @@
+package dev.joao.skeptic.core.testing;
+
+import dev.joao.skeptic.core.finding.AnchorInput;
+import dev.joao.skeptic.core.finding.DispositionSubmission;
+import dev.joao.skeptic.core.finding.FindingOrigin;
+import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.finding.FindingSubmission;
+import dev.joao.skeptic.core.finding.FindingView;
+import dev.joao.skeptic.core.finding.HintSubmission;
+import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.finding.SubmissionResult;
+import dev.joao.skeptic.core.finding.SubmissionSink;
+import dev.joao.skeptic.core.git.DiffLine;
+import dev.joao.skeptic.core.git.DiffSource;
+import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.PrDiff;
+import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.model.Anchor;
+import dev.joao.skeptic.core.model.AnchorRole;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.Introduced;
+import dev.joao.skeptic.core.model.LineRange;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.Side;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/** {@link SubmissionSink} and {@link FindingQuery} in memory, validating against git like the real one. */
+public final class InMemoryFindings implements SubmissionSink, FindingQuery {
+    private final GitObjects git;
+    private final DiffSource diffs;
+    private final UlidGenerator ids;
+    private final Map<FindingKey, FindingView> findings = new LinkedHashMap<>();
+    private final List<DispositionSubmission> dispositions = new ArrayList<>();
+    private final List<HintSubmission> hints = new ArrayList<>();
+
+    public InMemoryFindings(GitObjects git, DiffSource diffs, UlidGenerator ids) {
+        this.git = git;
+        this.diffs = diffs;
+        this.ids = ids;
+    }
+
+    @Override
+    public synchronized SubmissionResult submitFinding(ReviewScope scope, FindingSubmission s) {
+        List<String> errors = new ArrayList<>();
+        if (!s.id().pr().equals(scope.pr())) {
+            errors.add("finding id " + s.id() + " is not for PR " + scope.pr());
+        }
+        if (s.title().isBlank()) {
+            errors.add("title is blank");
+        }
+        long primaries =
+                s.anchors().stream().filter(a -> a.role() == AnchorRole.PRIMARY).count();
+        if (primaries != 1) {
+            errors.add("exactly one primary anchor is required, found " + primaries);
+        }
+        PrDiff diff = diffs.diff(scope.base(), scope.head());
+        for (AnchorInput a : s.anchors()) {
+            checkAnchor(scope, diff, a, errors);
+            if (a.role() == AnchorRole.PRIMARY && s.introduced() != Introduced.PRE_EXISTING && !touchesDiff(diff, a)) {
+                errors.add("primary anchor " + a.path() + ":" + a.lines()
+                        + " is outside the diff. Mark the finding pre-existing or anchor it on a changed line");
+            }
+        }
+        if (!errors.isEmpty()) {
+            return new SubmissionResult.Rejected(errors);
+        }
+        Optional<FindingKey> existing = findings.values().stream()
+                .filter(f -> f.fileId().equals(Optional.of(s.id())) && f.origin() == FindingOrigin.SUBMISSION)
+                .map(FindingView::key)
+                .findFirst();
+        FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
+        List<Anchor> anchors = s.anchors().stream()
+                .map(a -> new Anchor(
+                        a.side() == Side.HEAD ? scope.head() : diff.mergeBase(),
+                        a.path(),
+                        a.side(),
+                        a.lines(),
+                        sha256(a.quotedText()),
+                        a.role(),
+                        false))
+                .toList();
+        findings.put(
+                key,
+                new FindingView(
+                        key,
+                        scope.pr(),
+                        Optional.of(s.id()),
+                        s.severity(),
+                        s.title(),
+                        s.introduced(),
+                        FindingOrigin.SUBMISSION,
+                        FindingStatus.DRAFT,
+                        anchors,
+                        s.flow()));
+        return new SubmissionResult.Accepted(key.value());
+    }
+
+    @Override
+    public synchronized SubmissionResult submitDisposition(ReviewScope scope, DispositionSubmission s) {
+        List<String> errors = new ArrayList<>();
+        if (!scope.previousIds().contains(s.id())) {
+            errors.add(s.id() + " is not in the previous review");
+        }
+        if (s.rationale().isBlank()) {
+            errors.add("rationale is blank");
+        }
+        if (!errors.isEmpty()) {
+            return new SubmissionResult.Rejected(errors);
+        }
+        dispositions.removeIf(d -> d.id().equals(s.id()));
+        dispositions.add(s);
+        return new SubmissionResult.Accepted(s.id().toString());
+    }
+
+    @Override
+    public synchronized SubmissionResult submitHint(ReviewScope scope, HintSubmission s) {
+        List<String> errors = new ArrayList<>();
+        if (s.text().isBlank()) {
+            errors.add("text is blank");
+        }
+        if (s.text().length() > HintSubmission.MAX_TEXT) {
+            errors.add("text is longer than " + HintSubmission.MAX_TEXT + " characters");
+        }
+        s.anchor().ifPresent(a -> checkAnchor(scope, diffs.diff(scope.base(), scope.head()), a, errors));
+        if (!errors.isEmpty()) {
+            return new SubmissionResult.Rejected(errors);
+        }
+        hints.add(s);
+        return new SubmissionResult.Accepted("hint-" + hints.size());
+    }
+
+    private void checkAnchor(ReviewScope scope, PrDiff diff, AnchorInput a, List<String> errors) {
+        CommitSha commit = a.side() == Side.HEAD ? scope.head() : diff.mergeBase();
+        Optional<byte[]> blob = git.blob(commit, a.path());
+        if (blob.isEmpty()) {
+            errors.add(a.path() + " does not exist at " + a.side());
+            return;
+        }
+        List<String> lines = List.of(new String(blob.get(), StandardCharsets.UTF_8).split("\n", -1));
+        LineRange r = a.lines();
+        if (r.end() > lines.size()) {
+            errors.add(a.path() + ":" + r + " is past the end of the file");
+            return;
+        }
+        String actual = String.join("\n", lines.subList(r.start() - 1, r.end()));
+        if (!actual.strip().equals(a.quotedText().strip())) {
+            errors.add(a.path() + ":" + r + " does not match the quoted text");
+        }
+    }
+
+    private static boolean touchesDiff(PrDiff diff, AnchorInput a) {
+        return diff.file(a.path()).stream()
+                .flatMap(f -> f.hunks().stream())
+                .flatMap(h -> h.lines().stream())
+                .filter(l -> l.kind() != DiffLine.Kind.CONTEXT)
+                .anyMatch(l -> {
+                    var n = a.side() == Side.HEAD ? l.headLine() : l.baseLine();
+                    return n.isPresent() && a.lines().contains(n.getAsInt());
+                });
+    }
+
+    static String sha256(String text) {
+        try {
+            return HexFormat.of()
+                    .formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public synchronized List<FindingView> findings(PrNumber pr) {
+        return findings.values().stream()
+                .filter(f -> f.pr().equals(pr))
+                .sorted(Comparator.comparing(FindingView::severity)
+                        .thenComparing(f -> f.fileId().map(id -> id.n()).orElse(Integer.MAX_VALUE))
+                        .thenComparing(f -> f.key().value()))
+                .toList();
+    }
+
+    @Override
+    public synchronized Optional<FindingView> finding(FindingKey key) {
+        return Optional.ofNullable(findings.get(key));
+    }
+
+    public synchronized List<DispositionSubmission> dispositions() {
+        return List.copyOf(dispositions);
+    }
+
+    public synchronized List<HintSubmission> hints() {
+        return List.copyOf(hints);
+    }
+}
