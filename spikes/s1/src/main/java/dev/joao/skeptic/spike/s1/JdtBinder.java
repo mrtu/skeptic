@@ -58,63 +58,73 @@ public class JdtBinder {
     }
 
     /**
-     * Reads all source files into memory.
-     */
-    public void loadSources() throws IOException {
-        System.out.println("Loading source contents...");
-        for (String sourceFile : sourceFiles) {
-            String content = Files.readString(Path.of(sourceFile));
-            sourceContents.add(content);
-        }
-        System.out.println("Loaded " + sourceContents.size() + " source files");
-    }
-
-    /**
-     * Binds all Java files in a single batch using JDT.
-     *
-     * Note: Due to JDT API limitations, we parse files one by one but reuse the parser
-     * with the same environment to get cross-file type resolution.
+     * Binds all Java files in a single batch using JDT standalone ASTParser.
      */
     public void bind(BindingExtractor extractor) {
-        System.out.println("Creating AST parser...");
+        System.out.println("Creating AST parser for batch binding...");
 
+        ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
+
+        parser.setKind(ASTParser.K_COMPILATION_UNIT);
+        parser.setResolveBindings(true);
+        parser.setBindingsRecovery(true);
+        parser.setStatementsRecovery(true);
+
+        // Set compiler options
         Map<String, String> options = JavaCore.getOptions();
         options.put(JavaCore.COMPILER_COMPLIANCE, JavaCore.VERSION_21);
         options.put(JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, JavaCore.VERSION_21);
         options.put(JavaCore.COMPILER_SOURCE, JavaCore.VERSION_21);
+        parser.setCompilerOptions(options);
 
-        System.out.println("Parsing " + sourceFiles.size() + " files...");
-        System.out.println("TEMPORARY: Parsing without binding resolution first to test...");
+        // Set environment with JUST classpath, no sourcepath
+        System.out.println("Setting environment with classpath only (" + classpath.length + " jars)...");
+        parser.setEnvironment(
+            classpath,          // Classpath entries
+            null,               // No sourcepath
+            null,               // No encodings
+            true                // Include running VM bootclasspath
+        );
+
+        // Prepare absolute file paths for batch parsing
+        String[] sourcePathsArray = sourceFiles.toArray(new String[0]);
+
+        System.out.println("Starting batch AST creation for " + sourcePathsArray.length + " files...");
+        System.out.println("Using classpath with " + classpath.length + " jars");
         long startTime = System.currentTimeMillis();
 
-        for (int i = 0; i < Math.min(10, sourceFiles.size()); i++) {  // Test with just 10 files first
-            String sourceFile = sourceFiles.get(i);
-            String content = sourceContents.get(i);
-            String relativePath = sourcePaths.get(i);
+        // Track processed count
+        final int[] processedCount = {0};
 
-            // Create a new parser for each file
-            ASTParser parser = ASTParser.newParser(AST.JLS21);
-            parser.setKind(ASTParser.K_COMPILATION_UNIT);
+        // Create ASTs in a single batch with FileASTRequestor
+        FileASTRequestor requestor = new FileASTRequestor() {
+            @Override
+            public void acceptAST(String sourceFilePath, CompilationUnit ast) {
+                // Extract from AST immediately and drop reference to save memory
+                extractor.extractFromCompilationUnit(sourceFilePath, ast);
 
-            // Try WITHOUT binding resolution first
-            parser.setResolveBindings(false);
-            parser.setCompilerOptions(options);
+                processedCount[0]++;
+                if (processedCount[0] % 100 == 0) {
+                    System.out.println("  Processed " + processedCount[0] + " / " + sourcePathsArray.length + " files...");
+                }
 
-            parser.setUnitName(relativePath);
-            parser.setSource(content.toCharArray());
+                // Don't store the CU - let it be GC'd to save memory
+            }
+        };
 
-            CompilationUnit cu = (CompilationUnit) parser.createAST(null);
-            compilationUnits.put(sourceFile, cu);
-            extractor.extractFromCompilationUnit(sourceFile, cu);
-
-            System.out.println("  Parsed " + (i + 1) + ": " + relativePath);
-        }
+        parser.createASTs(
+            sourcePathsArray,
+            null,  // encodings for source files
+            new String[0],  // No binding keys
+            requestor,
+            null  // No progress monitor
+        );
 
         long endTime = System.currentTimeMillis();
         double durationSeconds = (endTime - startTime) / 1000.0;
 
-        System.out.println("Parsing completed in " + String.format("%.2f", durationSeconds) + " seconds");
-        System.out.println("Processed " + compilationUnits.size() + " compilation units");
+        System.out.println("Batch AST creation completed in " + String.format("%.2f", durationSeconds) + " seconds");
+        System.out.println("Processed " + processedCount[0] + " compilation units");
     }
 
     public int getTotalFiles() {

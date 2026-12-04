@@ -43,23 +43,19 @@ public class Main {
             // Step 2: Resolve classpath
             System.out.println("Step 2: Resolving classpath from maven_install.json...");
             Path mavenInstallJson = netspringRoot.resolve("maven_install.json");
-            ClasspathResolver classpathResolver = new ClasspathResolver(mavenInstallJson, bazelCache);
+            ClasspathResolver classpathResolver = new ClasspathResolver(mavenInstallJson, bazelCache, outputDir);
             classpathResolver.resolve();
             classpathResolver.reportMissing();
             System.out.println();
 
-            // Step 3: Discover and load Java sources
+            // Step 3: Discover Java sources
             System.out.println("Step 3: Discovering Java sources...");
             JdtBinder binder = new JdtBinder(sourceExtractDir, classpathResolver.getClasspath());
             binder.discoverSources();
             System.out.println();
 
-            System.out.println("Step 4: Loading source files...");
-            binder.loadSources();
-            System.out.println();
-
-            // Step 5: Parse and bind with JDT
-            System.out.println("Step 5: Parsing and binding with JDT...");
+            // Step 4: Parse and bind with JDT
+            System.out.println("Step 4: Parsing and binding with JDT...");
             BindingExtractor extractor = new BindingExtractor();
 
             // Get baseline memory
@@ -81,7 +77,7 @@ public class Main {
             System.out.println("Peak memory used: " + formatMemory(peakMemory));
             System.out.println();
 
-            // Step 6: Report statistics
+            // Step 5: Report statistics
             System.out.println("=== RESULTS ===\n");
 
             System.out.println("## Classpath");
@@ -118,12 +114,12 @@ public class Main {
             System.out.println("Peak heap usage: " + formatMemory(peakMemory));
             System.out.println();
 
-            // Step 7: Extract sample callers/callees for about 20 methods
-            System.out.println("Step 7: Extracting sample callers for verification...");
+            // Step 6: Extract sample callers/callees for about 20 methods
+            System.out.println("Step 6: Extracting sample callers for verification...");
             extractSampleCallers(extractor, outputDir.resolve("callers-sample.md"));
             System.out.println();
 
-            // Step 8: Pass/Fail Assessment
+            // Step 7: Pass/Fail Assessment
             System.out.println("=== PASS/FAIL ASSESSMENT ===\n");
             assessCriteria(bindDurationSeconds, peakMemory, extractor.getNetspringReceiverResolutionRate(),
                 classpathResolver.getMissingCount());
