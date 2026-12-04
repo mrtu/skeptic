@@ -16,7 +16,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-1 | W0 |  | merged |  |  |
 | FND-2 | W0 |  | review |  |  |
 | FND-3 | W0 |  | review |  |  |
-| FND-4 | W0 |  | in-progress |  | Sent back: pr_context golden, minispring compile |
+| FND-4 | W0 |  | merged |  | verify.sh 27/27 |
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
 | S4 | W0 | yes | todo |  |  |
