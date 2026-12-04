@@ -248,6 +248,36 @@ public abstract class GitContract {
     }
 
     @Test
+    void mapsBetweenCommitsThatAreNotAncestors() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
+        String body = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n";
+        Built repo = build(RepoSpec.builder()
+                .commit("base", List.of(), Map.of("f.txt", body, "g.txt", "g\n"))
+                .commit("pushed", List.of("base"), Map.of("f.txt", "x1\nx2\nx3\n" + body, "g.txt", "g\n"))
+                .commit("forced", List.of("base"), Map.of("f.txt", body, "g.txt", "changed\n"))
+                .build());
+        // a force-push: line 5 of the old head is l2, which is line 2 of the new head
+        assertThat(repo.lines().map(p("f.txt"), LineRange.line(5), repo.sha("pushed"), repo.sha("forced")))
+                .contains(new LineMapper.MappedRange(p("f.txt"), LineRange.line(2)));
+        // x1 does not exist in the new head
+        assertThat(repo.lines().map(p("f.txt"), LineRange.line(1), repo.sha("pushed"), repo.sha("forced")))
+                .isEmpty();
+    }
+
+    @Test
+    void doesNotMapFilesMissingFromTheSourceCommit() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
+        Built repo = build(RepoSpec.builder()
+                .commit("base", List.of(), Map.of("a.txt", "a\n"))
+                .commit("head", List.of("base"), Map.of("a.txt", "a\n", "new.txt", "n1\nn2\n"))
+                .build());
+        assertThat(repo.lines().map(p("new.txt"), LineRange.line(1), repo.sha("base"), repo.sha("head")))
+                .isEmpty();
+        assertThat(repo.lines().map(p("absent.txt"), LineRange.line(1), repo.sha("base"), repo.sha("head")))
+                .isEmpty();
+    }
+
+    @Test
     void unknownCommitsAreRejected() {
         CommitSha unknown = CommitSha.of("f".repeat(40));
         if (supportsDiffs()) {
