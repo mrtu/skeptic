@@ -91,7 +91,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 
 ## Open questions
 
-- Follow-up (JOB-1): `JobQueueImpl.cancel` sets CANCELLED, but `succeed` and `fail` then overwrite it when the handler returns or throws. Guard both updates with `status = 'RUNNING'`.
+- Fixed (coordinator): `JobQueueImpl` no longer overwrites CANCELLED with SUCCEEDED or FAILED when a cancelled handler returns or throws.
 - Follow-up (AI-2): `RunDirectoryBuilder` creates `control/bin` but does not install the replay shims from `shim.sh` yet. WF-1's integration test installs it by hand.
 - Follow-up (WF-1): the skill's JSON has no PR body and only a snippet per thread, so `PrContext.body` is empty and thread ids are positional.
 - `permissions.blockReadsOutsideWorkingDirectories` does not exist (S4). DESIGN §7.3 and §7.4 amended: scoped file-tool allows, targeted denies, no `--bare`.

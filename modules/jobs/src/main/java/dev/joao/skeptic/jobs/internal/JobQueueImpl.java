@@ -494,14 +494,17 @@ public final class JobQueueImpl implements JobQueue {
     }
 
     private void succeed(JobId jobId) {
-        jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ?")
+        // A job cancelled while its handler ran stays CANCELLED
+        int updated = jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ? AND status = 'RUNNING'")
                 .param(JobStatus.SUCCEEDED.name())
                 .param(clock.instant().toString())
                 .param(jobId.value())
                 .update();
 
-        events.emit(jobId, "succeeded", "Job completed successfully");
-        log.info("Job {} succeeded", jobId);
+        if (updated > 0) {
+            events.emit(jobId, "succeeded", "Job completed successfully");
+            log.info("Job {} succeeded", jobId);
+        }
 
         // Record cost in ledger if present
         Optional<Job> job = findById(jobId);
@@ -531,15 +534,19 @@ public final class JobQueueImpl implements JobQueue {
     }
 
     private void fail(JobId jobId, String error, JobStatus status) {
-        jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ?")
+        // A job cancelled while its handler ran stays CANCELLED
+        int updated = jdbc.sql(
+                        "UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = 'RUNNING'")
                 .param(status.name())
                 .param(clock.instant().toString())
                 .param(error)
                 .param(jobId.value())
                 .update();
 
-        events.emit(jobId, "failed", "Job failed: " + error);
-        log.error("Job {} failed with status {}: {}", jobId, status, error);
+        if (updated > 0) {
+            events.emit(jobId, "failed", "Job failed: " + error);
+            log.error("Job {} failed with status {}: {}", jobId, status, error);
+        }
 
         // Signal that work may be available (lock released)
         queueLock.lock();

@@ -475,6 +475,41 @@ class JobQueueTest {
 
         assertThat(result).isTrue();
         assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+        // The handler returned normally after the cancel, which must not turn the job into SUCCEEDED
+        Thread.sleep(200);
+        assertThat(queue.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.CANCELLED);
+    }
+
+    @Test
+    void cancelled_job_stays_cancelled_when_its_handler_throws() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch thrown = new CountDownLatch(1);
+
+        queue.registerHandler(JobType.SYNC, new JobHandler() {
+            @Override
+            public void handle(JobId job, String params, JobContext context) throws Exception {
+                started.countDown();
+                while (!context.isCancelled()) {
+                    Thread.sleep(50);
+                }
+                thrown.countDown();
+                throw new java.util.concurrent.CancellationException("stopped");
+            }
+
+            @Override
+            public boolean isDeterministic() {
+                return true;
+            }
+        });
+
+        queue.start();
+        Job job = queue.enqueue(new EnqueueRequest(JobType.SYNC, OptionalInt.of(100), "head1", "{}", JobPriority.USER));
+        assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(queue.cancel(job.id())).isTrue();
+        assertThat(thrown.await(2, TimeUnit.SECONDS)).isTrue();
+        Thread.sleep(200);
+        assertThat(queue.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.CANCELLED);
     }
 
     @Test
