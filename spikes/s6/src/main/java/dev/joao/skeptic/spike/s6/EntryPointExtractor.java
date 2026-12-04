@@ -175,15 +175,32 @@ public class EntryPointExtractor {
         cu.accept(new ASTVisitor() {
             @Override
             public boolean visit(TypeDeclaration node) {
-                // Look for Filter implementations
-                if (node.superInterfaceTypes() != null) {
+                boolean isFilter = false;
+
+                // Check superclass for OncePerRequestFilter
+                if (node.getSuperclassType() != null) {
+                    String superclass = node.getSuperclassType().toString();
+                    if (superclass.contains("OncePerRequestFilter") || superclass.contains("Filter")) {
+                        isFilter = true;
+                    }
+                }
+
+                // Check interfaces for Filter
+                if (!isFilter && node.superInterfaceTypes() != null) {
                     for (Object iface : node.superInterfaceTypes()) {
-                        if (iface.toString().contains("Filter")) {
-                            String display = node.getName().getIdentifier();
-                            addEntryPoint("filter", new EntryPoint("filter", display, file, "doFilter"));
+                        String ifaceName = iface.toString();
+                        if (ifaceName.equals("Filter") || ifaceName.endsWith(".Filter")) {
+                            isFilter = true;
+                            break;
                         }
                     }
                 }
+
+                if (isFilter) {
+                    String display = node.getName().getIdentifier();
+                    addEntryPoint("filter", new EntryPoint("filter", display, file, "doFilter"));
+                }
+
                 return true;
             }
         });
@@ -193,7 +210,10 @@ public class EntryPointExtractor {
         cu.accept(new ASTVisitor() {
             @Override
             public boolean visit(TypeDeclaration node) {
-                boolean isControllerAdvice = hasAnnotation(node.modifiers(), "ControllerAdvice");
+                // Check for both @ControllerAdvice and @RestControllerAdvice
+                boolean isControllerAdvice = hasAnnotation(node.modifiers(), "ControllerAdvice") ||
+                                             hasAnnotation(node.modifiers(), "RestControllerAdvice");
+
                 if (isControllerAdvice) {
                     for (MethodDeclaration method : node.getMethods()) {
                         if (hasAnnotation(method.modifiers(), "ExceptionHandler")) {
@@ -349,6 +369,59 @@ public class EntryPointExtractor {
         }
 
         System.out.println(String.format("%-20s: %4d", "TOTAL", total));
+    }
+
+    /**
+     * Analyzes and reports factory fetcher patterns with evidence.
+     */
+    public void reportFactoryFetchers() {
+        System.out.println("\n=== Factory Fetcher Analysis ===\n");
+
+        List<EntryPoint> graphqlFields = new ArrayList<>();
+        graphqlFields.addAll(entryPoints.getOrDefault("graphql-root-field", Collections.emptyList()));
+        graphqlFields.addAll(entryPoints.getOrDefault("graphql-type-field", Collections.emptyList()));
+
+        // Pattern for factory calls: commonFetchers_.method(Class.class)
+        Pattern factoryPattern = Pattern.compile("(\\w+_?\\.\\w+)\\s*\\(\\s*(\\w+)\\.class\\s*\\)");
+
+        Map<String, List<String>> factoryToFields = new LinkedHashMap<>();
+        int totalFactoryUsages = 0;
+
+        for (EntryPoint ep : graphqlFields) {
+            if (ep.fetcher != null) {
+                Matcher m = factoryPattern.matcher(ep.fetcher);
+                if (m.find()) {
+                    String factoryCall = m.group(1);  // e.g., "commonFetchers_.org"
+                    String entityClass = m.group(2);  // e.g., "Experiment"
+
+                    String key = factoryCall + "(" + entityClass + ".class)";
+                    factoryToFields.computeIfAbsent(key, k -> new ArrayList<>()).add(ep.display);
+                    totalFactoryUsages++;
+                }
+            }
+        }
+
+        System.out.println("Total GraphQL fields using factory pattern: " + totalFactoryUsages + " / " + graphqlFields.size());
+        System.out.println("Distinct factory calls: " + factoryToFields.size());
+        System.out.println();
+
+        if (!factoryToFields.isEmpty()) {
+            System.out.println("Factory pattern evidence (top 10):");
+            factoryToFields.entrySet().stream()
+                .sorted((a, b) -> Integer.compare(b.getValue().size(), a.getValue().size()))
+                .limit(10)
+                .forEach(entry -> {
+                    System.out.println("  " + entry.getKey() + " -> " + entry.getValue().size() + " fields");
+                    entry.getValue().stream().limit(3).forEach(field ->
+                        System.out.println("    - " + field));
+                    if (entry.getValue().size() > 3) {
+                        System.out.println("    ... and " + (entry.getValue().size() - 3) + " more");
+                    }
+                });
+        } else {
+            System.out.println("No factory fetcher patterns detected.");
+            System.out.println("Pattern searched: factoryObject.method(Class.class)");
+        }
     }
 
     public static class EntryPoint {

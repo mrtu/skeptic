@@ -45,6 +45,9 @@ public class Main {
             System.out.println("\n=== Comparison with DESIGN §1.4 (at commit 6e42f46d14) ===\n");
             compareWithDesign(extractor.getEntryPoints());
 
+            // Analyze factory fetcher patterns
+            extractor.reportFactoryFetchers();
+
             // Cross-check GraphQL root fields against schema
             List<EntryPointExtractor.EntryPoint> rootFields =
                 extractor.getEntryPoints().getOrDefault("graphql-root-field", Collections.emptyList());

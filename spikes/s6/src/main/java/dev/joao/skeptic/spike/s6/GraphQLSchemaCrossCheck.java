@@ -49,7 +49,11 @@ public class GraphQLSchemaCrossCheck {
                     }
 
                     // Field pattern: fieldName: Type or fieldName(args): Type
-                    Matcher fieldMatcher = fieldPattern.matcher(line);
+                    // But NOT inside parentheses (which would be argument names)
+                    // Remove anything inside parentheses first to avoid counting arguments
+                    String lineWithoutArgs = line.replaceAll("\\([^)]*\\)", "()");
+
+                    Matcher fieldMatcher = fieldPattern.matcher(lineWithoutArgs);
                     if (fieldMatcher.find()) {
                         String fieldName = fieldMatcher.group(1);
                         // Filter out directive names and schema keywords

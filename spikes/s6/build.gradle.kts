@@ -35,7 +35,7 @@ dependencies {
 }
 
 application {
-    mainClass.set("dev.joao.skeptic.spike.s6.Main")
+    mainClass.set("dev.joao.skeptic.spike.s6.MainBindingBased")
 }
 
 tasks.withType<JavaCompile> {
@@ -50,7 +50,7 @@ tasks.named<JavaExec>("run") {
     systemProperty("output.dir", System.getProperty("output.dir", project.file("out").absolutePath))
 }
 
-// Ensure S1 is built first
-tasks.named("compileJava") {
-    dependsOn(":s1:classes")
-}
+// Ensure S1 is built first (commented out for standalone builds)
+// tasks.named("compileJava") {
+//     dependsOn(":s1:classes")
+// }

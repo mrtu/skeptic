@@ -201,7 +201,8 @@ public class Main {
 
             // Step 7: Pass/Fail Assessment
             System.out.println("=== PASS/FAIL ASSESSMENT ===\n");
-            assessCriteria(bindDurationSeconds, peakMemory, extractor.getNetspringReceiverResolutionRate(),
+            // Use strict metric (not circular) - counts all unresolved as netspring unless provably not
+            assessCriteria(bindDurationSeconds, peakMemory, extractor.getStrictNetspringResolutionRate(),
                 classpathResolver.getMissingCount());
 
             System.out.println("\nSpike S1 completed successfully");
@@ -341,8 +342,9 @@ public class Main {
         System.out.println("Memory budget (≤ 4 GB): " + (memoryBudgetPass ? "PASS" : "FAIL") +
             " (" + formatMemory(peakMemory) + ")");
 
-        System.out.println("Netspring-receiver resolution (≥ 90%): " + (resolutionPass ? "PASS" : "FAIL") +
+        System.out.println("Netspring resolution, strict (≥ 90%): " + (resolutionPass ? "PASS" : "FAIL") +
             " (" + String.format("%.2f%%", netspringResolutionRate * 100) + ")");
+        System.out.println("  (Strict = all unresolved counted as netspring unless provably not)");
 
         System.out.println("Missing jars impact: " + (missingJars == 0 ? "None" : missingJars + " jars missing"));
 

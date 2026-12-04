@@ -10,6 +10,11 @@ import java.util.*;
  */
 public class ImmutablesGenerator {
 
+    // Immutables processor coordinates - pinned for reproducibility
+    private static final String IMMUTABLES_VALUE_COORDINATE = "org.immutables:value";
+    private static final String IMMUTABLES_VALUE_VERSION = "2.10.1";
+    private static final String IMMUTABLES_VALUE_SHA256 = "ee8d4eb211cb0625adac485b4f874ffff4f6e678008ea50263705212a574265c";
+
     private final Path outputDir;
     private final String[] classpath;
     private final List<String> sourceFiles;
@@ -42,21 +47,9 @@ public class ImmutablesGenerator {
         System.out.println("  Source files: " + sourceFiles.size());
         System.out.println("  Debug mode: " + debug);
 
-        // Find immutables processor jars in classpath
-        String immutablesValueJar = null;
-        String immutablesAnnotationsJar = null;
-        for (String cp : classpath) {
-            if (cp.contains("immutables") && cp.contains("value") && !cp.contains("annotations")) {
-                immutablesValueJar = cp;
-            }
-            if (cp.contains("immutables") && cp.contains("value-annotations")) {
-                immutablesAnnotationsJar = cp;
-            }
-        }
-
-        if (immutablesValueJar == null) {
-            throw new IllegalStateException("Could not find immutables value jar in classpath");
-        }
+        // Find and verify immutables processor jar by coordinate and sha256
+        String immutablesValueJar = findAndVerifyImmutablesJar();
+        String immutablesAnnotationsJar = findImmutablesAnnotationsJar();
 
         System.out.println("  Processor jar: " + immutablesValueJar);
         if (immutablesAnnotationsJar != null) {
@@ -242,6 +235,9 @@ public class ImmutablesGenerator {
         System.out.println("  Exit code: " + exitCode);
 
         // Count generated files
+        // NOTE: Success is judged by the presence of generated files, NOT by javac's exit code.
+        // javac -proc:only exits 1 even on successful generation when there are unresolved
+        // references in the annotated sources (which is expected before full binding).
         int generatedCount = countJavaFiles(genDir);
         System.out.println("  Generated files: " + generatedCount);
 
@@ -268,6 +264,73 @@ public class ImmutablesGenerator {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /**
+     * Finds the Immutables processor jar in the classpath by matching the pinned coordinate.
+     * Verifies that the jar's SHA-256 matches the expected constant.
+     *
+     * @return Path to the verified processor jar
+     * @throws IllegalStateException if jar not found or SHA-256 mismatch
+     */
+    private String findAndVerifyImmutablesJar() throws Exception {
+        // Look for jar matching coordinate pattern: org.immutables_value-VERSION.jar
+        String expectedPattern = "org.immutables_value-" + IMMUTABLES_VALUE_VERSION + ".jar";
+
+        String candidateJar = null;
+        for (String cp : classpath) {
+            if (cp.endsWith(expectedPattern)) {
+                candidateJar = cp;
+                break;
+            }
+        }
+
+        if (candidateJar == null) {
+            throw new IllegalStateException(
+                "Immutables processor jar not found in classpath. Expected: " + expectedPattern);
+        }
+
+        // Verify SHA-256
+        String actualSha = computeSha256(Path.of(candidateJar));
+        if (!IMMUTABLES_VALUE_SHA256.equals(actualSha)) {
+            throw new IllegalStateException(
+                "Immutables processor jar SHA-256 mismatch.\n" +
+                "  Expected: " + IMMUTABLES_VALUE_SHA256 + "\n" +
+                "  Actual:   " + actualSha + "\n" +
+                "  Jar: " + candidateJar);
+        }
+
+        System.out.println("  Verified Immutables processor jar: " + candidateJar);
+        System.out.println("  SHA-256: " + actualSha);
+        return candidateJar;
+    }
+
+    /**
+     * Finds the Immutables annotations jar (optional).
+     */
+    private String findImmutablesAnnotationsJar() {
+        for (String cp : classpath) {
+            if (cp.contains("immutables") && cp.contains("value-annotations")) {
+                return cp;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Computes SHA-256 hash of a file.
+     */
+    private String computeSha256(Path file) throws Exception {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] fileBytes = Files.readAllBytes(file);
+        byte[] hashBytes = digest.digest(fileBytes);
+
+        // Convert to hex string
+        StringBuilder sb = new StringBuilder();
+        for (byte b : hashBytes) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
     }
 
     /**
