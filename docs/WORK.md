@@ -7,7 +7,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | Gate | Status | Notes |
 |---|---|---|
 | G0 - user reviews `core` and `contracts` | pending | Provisional: `CodeFacts` (S1), AI types (S4, S5) |
-| Vertex budget for S4 and S5 | pending | Needs the user's agreement before any live `claude` call |
+| Vertex budget for S4 and S5 | no cap | Every live call recorded in `docs/COSTS.md` |
 
 ## Work packages
 
