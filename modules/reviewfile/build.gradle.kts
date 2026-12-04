@@ -6,4 +6,7 @@ plugins {
 dependencies {
     api(project(":core"))
     testImplementation(testFixtures(project(":core")))
+    testImplementation(libs.jackson.databind)
+    testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jdk8")
+    testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
 }

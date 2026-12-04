@@ -1,0 +1,78 @@
+{
+  "metadata" : {
+    "pr" : {
+      "value" : 103
+    },
+    "reviewedAtHead" : "def456789abcdef0123456789abcdef012345678",
+    "headCommitted" : "2026-01-12T10:00:00Z",
+    "baseBranch" : "master",
+    "baseSha" : "abc1234567890abcdef0123456789abcdef0123456",
+    "stackPosition" : "1 of 1 (not stacked)",
+    "reviewPerformed" : "2026-01-12",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve"
+  },
+  "findings" : [ {
+    "id" : {
+      "pr" : {
+        "value" : 103
+      },
+      "letter" : "BLOCKER",
+      "n" : 1
+    },
+    "severity" : "BLOCKER",
+    "title" : "Critical authentication bypass",
+    "where" : "src/main/java/io/example/AuthService.java:45",
+    "raised" : "2026-01-12",
+    "status" : "Open",
+    "what" : "Authentication can be bypassed.",
+    "failure" : "System allows unauthenticated access.",
+    "rule" : "Security - Authentication required"
+  }, {
+    "id" : {
+      "pr" : {
+        "value" : 103
+      },
+      "letter" : "WARNING",
+      "n" : 1
+    },
+    "severity" : "WARNING",
+    "title" : "Bare basename example",
+    "where" : "Calculator.java",
+    "raised" : "2026-01-12",
+    "status" : "Open",
+    "what" : "Method lacks overflow protection.",
+    "failure" : "Integer overflow causes corruption.",
+    "rule" : "Correctness - Validate inputs"
+  } ],
+  "logEntries" : [ {
+    "date" : "2026-01-12",
+    "kind" : "initial review",
+    "sha" : "def4567",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Hold",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 103
+        },
+        "letter" : "BLOCKER",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `AuthService.java:45` authentication bypass"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 103
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `Calculator.java` missing overflow"
+    } ]
+  } ],
+  "verdict" : "**Hold for blocker fix.**",
+  "problems" : [ ]
+}

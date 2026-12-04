@@ -1,0 +1,52 @@
+{
+  "metadata" : {
+    "pr" : {
+      "value" : 101
+    },
+    "reviewedAtHead" : "a3b7947349455c6cd34bd27f3fad4ef4b26b6598",
+    "headCommitted" : "2026-01-09T10:00:00Z",
+    "baseBranch" : "master",
+    "baseSha" : "7f056d95475d6f624639dcbe5b8b6a3053cf1450",
+    "stackPosition" : "1 of 1 (not stacked)",
+    "reviewPerformed" : "2026-01-10",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve"
+  },
+  "findings" : [ {
+    "id" : {
+      "pr" : {
+        "value" : 101
+      },
+      "letter" : "WARNING",
+      "n" : 1
+    },
+    "severity" : "WARNING",
+    "title" : "Missing overflow protection in Calculator.subtract",
+    "where" : "src/main/java/io/example/core/Calculator.java:9",
+    "raised" : "2026-01-10",
+    "status" : "Open",
+    "what" : "The subtract method does not validate for integer overflow.",
+    "failure" : "subtract(Integer.MIN_VALUE, 1) wraps to Integer.MAX_VALUE without detection, causing silent data corruption.",
+    "rule" : "Backend Correctness - Validate inputs"
+  } ],
+  "logEntries" : [ {
+    "date" : "2026-01-10",
+    "kind" : "initial review",
+    "sha" : "a3b7947349",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `Calculator.java:9` has no overflow protection"
+    } ]
+  } ],
+  "verdict" : "**Approve.** One warning that should be addressed. Code is otherwise ready.",
+  "problems" : [ ]
+}

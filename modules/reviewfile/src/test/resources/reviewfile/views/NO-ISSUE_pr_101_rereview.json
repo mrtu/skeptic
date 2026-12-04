@@ -1,0 +1,191 @@
+{
+  "metadata" : {
+    "pr" : {
+      "value" : 101
+    },
+    "reviewedAtHead" : "96c6d8484715281fdbe6dd51828350e4a113ae41",
+    "headCommitted" : "2026-01-11T10:00:00Z",
+    "baseBranch" : "master",
+    "baseSha" : "b04ea6a28ba89f2fe0147a74bcb191cce921827b",
+    "stackPosition" : "1 of 1 (not stacked)",
+    "reviewPerformed" : "2026-01-12",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve"
+  },
+  "findings" : [ {
+    "id" : {
+      "pr" : {
+        "value" : 101
+      },
+      "letter" : "WARNING",
+      "n" : 2
+    },
+    "severity" : "WARNING",
+    "title" : "User class lacks equals and hashCode",
+    "where" : "src/main/java/io/example/model/User.java:5-21",
+    "raised" : "2026-01-10",
+    "status" : "Open",
+    "what" : "The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.",
+    "failure" : "Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.",
+    "rule" : "Backend Correctness - Override equals/hashCode for data classes"
+  }, {
+    "id" : {
+      "pr" : {
+        "value" : 101
+      },
+      "letter" : "WARNING",
+      "n" : 3
+    },
+    "severity" : "WARNING",
+    "title" : "Division by zero check is duplicated",
+    "where" : "src/main/java/io/example/core/Calculator.java:17",
+    "raised" : "2026-01-12",
+    "status" : "Regressed",
+    "what" : "The divide method includes a zero check, but it was previously removed and has now reappeared in a slightly different form.",
+    "failure" : "The check logic is duplicated with the subtract overflow check, adding maintenance burden.",
+    "rule" : "Code Quality - Avoid duplication"
+  }, {
+    "id" : {
+      "pr" : {
+        "value" : 101
+      },
+      "letter" : "SUGGESTION",
+      "n" : 2
+    },
+    "severity" : "SUGGESTION",
+    "title" : "README missing newline at end of file",
+    "where" : "README.txt:1",
+    "raised" : "2026-01-10",
+    "status" : "Open",
+    "what" : "The README file does not end with a newline character, which may cause issues with some tools.",
+    "failure" : "git diff shows \"No newline at end of file\" warning, and some editors append one on save, causing spurious diffs.",
+    "rule" : "Code Quality - Files should end with newline"
+  } ],
+  "logEntries" : [ {
+    "date" : "2026-01-12",
+    "kind" : "re-review",
+    "sha" : "22e4856",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "FIXED",
+      "rationale" : "`Calculator.java:9` now uses Math.subtractExact in commit `22e4856`, confirmed by reading the diff"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Still present at `User.java:5-21`"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 1
+      },
+      "disposition" : "NOT_RELEVANT",
+      "rationale" : "User class was refactored to extend a base class at `User.java:5`, making record syntax unsuitable"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Still present at `README.txt:1`"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "NIT",
+        "n" : 1
+      },
+      "disposition" : "VOIDED",
+      "rationale" : "On closer inspection, `helpers` is actually a standard package name used throughout the codebase (checked `git grep 'package.*helpers'` over 15 files), so the finding was incorrect"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 3
+      },
+      "disposition" : "REGRESSED",
+      "rationale" : "Raised: division by zero check at `Calculator.java:17` was removed in earlier commit but has reappeared"
+    } ]
+  }, {
+    "date" : "2026-01-10",
+    "kind" : "initial review",
+    "sha" : "a3b7947349",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `Calculator.java:9` has no overflow protection"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `User.java:5-21` missing equals/hashCode"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `User.java:5` could use record syntax"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `README.txt:1` missing trailing newline"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "NIT",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `StringHelper.java:1` generic package name"
+    } ]
+  } ],
+  "verdict" : "**Approve.** The critical issue 101-W1 has been fixed. The remaining warning 101-W2 should still be addressed but is not a blocker. The regressed finding 101-W3 is worth reviewing but does not prevent merging. Ready to merge after addressing 101-W2.",
+  "problems" : [ ]
+}

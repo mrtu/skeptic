@@ -1,0 +1,226 @@
+{
+  "metadata" : {
+    "pr" : {
+      "value" : 101
+    },
+    "reviewedAtHead" : "96c6d8484715281fdbe6dd51828350e4a113ae41",
+    "headCommitted" : "2026-01-13T10:00:00Z",
+    "baseBranch" : "master",
+    "baseSha" : "b04ea6a28ba89f2fe0147a74bcb191cce921827b",
+    "stackPosition" : "1 of 1 (not stacked)",
+    "reviewPerformed" : "2026-01-13",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve"
+  },
+  "findings" : [ {
+    "id" : {
+      "pr" : {
+        "value" : 101
+      },
+      "letter" : "WARNING",
+      "n" : 2
+    },
+    "severity" : "WARNING",
+    "title" : "User class lacks equals and hashCode",
+    "where" : "src/main/java/io/example/model/User.java:5-21",
+    "raised" : "2026-01-10",
+    "status" : "Open",
+    "what" : "The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.",
+    "failure" : "Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.",
+    "rule" : "Backend Correctness - Override equals/hashCode for data classes"
+  } ],
+  "logEntries" : [ {
+    "date" : "2026-01-13",
+    "kind" : "re-review",
+    "sha" : "76129b6",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "FIXED",
+      "rationale" : "Carried forward: still uses Math.subtractExact from previous review"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Carried forward: still present at `User.java:5-21`"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 1
+      },
+      "disposition" : "NOT_RELEVANT",
+      "rationale" : "Carried forward: User still extends base class"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 2
+      },
+      "disposition" : "FIXED",
+      "rationale" : "Carried forward: README still ends with newline from previous fix"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "NIT",
+        "n" : 1
+      },
+      "disposition" : "VOIDED",
+      "rationale" : "Carried forward: helpers package name confirmed standard"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 3
+      },
+      "disposition" : "FIXED",
+      "rationale" : "Carried forward: duplication was removed in previous review"
+    } ]
+  }, {
+    "date" : "2026-01-12",
+    "kind" : "re-review",
+    "sha" : "22e4856",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "FIXED",
+      "rationale" : "`Calculator.java:9` now uses Math.subtractExact in commit `22e4856`, confirmed by reading the diff"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Still present at `User.java:5-21`"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 1
+      },
+      "disposition" : "NOT_RELEVANT",
+      "rationale" : "User class was refactored to extend a base class at `User.java:5`, making record syntax unsuitable"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 2
+      },
+      "disposition" : "FIXED",
+      "rationale" : "`README.txt` now ends with newline in commit `22e4856`"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "NIT",
+        "n" : 1
+      },
+      "disposition" : "VOIDED",
+      "rationale" : "On closer inspection, `helpers` is actually a standard package name used throughout the codebase, checked via grep"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 3
+      },
+      "disposition" : "FIXED",
+      "rationale" : "Division by zero check duplication removed in commit `22e4856`"
+    } ]
+  }, {
+    "date" : "2026-01-10",
+    "kind" : "initial review",
+    "sha" : "a3b7947349",
+    "skillVersion" : "2026-09-09",
+    "verdict" : "Approve",
+    "dispositions" : [ {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `Calculator.java:9` has no overflow protection"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "WARNING",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `User.java:5-21` missing equals/hashCode"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `User.java:5` could use record syntax"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "SUGGESTION",
+        "n" : 2
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `README.txt:1` missing trailing newline"
+    }, {
+      "id" : {
+        "pr" : {
+          "value" : 101
+        },
+        "letter" : "NIT",
+        "n" : 1
+      },
+      "disposition" : "OPEN",
+      "rationale" : "Raised: `StringHelper.java:1` generic package name"
+    } ]
+  } ],
+  "verdict" : "**Approve.** This is a rebase-only change with no substantive differences. 101-W2 remains open but is not a blocker. Ready to merge once 101-W2 is addressed.",
+  "problems" : [ ]
+}
