@@ -1,140 +1,127 @@
 # Skeptic Test Fixtures
 
-Shared fixtures for testing Skeptic modules. Everything here is deterministic and requires no network access, `gh`, `linear`, or `claude`.
+Shared deterministic fixtures for testing Skeptic modules. Everything here requires no network, gh, linear, or claude.
 
-## Directory structure
+## Directory Structure
 
-```
-fixtures/
-  git/              Deterministic repository builder
-  review-files/     Synthetic review files for parser/linter tests
-  minispring/       Small Java project mimicking netspring quirks
-  gh/               Synthetic GitHub API payloads for pr_context.sh --fixture
-  fake-claude/      Fake claude executable for runner tests
-  overlay/          Synthetic overlay checkout
-  verify.sh         Run all fixture verification checks
-```
+- **git/** - Deterministic repository builder (`make-repo.sh`) with manifest-driven SHA consistency
+- **review-files/** - Synthetic review files covering all lint rules and edge cases  
+- **minispring/** - Small Java 21 project with netspring patterns (GraphQL, REST, filters, migrations, overloads, generics, etc.)
+- **gh/** - Synthetic GitHub API payloads for `pr_context.sh --fixture`
+- **fake-claude/** - Fake claude executable for AI runner tests (stream-json scenarios)
+- **overlay/** - Synthetic overlay checkout mirroring netspring `.ai/` structure
+- **verify.sh** - Run all fixture verification checks (exits 0 on success)
+- **generate-from-manifest.sh** - Regenerate GH payloads and overlay from git manifest
 
 ## Usage
 
-### Repository builder
+### Repository Builder
 
 ```bash
 fixtures/git/make-repo.sh <target-dir>
 ```
 
-Creates a deterministic repository with:
-- Master branch with 3 commits
-- PR 101 with base and head (edits, adds, renames, deletes, binary, no-newline file)
-- PR 102 stacked on PR 101
-- Re-review head (PR 101 + 1 commit)
-- Rebase-only head (PR 101 rebased onto newer master)
-- GitHub-style refs (refs/pull/101/head, refs/pull/102/head)
+Creates deterministic repository (fixed author, dates, SHAs) with:
+- Master branch with 4 commits
+- PR 101 with base and head (edits, adds, renames, deletes, binary, no-newline, mode change, nested .md)
+- PR 102 stacked on PR 101  
+- Re-review and rebase-only heads
+- GitHub-style refs (`refs/pull/101/head`)
 
 Output: `<target-dir>/manifest.json` mapping logical names to SHAs.
 
-Determinism: Fixed author/committer names, emails, timestamps. SHAs are identical across runs.
+**Single source of truth:** All GH payloads, review files, and overlay metadata are generated from `git/expected-manifest.json` via `generate-from-manifest.sh`.
 
-### Review files
+### Review Files
 
-Located in `review-files/` with a `manifest.json` listing each file, its lint arguments, and expected pass/fail status.
+Located in `review-files/` with `manifest.json` listing each file, lint args, and expected pass/fail status.
 
 Variants:
-- `NO-ISSUE_pr_101_review.md` - Initial review (passes lint)
-- `NO-ISSUE_pr_101_rereview.md` - Re-review with all 5 dispositions (passes)
-- `NO-ISSUE_pr_102_severity_change.md` - Severity change in log (passes)
-- `FAIL_*.md` - Files that intentionally fail specific lint rules
+- Initial reviews, re-reviews, severity changes, human pass, rebase-only
+- Bare-basename Where, Blocker severity  
+- Lint-failing files for each rule
 
 Lint with:
 ```bash
-python3 /path/to/review_lint.py <file> --pr <N> --skill-version 2026-09-09 [--no-previous]
+python3 $SKEPTIC_SKILL_DIR/scripts/review_lint.py <file> --pr <N> --skill-version YYYY-MM-DD [--no-previous | --previous <file>]
 ```
 
 ### Minispring
 
-A small Java 21 project under `minispring/` with:
-- Packages not matching directories (e.g., `io.example.polymon.*` under `polymon/`)
-- Third-party stubs under `third_party_stubs/`
-- Entry points: GraphQL Query/Mutation, REST, servlet filter, Flyway migration
-- Reference to generated Immutable type (does not compile, listed in expected.json)
+Small Java 21 project under `minispring/` with every entry point kind from DESIGN §9.5:
+- GraphQL wiring with `sync(this::m)` and factory fetchers
+- REST `@RestController` and `@RestControllerAdvice`
+- Servlet filter extending `OncePerRequestFilter`
+- Flyway migration
+- `@Scheduled`, `main`, `@PostConstruct`, `@Test`
+- Interface dispatch, overloads, generics, nested types, lambdas, anonymous classes
+- Immutables `@Value.Immutable` (references generated type, doesn't compile)
 
 Compile:
 ```bash
 cd fixtures/minispring
 javac --release 21 -d out -sourcepath . \
-  $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java")
+  $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java" ! -path "*/polymon/model/ImmutableExperiment.java")
 ```
 
-See `minispring/README.md` and `expected.json` for entry points and call edges.
+See `expected.json` for entry points and call edges.
 
-### GH payloads
+### GH Payloads
 
-Synthetic payloads for pr_context.sh in `gh/pr101/`:
-- `pr.json` - PR details
-- `git.json` - Merge base and head timestamp
-- `prs_*.json` - Stack walk results
-- `threads.json` - Review threads
-
-Use with:
-```bash
-cd <repo built by make-repo.sh>
-pr_context.sh 101 --fixture fixtures/gh/pr101 --markdown
-```
-
-### Fake claude
-
-Executable at `fake-claude/claude` that emulates `claude -p ... --output-format stream-json`.
-
-Reads `FAKE_CLAUDE_SCENARIO` (directory) containing:
-- `scenario.json` - exit code, review file name, optional canary flag
-- `trace.jsonl` - Stream-json events (delay field stripped before output)
-- `review.md` - Optional review file copied to `$REVIEWS_DIR`
-
-Logs argv and env to `$FAKE_CLAUDE_LOG` if set. Handles SIGTERM for cancellation tests.
-
-Scenarios:
-- `success` - Successful review
-- `not-a-pr` - Invalid PR error
-- More scenarios (mcp-missing, wrong-skill, lint-fail, budget-exceeded, crash, denials, canary-breach) to be added
+Synthetic payloads for `pr_context.sh --fixture` in `gh/pr101/`:
+- pr.json, git.json, threads.json, checks.json, prs_stack_*.json
 
 Use:
 ```bash
-export FAKE_CLAUDE_SCENARIO=fixtures/fake-claude/scenarios/success
-export REVIEWS_DIR=/tmp/reviews
-fixtures/fake-claude/claude -p "/code-review 101"
+cd <repo built by make-repo.sh>
+pr_context.sh 101 --fixture fixtures/gh/pr101 --markdown --reviews-dir /tmp
 ```
 
-**Note:** Traces are SYNTHETIC. Spike S5 will replace them with real recordings.
+### Fake Claude
+
+Executable at `fake-claude/claude` emulating `claude -p ... --output-format stream-json`.
+
+Reads `$FAKE_CLAUDE_SCENARIO` (directory) containing:
+- scenario.json - exit code, review file name, optional canary
+- trace.jsonl - stream-json events (**PROVISIONAL shapes pending S5**)
+- review.md - optional review file
+
+Scenarios: success, resume, repair, with-skill-text, not-a-pr-failure, reviewed-at-head, budget-exceeded, canary-breach, crash, denials, lint-fail, mcp-missing, wrong-skill
+
+Parses: `-p`, `--resume`, `--output-format`, `--max-budget-usd` (logs to `$FAKE_CLAUDE_ARGS_LOG`).
+
+Handles SIGTERM promptly via background sleep.
 
 ### Overlay
 
-Minimal overlay checkout in `overlay/` with:
-- `.ai/index.json` - Symbol documentation
-- `meta.json` - Module metadata
-- `deps.json`, `findings.json`, `surfaces.json` - Empty or minimal
-- `global-index.yaml` - Module list
+Minimal overlay checkout in `overlay/.ai/` mirroring netspring structure:
+- index.json - symbol documentation
+- deps.json, surfaces.json, findings.json
+- global-index.yaml - module list
 
-Fictional content about the minispring project.
+Synthetic content matching minispring.
 
 ## Verification
 
-Run all checks:
 ```bash
 fixtures/verify.sh
 ```
 
 Checks:
 1. Repository determinism (rebuild and compare manifest)
-2. Minispring compilation
-3. Review file linting per manifest
-4. pr_context.sh with fixture payloads
+2. Minispring compilation  
+3. Review file linting per manifest (with exact rule code comparison)
+4. pr_context.sh with fixture payloads (normalized golden comparison)
 5. fake-claude scenario exit codes
+6. fake-claude success/review.md lints clean
+7. SHA consistency across git manifest, GH payloads, review files, overlay
+8. Inversion test (proves failure detection works)
 
-Exit 0 if all pass, non-zero on any failure.
+Exits 0 if all pass, non-zero on failure.
 
 ## Notes
 
-- No network access required
-- Read-only use of skill scripts and review_lint.py
-- Real review files are NEVER copied - all content is fictional
-- Fixture mode in pr_context.sh must not call `gh` or touch the network
+- **No network required** - all data is synthetic
+- **Read-only skill scripts** - via `$SKEPTIC_SKILL_DIR` (default `~/.claude-optz/skills/code-review`)
+- **Never copy real data** - all content is fictional
+- **Provisional stream-json** - shapes in fake-claude traces will be replaced by S5 recordings

@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"resume-session-123","model":"claude-sonnet-4-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Resuming session resume-session-123 from previous run"}]}}
+{"type":"result","stop_reason":"end_turn","session_id":"resume-session-123","subtype":"success"}

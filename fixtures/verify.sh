@@ -163,6 +163,13 @@ fi
 log "TEST" "Verifying fake-claude scenarios"
 FAKE_CLAUDE="$HERE/fake-claude/claude"
 
+# First verify that success/review.md lints clean
+if python3 "$LINT_SCRIPT" "$HERE/fake-claude/scenarios/success/review.md" --pr 101 --skill-version 2026-09-09 --no-previous >/dev/null 2>&1; then
+  pass "success/review.md lints clean"
+else
+  fail "success/review.md fails lint"
+fi
+
 for scenario in "$HERE/fake-claude/scenarios"/*; do
   if [ ! -d "$scenario" ]; then continue; fi
   scenario_name=$(basename "$scenario")

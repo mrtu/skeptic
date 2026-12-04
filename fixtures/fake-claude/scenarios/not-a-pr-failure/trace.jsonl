@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"not-a-pr-999","model":"claude-sonnet-4-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Error: not-a-pr\n\nPR 101 is not found or is not a valid pull request in this repository."}]}}
+{"type":"result","stop_reason":"end_turn","session_id":"not-a-pr-999","subtype":"failure","is_error":true}

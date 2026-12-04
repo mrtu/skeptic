@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"repair-session-456","model":"claude-sonnet-4-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Repair run after lint failure. Lint output:\nfixtures/fake-claude/scenarios/success/review.md:28: R030 no '### Not verified' section"}]}}
+{"type":"result","stop_reason":"end_turn","session_id":"repair-session-456","subtype":"success"}
