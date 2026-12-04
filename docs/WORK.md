@@ -22,8 +22,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S4 | W0 | yes | todo |  |  |
 | S5 | W0 |  | todo |  |  |
 | S3 | W0 |  | merged |  | MCP Java SDK 2.2.0 (`mcp-core`, `mcp-json-jackson3`). Spring AI MCP needs Boot 3 |
-| S1 | W0 |  | review |  | Standalone ASTParser works: 12 s, 1,861 files. Bazel jars need `.jar` symlinks. Metric fixes pending |
-| S6 | W0 |  | in-progress |  | Waits on S1 rerun with bindings |
+| S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
+| S6 | W0 |  | merged |  | Partial: 59% schema match without bindings. Rework folded into IDX-2 |
 | S2 | W0 |  | merged |  | Stacked React diff, Monaco only for the focused file. Monaco needs `style-src 'unsafe-inline'` |
 | CLI-1 | M1 | yes | todo |  |  |
 | GIT-1 | M1 | yes | todo |  |  |
