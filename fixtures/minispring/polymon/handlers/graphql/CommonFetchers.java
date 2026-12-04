@@ -33,8 +33,8 @@ class SyncDataFetcher<T> implements DataFetcher<T> {
     }
 
     @Override
-    public T get(DataFetcherContext environment) {
-        return fn.fetch(environment);
+    public T get(Object environment) {
+        return fn.fetch(new DataFetcherContext());
     }
 }
 
@@ -46,8 +46,8 @@ class AsyncDataFetcher<T> implements DataFetcher<T> {
     }
 
     @Override
-    public T get(DataFetcherContext environment) {
-        return fn.fetch(environment);
+    public T get(Object environment) {
+        return fn.fetch(new DataFetcherContext());
     }
 }
 
