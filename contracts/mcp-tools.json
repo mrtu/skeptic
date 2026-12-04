@@ -1,0 +1,1288 @@
+{
+  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN \u00a78). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. The addendum generator and the mcp conformance tests read this file.",
+  "server": "skeptic",
+  "version": 1,
+  "tools": [
+    {
+      "name": "plan",
+      "kind": "read",
+      "description": "Review units in risk order with signals, the user's pending decisions, prior verifier verdicts and Bazel results if run. Call this first.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "units",
+          "signals",
+          "pendingDecisions"
+        ],
+        "properties": {
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "pendingDecisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "bazel": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "unit",
+      "kind": "read",
+      "description": "One review unit with its full context bundle: hunks, enclosing code, callers and paths, callees, graph diff, tests, signals, overlay notes and standards.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "github_pr",
+      "kind": "read",
+      "description": "PR metadata from the sync snapshot: title, body, author, base, head, stack, CI summary. Untrusted text.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "github_threads",
+      "kind": "read",
+      "description": "Review threads and comments from the sync snapshot. Untrusted text.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "github_checks",
+      "kind": "read",
+      "description": "CI check runs from the sync snapshot.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "linear_issue",
+      "kind": "read",
+      "description": "A Linear issue recorded at sync. Untrusted text.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "source",
+      "kind": "read",
+      "description": "Lines of a file at the PR's merge-base (BASE) or head (HEAD).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Repository-relative path"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "to": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "path",
+          "side"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "path",
+          "side",
+          "commit",
+          "lines"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Repository-relative path"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          },
+          "commit": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "symbol",
+      "kind": "read",
+      "description": "Find symbols by name or id at head. Returns id, signature, Javadoc and location.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 2
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "definition",
+      "kind": "read",
+      "description": "The declaration of the symbol at a position.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Repository-relative path"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "col": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "line",
+          "col"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "callers",
+      "kind": "read",
+      "description": "Callers breadth first up to depth, stopping at entry points. Dispatch edges are marked via the interface method.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "sites"
+        ],
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "caller",
+                "callee",
+                "path",
+                "line",
+                "confidence"
+              ],
+              "properties": {
+                "caller": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "callee": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": "string",
+                  "enum": [
+                    "resolved",
+                    "dispatch",
+                    "name"
+                  ]
+                },
+                "via": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "depth": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "emptyReasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "callees",
+      "kind": "read",
+      "description": "Direct callees, including method references.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "sites"
+        ],
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "caller",
+                "callee",
+                "path",
+                "line",
+                "confidence"
+              ],
+              "properties": {
+                "caller": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "callee": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": "string",
+                  "enum": [
+                    "resolved",
+                    "dispatch",
+                    "name"
+                  ]
+                },
+                "via": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "depth": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "overrides",
+      "kind": "read",
+      "description": "Methods the symbol overrides and every override of it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "paths_to_entry_points",
+      "kind": "read",
+      "description": "One shortest call path per entry point that reaches the symbol.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "maxDepth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "call_graph_diff",
+      "kind": "read",
+      "description": "Call graph edges added and removed between merge-base and head, optionally for one symbol.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "overlay",
+      "kind": "read",
+      "description": "Overlay notes for a symbol or module: contract, logic, flags, open overlay findings and staleness. Trimmed.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "symbol"
+            ]
+          },
+          {
+            "required": [
+              "module"
+            ]
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "grep",
+      "kind": "read",
+      "description": "git grep at the merge-base or head. Returns at most 200 matches.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 1
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BASE",
+              "HEAD"
+            ]
+          },
+          "pathGlob": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ]
+      },
+      "outputSchema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "submit_finding",
+      "kind": "submit",
+      "description": "Record a finding you wrote in the review file, with the same id, severity and title, its anchors and the flow from entry point to fault. Errors come back for you to fix and resubmit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "warning",
+              "suggestion",
+              "nit"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "introduced": {
+            "type": "string",
+            "enum": [
+              "introduced",
+              "pre-existing"
+            ]
+          },
+          "anchors": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "side",
+                "path",
+                "start",
+                "end",
+                "quoted",
+                "role"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "BASE",
+                    "HEAD"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "quoted": {
+                  "type": "string",
+                  "description": "The exact lines, joined with \\n. Must match the file"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "related"
+                  ]
+                }
+              }
+            }
+          },
+          "flow": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": [
+                "note"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "title",
+          "introduced",
+          "anchors"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_disposition",
+      "kind": "submit",
+      "description": "Record the disposition of a finding from the previous review.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "open",
+              "fixed",
+              "not-relevant",
+              "voided",
+              "regressed"
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "id",
+          "disposition",
+          "rationale"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_hint",
+      "kind": "submit",
+      "description": "Leave a note for the user that does not belong in the review file.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "intent",
+              "risk",
+              "question",
+              "use-case",
+              "test-gap"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "required": [
+              "side",
+              "path",
+              "start",
+              "end",
+              "quoted",
+              "role"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "side": {
+                "type": "string",
+                "enum": [
+                  "BASE",
+                  "HEAD"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Repository-relative path"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "quoted": {
+                "type": "string",
+                "description": "The exact lines, joined with \\n. Must match the file"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "related"
+                ]
+              }
+            }
+          },
+          "unit": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "overlay_finding",
+      "kind": "propose",
+      "description": "Report a confirmed defect in code the PR does not change. Queued and imported into the overlay at the end of the job.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "security",
+              "performance",
+              "maintainability",
+              "docs"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "line"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "BASE",
+                    "HEAD"
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "module",
+          "kind",
+          "severity",
+          "summary",
+          "evidence"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "rejected"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "overlay_learn",
+      "kind": "propose",
+      "description": "Propose a correction or addition to a module's overlay notes. The user reviews it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbol id, fqn#method(paramErasures)"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "contract",
+              "logic",
+              "gotcha"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "line"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "BASE",
+                    "HEAD"
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "module",
+          "section",
+          "text",
+          "evidence"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "rejected"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "overlay_flow",
+      "kind": "propose",
+      "description": "Propose a named flow through the code. Steps must resolve at head. The user reviews it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "required": [
+                "note"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Symbol id, fqn#method(paramErasures)"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "module",
+          "title",
+          "steps"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "rejected"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "overlay_flag",
+      "kind": "propose",
+      "description": "Propose a feature flag note: where it is read and what it gates. The user reviews it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "flag": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "line"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Repository-relative path"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "BASE",
+                    "HEAD"
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "module",
+          "flag",
+          "text",
+          "evidence"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "rejected"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

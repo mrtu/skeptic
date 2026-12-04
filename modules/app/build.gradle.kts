@@ -68,6 +68,7 @@ val frontendBuild = tasks.register<Exec>("frontendBuild") {
         frontendDir.file("vitest.config.ts"),
         frontendDir.files("tsconfig.json", "tsconfig.app.json", "tsconfig.node.json"),
         frontendDir.file("yarn.lock"),
+        rootProject.layout.projectDirectory.file("contracts/openapi.yaml"),
     )
     outputs.dir(frontendDir.dir("dist"))
 }

@@ -1,0 +1,6 @@
+extends:
+  - recommended
+rules:
+  # /api/meta has no client errors to report
+  operation-4xx-response:
+    severity: warn

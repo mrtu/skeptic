@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "dev:mock": "VITE_USE_MOCK=1 vite",
+    "dev": "yarn generate:api && vite",
+    "dev:mock": "yarn generate:api && VITE_USE_MOCK=1 vite",
     "build": "yarn generate:api && vite build && node check-csp.js",
     "preview": "vite preview",
     "lint": "oxlint",
@@ -15,7 +15,7 @@
     "test": "yarn generate:api && vitest run",
     "test:watch": "vitest",
     "generate:api": "openapi-typescript ../contracts/openapi.yaml -o src/api/schema.d.ts",
-    "lint:openapi": "redocly lint ../contracts/openapi.yaml"
+    "lint:openapi": "redocly lint --config ../contracts/redocly.yaml ../contracts/openapi.yaml"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",

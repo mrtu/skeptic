@@ -2,14 +2,34 @@ openapi: 3.1.0
 info:
   title: Skeptic API
   version: 0.1.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
   description: >
-    Seed of the REST contract (FND-3 completes it from DESIGN §13). Loopback only. Every request other than
-    GET, HEAD and OPTIONS must carry `X-Skeptic: 1`.
+    REST contract for Skeptic (DESIGN §13). Loopback only. Every request other than GET, HEAD and OPTIONS
+    must carry `X-Skeptic: 1` (the `skepticHeader` scheme). Errors are RFC 9457 problem details.
+    Text fields that come from PRs, the agent or the overlay are untrusted and must be rendered as text.
 servers:
   - url: http://127.0.0.1:7779
+security: []
+tags:
+  - name: meta
+    description: Version and feature flags
+  - name: prs
+    description: Pull requests, diffs and plans
+  - name: jobs
+    description: Job queue and progress
+  - name: findings
+    description: Findings, hints and export
+  - name: code
+    description: Code navigation at a commit
+  - name: overlay
+    description: Overlay write-back proposals
+
 paths:
   /api/meta:
     get:
+      tags: [meta]
       operationId: getMeta
       summary: Version and feature flags
       responses:
@@ -17,10 +37,676 @@ paths:
           description: OK
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/Meta' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  # ---------------------------------------------------------------- PRs
+  /api/prs:
+    get:
+      tags: [prs]
+      operationId: listPrs
+      summary: PRs Skeptic knows about, newest activity first
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            type: string
+            enum: [review-requested, all]
+            default: review-requested
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
               schema:
-                $ref: '#/components/schemas/Meta'
+                type: array
+                items: { $ref: '#/components/schemas/PrSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/prs/{n}:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [prs]
+      operationId: getPr
+      summary: PR detail with the latest synced head
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/files:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+    get:
+      tags: [prs]
+      operationId: listPrFiles
+      summary: Changed files of a PR head
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ChangedFile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/diff:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+      - name: path
+        in: query
+        required: true
+        schema: { $ref: '#/components/schemas/RepoPath' }
+    get:
+      tags: [prs]
+      operationId: getPrFileDiff
+      summary: Diff of one file, merge-base to head
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileDiff' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/units:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+    get:
+      tags: [prs]
+      operationId: listReviewUnits
+      summary: Review units in risk order (the plan)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/findings:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [findings]
+      operationId: listFindings
+      summary: Findings of a PR, by severity then id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Finding' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [findings]
+      operationId: addFinding
+      summary: Add a human finding. It becomes a pending edit until exported
+      security: [{ skepticHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewFinding' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Finding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/hints:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+    get:
+      tags: [findings]
+      operationId: listHints
+      summary: Hints the agent left for the user
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Hint' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/export:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    post:
+      tags: [findings]
+      operationId: exportPr
+      summary: Enqueue an export job that writes pending edits into the review file
+      security: [{ skepticHeader: [] }]
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/findings/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Ulid' }
+    patch:
+      tags: [findings]
+      operationId: editFinding
+      summary: Change severity or text, accept, or void. Stored as a pending edit
+      security: [{ skepticHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FindingEdit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Finding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- jobs
+  /api/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: Jobs, newest first
+      parameters:
+        - name: pr
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [jobs]
+      operationId: createJob
+      summary: Enqueue a job. Deduplicated on type, PR, head and params
+      security: [{ skepticHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewJob' }
+      responses:
+        '200':
+          description: An identical job is already queued or running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/jobs/{id}:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: Job detail with stages
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/jobs/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      security: [{ skepticHeader: [] }]
+      responses:
+        '202':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/jobs/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    post:
+      tags: [jobs]
+      operationId: resumeJob
+      summary: Resume an interrupted or budget-exceeded AI job in its run directory
+      security: [{ skepticHeader: [] }]
+      responses:
+        '202':
+          description: Resumed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/jobs/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+      - name: Last-Event-ID
+        in: header
+        description: Resume after this sequence number
+        schema: { type: string }
+    get:
+      tags: [jobs]
+      operationId: streamJobEvents
+      summary: Server-sent events. Each event's `id` is the sequence number and `data` is a JobEvent
+      description: >
+        Event names: `job-event` (data JobEvent) for progress, `job` (data Job) when the status changes,
+        and `end` when the job reaches a terminal state, after which the server closes the stream.
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              x-sse-events:
+                job-event: { $ref: '#/components/schemas/JobEvent' }
+                job: { $ref: '#/components/schemas/Job' }
+                end: { $ref: '#/components/schemas/Job' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- code
+  /api/code/{sha}/file:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - name: path
+        in: query
+        required: true
+        schema: { $ref: '#/components/schemas/RepoPath' }
+    get:
+      tags: [code]
+      operationId: getFile
+      summary: File content at a commit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceFile' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/definition:
+    parameters: &position
+      - $ref: '#/components/parameters/Sha'
+      - { name: path, in: query, required: true, schema: { $ref: '#/components/schemas/RepoPath' } }
+      - { name: line, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: col, in: query, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [code]
+      operationId: getDefinition
+      summary: Definition of the symbol at a position
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Symbol' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/hover:
+    parameters: *position
+    get:
+      tags: [code]
+      operationId: getHover
+      summary: Hover card for the symbol at a position
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hover' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/references:
+    parameters: *position
+    get:
+      tags: [code]
+      operationId: getReferences
+      summary: References to the symbol at the position
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Reference' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/callers:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/Symbol'
+      - $ref: '#/components/parameters/Depth'
+    get:
+      tags: [code]
+      operationId: getCallers
+      summary: Callers, breadth first, stopping at entry points
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallSites' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/callees:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [code]
+      operationId: getCallees
+      summary: Direct callees, including method references
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallSites' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/overrides:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [code]
+      operationId: getOverrides
+      summary: Overrides in both directions
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Symbol' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/entry-paths:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/Symbol'
+      - $ref: '#/components/parameters/Depth'
+    get:
+      tags: [code]
+      operationId: getEntryPaths
+      summary: One shortest path per reachable entry point
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EntryPath' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/graph-diff:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - name: base
+        in: query
+        required: true
+        schema: { $ref: '#/components/schemas/CommitSha' }
+      - name: symbol
+        in: query
+        schema: { $ref: '#/components/schemas/SymbolId' }
+    get:
+      tags: [code]
+      operationId: getGraphDiff
+      summary: Call graph edges added at `sha` relative to `base`, and removed
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphDiff' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- overlay
+  /api/overlay/proposals:
+    get:
+      tags: [overlay]
+      operationId: listProposals
+      summary: Overlay proposals
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ProposalStatus' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Proposal' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/overlay/proposals/{id}/approve:
+    parameters: [{ $ref: '#/components/parameters/ProposalId' }]
+    post:
+      tags: [overlay]
+      operationId: approveProposal
+      summary: Approve an overlay proposal
+      security: [{ skepticHeader: [] }]
+      responses:
+        '200':
+          description: Approved. An overlay-apply job applies approved proposals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/overlay/proposals/{id}/reject:
+    parameters: [{ $ref: '#/components/parameters/ProposalId' }]
+    post:
+      tags: [overlay]
+      operationId: rejectProposal
+      summary: Reject an overlay proposal
+      security: [{ skepticHeader: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/overlay/flow:
+    post:
+      tags: [overlay]
+      operationId: proposeFlow
+      summary: A user-drawn path, stored as a flow proposal
+      security: [{ skepticHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewFlow' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
 components:
+  securitySchemes:
+    skepticHeader:
+      type: apiKey
+      in: header
+      name: X-Skeptic
+      description: Must be `1`. Blocks cross-site form posts. Loopback is enforced separately
+
+  parameters:
+    PrNumber:
+      name: n
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    HeadQuery:
+      name: head
+      in: query
+      description: A synced head. Defaults to the latest
+      schema: { $ref: '#/components/schemas/CommitSha' }
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Ulid' }
+    ProposalId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Sha:
+      name: sha
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CommitSha' }
+    Symbol:
+      name: symbol
+      in: query
+      required: true
+      schema: { $ref: '#/components/schemas/SymbolId' }
+    Depth:
+      name: depth
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 8, default: 3 }
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Not loopback, or the X-Skeptic header is missing
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Not found, or the commit is not indexed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Not allowed in the current state
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServerError:
+      description: Unexpected failure
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
   schemas:
+    # -------------------------------------------------- primitives
+    CommitSha:
+      type: string
+      pattern: '^[0-9a-f]{40}$'
+    Ulid:
+      type: string
+      pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
+    RepoPath:
+      type: string
+      description: Repository-relative, forward slashes, no `..`
+      minLength: 1
+    SymbolId:
+      type: string
+      description: '`fqn#method(paramErasures)` (DESIGN §9.3)'
+      minLength: 1
+    FindingFileId:
+      type: string
+      pattern: '^[0-9]+-[BWSN][1-9][0-9]*$'
+      examples: ['18163-W1']
+    LineRange:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: integer, minimum: 1 }
+        end: { type: integer, minimum: 1 }
+    Side:
+      type: string
+      enum: [BASE, HEAD]
+    Severity:
+      type: string
+      enum: [BLOCKER, WARNING, SUGGESTION, NIT]
+    Problem:
+      type: object
+      description: RFC 9457
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items: { type: string }
+
     Meta:
       type: object
       required: [name, version, features]
@@ -34,3 +720,511 @@ components:
           type: object
           additionalProperties:
             type: boolean
+
+    # -------------------------------------------------- PRs
+    PrSummary:
+      type: object
+      required: [number, title, author, url, state, reviewState]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        author: { type: string }
+        url: { type: string }
+        state: { type: string, enum: [OPEN, CLOSED, MERGED] }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        reviewedHead:
+          $ref: '#/components/schemas/CommitSha'
+          description: Head of the last promoted review
+        reviewState:
+          type: string
+          enum: [none, reviewed, behind, running, needs-attention]
+        findingCounts:
+          type: object
+          additionalProperties: { type: integer }
+          description: Open findings per severity
+        updatedAt: { type: string, format: date-time }
+    PrDetail:
+      allOf:
+        - $ref: '#/components/schemas/PrSummary'
+        - type: object
+          required: [baseRef, heads, stackParents, linearIds]
+          properties:
+            baseRef: { type: string }
+            mergeBase: { $ref: '#/components/schemas/CommitSha' }
+            baseTip: { $ref: '#/components/schemas/CommitSha' }
+            heads:
+              type: array
+              description: Synced heads, newest first
+              items: { $ref: '#/components/schemas/PrHead' }
+            stackParents:
+              type: array
+              items: { type: integer }
+            linearIds:
+              type: array
+              items: { type: string }
+            reviewFilePath: { type: string }
+            costSpentUsd: { type: number }
+            costCapUsd: { type: number }
+            body: { type: string, description: Untrusted markdown. Render as text }
+    PrHead:
+      type: object
+      required: [head, mergeBase, syncedAt]
+      properties:
+        head: { $ref: '#/components/schemas/CommitSha' }
+        mergeBase: { $ref: '#/components/schemas/CommitSha' }
+        syncedAt: { type: string, format: date-time }
+        analysed: { type: boolean }
+        indexed: { type: boolean }
+    ChangedFile:
+      type: object
+      required: [path, change, additions, deletions, binary, viewed]
+      properties:
+        path: { $ref: '#/components/schemas/RepoPath' }
+        basePath: { $ref: '#/components/schemas/RepoPath' }
+        change: { type: string, enum: [ADDED, MODIFIED, DELETED, RENAMED, COPIED] }
+        similarity: { type: integer }
+        additions: { type: integer }
+        deletions: { type: integer }
+        binary: { type: boolean }
+        layer: { type: string, description: 'Path-rule layer, e.g. polymon, firewatch, test, docs' }
+        viewed: { type: boolean }
+        findingCount: { type: integer }
+    FileDiff:
+      type: object
+      required: [path, change, binary, hunks]
+      properties:
+        path: { $ref: '#/components/schemas/RepoPath' }
+        basePath: { $ref: '#/components/schemas/RepoPath' }
+        change: { type: string, enum: [ADDED, MODIFIED, DELETED, RENAMED, COPIED] }
+        binary: { type: boolean }
+        mergeBase: { $ref: '#/components/schemas/CommitSha' }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        hunks:
+          type: array
+          items: { $ref: '#/components/schemas/Hunk' }
+    Hunk:
+      type: object
+      required: [baseStart, baseCount, headStart, headCount, lines]
+      properties:
+        baseStart: { type: integer }
+        baseCount: { type: integer }
+        headStart: { type: integer }
+        headCount: { type: integer }
+        section: { type: string, description: 'Text git prints after the second @@' }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/DiffLine' }
+    DiffLine:
+      type: object
+      required: [kind, text]
+      properties:
+        kind: { type: string, enum: [CONTEXT, ADDED, REMOVED] }
+        baseLine: { type: integer }
+        headLine: { type: integer }
+        text: { type: string }
+        noNewlineAtEnd: { type: boolean }
+
+    # -------------------------------------------------- plan
+    Plan:
+      type: object
+      required: [pr, head, units, signals, pendingDecisions]
+      properties:
+        pr: { type: integer }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        units:
+          type: array
+          items: { $ref: '#/components/schemas/ReviewUnit' }
+        signals:
+          type: array
+          items: { $ref: '#/components/schemas/Signal' }
+        pendingDecisions:
+          type: array
+          items: { type: string }
+    ReviewUnit:
+      type: object
+      required: [id, position, risk, title, symbols, paths, signals]
+      properties:
+        id: { type: string }
+        position: { type: integer }
+        risk: { type: number }
+        title: { type: string }
+        symbols:
+          type: array
+          items: { $ref: '#/components/schemas/SymbolId' }
+        paths:
+          type: array
+          items: { $ref: '#/components/schemas/RepoPath' }
+        signals:
+          type: array
+          items: { $ref: '#/components/schemas/Signal' }
+        bundle:
+          type: object
+          description: Context bundle. Shape owned by analyse (ANA-3)
+    Signal:
+      type: object
+      required: [kind, message, weight]
+      properties:
+        kind: { type: string }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer }
+        message: { type: string }
+        weight: { type: number }
+
+    # -------------------------------------------------- findings
+    Anchor:
+      type: object
+      required: [commit, path, side, lines, role, derived]
+      properties:
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        side: { $ref: '#/components/schemas/Side' }
+        lines: { $ref: '#/components/schemas/LineRange' }
+        role: { type: string, enum: [PRIMARY, RELATED] }
+        derived: { type: boolean }
+        drifted: { type: boolean, description: Quoted text no longer matches at the viewed head }
+    FlowStep:
+      type: object
+      required: [note, computed]
+      properties:
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer }
+        note: { type: string }
+        computed: { type: boolean }
+    Finding:
+      type: object
+      required: [key, pr, severity, title, introduced, origin, status, anchors, flow, pendingEdits]
+      properties:
+        key: { $ref: '#/components/schemas/Ulid' }
+        pr: { type: integer }
+        fileId: { $ref: '#/components/schemas/FindingFileId' }
+        severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string }
+        body: { type: string, description: Markdown from the review file. Untrusted }
+        introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING] }
+        origin: { type: string, enum: [FILE, SUBMISSION, HUMAN] }
+        status: { type: string, enum: [DRAFT, OPEN, FIXED, NOT_RELEVANT, VOIDED, REGRESSED] }
+        verdict: { type: string, enum: [CONFIRMED, REJECTED, UNCERTAIN] }
+        verdictReason: { type: string }
+        mismatches:
+          type: array
+          description: Differences between the file and the submission
+          items: { type: string }
+        anchors:
+          type: array
+          items: { $ref: '#/components/schemas/Anchor' }
+        flow:
+          type: array
+          items: { $ref: '#/components/schemas/FlowStep' }
+        pendingEdits:
+          type: array
+          items: { $ref: '#/components/schemas/PendingEdit' }
+    PendingEdit:
+      type: object
+      required: [id, kind, createdAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [add, severity, text, accept, void] }
+        payload: { type: object }
+        createdAt: { type: string, format: date-time }
+    NewFinding:
+      type: object
+      required: [severity, title, body, anchor]
+      properties:
+        severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 20000 }
+        introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING], default: INTRODUCED }
+        anchor:
+          type: object
+          required: [path, side, lines]
+          properties:
+            head: { $ref: '#/components/schemas/CommitSha' }
+            path: { $ref: '#/components/schemas/RepoPath' }
+            side: { $ref: '#/components/schemas/Side' }
+            lines: { $ref: '#/components/schemas/LineRange' }
+    FindingEdit:
+      type: object
+      description: Exactly one action
+      minProperties: 1
+      maxProperties: 1
+      properties:
+        severity: { $ref: '#/components/schemas/Severity' }
+        text:
+          type: object
+          properties:
+            title: { type: string, minLength: 1, maxLength: 200 }
+            body: { type: string, maxLength: 20000 }
+        accept: { type: boolean, const: true }
+        void:
+          type: object
+          required: [reason]
+          properties:
+            reason: { type: string, minLength: 1, maxLength: 1000 }
+    Hint:
+      type: object
+      required: [id, kind, text, state]
+      properties:
+        id: { type: string }
+        job: { $ref: '#/components/schemas/Ulid' }
+        kind: { type: string, enum: [INTENT, RISK, QUESTION, USE_CASE, TEST_GAP] }
+        unit: { type: string }
+        anchor: { $ref: '#/components/schemas/Anchor' }
+        text: { type: string, description: Untrusted. Render as text }
+        state: { type: string, enum: [new, seen, dismissed] }
+
+    # -------------------------------------------------- jobs
+    JobType:
+      type: string
+      enum: [SYNC, ANALYSE, REVIEW, EXPORT, VERIFY, ASK, OVERLAY_APPLY, INDEX]
+    JobStatus:
+      type: string
+      enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, NEEDS_ATTENTION, ABORTED, CANCELLED, INTERRUPTED, BUDGET_EXCEEDED]
+    NewJob:
+      type: object
+      required: [type]
+      properties:
+        type: { $ref: '#/components/schemas/JobType' }
+        pr: { type: integer, minimum: 1 }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        params:
+          type: object
+          description: 'Per type, e.g. REVIEW: {effort, model}, INDEX: {commit}, ASK: {question, anchor}'
+          additionalProperties: true
+    Job:
+      type: object
+      required: [id, type, status, createdAt, attempt]
+      properties:
+        id: { $ref: '#/components/schemas/Ulid' }
+        type: { $ref: '#/components/schemas/JobType' }
+        pr: { type: integer }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        priority: { type: string, enum: [user, poller, nightly] }
+        attempt: { type: integer }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        error: { type: string }
+        costUsd: { type: number }
+    JobDetail:
+      allOf:
+        - $ref: '#/components/schemas/Job'
+        - type: object
+          required: [stages]
+          properties:
+            params: { type: object, additionalProperties: true }
+            sessionId: { type: string }
+            model: { type: string }
+            effort: { type: string }
+            cliVersion: { type: string }
+            skillVersion: { type: string }
+            skillSha256: { type: string }
+            tokens: { type: integer }
+            turns: { type: integer }
+            permissionDenials:
+              type: array
+              items:
+                type: object
+                properties:
+                  tool: { type: string }
+                  input: { type: string }
+                  flagged: { type: boolean }
+            stages:
+              type: array
+              items: { $ref: '#/components/schemas/StageResult' }
+            recentEvents:
+              type: array
+              description: The latest events, oldest first. The SSE stream carries the rest
+              items: { $ref: '#/components/schemas/JobEvent' }
+    StageResult:
+      type: object
+      required: [stage, status]
+      properties:
+        stage: { type: string }
+        status: { type: string, enum: [pending, running, succeeded, failed, skipped] }
+        error: { type: string }
+        durationMs: { type: integer }
+    JobEvent:
+      type: object
+      required: [job, sequence, at, type, summary]
+      properties:
+        job: { $ref: '#/components/schemas/Ulid' }
+        sequence: { type: integer }
+        at: { type: string, format: date-time }
+        type: { type: string }
+        summary: { type: string }
+        traceOffset: { type: integer }
+
+    # -------------------------------------------------- code
+    SourceFile:
+      type: object
+      required: [commit, path, binary]
+      properties:
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        binary: { type: boolean }
+        content: { type: string, description: Absent for binary files }
+        language: { type: string }
+        indexed: { type: boolean }
+    Symbol:
+      type: object
+      required: [id, kind, name, signature, path, lines]
+      properties:
+        id: { $ref: '#/components/schemas/SymbolId' }
+        kind: { type: string, enum: [CLASS, INTERFACE, ENUM, RECORD, ANNOTATION, ANONYMOUS_CLASS, METHOD, CONSTRUCTOR, FIELD, LAMBDA] }
+        name: { type: string }
+        signature: { type: string }
+        javadoc: { type: string }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        lines: { $ref: '#/components/schemas/LineRange' }
+        enclosing: { $ref: '#/components/schemas/SymbolId' }
+        modifiers:
+          type: array
+          items: { type: string }
+        annotations:
+          type: array
+          items: { type: string }
+        entryPoint: { $ref: '#/components/schemas/EntryPoint' }
+        overlay:
+          type: array
+          items: { $ref: '#/components/schemas/OverlayNote' }
+    Hover:
+      type: object
+      required: [symbol, signature]
+      properties:
+        symbol: { $ref: '#/components/schemas/Symbol' }
+        signature: { type: string }
+        javadoc: { type: string }
+    ReferenceKind:
+      type: string
+      enum: [CALL, CONSTRUCTOR_CALL, METHOD_REF, FIELD_ACCESS, TYPE_USE]
+    Confidence:
+      type: string
+      enum: [RESOLVED, DISPATCH, NAME]
+    Reference:
+      type: object
+      required: [from, target, kind, path, line, column, confidence]
+      properties:
+        from: { $ref: '#/components/schemas/SymbolId' }
+        target: { $ref: '#/components/schemas/SymbolId' }
+        kind: { $ref: '#/components/schemas/ReferenceKind' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer }
+        column: { type: integer }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+    CallSite:
+      type: object
+      required: [caller, callee, path, line, kind, confidence, depth]
+      properties:
+        caller: { $ref: '#/components/schemas/SymbolId' }
+        callee: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer }
+        kind: { $ref: '#/components/schemas/ReferenceKind' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        via: { $ref: '#/components/schemas/SymbolId' }
+        depth: { type: integer }
+        callerEntryPoint: { $ref: '#/components/schemas/EntryPoint' }
+    CallSites:
+      type: object
+      required: [sites]
+      properties:
+        sites:
+          type: array
+          items: { $ref: '#/components/schemas/CallSite' }
+        emptyReasons:
+          type: array
+          description: Shown when there are no results, never "dead code" (DESIGN §9.4)
+          items: { type: string }
+        crossCutting:
+          type: object
+          description: Set when the symbol wraps many entry points instead of tracing them
+          properties:
+            wraps: { type: integer }
+            kind: { type: string }
+    EntryPoint:
+      type: object
+      required: [symbol, kind, displayName, crossCutting]
+      properties:
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        kind:
+          type: string
+          enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
+        displayName: { type: string }
+        crossCutting: { type: boolean }
+        detail:
+          type: object
+          additionalProperties: { type: string }
+    EntryPath:
+      type: object
+      required: [entryPoint, steps]
+      properties:
+        entryPoint: { $ref: '#/components/schemas/EntryPoint' }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/CallSite' }
+    Edge:
+      type: object
+      required: [from, to, kind]
+      properties:
+        from: { $ref: '#/components/schemas/SymbolId' }
+        to: { $ref: '#/components/schemas/SymbolId' }
+        kind: { $ref: '#/components/schemas/ReferenceKind' }
+    GraphDiff:
+      type: object
+      required: [added, removed]
+      properties:
+        added:
+          type: array
+          items: { $ref: '#/components/schemas/Edge' }
+        removed:
+          type: array
+          items: { $ref: '#/components/schemas/Edge' }
+
+    # -------------------------------------------------- overlay
+    OverlayNote:
+      type: object
+      required: [module, kind, text, stale]
+      properties:
+        module: { type: string }
+        kind: { type: string }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        text: { type: string, description: Untrusted. Render as text }
+        stale: { type: boolean }
+    ProposalStatus:
+      type: string
+      enum: [proposed, approved, applied, rejected]
+    Proposal:
+      type: object
+      required: [id, kind, module, payload, validation, status, createdAt]
+      properties:
+        id: { type: string }
+        job: { $ref: '#/components/schemas/Ulid' }
+        kind: { type: string, enum: [FINDING, LEARN, FLOW, FLAG] }
+        module: { type: string }
+        payload: { type: object, description: Tool input as in contracts/mcp-tools.json }
+        validation:
+          type: object
+          properties:
+            ok: { type: boolean }
+            errors:
+              type: array
+              items: { type: string }
+        status: { $ref: '#/components/schemas/ProposalStatus' }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+        appliedCommit: { type: string }
+    NewFlow:
+      type: object
+      required: [module, title, commit, steps]
+      properties:
+        module: { type: string }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        steps:
+          type: array
+          minItems: 2
+          items: { $ref: '#/components/schemas/FlowStep' }
