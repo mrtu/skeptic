@@ -53,10 +53,10 @@ rm -rf "$MINISPRING_OUT"
 mkdir -p "$MINISPRING_OUT"
 
 cd "$HERE/minispring"
-# Compile with ExperimentStub instead of Experiment (which has the missing generated type reference)
+# Compile all files including Experiment.java (ImmutableExperiment stub is provided)
 if javac --release 21 -d "$MINISPRING_OUT" -sourcepath . \
-  $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java") 2>/dev/null; then
-  pass "Minispring compiles (Experiment.java excluded due to ImmutableExperiment reference)"
+  $(find . -name "*.java") 2>/dev/null; then
+  pass "Minispring compiles (all files including ImmutableExperiment stub)"
 else
   fail "Minispring compilation failed"
 fi
@@ -106,10 +106,19 @@ else
   export REVIEWS_DIR="$TEMP_REVIEWS"
   export TMPDIR="$TEMP_TMP"
 
-  if "$PR_CONTEXT" 101 --fixture "$HERE/gh/pr101" --markdown >/dev/null 2>&1; then
-    pass "pr_context.sh works with fixture payloads"
+  GOLDEN="$HERE/gh/pr101/golden.md"
+  ACTUAL="$WORK_DIR/pr_context_actual.md"
+
+  if "$PR_CONTEXT" 101 --fixture "$HERE/gh/pr101" --markdown > "$ACTUAL" 2>&1; then
+    if diff -q "$GOLDEN" "$ACTUAL" >/dev/null 2>&1; then
+      pass "pr_context.sh output matches golden file"
+    else
+      fail "pr_context.sh output differs from golden file"
+      diff "$GOLDEN" "$ACTUAL" | head -20 || true
+    fi
   else
     fail "pr_context.sh failed with fixture"
+    cat "$ACTUAL" | head -10 || true
   fi
 fi
 
