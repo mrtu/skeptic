@@ -1,0 +1,44 @@
+{
+  "entry_points": [
+    {
+      "kind": "graphql_query",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(DataFetcherContext)",
+      "display_name": "Query.experiment"
+    },
+    {
+      "kind": "graphql_mutation",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#createExperiment(DataFetcherContext)",
+      "display_name": "Mutation.createExperiment"
+    },
+    {
+      "kind": "rest",
+      "symbol": "io.example.polymon.rest.ExperimentController#getExperiment(long)",
+      "display_name": "GET /api/experiments/{id}"
+    },
+    {
+      "kind": "migration",
+      "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate(Context)",
+      "display_name": "V001__CreateExperimentsTable"
+    },
+    {
+      "kind": "servlet_filter",
+      "symbol": "io.example.polymon.servlet.TenantFilter#doFilter(ServletRequest,ServletResponse,FilterChain)",
+      "display_name": "TenantFilter"
+    }
+  ],
+  "call_edges": [
+    {
+      "caller": "io.example.polymon.handlers.graphql.ExperimentHandler#updateWiring(TypeRuntimeWiring.Builder)",
+      "callee": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(DataFetcherContext)",
+      "kind": "ref"
+    },
+    {
+      "caller": "io.example.polymon.handlers.graphql.CommonFetchers#sync(DataFetcherFunction)",
+      "callee": "io.example.polymon.handlers.graphql.SyncDataFetcher#<init>(DataFetcherFunction)",
+      "kind": "resolved"
+    }
+  ],
+  "expectedCompileErrors": [
+    "polymon/model/Experiment.java:13"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "surfaces": [
+    {
+      "kind": "gql-field",
+      "name": "experiment",
+      "file": "schema/query.graphql",
+      "line": 5
+    }
+  ]
+}

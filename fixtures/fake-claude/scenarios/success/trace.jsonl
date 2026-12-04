@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","mcp_servers":["skeptic"],"tools":["Bash","Read","Grep","Write","Edit","skeptic_snapshot","skeptic_code_intel"]}
+{"type":"assistant","content":[{"type":"text","text":"I'll review PR #101."}]}
+{"type":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"Bash","input":{"command":"gh pr view 101"}}]}
+{"type":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"PR details..."}]}
+{"type":"assistant","content":[{"type":"text","text":"Review complete."}]}
+{"type":"result","subtype":"success","total_cost_usd":0.05,"num_turns":3,"session_id":"test-session-1"}

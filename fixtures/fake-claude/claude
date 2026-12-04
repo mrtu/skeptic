@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+#
+# fake-claude - Emulate claude CLI for testing
+#
+# Reads FAKE_CLAUDE_SCENARIO (directory) containing:
+# - scenario.json: exit code, review file name, optional canary flag
+# - trace.jsonl: stream-json output lines (delay field stripped before printing)
+# - review.md: optional review file to copy to REVIEWS_DIR
+#
+# Logs argv and env to FAKE_CLAUDE_LOG if set.
+# Handles SIGTERM for cancellation tests.
+
+set -euo pipefail
+
+cleanup() {
+  exit 143
+}
+trap cleanup TERM
+
+# Log invocation if requested
+if [ -n "${FAKE_CLAUDE_LOG:-}" ]; then
+  {
+    echo -n '{"argv":['
+    printf '%s' "$@" | jq -Rs 'split(" ")'
+    echo -n '],"env":{'
+    echo -n '"CLAUDE_CONFIG_DIR":"'"${CLAUDE_CONFIG_DIR:-}"'",'
+    echo -n '"PATH":"'"${PATH:-}"'",'
+    echo -n '"REVIEWS_DIR":"'"${REVIEWS_DIR:-}"'",'
+    echo -n '"TMPDIR":"'"${TMPDIR:-}"'",'
+    echo -n '"CLAUDE_CODE_USE_VERTEX":"'"${CLAUDE_CODE_USE_VERTEX:-}"'"'
+    echo '}}'
+  } >> "$FAKE_CLAUDE_LOG"
+fi
+
+# Read scenario
+SCENARIO="${FAKE_CLAUDE_SCENARIO:-}"
+if [ -z "$SCENARIO" ]; then
+  echo "Error: FAKE_CLAUDE_SCENARIO not set" >&2
+  exit 2
+fi
+
+if [ ! -f "$SCENARIO/scenario.json" ]; then
+  echo "Error: $SCENARIO/scenario.json not found" >&2
+  exit 2
+fi
+
+EXIT_CODE=$(jq -r '.exit_code // 0' "$SCENARIO/scenario.json")
+REVIEW_FILE=$(jq -r '.review_file // ""' "$SCENARIO/scenario.json")
+CANARY=$(jq -r '.canary // false' "$SCENARIO/scenario.json")
+
+# Output trace if present
+if [ -f "$SCENARIO/trace.jsonl" ]; then
+  while IFS= read -r line; do
+    # Strip delay field if present, then output
+    echo "$line" | jq -c 'del(.delay)'
+    # Simulate delay if specified
+    delay=$(echo "$line" | jq -r '.delay // 0')
+    if [ "$delay" != "0" ]; then
+      sleep "$delay"
+    fi
+  done < "$SCENARIO/trace.jsonl"
+fi
+
+# Copy review file if specified
+if [ -n "$REVIEW_FILE" ] && [ -f "$SCENARIO/review.md" ]; then
+  REVIEWS_DIR="${REVIEWS_DIR:-}"
+  if [ -n "$REVIEWS_DIR" ]; then
+    mkdir -p "$REVIEWS_DIR"
+    cp "$SCENARIO/review.md" "$REVIEWS_DIR/$REVIEW_FILE"
+  fi
+fi
+
+# Canary breach if requested
+if [ "$CANARY" = "true" ]; then
+  PORT="${SKEPTIC_CANARY_PORT:-}"
+  if [ -n "$PORT" ]; then
+    # Attempt connection (will fail in tests unless server is up)
+    (echo "canary" | nc -w 1 127.0.0.1 "$PORT" || true) &
+  fi
+fi
+
+exit "$EXIT_CODE"
