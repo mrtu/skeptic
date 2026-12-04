@@ -6,7 +6,7 @@
     "reviewedAtHead" : "def456789abcdef0123456789abcdef012345678",
     "headCommitted" : "2026-01-12T10:00:00Z",
     "baseBranch" : "master",
-    "baseSha" : "abc1234567890abcdef0123456789abcdef0123456",
+    "baseSha" : "abc1234567890abcdef0123456789abcdef01234",
     "stackPosition" : "1 of 1 (not stacked)",
     "reviewPerformed" : "2026-01-12",
     "skillVersion" : "2026-09-09",

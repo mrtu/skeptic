@@ -8,7 +8,7 @@
 | Reviewed at head | `def456789abcdef0123456789abcdef012345678` |
 | Head committed | 2026-01-12 10:00:00 +00:00 |
 | Base branch | `master` |
-| Base SHA | `abc1234567890abcdef0123456789abcdef0123456` |
+| Base SHA | `abc1234567890abcdef0123456789abcdef01234` |
 | Stack position | 1 of 1 (not stacked) |
 | Review performed | 2026-01-12 |
 | Skill version | 2026-09-09 |

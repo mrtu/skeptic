@@ -1,18 +1,87 @@
 {
-  "path": "NO-ISSUE_pr_103_special_cases.md",
-  "description": "Blocker and bare-basename Where",
-  "lint_args": [
-    "--pr",
-    "103",
-    "--skill-version",
-    "2026-09-09",
-    "--no-previous"
-  ],
-  "expected": "fail",
-  "expected_rules": [
-    "R015"
-  ],
   "files": [
+    {
+      "path": "NO-ISSUE_pr_101_review.md",
+      "description": "Initial review for PR 101 with all severity levels and proper Failure lines",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "NO-ISSUE_pr_101_rereview.md",
+      "description": "Re-review with all 5 dispositions (Open, Fixed, Not relevant, Voided, Regressed)",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--previous",
+        "NO-ISSUE_pr_101_review.md"
+      ],
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "NO-ISSUE_pr_101_rebase.md",
+      "description": "Rebase-only re-review with carried-forward findings",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--previous",
+        "NO-ISSUE_pr_101_rereview.md"
+      ],
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "NO-ISSUE_pr_102_severity_change.md",
+      "description": "Review with severity change from Warning to Blocker recorded in log (ID stays W1)",
+      "lint_args": [
+        "--pr",
+        "102",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "NO-ISSUE_pr_101_unknown_section.md",
+      "description": "Review with extra unknown section (Architecture Notes) that linter ignores",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "NO-ISSUE_pr_103_special_cases.md",
+      "description": "Blocker and bare-basename Where",
+      "lint_args": [
+        "--pr",
+        "103",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "pass",
+      "expected_rules": [
+        "R015"
+      ]
+    },
     {
       "path": "NO-ISSUE_pr_104_human_pass.md",
       "description": "Human pass log entry",
@@ -23,7 +92,68 @@
         "2026-09-09",
         "--no-previous"
       ],
-      "expected": "pass"
+      "expected": "pass",
+      "expected_rules": []
+    },
+    {
+      "path": "FAIL_wrong_pr_number.md",
+      "description": "Finding ID uses wrong PR number (999 instead of 101)",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "fail",
+      "expected_errors": [
+        "R010",
+        "R012",
+        "R030"
+      ],
+      "expected_rules": [
+        "R010"
+      ]
+    },
+    {
+      "path": "FAIL_missing_metadata.md",
+      "description": "Missing required metadata fields",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "fail",
+      "expected_errors": [
+        "R002",
+        "R012",
+        "R030"
+      ],
+      "expected_rules": [
+        "R002"
+      ]
+    },
+    {
+      "path": "FAIL_wrong_section.md",
+      "description": "Warning finding placed in Blockers section",
+      "lint_args": [
+        "--pr",
+        "101",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "fail",
+      "expected_errors": [
+        "R012",
+        "R014",
+        "R030"
+      ],
+      "expected_rules": [
+        "R014"
+      ]
     }
   ]
 }

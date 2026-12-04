@@ -28,7 +28,12 @@ This file intentionally uses wrong PR number in finding IDs to test lint failure
 - **Where:** `src/main/java/io/example/core/Calculator.java:9`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** This finding uses PR 999 instead of 101.
+- **Failure:** A synthetic failure line so only the rule under test fires.
 - **Rule:** Test rule
+
+## Not verified
+
+Nothing material was excluded.
 
 ## Review log
 

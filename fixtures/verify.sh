@@ -76,32 +76,16 @@ else
     expected_rules=$(echo "$entry" | jq -r '.expected_rules // [] | join(",")')
 
     cd "$HERE/review-files"
-    lint_output=$(python3 "$LINT_SCRIPT" "$file" $args --json 2>&1) || true
+    # Exit code decides pass or fail. Warnings alone exit 0 but still list their rule codes
+    lint_rc=0
+    lint_output=$(python3 "$LINT_SCRIPT" "$file" $args --json 2>/dev/null) || lint_rc=$?
+    if [ "$lint_rc" -eq 0 ]; then result="pass"; else result="fail"; fi
+    actual_rules=$(echo "$lint_output" | jq -r '[.[]?.code // empty] | sort | unique | join(",")' 2>/dev/null || echo "?")
 
-    # review_lint.py --json returns an array of errors (empty array if no errors)
-    error_count=$(echo "$lint_output" | jq 'length' 2>/dev/null || echo "1")
-
-    if [ "$error_count" -eq 0 ]; then
-      result="pass"
-      actual_rules=""
+    if [ "$result" = "$expected" ] && [ "$actual_rules" = "$expected_rules" ]; then
+      pass "Review file $file lints as expected ($expected, rules [$expected_rules])"
     else
-      result="fail"
-      actual_rules=$(echo "$lint_output" | jq -r '[.[]?.rule // empty] | sort | unique | join(",")' 2>/dev/null || echo "")
-    fi
-
-    if [ "$result" = "$expected" ]; then
-      if [ "$result" = "fail" ] && [ -n "$expected_rules" ]; then
-        if [ "$actual_rules" = "$expected_rules" ]; then
-          pass "Review file $file lints as expected ($expected with rules: $expected_rules)"
-        else
-          fail "Review file $file: expected rules [$expected_rules], got [$actual_rules]"
-          LINT_FAILURES=$((LINT_FAILURES + 1))
-        fi
-      else
-        pass "Review file $file lints as expected ($expected)"
-      fi
-    else
-      fail "Review file $file: expected $expected, got $result"
+      fail "Review file $file: expected $expected [$expected_rules], got $result [$actual_rules]"
       LINT_FAILURES=$((LINT_FAILURES + 1))
     fi
   done < <(jq -c '.files[]' "$HERE/review-files/manifest.json")

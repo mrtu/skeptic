@@ -18,7 +18,12 @@ This file is missing required metadata fields.
 - **Where:** `src/main/java/io/example/core/Calculator.java:9`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** Test finding.
+- **Failure:** A synthetic failure line so only the rule under test fires.
 - **Rule:** Test rule
+
+## Not verified
+
+Nothing material was excluded.
 
 ## Review log
 

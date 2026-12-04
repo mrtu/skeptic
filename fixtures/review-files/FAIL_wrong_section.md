@@ -28,7 +28,12 @@ This file has a Warning-level finding placed in the Blockers section.
 - **Where:** `src/main/java/io/example/core/Calculator.java:9`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** This is a W finding but placed in Blockers section.
+- **Failure:** A synthetic failure line so only the rule under test fires.
 - **Rule:** Test rule
+
+## Not verified
+
+Nothing material was excluded.
 
 ## Review log
 
