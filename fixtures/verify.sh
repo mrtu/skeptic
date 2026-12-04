@@ -53,11 +53,9 @@ rm -rf "$MINISPRING_OUT"
 mkdir -p "$MINISPRING_OUT"
 
 cd "$HERE/minispring"
-# Compile all files except Experiment.java and ImmutableExperiment.java
-# (they reference generated types that don't exist in source - Immutables example)
-if javac --release 21 -d "$MINISPRING_OUT" -sourcepath . \
-  $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java" ! -path "*/polymon/model/ImmutableExperiment.java") 2>/dev/null; then
-  pass "Minispring compiles (excluding Immutables examples)"
+# Compile all files
+if javac --release 21 -d "$MINISPRING_OUT" -sourcepath . $(find . -name "*.java") 2>&1; then
+  pass "Minispring compiles"
 else
   fail "Minispring compilation failed"
 fi

@@ -11,5 +11,19 @@
   "expected": "fail",
   "expected_rules": [
     "R015"
+  ],
+  "files": [
+    {
+      "path": "NO-ISSUE_pr_104_human_pass.md",
+      "description": "Human pass log entry",
+      "lint_args": [
+        "--pr",
+        "104",
+        "--skill-version",
+        "2026-09-09",
+        "--no-previous"
+      ],
+      "expected": "pass"
+    }
   ]
 }
