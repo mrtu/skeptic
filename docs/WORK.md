@@ -25,7 +25,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
 | S6 | W0 |  | merged |  | Partial: 59% schema match without bindings. Rework folded into IDX-2 |
 | ANA-0 | M1 |  | todo |  | Facts pack tier 1 |
-| S2 | W0 |  | merged |  | Stacked React diff, Monaco only for the focused file. Monaco needs `style-src 'unsafe-inline'` |
+| S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
 | CLI-1 | M1 | yes | todo |  |  |
 | GIT-1 | M1 | yes | todo |  |  |
 | RVF-1 | M1 |  | todo |  |  |

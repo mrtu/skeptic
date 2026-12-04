@@ -877,7 +877,11 @@ These are Monaco providers backed by the REST API. Monaco is bundled.
 ### 11.4 Rendering untrusted text
 
 - Review text, hints, PR bodies and agent output are rendered as sanitised Markdown with raw HTML disabled.
-- The Content Security Policy is `default-src 'self'`, with no remote images or fonts.
+- The app serves this Content Security Policy as a response header (S2):
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data:; font-src 'self' data:`
+  - Monaco injects styles at runtime, so `style-src` needs `'unsafe-inline'`. Scripts stay `'self'` only, with no `unsafe-eval`. No remote images or fonts.
+  - The policy lives in one config value. A Playwright test on the production build asserts zero `securitypolicyviolation` events, and fails when `'unsafe-inline'` is removed.
+- Diff view (S2): a lightweight stacked diff, with Monaco only for the focused file (about 80% less memory while browsing than one Monaco diff editor per file).
 - Links are shown with their target and open only on click.
 
 ---
