@@ -38,7 +38,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | MCP-1 | M1 |  | todo |  |  |
 | MCP-2 | M1 |  | todo |  |  |
 | JOB-1 | M1 |  | in-progress |  |  |
-| APP-1 | M1 | yes | in-progress |  |  |
+| APP-1 | M1 | yes | merged | 2b7a9e1 | Properties, CSP from `contracts/csp.txt`, headers on every response incl. rejections, constant-time session token, Origin and Sec-Fetch-Site on `/api` and `/mcp`, migrations per module, Core and Store wiring. Second review done, findings fixed |
 | APP-2 | M1 |  | todo |  |  |
 | APP-5 | M1 | yes | todo |  |  |
 | APP-6 | M1 |  | todo |  |  |
