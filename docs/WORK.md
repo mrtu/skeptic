@@ -45,7 +45,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-1 | M1 |  | todo |  |  |
 | WF-2 | M1 |  | todo |  |  |
 | UI-1 | M1 |  | merged | b502caf | Queue, job list, job detail with SSE, paged trace viewer, denial, canary and replay panels. Coordinator fixed SSE: the effect reopened the stream on every refetch, and onerror closed it so it never reconnected. Events deduped by sequence |
-| UI-2 | M1 | yes | in-progress |  |  |
+| UI-2 | M1 | yes | merged | dd6eb86 | Safe markdown, PR review page, findings list and panel, Playwright CSP tests. Security review found case and whitespace `javascript:` bypasses. Coordinator rewrote URL handling as a parsed allow list (http, https, mailto, raster data images, same-origin), fixed the image fallback that put raw `src` in an href, and made the e2e tests able to fail (Playwright has no securitypolicyviolation event, and the negative control passed with no violations). `yarn e2e` added to bin/check |
 | SKL-1 | M1 |  | todo |  |  |
 | GIT-2 | M2 |  | todo |  |  |
 | RVF-3 | M2 |  | todo |  |  |

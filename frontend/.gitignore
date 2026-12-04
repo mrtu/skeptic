@@ -3,3 +3,5 @@ dist
 src/api/schema.d.ts
 src/routeTree.gen.ts
 .tmp
+playwright-report
+test-results
