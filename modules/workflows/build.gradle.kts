@@ -17,6 +17,7 @@ dependencies {
     api(project(":ai"))
     api(project(":mcp"))
     api(project(":jobs"))
+    implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":store")))
     testImplementation(testFixtures(project(":core")))
 }
