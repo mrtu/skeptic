@@ -20,7 +20,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
 | S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
-| S5 | W0 |  | in-progress |  |  |
+| S5 | W0 |  | partial | 181b923 | 2 live runs at `high`, $0.4437. Skill loads only with `Skill` in `--tools`. No review file (skill hard-codes the `pr-analysis` path, needs SKL-1). MCP not connected, no offline replay, no `xhigh` run. Coordinator rewrote `fixtures/stream-json/README.md` (it described traces that don't exist) and amended DESIGN §7.3, §7.6, §20.3. S5b after SKL-1. fake-claude shapes need correcting in AI-3 and AI-4 |
 | S3 | W0 |  | merged |  | S3b: live PASS with claude 2.1.322 (stateless transport, no initialize, protocol 2026-07-28 in `_meta`). $0.0056 |
 | S1 | W0 |  | merged | 977b6bb | S1b: 3 commits over 6 months, 99.64-99.78% strict, 13-14 s, under 2.2 GB. Immutables pinned by coordinate and SHA-256. Precision 30/30. IntelliJ check moves to M3 exit |
 | S6 | W0 |  | merged | 977b6bb | S6b: bindings find 574 fetcher registrations, filters, advice, migrations. Root versus type classification not achieved, so the 95% root match is unproven. IDX-2 must track wiring builders |

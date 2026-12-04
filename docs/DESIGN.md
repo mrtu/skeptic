@@ -527,8 +527,9 @@ env  CLAUDE_CONFIG_DIR=<run>/config
      PATH=<run>/control/bin:/opt/homebrew/bin:/usr/bin:/bin
      REVIEWS_DIR=<run>/work/review
      TMPDIR=<run>/work/tmp
+     GIT_CONFIG_GLOBAL=/dev/null                          (S5: the sandbox denies ~/.gitconfig)
 argv claude -p "/code-review 18287"
-     --model claude-opus-5-5 --effort xhigh
+     --model claude-opus-5-5 --effort high
      --output-format stream-json --verbose
      --settings <run>/control/settings.json --setting-sources user
      --mcp-config <run>/control/mcp.json --strict-mcp-config
@@ -548,6 +549,8 @@ argv claude -p "/code-review 18287"
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops every `CLAUDE.md` loading, including one a PR adds at the repo root (S4 found the repo's files are not loaded anyway, the variable is defence in depth).
 - File tool allows are scoped to paths. A bare `Read`, `Glob` or `Grep` allow grants those tools everywhere, and the sandbox doesn't cover them (S4 read a planted secret this way).
 - The skill copy is an add-dir so the agent can Read its references. Writes to it are denied (7.4).
+- `Skill` must be in `--tools`, or the skill never loads (S5).
+- `GIT_CONFIG_GLOBAL=/dev/null` keeps git from reading the user's global config, which the sandbox denies anyway (S5).
 - The skill's `!` preamble runs inside the sandbox (S4 control run: blocked with the sandbox on, canary hit and secret read with it off).
 
 ### 7.4 Sandbox and permissions
@@ -622,7 +625,8 @@ The addendum is generated per job:
 Skeptic aborts the job, before most of the spend, if any of these fails:
 
 - `system/init` lists the `skeptic` MCP server as connected.
-- The expanded skill text contains `Skill version: <version of the copy>`, which proves it's the personal skill and not the bundled one.
+- `system/init`'s `skills` array contains `code-review` (S5: this is where a loaded skill shows).
+- The expanded skill text contains `Skill version: <version of the copy>`, which proves it's the personal skill and not the bundled one. S5 has not yet seen this line in a trace, so S5b confirms where it appears.
 - The expanded skill text doesn't contain `not-a-pr`.
 - The preamble output names `Reviewed at head` equal to the pinned head.
 
@@ -1139,7 +1143,7 @@ Usable: `bin/skeptic review <N>` replaces a manual run, sandboxed and cost-cappe
 ### 20.3 Open questions
 
 1. Should review files be committed in `netspring-extra`? It would give lint its `HEAD` history and an undo, but the repo has a GitHub remote, so committed agent text can leave the machine on the user's push. Skeptic doesn't depend on the answer.
-2. Default effort for review: `high` or `xhigh`, after S5 data.
+2. Default effort for review: `high` for now (S5). Revisit once S5b has an `xhigh` run to compare.
 3. Auto-review on review request, under a size or author rule, later?
 
 ---
