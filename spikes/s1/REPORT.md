@@ -36,3 +36,19 @@ The "lenient" figure the earlier version reported (100%) is circular, because an
 
 - Callers spot-check against IntelliJ (`out/callers-sample.md` is generated for that).
 - Older commits. The same steps should apply.
+
+## S1b addendum (2026-12-04)
+
+Three commits, six months apart, all with the Immutables jar pinned by coordinate (`org.immutables:value` 2.10.1) and SHA-256:
+
+| Commit | Date | Bind | Peak heap | Strict resolution | Missing jars |
+|---|---|---|---|---|---|
+| ef82fad3a0 | 2026-12-03 | 13.1 s | 2.14 GB | 99.78% | 2 |
+| 2dd19f43e6 | 2026-09-03 | 13.1 s | 2.02 GB | 99.66% | 3 |
+| 6c5db1f887 | 2026-06-03 | 14.1 s | 1.87 GB | 99.64% | 2 |
+
+- Generation success is judged by generated file count, because `javac` exits 1 on success here.
+- The strict metric counts every unresolved call as netspring unless provably not.
+- Caller precision: 30 of 30 sampled callers correct. The two the script flagged are `this.field_ = param` constructor sites, which are valid.
+- Still not checked: the IntelliJ comparison. It moves to the M3 exit check.
+- Scripts: `run-three-commits.sh`, `verify-callers.sh`.

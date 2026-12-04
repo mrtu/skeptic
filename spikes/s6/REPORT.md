@@ -187,3 +187,21 @@ if (isWrapperMethod(fetcherMethod)) {
 2. If patterns are acceptable, IDX-2 waits for IDX-1 to complete
 3. IDX-2 implements using JDT workspace mode with binding resolution
 4. Rerun extraction on netspring and verify ≥95% schema match
+
+## S6b addendum (2026-12-04), binding-based extractor
+
+`BindingBasedEntryPointExtractor` runs on S1's JDT bindings. The schema count now uses graphql-java: 136 Query + 170 Mutation = 306 root fields (the earlier 480 counted arguments).
+
+| Kind | Found | Note |
+|---|---|---|
+| `dataFetcher` registrations | 574 | 409 `sync()`, 54 `async()`, 59 factory patterns such as `sync(commonFetchers_.org(Relation.class))` |
+| Root versus type classification | not achieved | Every fetcher came out with type `?`: walking up from `dataFetcher` does not reach `newTypeWiring("Query")` when the builder is held in a variable |
+| REST endpoint methods | 102 | 37 controller classes in DESIGN §1.4 |
+| Servlet filters | 7 | Through the `Filter` binding, so `OncePerRequestFilter` subclasses count |
+| Error handlers | 8 | `@ControllerAdvice` and `@RestControllerAdvice` |
+| Migrations | 10 of 11 | Flyway file name pattern |
+| `main` methods | 19 | |
+| Lifecycle callbacks | 4 of 8 | |
+| `@Scheduled` | 0 | Not found. Needs checking at IDX-2 |
+
+**Coordinator verdict:** registration detection works on bindings, but the IDX-2 acceptance (95% of root schema fields matched) is not shown. The 574 total equalling DESIGN's 297 + 277 is a coincidence, not a match. IDX-2 must track `TypeRuntimeWiring.Builder` values through local variables and builder chains to name the parent type, then match per field against the schema. Sizing: M, as planned, with this as its main risk.

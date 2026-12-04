@@ -6,7 +6,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 
 | Gate | Status | Notes |
 |---|---|---|
-| G0 - user reviews `core` and `contracts` | pending | Provisional: `CodeFacts` (S1), AI types (S4, S5) |
+| G0 - user reviews `core` and `contracts` | passed | 2026-12-04, delegated by the user after the wave 0 review fixes (`docs/reviews/wave0-review.md`). AI stream types stay provisional until S5 |
 | Vertex budget for S4 and S5 | no cap | Every live call recorded in `docs/COSTS.md` |
 
 ## Work packages
@@ -22,8 +22,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
 | S5 | W0 |  | todo |  |  |
 | S3 | W0 |  | merged |  | S3b: live PASS with claude 2.1.322 (stateless transport, no initialize, protocol 2026-07-28 in `_meta`). $0.0056 |
-| S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
-| S6 | W0 |  | merged |  | Partial: 59% schema match without bindings. Rework folded into IDX-2 |
+| S1 | W0 |  | merged | 977b6bb | S1b: 3 commits over 6 months, 99.64-99.78% strict, 13-14 s, under 2.2 GB. Immutables pinned by coordinate and SHA-256. Precision 30/30. IntelliJ check moves to M3 exit |
+| S6 | W0 |  | merged | 977b6bb | S6b: bindings find 574 fetcher registrations, filters, advice, migrations. Root versus type classification not achieved, so the 95% root match is unproven. IDX-2 must track wiring builders |
 | ANA-0 | M1 |  | todo |  | Facts pack tier 1 |
 | S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
 | CLI-1 | M1 | yes | todo |  |  |
