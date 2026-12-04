@@ -28,7 +28,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
 | CLI-1 | M1 | yes | merged | 6438c77 | JdkProcessRunner with concurrent stream readers, GitHubCli, LinearCli, Preflight, allow-list validator. Second security review found `gh repo` allowed every verb (delete, edit, fork) and GraphQL subscriptions: fixed. Coordinator also fixed `@me` being refused, the conformance test's regex JSON parser, and two wrong ProcessRunner contract tests in core (FND-2c) |
 | GIT-1 | M1 | yes | todo |  |  |
-| RVF-1 | M1 |  | in-progress |  |  |
+| RVF-1 | M1 |  | merged | 43bd60e | Parser, writer, typed view. 258 corpus files round-trip byte-identically and all build views. Agent goldens were dumped from buggy output (no findings, no log entries): coordinator fixed nested sections swallowing findings and log entries, multi-field lines, Raised and Head committed formats, separator rows and decorated labels, then hand-checked goldens. Shared fixture pr_104 used `Accepted`, not a skill label: fixed (f9c755d). Follow-ups: corpus view problems are legacy shapes (94 old-style IDs such as bare `W1`, 25 unknown labels, 8 date-times). Problem line numbers are 1 for metadata and block-relative for dispositions |
 | RVF-2 | M1 |  | todo |  |  |
 | FIN-1 | M1 |  | todo |  |  |
 | AI-1 | M1 | yes | todo |  |  |
