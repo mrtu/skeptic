@@ -31,6 +31,11 @@ public abstract class ProcessRunnerContract {
      */
     protected abstract ProcessRunner runner();
 
+    /** False for a fake whose started processes have already finished, so stdin cannot be interactive. */
+    protected boolean supportsOpenStdin() {
+        return true;
+    }
+
     @Test
     void capturesStdoutAndExitCode() {
         ProcessResult r = runner().run(ProcessSpec.of("printf", "hello").in(dir).build());
@@ -133,7 +138,7 @@ public abstract class ProcessRunnerContract {
 
     @Test
     void stdinFromSpecReachesStartedProcess() throws Exception {
-        // ProcessSpec.stdin is the only way to feed a process. Without it stdin is closed at once
+        // Without stdin bytes or openStdin, stdin is closed at once
         RunningProcess p = runner().start(ProcessSpec.of("cat")
                 .in(dir)
                 .stdin("stream test".getBytes(StandardCharsets.UTF_8))
@@ -141,6 +146,23 @@ public abstract class ProcessRunnerContract {
         String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(p.waitFor()).isZero();
         assertThat(out).isEqualTo("stream test");
+    }
+
+    @Test
+    void openStdinAllowsRequestAndResponse() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(supportsOpenStdin(), "runner returns finished processes");
+        // A long-lived process such as git cat-file --batch: write a request, read its answer, repeat
+        RunningProcess p =
+                runner().start(ProcessSpec.of("cat").in(dir).openStdin().build());
+        var out = p.stdout();
+        for (String request : new String[] {"first\n", "second\n"}) {
+            p.stdin().write(request.getBytes(StandardCharsets.UTF_8));
+            p.stdin().flush();
+            byte[] answer = out.readNBytes(request.length());
+            assertThat(new String(answer, StandardCharsets.UTF_8)).isEqualTo(request);
+        }
+        p.stdin().close();
+        assertThat(p.waitFor()).isZero();
     }
 
     @Test

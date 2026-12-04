@@ -12,7 +12,10 @@ import java.util.Optional;
  *
  * @param environment variables to set. With {@code inheritEnvironment} false these are the whole
  *     environment, which is what sandboxed runs use
- * @param stdin bytes to write to standard input, then close it. Empty means stdin is closed at once
+ * @param stdin bytes to write to standard input, then close it. Empty means stdin is closed at once,
+ *     unless {@code openStdin} is set
+ * @param openStdin for {@link ProcessRunner#start} only: leave stdin open so the caller can write to it,
+ *     for long-lived request and response processes such as {@code git cat-file --batch}
  * @param stdoutFile if present, redirect stdout to this file instead of capturing it
  * @param timeout for {@link ProcessRunner#run}: the process group is terminated when it expires
  */
@@ -22,6 +25,7 @@ public record ProcessSpec(
         Map<String, String> environment,
         boolean inheritEnvironment,
         Optional<byte[]> stdin,
+        boolean openStdin,
         Optional<Path> stdoutFile,
         Duration timeout) {
     public ProcessSpec {
@@ -29,6 +33,7 @@ public record ProcessSpec(
         environment = Map.copyOf(environment);
         Checks.require(!command.isEmpty(), "empty command");
         Checks.require(!timeout.isNegative() && !timeout.isZero(), "timeout must be positive");
+        Checks.require(!(openStdin && stdin.isPresent()), "openStdin and stdin bytes are exclusive");
     }
 
     public static Builder of(String... command) {
@@ -50,6 +55,7 @@ public record ProcessSpec(
         private Map<String, String> environment = Map.of();
         private boolean inheritEnvironment = true;
         private Optional<byte[]> stdin = Optional.empty();
+        private boolean openStdin;
         private Optional<Path> stdoutFile = Optional.empty();
         private Duration timeout = Duration.ofMinutes(5);
 
@@ -78,6 +84,12 @@ public record ProcessSpec(
             return this;
         }
 
+        /** Keep stdin open after {@link ProcessRunner#start}. The caller writes to it and closes it. */
+        public Builder openStdin() {
+            this.openStdin = true;
+            return this;
+        }
+
         /** Redirect stdout to a file instead of capturing it in memory. */
         public Builder stdoutToFile(Path file) {
             this.stdoutFile = Optional.of(file);
@@ -91,7 +103,7 @@ public record ProcessSpec(
 
         public ProcessSpec build() {
             return new ProcessSpec(
-                    command, workingDirectory, environment, inheritEnvironment, stdin, stdoutFile, timeout);
+                    command, workingDirectory, environment, inheritEnvironment, stdin, openStdin, stdoutFile, timeout);
         }
     }
 }

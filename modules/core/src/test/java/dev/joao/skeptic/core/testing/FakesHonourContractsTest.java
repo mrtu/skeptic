@@ -59,6 +59,11 @@ class FakesHonourContractsTest {
     @Nested
     class ScriptedProcessRunnerContract extends ProcessRunnerContract {
         @Override
+        protected boolean supportsOpenStdin() {
+            return false;
+        }
+
+        @Override
         protected ProcessRunner runner() {
             return new ScriptedProcessRunner()
                     .on(ScriptedProcessRunner.cmd("printf", "hello"), ProcessResult.ok("hello"))

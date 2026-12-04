@@ -119,7 +119,7 @@ public final class JdkProcessRunner implements ProcessRunner {
                 try (OutputStream out = process.getOutputStream()) {
                     out.write(spec.stdin().get());
                 }
-            } else {
+            } else if (!spec.openStdin()) {
                 // Close stdin by default
                 process.getOutputStream().close();
             }
