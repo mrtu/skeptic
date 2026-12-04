@@ -32,7 +32,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | RVF-2 | M1 |  | todo |  |  |
 | FIN-1 | M1 |  | todo |  |  |
 | AI-1 | M1 | yes | todo |  |  |
-| AI-2 | M1 | yes | in-progress |  |  |
+| AI-2 | M1 | yes | merged | df227e9 | Run directory builder, schema-validated settings, mcp.json, skill copy with hash, addendum. Security review fixed: symlinks in the skill fail the build, project CLAUDE.md fences escaped, mcp.json 0600, single-pass placeholders with an unresolved check. `rundir` README text pending in `modules/ai/README.md` (AI-1 owns it) |
 | AI-3 | M1 |  | todo |  |  |
 | AI-4 | M1 | yes | todo |  |  |
 | MCP-1 | M1 |  | todo |  |  |
