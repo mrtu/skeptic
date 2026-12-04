@@ -62,7 +62,10 @@ public final class ArchitectureRules {
         if (!"app".equals(module)) {
             tests.add(rule("noSpringAnnotationsOutsideApp", noSpringAnnotationsOutsideApp(module), classes, warnings));
         }
-        tests.add(rule("noProcessBuilderOutsideCli", noProcessBuilderOutsideCli(module), classes, warnings));
+        // cli implements ProcessRunner, so it is the one module that may use ProcessBuilder
+        if (!"cli".equals(module)) {
+            tests.add(rule("noProcessBuilderOutsideCli", noProcessBuilderOutsideCli(), classes, warnings));
+        }
         // The system clock is wired once in app, everything else gets a Clock injected
         if (!"app".equals(module)) {
             tests.add(rule("noInstantNow", noInstantNow(module), classes, warnings));
@@ -125,13 +128,13 @@ public final class ArchitectureRules {
                 .allowEmptyShould(true);
     }
 
-    private static ArchRule noProcessBuilderOutsideCli(String module) {
-        ArchRule base = noClasses()
+    private static ArchRule noProcessBuilderOutsideCli() {
+        return noClasses()
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.lang.ProcessBuilder")
-                .because("processes must go through ProcessRunner, implemented in cli (IMPLEMENTATION §2.3)");
-        return "cli".equals(module) ? base.allowEmptyShould(true) : base;
+                .because("processes must go through ProcessRunner, implemented in cli (IMPLEMENTATION §2.3)")
+                .allowEmptyShould(true);
     }
 
     private static ArchRule noInstantNow(String module) {

@@ -69,11 +69,11 @@ class FakesHonourContractsTest {
                     .on(
                             ScriptedProcessRunner.cmd("sh", "-c", "printf %s \"$SKEPTIC_X\""),
                             spec -> ProcessResult.ok(spec.environment().getOrDefault("SKEPTIC_X", "")))
-                    .on(ScriptedProcessRunner.cmd("sh", "-c", "printf %s \"$SKEPTIC_X:$PATH\""), spec -> {
+                    .on(ScriptedProcessRunner.cmd("sh", "-c", "printf %s \"$SKEPTIC_X:$HOME\""), spec -> {
                         String x = spec.environment().getOrDefault("SKEPTIC_X", "");
                         String path = spec.inheritEnvironment()
-                                ? System.getenv("PATH")
-                                : spec.environment().getOrDefault("PATH", "");
+                                ? System.getenv("HOME")
+                                : spec.environment().getOrDefault("HOME", "");
                         return ProcessResult.ok(x + ":" + (path == null ? "" : path));
                     })
                     .on(

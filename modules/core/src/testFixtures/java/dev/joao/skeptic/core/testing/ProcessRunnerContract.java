@@ -104,12 +104,12 @@ public abstract class ProcessRunnerContract {
 
     @Test
     void cleanEnvironmentUsesOnlyProvidedVars() {
-        ProcessResult r = runner().run(ProcessSpec.of("sh", "-c", "printf %s \"$SKEPTIC_X:$PATH\"")
+        // HOME, not PATH: sh sets a default PATH itself when the environment has none
+        ProcessResult r = runner().run(ProcessSpec.of("sh", "-c", "printf %s \"$SKEPTIC_X:$HOME\"")
                 .in(dir)
                 .env(Map.of("SKEPTIC_X", "value"))
                 .cleanEnvironment()
                 .build());
-        // Should only have SKEPTIC_X, not PATH from parent
         assertThat(r.stdoutText()).isEqualTo("value:");
     }
 
@@ -132,10 +132,12 @@ public abstract class ProcessRunnerContract {
     }
 
     @Test
-    void stdinStreamCanBeWritten() throws Exception {
-        RunningProcess p = runner().start(ProcessSpec.of("cat").in(dir).build());
-        p.stdin().write("stream test".getBytes(StandardCharsets.UTF_8));
-        p.stdin().close();
+    void stdinFromSpecReachesStartedProcess() throws Exception {
+        // ProcessSpec.stdin is the only way to feed a process. Without it stdin is closed at once
+        RunningProcess p = runner().start(ProcessSpec.of("cat")
+                .in(dir)
+                .stdin("stream test".getBytes(StandardCharsets.UTF_8))
+                .build());
         String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(p.waitFor()).isZero();
         assertThat(out).isEqualTo("stream test");
