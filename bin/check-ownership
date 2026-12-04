@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Fails if the current branch touches files outside its WP's `owns` globs (IMPLEMENTATION §8.2).
+
+Usage: bin/check-ownership <WP-ID> [--base master]
+Allowed: the brief's `owns` globs, plus fixtures/<module>/** when the brief sets `module`.
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def glob_to_regex(glob: str) -> re.Pattern:
+    out, i = "", 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif glob.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif glob[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif glob[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(glob[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def front_matter(text: str) -> dict:
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        sys.exit("brief has no front matter")
+    data, key = {}, None
+    for line in m.group(1).splitlines():
+        line = line.split(" #")[0].rstrip()
+        if not line.strip():
+            continue
+        item = re.match(r"\s+-\s+(.*)", line)
+        if item and key:
+            data.setdefault(key, []).append(item.group(1).strip().strip("\"'"))
+            continue
+        kv = re.match(r"(\w+):\s*(.*)", line)
+        if kv:
+            key, value = kv.group(1), kv.group(2).strip()
+            if value.startswith("["):
+                data[key] = [v.strip().strip("\"'") for v in value.strip("[]").split(",") if v.strip()]
+            elif value:
+                data[key] = value.strip("\"'")
+    return data
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args or args[0].startswith("-"):
+        sys.exit(__doc__)
+    wp = args[0]
+    base = args[args.index("--base") + 1] if "--base" in args else "master"
+    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    brief = root / "docs" / "wp" / f"{wp}.md"
+    if not brief.exists():
+        sys.exit(f"no brief at {brief}")
+    meta = front_matter(brief.read_text())
+    globs = list(meta.get("owns", []))
+    if meta.get("module"):
+        globs.append(f"fixtures/{meta['module']}/**")
+    patterns = [glob_to_regex(g) for g in globs]
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", f"{base}...HEAD"], text=True, cwd=root
+    ).split()
+    outside = [f for f in changed if not any(p.match(f) for p in patterns)]
+    if outside:
+        print(f"{wp} touches files outside its owns list:")
+        for f in outside:
+            print(f"  {f}")
+        sys.exit(1)
+    print(f"{wp}: {len(changed)} changed files, all owned")
+
+
+if __name__ == "__main__":
+    main()

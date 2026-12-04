@@ -1,0 +1,87 @@
+# Work tracker
+
+One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress, review, merged. A WP is ready when its dependencies are merged, its brief `docs/wp/<ID>.md` exists and the contracts it uses are frozen. The coordinator owns this file.
+
+## Gates
+
+| Gate | Status | Notes |
+|---|---|---|
+| G0 - user reviews `core` and `contracts` | pending | Provisional: `CodeFacts` (S1), AI types (S4, S5) |
+| Vertex budget for S4 and S5 | pending | Needs the user's agreement before any live `claude` call |
+
+## Work packages
+
+| WP | Milestone | Sec | Status | Branch | Notes |
+|---|---|---|---|---|---|
+| FND-1 | W0 |  | merged |  |  |
+| FND-2 | W0 |  | review |  |  |
+| FND-3 | W0 |  | review |  |  |
+| FND-4 | W0 |  | in-progress |  |  |
+| FND-5 | W0 |  | merged |  |  |
+| FND-6 | W0 |  | todo |  |  |
+| S4 | W0 | yes | todo |  |  |
+| S5 | W0 |  | todo |  |  |
+| S3 | W0 |  | in-progress |  |  |
+| S1 | W0 |  | in-progress |  |  |
+| S6 | W0 |  | in-progress |  |  |
+| S2 | W0 |  | todo |  |  |
+| CLI-1 | M1 | yes | todo |  |  |
+| GIT-1 | M1 | yes | todo |  |  |
+| RVF-1 | M1 |  | todo |  |  |
+| RVF-2 | M1 |  | todo |  |  |
+| FIN-1 | M1 |  | todo |  |  |
+| AI-1 | M1 | yes | todo |  |  |
+| AI-2 | M1 | yes | todo |  |  |
+| AI-3 | M1 |  | todo |  |  |
+| AI-4 | M1 | yes | todo |  |  |
+| MCP-1 | M1 |  | todo |  |  |
+| MCP-2 | M1 |  | todo |  |  |
+| JOB-1 | M1 |  | todo |  |  |
+| APP-1 | M1 | yes | todo |  |  |
+| APP-2 | M1 |  | todo |  |  |
+| APP-5 | M1 | yes | todo |  |  |
+| APP-6 | M1 |  | todo |  |  |
+| WF-1 | M1 |  | todo |  |  |
+| WF-2 | M1 |  | todo |  |  |
+| UI-1 | M1 |  | todo |  |  |
+| UI-2 | M1 | yes | todo |  |  |
+| SKL-1 | M1 |  | todo |  |  |
+| GIT-2 | M2 |  | todo |  |  |
+| RVF-3 | M2 |  | todo |  |  |
+| FIN-2 | M2 |  | todo |  |  |
+| FIN-3 | M2 |  | todo |  |  |
+| WF-3 | M2 |  | todo |  |  |
+| APP-3 | M2 |  | todo |  |  |
+| UI-3 | M2 |  | todo |  |  |
+| UI-6 | M2 |  | todo |  |  |
+| SKL-2 | M2 |  | todo |  |  |
+| IDX-1 | M3 |  | todo |  |  |
+| GRF-1 | M3 |  | todo |  |  |
+| MCP-3 | M3 |  | todo |  |  |
+| WF-4 | M3 |  | todo |  |  |
+| APP-4 | M3 |  | todo |  |  |
+| UI-4 | M3 |  | todo |  |  |
+| IDX-2 | M4 |  | todo |  |  |
+| GRF-2 | M4 |  | todo |  |  |
+| ANA-1 | M4 |  | todo |  |  |
+| ANA-2 | M4 |  | todo |  |  |
+| ANA-3 | M4 |  | todo |  |  |
+| OVL-1 | M4 |  | todo |  |  |
+| OVL-2 | M4 | yes | todo |  |  |
+| WF-5 | M4 |  | todo |  |  |
+| WF-6 | M4 |  | todo |  |  |
+| APP-7 | M4 |  | todo |  |  |
+| UI-5 | M4 |  | todo |  |  |
+| UI-7 | M4 |  | todo |  |  |
+| UI-8 | M4 |  | todo |  |  |
+
+## Contract change log
+
+| Date | Change | Commit | Dependants updated |
+|---|---|---|---|
+| 2026-12-04 | Initial `core` ports and `contracts/` | FND-2, FND-3 | - |
+
+## Open questions
+
+- `permissions.blockReadsOutsideWorkingDirectories` is missing from the SchemaStore settings schema (see `contracts/README.md`). S4 settles it.
+- Push to `git@github.com:mrtu/skeptic.git` is denied for the local SSH key (`optz-many-hats`). Pushing waits on access.

@@ -386,7 +386,7 @@ Example with 5 slots, up to the M1 exit:
 
 ### 8.1 Git
 
-- Trunk `master`, local only, no remote and no pull requests. Commits through `g_commit -m "..."`.
+- Trunk `master`, pushed to `origin` (`git@github.com:mrtu/skeptic.git`) after each merge. No pull requests. Commits through `g_commit -m "..."`.
 - One worktree per WP: `git worktree add ../skeptic-worktrees/<ID> -b wp/<ID>`. With Claude Code agents, use worktree isolation.
 - Agents commit small steps and rebase onto `master` before finishing.
 - The coordinator merges with `git merge --ff-only` after review, then removes the worktree.

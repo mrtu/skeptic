@@ -24,3 +24,6 @@ frontend/src/routeTree.gen.ts
 
 ### Spikes: outputs, not code ###
 spikes/*/out/
+
+### Claude Code worktrees ###
+.claude/worktrees/
