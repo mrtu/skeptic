@@ -1,10 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { QueueScreen } from '../features/jobs/QueueScreen'
 
 export const Route = createFileRoute('/')({
-  component: () => (
-    <div>
-      <h1>PR Queue</h1>
-      <p>Placeholder for PR review queue</p>
-    </div>
-  ),
+  component: QueueScreen,
 })

@@ -3,11 +3,12 @@ import { http, HttpResponse } from 'msw'
 const mockJobs = [
   {
     id: '01JDJOB1234567890ABCDEFG',
-    type: 'review',
+    type: 'REVIEW',
     pr: 18287,
     head: 'a3b79471234567890abcdef1234567890abcdef1',
-    status: 'succeeded',
-    priority: 10,
+    status: 'SUCCEEDED',
+    priority: 'user',
+    attempt: 1,
     sessionId: 'session-123',
     model: 'claude-opus-5-5',
     effort: 'xhigh',
@@ -22,11 +23,12 @@ const mockJobs = [
   },
   {
     id: '01JDJOB1234567890ABCDEFH',
-    type: 'sync',
+    type: 'SYNC',
     pr: 18288,
     head: 'b4c89571234567890abcdef1234567890abcdef2',
-    status: 'running',
-    priority: 20,
+    status: 'RUNNING',
+    priority: 'poller',
+    attempt: 1,
     createdAt: '2026-12-04T11:00:00Z',
     startedAt: '2026-12-04T11:00:02Z',
   },
@@ -61,37 +63,44 @@ export const jobsHandlers = [
         {
           stage: 'preflight',
           status: 'succeeded',
-          duration: 500,
+          durationMs: 500,
         },
         {
           stage: 'skill',
           status: 'succeeded',
-          duration: 850000,
+          durationMs: 850000,
         },
         {
           stage: 'lint',
           status: 'succeeded',
-          duration: 2000,
+          durationMs: 2000,
         },
       ],
-      events: [
+      permissionDenials: [],
+      recentEvents: [
         {
+          job: job.id,
           sequence: 1,
+          at: job.startedAt || job.createdAt,
           type: 'started',
           summary: 'Job started',
-          traceByteOffset: 0,
+          traceOffset: 0,
         },
         {
+          job: job.id,
           sequence: 2,
+          at: job.startedAt || job.createdAt,
           type: 'progress',
           summary: 'Reading plan',
-          traceByteOffset: 1024,
+          traceOffset: 1024,
         },
         {
+          job: job.id,
           sequence: 3,
+          at: job.finishedAt || job.startedAt || job.createdAt,
           type: 'completed',
           summary: 'Review completed',
-          traceByteOffset: 125000,
+          traceOffset: 125000,
         },
       ],
     })
@@ -170,7 +179,7 @@ export const jobsHandlers = [
     if (!job) {
       return new HttpResponse(null, { status: 404 })
     }
-    return HttpResponse.json({ ...job, status: 'cancelled' }, { status: 202 })
+    return HttpResponse.json({ ...job, status: 'CANCELLED' }, { status: 202 })
   }),
 
   http.post('/api/jobs/:id/resume', ({ params }) => {
@@ -178,6 +187,53 @@ export const jobsHandlers = [
     if (!job) {
       return new HttpResponse(null, { status: 404 })
     }
-    return HttpResponse.json({ ...job, status: 'running' }, { status: 202 })
+    return HttpResponse.json({ ...job, status: 'RUNNING' }, { status: 202 })
+  }),
+
+  http.get('/api/jobs/:id/events', ({ params }) => {
+    const job = mockJobs.find((j) => j.id === params.id)
+    if (!job) {
+      return new HttpResponse(null, { status: 404 })
+    }
+
+    // MSW doesn't fully support SSE streaming, so this is a placeholder
+    // In the real app, the browser will connect to the actual SSE endpoint
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream({
+      start(controller) {
+        // Send a few mock events
+        const events = [
+          {
+            job: job.id,
+            sequence: 4,
+            at: new Date().toISOString(),
+            type: 'progress',
+            summary: 'Processing files',
+            traceOffset: 10000,
+          },
+        ]
+
+        events.forEach((event, i) => {
+          setTimeout(() => {
+            const data = `event: job-event\nid: ${event.sequence}\ndata: ${JSON.stringify(event)}\n\n`
+            controller.enqueue(encoder.encode(data))
+
+            if (i === events.length - 1) {
+              const endData = `event: end\ndata: ${JSON.stringify(job)}\n\n`
+              controller.enqueue(encoder.encode(endData))
+              controller.close()
+            }
+          }, i * 1000)
+        })
+      },
+    })
+
+    return new HttpResponse(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      },
+    })
   }),
 ]
