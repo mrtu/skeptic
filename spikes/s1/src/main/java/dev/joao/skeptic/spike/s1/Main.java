@@ -1,6 +1,9 @@
 package dev.joao.skeptic.spike.s1;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -58,23 +61,41 @@ public class Main {
             System.out.println("Step 4: Parsing and binding with JDT...");
             BindingExtractor extractor = new BindingExtractor();
 
-            // Get baseline memory
-            Runtime runtime = Runtime.getRuntime();
-            runtime.gc();
-            long baselineMemory = runtime.totalMemory() - runtime.freeMemory();
-            System.out.println("Baseline memory: " + formatMemory(baselineMemory));
+            // Force GC before starting to establish baseline
+            System.gc();
+            Thread.sleep(100);
+
+            // Reset peak memory usage on all heap pools
+            List<MemoryPoolMXBean> heapPools = new ArrayList<>();
+            for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+                if (pool.getType().toString().equals("HEAP")) {
+                    pool.resetPeakUsage();
+                    heapPools.add(pool);
+                }
+            }
 
             long bindStartTime = System.currentTimeMillis();
             binder.bind(extractor);
             long bindEndTime = System.currentTimeMillis();
 
-            // Get peak memory
-            runtime.gc();
-            long peakMemory = runtime.totalMemory() - runtime.freeMemory();
+            // Get peak memory from heap pools
+            long peakMemory = 0;
+            for (MemoryPoolMXBean pool : heapPools) {
+                MemoryUsage peak = pool.getPeakUsage();
+                if (peak != null) {
+                    peakMemory += peak.getUsed();
+                }
+            }
+
+            // If peak memory is 0, fall back to current usage
+            if (peakMemory == 0) {
+                Runtime runtime = Runtime.getRuntime();
+                peakMemory = runtime.totalMemory() - runtime.freeMemory();
+            }
 
             double bindDurationSeconds = (bindEndTime - bindStartTime) / 1000.0;
             System.out.println("Binding completed in " + String.format("%.2f", bindDurationSeconds) + " seconds");
-            System.out.println("Peak memory used: " + formatMemory(peakMemory));
+            System.out.println("Peak heap usage: " + formatMemory(peakMemory));
             System.out.println();
 
             // Step 5: Report statistics
@@ -100,11 +121,34 @@ public class Main {
             System.out.println("## Call Site Resolution");
             System.out.println("Total call sites: " + extractor.getTotalCallSites());
             System.out.println("Resolved call sites: " + extractor.getResolvedCallSites());
+            System.out.println("Unresolved call sites: " + extractor.getUnresolvedCallsTotal());
             System.out.println("Overall resolution rate: " + String.format("%.2f%%", extractor.getOverallResolutionRate() * 100));
             System.out.println();
-            System.out.println("Netspring-receiver call sites: " + extractor.getNetspringReceiverCallSites());
-            System.out.println("Resolved netspring-receiver call sites: " + extractor.getResolvedNetspringReceiverCallSites());
-            System.out.println("Netspring-receiver resolution rate: " + String.format("%.2f%%", extractor.getNetspringReceiverResolutionRate() * 100));
+
+            // Unresolved call breakdown
+            System.out.println("Unresolved call breakdown:");
+            System.out.println("  Immutables-generated receiver: " + extractor.getUnresolvedWithImmutablesReceiver());
+            System.out.println("  Missing classpath receiver: " + extractor.getUnresolvedWithMissingClasspathReceiver());
+            System.out.println("  Unresolved receiver type: " + extractor.getUnresolvedWithUnresolvedReceiver());
+            System.out.println("  Implicit-this calls: " + extractor.getUnresolvedImplicitThis());
+            System.out.println("  Other causes: " + extractor.getUnresolvedOther());
+
+            if (!extractor.getUnresolvedReceiverTypesByPackage().isEmpty()) {
+                System.out.println("\nTop 10 unresolved receiver packages:");
+                extractor.getUnresolvedReceiverTypesByPackage().entrySet().stream()
+                    .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                    .limit(10)
+                    .forEach(e -> System.out.println("    " + e.getKey() + ": " + e.getValue()));
+            }
+            System.out.println();
+
+            System.out.println("Netspring-receiver resolution (lenient): " +
+                String.format("%.2f%%", extractor.getNetspringReceiverResolutionRate() * 100) +
+                " (" + extractor.getResolvedNetspringReceiverCallSites() + " / " + extractor.getNetspringReceiverCallSites() + ")");
+            System.out.println("Netspring resolution (strict, all unresolved unless provably non-netspring): " +
+                String.format("%.2f%%", extractor.getStrictNetspringResolutionRate() * 100));
+            System.out.println("Netspring resolution (excluding Immutables): " +
+                String.format("%.2f%%", extractor.getNetspringResolutionRateExcludingImmutables() * 100));
             System.out.println();
 
             System.out.println("## Performance");

@@ -20,7 +20,15 @@ public class BindingExtractor {
     private int resolvedCallSites = 0;
     private int netspringReceiverCallSites = 0;
     private int resolvedNetspringReceiverCallSites = 0;
-    private final Map<String, Integer> unresolvedTypePackages = new HashMap<>();
+
+    // Unresolved call breakdown
+    private int unresolvedCallsTotal = 0;
+    private int unresolvedWithImmutablesReceiver = 0;
+    private int unresolvedWithMissingClasspathReceiver = 0;
+    private int unresolvedWithUnresolvedReceiver = 0;
+    private int unresolvedImplicitThis = 0;
+    private int unresolvedOther = 0;
+    private final Map<String, Integer> unresolvedReceiverTypesByPackage = new HashMap<>();
 
     /**
      * Extracts information from a single compilation unit.
@@ -164,17 +172,9 @@ public class BindingExtractor {
                         resolvedNetspringReceiverCallSites++;
                     }
                 } else {
-                    // Track unresolved types
-                    trackUnresolvedType(node.getName().getIdentifier());
-
-                    // Check if this would be a netspring receiver call if resolved
-                    Expression expr = node.getExpression();
-                    if (expr != null) {
-                        ITypeBinding exprType = expr.resolveTypeBinding();
-                        if (exprType != null && isNetspringType(exprType)) {
-                            netspringReceiverCallSites++;
-                        }
-                    }
+                    // Unresolved call - categorize by cause
+                    unresolvedCallsTotal++;
+                    categorizeUnresolvedCall(node);
                 }
 
                 registerReference("call", targetSymbolId, currentEnclosingSymbol, sourceFilePath,
@@ -344,10 +344,51 @@ public class BindingExtractor {
         return qname != null && qname.startsWith("io.netspring.");
     }
 
-    private void trackUnresolvedType(String methodName) {
-        // Extract package prefix from context (this is approximate)
-        String pkg = "unknown";
-        unresolvedTypePackages.merge(pkg, 1, Integer::sum);
+    private void categorizeUnresolvedCall(MethodInvocation node) {
+        Expression receiver = node.getExpression();
+
+        if (receiver == null) {
+            // Implicit this
+            unresolvedImplicitThis++;
+            return;
+        }
+
+        ITypeBinding receiverType = receiver.resolveTypeBinding();
+
+        if (receiverType == null) {
+            // Receiver type itself is unresolved
+            unresolvedWithUnresolvedReceiver++;
+            return;
+        }
+
+        String typeName = receiverType.getQualifiedName();
+
+        if (typeName.startsWith("Immutable")) {
+            // Immutables-generated type
+            unresolvedWithImmutablesReceiver++;
+            return;
+        }
+
+        if (receiverType.isFromSource()) {
+            // Type is in source but call is unresolved - other cause
+            unresolvedOther++;
+        } else {
+            // Type is from classpath
+            String pkg = getPackage(typeName);
+            unresolvedReceiverTypesByPackage.merge(pkg, 1, Integer::sum);
+
+            // Could be missing from classpath if it's a netspring type
+            if (typeName.startsWith("io.netspring.")) {
+                unresolvedWithMissingClasspathReceiver++;
+            } else {
+                unresolvedOther++;
+            }
+        }
+    }
+
+    private String getPackage(String qualifiedName) {
+        int lastDot = qualifiedName.lastIndexOf('.');
+        return lastDot > 0 ? qualifiedName.substring(0, lastDot) : "(default)";
     }
 
     private List<IMethodBinding> findOverriddenMethods(IMethodBinding method) {
@@ -412,6 +453,59 @@ public class BindingExtractor {
 
     public double getNetspringReceiverResolutionRate() {
         return netspringReceiverCallSites > 0 ? (double) resolvedNetspringReceiverCallSites / netspringReceiverCallSites : 0.0;
+    }
+
+    // Unresolved call breakdown getters
+    public int getUnresolvedCallsTotal() {
+        return unresolvedCallsTotal;
+    }
+
+    public int getUnresolvedWithImmutablesReceiver() {
+        return unresolvedWithImmutablesReceiver;
+    }
+
+    public int getUnresolvedWithMissingClasspathReceiver() {
+        return unresolvedWithMissingClasspathReceiver;
+    }
+
+    public int getUnresolvedWithUnresolvedReceiver() {
+        return unresolvedWithUnresolvedReceiver;
+    }
+
+    public int getUnresolvedImplicitThis() {
+        return unresolvedImplicitThis;
+    }
+
+    public int getUnresolvedOther() {
+        return unresolvedOther;
+    }
+
+    public Map<String, Integer> getUnresolvedReceiverTypesByPackage() {
+        return unresolvedReceiverTypesByPackage;
+    }
+
+    // Calculate strict resolution rate: exclude only calls we can prove aren't netspring
+    public double getStrictNetspringResolutionRate() {
+        // Calls we can prove aren't netspring: library types in unresolved receiver types
+        int provablyNonNetspring = unresolvedReceiverTypesByPackage.entrySet().stream()
+            .filter(e -> !e.getKey().startsWith("io.netspring"))
+            .mapToInt(Map.Entry::getValue)
+            .sum();
+
+        int netspringOrUnknown = resolvedNetspringReceiverCallSites +
+            (unresolvedCallsTotal - provablyNonNetspring);
+
+        return netspringOrUnknown > 0 ?
+            (double) resolvedNetspringReceiverCallSites / netspringOrUnknown : 0.0;
+    }
+
+    // Calculate rate excluding Immutables
+    public double getNetspringResolutionRateExcludingImmutables() {
+        int netspringCallsExcludingImmutables = resolvedNetspringReceiverCallSites +
+            (unresolvedCallsTotal - unresolvedWithImmutablesReceiver);
+
+        return netspringCallsExcludingImmutables > 0 ?
+            (double) resolvedNetspringReceiverCallSites / netspringCallsExcludingImmutables : 0.0;
     }
 
     public Map<String, SymbolInfo> getSymbols() {
