@@ -1,0 +1,114 @@
+package dev.joao.skeptic.mcp.read;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.joao.skeptic.mcp.internal.read.PathValidator;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+/** Tests for path validation against traversal and injection attacks. */
+class PathValidationTest {
+    @Test
+    void validPathsAreAccepted() {
+        assertValid("src/main/java/Foo.java");
+        assertValid("README.md");
+        assertValid("module/sub/file.txt");
+    }
+
+    @Test
+    void parentDirectoryTraversalIsRejected() {
+        assertInvalid("../etc/passwd");
+        assertInvalid("src/../../etc/passwd");
+        assertInvalid("..\\windows\\system32");
+    }
+
+    @Test
+    void absolutePathsAreRejected() {
+        assertInvalid("/etc/passwd");
+        assertInvalid("/usr/bin/ls");
+    }
+
+    @Test
+    void optionLikePathsAreRejected() {
+        assertInvalid("-rf");
+        assertInvalid("--help");
+        assertInvalid("-e malicious");
+    }
+
+    @Test
+    void backslashesAreRejected() {
+        assertInvalid("src\\main\\Foo.java");
+        assertInvalid("C:\\Windows\\System32");
+    }
+
+    @Test
+    void nullBytesAreRejected() {
+        assertInvalid("file.txt\0.sh");
+    }
+
+    @Test
+    void emptyPathIsRejected() {
+        assertInvalid("");
+    }
+
+    @Test
+    void grepPatternValidation() {
+        // Valid patterns
+        assertValidPattern("function");
+        assertValidPattern("class.*Test");
+
+        // Invalid: option-like
+        assertInvalidPattern("-rf");
+        assertInvalidPattern("--delete-all");
+
+        // Empty pattern rejected
+        assertInvalidPattern("");
+    }
+
+    @Test
+    void globValidation() {
+        // Valid globs
+        assertValidGlob("*.java");
+        assertValidGlob("src/**/*.java");
+
+        // Invalid: option-like
+        assertInvalidGlob("-rf");
+
+        // Invalid: parent traversal
+        assertInvalidGlob("../**/*.java");
+
+        // Empty glob is OK (means all files)
+        assertValidGlob("");
+    }
+
+    private void assertValid(String path) {
+        Optional<ToolResult> result = PathValidator.validatePath(path);
+        assertTrue(result.isEmpty(), "Path should be valid: " + path);
+    }
+
+    private void assertInvalid(String path) {
+        Optional<ToolResult> result = PathValidator.validatePath(path);
+        assertTrue(result.isPresent(), "Path should be invalid: " + path);
+        assertInstanceOf(ToolResult.ToolError.class, result.get());
+    }
+
+    private void assertValidPattern(String pattern) {
+        Optional<ToolResult> result = PathValidator.validateGrepPattern(pattern);
+        assertTrue(result.isEmpty(), "Pattern should be valid: " + pattern);
+    }
+
+    private void assertInvalidPattern(String pattern) {
+        Optional<ToolResult> result = PathValidator.validateGrepPattern(pattern);
+        assertTrue(result.isPresent(), "Pattern should be invalid: " + pattern);
+    }
+
+    private void assertValidGlob(String glob) {
+        Optional<ToolResult> result = PathValidator.validateGlob(glob);
+        assertTrue(result.isEmpty(), "Glob should be valid: " + glob);
+    }
+
+    private void assertInvalidGlob(String glob) {
+        Optional<ToolResult> result = PathValidator.validateGlob(glob);
+        assertTrue(result.isPresent(), "Glob should be invalid: " + glob);
+    }
+}

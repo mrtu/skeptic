@@ -9,3 +9,10 @@ dependencies {
     implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":core")))
 }
+
+// Copy MCP tool contracts from the canonical source
+tasks.processResources {
+    from(rootProject.file("contracts/mcp-tools.json")) {
+        into("mcp")
+    }
+}
