@@ -19,7 +19,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-4 | W0 |  | merged |  | verify.sh 27/27 |
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
-| S4 | W0 | yes | todo |  |  |
+| S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
 | S5 | W0 |  | todo |  |  |
 | S3 | W0 |  | merged |  | MCP Java SDK 2.2.0 (`mcp-core`, `mcp-json-jackson3`). Spring AI MCP needs Boot 3 |
 | S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
@@ -85,4 +85,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 
 ## Open questions
 
-- `permissions.blockReadsOutsideWorkingDirectories` is missing from the SchemaStore settings schema (see `contracts/README.md`). S4 settles it.
+- `permissions.blockReadsOutsideWorkingDirectories` does not exist (S4). DESIGN §7.3 and §7.4 amended: scoped file-tool allows, targeted denies, no `--bare`.

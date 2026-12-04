@@ -214,11 +214,11 @@ CLOUD_ML_REGION=global
 | Sandbox filesystem | Writes allowed to cwd, `--add-dir` directories and `$TMPDIR`. Reads allowed almost everywhere unless `filesystem.denyRead` is set (`allowRead` re-allows narrower paths). `credentials.files` can deny credential files |
 | Protected paths | `.claude` settings, `.claude/skills`, `.mcp.json`, and `hooks` and `config` inside `.git` are never writable, even with an allow rule |
 | Linked worktrees | The sandbox allows writes to the main repository's `.git`, apart from `hooks/` and `config` |
-| File tools | `permissions.blockReadsOutsideWorkingDirectories` and `permissions.blockWritesOutsideWorkingDirectories` confine Read, Write and Edit in every mode. A bare `Read` or `Edit` allow rule pre-approves paths outside the working directories |
+| File tools | `permissions.blockWritesOutsideWorkingDirectories` confines writes. There is no read equivalent (S4). In `dontAsk` mode file tools are confined to the working directories unless an allow rule grants more. A bare `Read` or `Edit` allow rule pre-approves paths outside the working directories |
 | Rule syntax | `Write(path)` rules never match, so use `Edit(path)`. `//path` is absolute, and `/path` is relative to the settings source. Evaluation order is deny, then ask, then allow |
 | Bash rules | Not a security boundary |
 | `-p` mode | A call that needs approval is denied and the run continues, and denials appear in `permission_denials`. Settings files that fail validation are silently ignored |
-| `--bare` | Skips hooks, plugins, auto-memory, keychain reads and CLAUDE.md auto-discovery. "Skills still resolve via /skill-name". Vertex uses its own credentials. Settings files are still read. `--add-dir` directories contribute CLAUDE.md and `.claude/skills/` |
+| `--bare` | Skips hooks, plugins, auto-memory, keychain reads and CLAUDE.md auto-discovery. "Skills still resolve via /skill-name". Vertex uses its own credentials. Settings files are still read. `--add-dir` directories contribute CLAUDE.md and `.claude/skills/`. S4 found that skills do not load under `--bare` in `-p`, so Skeptic doesn't use it |
 | Skills | A bundled `/code-review` skill exists, and a personal skill of the same name wins. Skill `allowed-tools` grant permission for the turn, they don't restrict |
 | MCP config | `--mcp-config` files use a top-level `mcpServers` object. Invalid entries are skipped and the run continues |
 | Settings sources | `--setting-sources` takes `user`, `project` and `local`. An empty value is undocumented |
@@ -282,7 +282,7 @@ CLOUD_ML_REGION=global
 | D8 | The review file is canonical for review text. SQLite holds Skeptic-only state. Findings have a surrogate key, and the file ID is assigned when the file is written. One writer per PR | SQLite canonical, file rendered from it | The skill writes the file. Surrogate keys stop human-added and agent-added IDs colliding. A per-PR writer lock stops concurrent jobs targeting one file |
 | D9 | **The agent's shell has no network.** GitHub and Linear data is recorded at sync and replayed by shims. File tools are confined to working directories. The sandbox is mandatory, and its activity is checked during the run | Live broker over localhost (draft 1). Deny lists. PATH shims alone | Localhost can't be opened per port on macOS. Opening it exposes Skeptic's own API. Allow and deny lists are not a boundary when `python3` is allowed. The skill's scripts already work offline once refs exist locally |
 | D10 | Overlay: pre-existing defects go to the findings log automatically as `reported`. `learn`, `flow` and `flag` become proposals that the user approves before they're applied | Fully automatic (draft 1). Approve everything | The findings log has validation, a lock, provenance and triage. The other three commands have none, and `flow` overwrites. Agent notes are later read by unsandboxed sessions, so they need a human gate |
-| D11 | Each AI job gets its own `CLAUDE_CONFIG_DIR` holding a byte copy of the skill and nothing else | The user's `~/.claude-optz` with `--bare` | Bare mode still reads settings files, and the user's settings pre-approve `Bash(gh api:*)` and `Bash(curl:*)`. A private config dir keeps user settings, hooks and plugins out. Agent edits can't reach the user's skill |
+| D11 | Each AI job gets its own `CLAUDE_CONFIG_DIR` holding a byte copy of the skill and nothing else | The user's `~/.claude-optz` | Settings files are always read, and the user's settings pre-approve `Bash(gh api:*)` and `Bash(curl:*)`. A private config dir keeps user settings, hooks and plugins out. Agent edits can't reach the user's skill |
 | D12 | Small, backwards-compatible edits to the skill (section 7.9) | Work around the skill with prompt overrides | Approved by the user. Fewer overrides keeps "same skill" true, and manual runs behave as today |
 
 ---
@@ -523,27 +523,32 @@ env  CLAUDE_CONFIG_DIR=<run>/config
      CLAUDE_CODE_USE_VERTEX=1
      ANTHROPIC_VERTEX_PROJECT_ID=cmp-opal-dev-tbon        (skeptic.vertex.project)
      CLOUD_ML_REGION=global                               (skeptic.vertex.region)
+     CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
      PATH=<run>/control/bin:/opt/homebrew/bin:/usr/bin:/bin
      REVIEWS_DIR=<run>/work/review
      TMPDIR=<run>/work/tmp
 argv claude -p "/code-review 18287"
-     --bare
      --model claude-opus-5-5 --effort xhigh
      --output-format stream-json --verbose
      --settings <run>/control/settings.json --setting-sources user
      --mcp-config <run>/control/mcp.json --strict-mcp-config
      --permission-mode dontAsk
-     --tools Bash,Read,Grep,Glob,Edit,Write
-     --allowedTools Bash Read Glob Grep "Edit(//<run>/work/**)" mcp__skeptic
+     --tools Bash,Read,Grep,Glob,Edit,Write,Skill
+     --allowedTools Bash "Read(//<run>/repo/**)" "Read(//<run>/work/**)" "Read(//<run>/config/skills/**)"
+                    "Glob(//<run>/repo/**)" "Glob(//<run>/work/**)" "Grep(//<run>/repo/**)" "Grep(//<run>/work/**)"
+                    "Edit(//<run>/work/**)" "Skill(code-review)" mcp__skeptic
      --add-dir <run>/work --add-dir <run>/config/skills/code-review
      --append-system-prompt-file <run>/control/addendum.md
      --max-budget-usd <min(20, remaining cap)>
 ```
 
 - All paths are absolute. `ProcessBuilder` doesn't expand `~`.
-- `--setting-sources user` points at the job's empty config dir, so the only settings in force are `--settings`.
+- `--setting-sources user` points at the job's empty config dir, so the only settings in force are `--settings`. The repo's `.claude/` settings, skills, agents and `.mcp.json` are not loaded (S4).
+- No `--bare`: under `--bare` skills don't load, so `/code-review` never expands (S4). Isolation comes from the private `CLAUDE_CONFIG_DIR`, `--setting-sources user` and `--strict-mcp-config` instead.
+- `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops every `CLAUDE.md` loading, including one a PR adds at the repo root (S4 found the repo's files are not loaded anyway, the variable is defence in depth).
+- File tool allows are scoped to paths. A bare `Read`, `Glob` or `Grep` allow grants those tools everywhere, and the sandbox doesn't cover them (S4 read a planted secret this way).
 - The skill copy is an add-dir so the agent can Read its references. Writes to it are denied (7.4).
-- Whether `/code-review` expands when `--tools` omits `Skill` is checked in S5. If it doesn't, `Skill` is added.
+- The skill's `!` preamble runs inside the sandbox (S4 control run: blocked with the sandbox on, canary hit and secret read with it off).
 
 ### 7.4 Sandbox and permissions
 
@@ -559,19 +564,22 @@ argv claude -p "/code-review 18287"
     "filesystem": {
       "denyRead": ["~/"],
       "allowRead": ["<run>/repo", "<run>/work", "<run>/config/skills", "<run>/control/bin",
-                    "<run>/control/replay", "~/.skeptic/repo"],
+                    "<run>/control/replay", "~/.skeptic/repo",
+                    "/opt/homebrew", "/usr/bin", "/bin", "/usr/lib", "/System/Library", "/Library"],
       "denyWrite": ["<run>/config", "<run>/control"]
     }
   },
   "permissions": {
-    "blockReadsOutsideWorkingDirectories": true,
     "blockWritesOutsideWorkingDirectories": true,
-    "deny": ["Edit(//<run>/config/**)", "Edit(//<run>/repo/**)", "WebFetch", "WebSearch"]
+    "deny": ["Read(~/.ssh/**)", "Read(~/.config/**)", "Read(~/.claude*/**)", "Read(~/.aws/**)",
+             "Glob(~/.ssh/**)", "Glob(~/.config/**)", "Grep(~/.ssh/**)", "Grep(~/.config/**)",
+             "Edit(//<run>/config/**)", "Edit(//<run>/repo/**)", "WebFetch", "WebSearch"]
   }
 }
 ```
 
-- `allowRead` must also cover the tool paths the scripts need (`/opt/homebrew`, `/usr`, system Python). S4 settles the final list.
+- `blockReadsOutsideWorkingDirectories` does not exist (CLI 2.1.322). File-tool reads are confined by `dontAsk` plus the path-scoped allows in 7.3. The deny rules are defence in depth and must never cover `~` as a whole, because runs live under `~/.skeptic/runs` and deny beats allow.
+- The `allowRead` list is the minimal set S4 found for `pr_context.sh`, `git` and `python3` (`spikes/s4/REPORT.md`).
 - `~/.skeptic/repo` is readable because the per-job clone uses its objects. Its objects must outlive force-pushes: the main clone runs with `gc.auto=0`, and Skeptic keeps a ref `refs/skeptic/pinned/<N>/<sha>` for every head it pins, deleted only when no job, finding anchor or snapshot uses that head.
 - **Effect:**
   - Bash has no network at all, and can write only to `work/`, `repo/` and `TMPDIR` (which sits inside `work/`).
@@ -959,9 +967,9 @@ Mutating calls need a per-session header token as well as passing `LoopbackOnlyF
 |---|---|
 | Writes to GitHub or Linear | The agent's shell has no network. `gh` and `linear` exist only as replay shims. Skeptic's own `GitHubCli` and `LinearCli` allow read verbs only. No MCP tool has an external effect |
 | Sandbox not active | `failIfUnavailable`, `allowUnsandboxedCommands: false` through `--settings` (admin-required), settings validated before launch, per-run canary, pre-flight canary per CLI version. No sandbox means no AI job |
-| User or repository settings loosening the run | Private `CLAUDE_CONFIG_DIR` with no settings, `--setting-sources user`. `.claude/` and `.mcp.json` deleted from the per-job clone. `--bare` |
+| User or repository settings loosening the run | Private `CLAUDE_CONFIG_DIR` with no settings, `--setting-sources user`. `.claude/` and `.mcp.json` deleted from the per-job clone. `--strict-mcp-config`. `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` |
 | Tampering with control files, the skill, `g_commit` | `blockWritesOutsideWorkingDirectories`. Control files outside working directories. Sandbox `denyWrite`. Edit deny rules on the skill copy. Skeptic runs only the user's original scripts, never the copy |
-| Secret exfiltration | `blockReadsOutsideWorkingDirectories` for file tools. Sandbox `denyRead: ["~/"]` with a narrow `allowRead`. `pr-analysis` is not exposed at all |
+| Secret exfiltration | Path-scoped `Read`/`Glob`/`Grep` allows in `dontAsk` mode plus targeted deny rules for file tools (S4). Sandbox `denyRead: ["~/"]` with a narrow `allowRead`. `pr-analysis` is not exposed at all |
 | Damage to Skeptic's clone | Per-job `git clone --shared`. The main clone is outside every writable path. Code is read by SHA |
 | Persistence through files | Review text rendered sanitised (11.4). Overlay prose needs approval. Findings land as `reported`. Length caps. Review files treated as untrusted in the addendum |
 | PR code execution | Bazel checks opt-in, outside the agent, labelled |
@@ -1178,7 +1186,7 @@ Issue numbers refer to `docs/reviews/claude-fable-5-2.md`.
 | 5 Review files untracked | `previous.md` is a byte copy taken at job start, also used for the promotion check and as the backup. `--no-previous` on first reviews (section 7.7) |
 | 6 Head not pinned | Per-job `git clone --shared` with pinned refs. Snapshot replay. Head check at start-up and at reconcile |
 | 7 Output path by prompt only | `REVIEWS_DIR` and `TMPDIR` set. Skill edit 1 (section 7.9) |
-| 8 `--bare` drops project context, skill and MCP ambiguity | Project CLAUDE.md files from the merge-base in the addendum. Assertions on `system/init` and the skill version line. `mcpServers` wrapper fixed |
+| 8 `--bare` drops the skill (S4), CLAUDE.md loading and MCP ambiguity | No `--bare`. CLAUDE.md loading disabled, project CLAUDE.md files from the merge-base in the addendum. Assertions on `system/init` and the skill version line. `mcpServers` wrapper fixed |
 | 9 Identity and concurrency | Surrogate keys, file ID assigned at write, per-PR writer lock, export before re-review, queue not fail (D8, section 5.3) |
 | 10 Export under the linter | `human pass` log kind (skill edit 2). Severity changes as log rows. Voided findings leave Findings. Lint-failing files read-only |
 | 11 Outbound channels through rendering and persistence | Sanitised rendering and CSP (11.4). Prose-bearing overlay writes need approval. Length caps. Files treated as untrusted (section 14) |
