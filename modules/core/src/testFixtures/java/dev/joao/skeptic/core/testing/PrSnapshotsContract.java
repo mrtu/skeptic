@@ -22,6 +22,18 @@ public abstract class PrSnapshotsContract {
     }
 
     static PrSnapshot snapshot(PrNumber pr, char head, String syncedAt, String title) {
+        var context = new dev.joao.skeptic.core.pr.PrContext(
+                pr,
+                title,
+                "octocat",
+                "PR body",
+                "open",
+                "master",
+                sha('0'),
+                List.of(PrNumber.of(100)),
+                List.of("ENG-1"),
+                List.of(),
+                List.of());
         return new PrSnapshot(
                 pr,
                 title,
@@ -32,9 +44,7 @@ public abstract class PrSnapshotsContract {
                 sha('0'),
                 sha('9'),
                 Instant.parse(syncedAt),
-                List.of(PrNumber.of(100)),
-                List.of("ENG-1"),
-                "{\"number\":" + pr + "}");
+                context);
     }
 
     @Test

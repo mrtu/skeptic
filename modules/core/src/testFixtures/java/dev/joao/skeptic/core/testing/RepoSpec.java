@@ -23,11 +23,20 @@ public record RepoSpec(List<CommitSpec> commits, Map<String, String> refs) {
         refs = Map.copyOf(refs);
     }
 
-    /** A commit with a name unique within the spec, parent names, and the full tree (path to content). */
-    public record CommitSpec(String name, List<String> parents, Map<String, String> tree) {
+    /**
+     * A commit with a name unique within the spec, parent names, and the full tree (path to content).
+     *
+     * @param modes file modes (octal: 100644, 100755, 120000, 160000). Files not in this map default to 100644
+     */
+    public record CommitSpec(String name, List<String> parents, Map<String, String> tree, Map<String, String> modes) {
         public CommitSpec {
             parents = List.copyOf(parents);
             tree = Map.copyOf(tree);
+            modes = Map.copyOf(modes);
+        }
+
+        public CommitSpec(String name, List<String> parents, Map<String, String> tree) {
+            this(name, parents, tree, Map.of());
         }
     }
 
@@ -40,7 +49,13 @@ public record RepoSpec(List<CommitSpec> commits, Map<String, String> refs) {
         private final Map<String, String> refs = new LinkedHashMap<>();
 
         public Builder commit(String name, List<String> parents, Map<String, String> tree) {
-            commits.add(new CommitSpec(name, parents, tree));
+            commits.add(new CommitSpec(name, parents, tree, Map.of()));
+            return this;
+        }
+
+        /** A commit with explicit file modes. */
+        public Builder commit(String name, List<String> parents, Map<String, String> tree, Map<String, String> modes) {
+            commits.add(new CommitSpec(name, parents, tree, modes));
             return this;
         }
 

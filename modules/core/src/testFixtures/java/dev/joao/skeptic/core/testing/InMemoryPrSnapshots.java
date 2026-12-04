@@ -39,6 +39,15 @@ public final class InMemoryPrSnapshots implements PrSnapshots {
                 .toList();
     }
 
+    @Override
+    public synchronized List<PrNumber> list() {
+        return snapshots.stream()
+                .map(PrSnapshot::pr)
+                .distinct()
+                .sorted(Comparator.comparing(PrNumber::value))
+                .toList();
+    }
+
     synchronized List<PrSnapshot> all() {
         return new ArrayList<>(snapshots);
     }

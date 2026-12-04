@@ -14,7 +14,9 @@ import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -65,11 +67,48 @@ public abstract class CodeFactsContract {
             }
             """;
 
+    public static final String GENERIC = """
+            package io.example.app;
+
+            import java.util.List;
+
+            public class Generic<T> {
+                private T value;
+
+                public T get() { return value; }
+                public void set(T v) { value = v; }
+
+                public static class Nested {
+                    public void nested() {}
+                }
+            }
+            """;
+
+    public static final String OVERLOAD = """
+            package io.example.app;
+
+            public class Overload {
+                public void process(String s) {}
+                public void process(int x) {}
+                public void process(String s, int x) {}
+
+                public void caller() {
+                    process("text");
+                    process(42);
+                    process("text", 42);
+                    this.process("ref");
+                    Unknown.missing("unresolved");
+                }
+            }
+            """;
+
     /** Repo path to content. Indexed together at {@link #COMMIT}. */
     public static final Map<String, String> SOURCES = Map.of(
             "core/src/Greeter.java", GREETER,
             "core/src/Hello.java", HELLO,
-            "app/App.java", APP);
+            "app/App.java", APP,
+            "app/Generic.java", GENERIC,
+            "app/Overload.java", OVERLOAD);
 
     public static final SymbolId GREETER_ID = SymbolId.of("io.example.app.Greeter");
     public static final SymbolId GREET = SymbolId.of("io.example.app.Greeter#greet(java.lang.String)");
@@ -80,6 +119,17 @@ public abstract class CodeFactsContract {
     public static final SymbolId APP_ID = SymbolId.of("io.example.app.App");
     public static final SymbolId MAIN = SymbolId.of("io.example.app.App#main(java.lang.String[])");
     public static final SymbolId LAMBDA = SymbolId.of("io.example.app.App#main(java.lang.String[])$lambda1");
+    public static final SymbolId GENERIC_ID = SymbolId.of("io.example.app.Generic");
+    public static final SymbolId GENERIC_GET = SymbolId.of("io.example.app.Generic#get()");
+    public static final SymbolId GENERIC_SET = SymbolId.of("io.example.app.Generic#set(java.lang.Object)");
+    public static final SymbolId NESTED = SymbolId.of("io.example.app.Generic$Nested");
+    public static final SymbolId NESTED_METHOD = SymbolId.of("io.example.app.Generic$Nested#nested()");
+    public static final SymbolId OVERLOAD_ID = SymbolId.of("io.example.app.Overload");
+    public static final SymbolId PROCESS_STRING = SymbolId.of("io.example.app.Overload#process(java.lang.String)");
+    public static final SymbolId PROCESS_INT = SymbolId.of("io.example.app.Overload#process(int)");
+    public static final SymbolId PROCESS_BOTH = SymbolId.of("io.example.app.Overload#process(java.lang.String,int)");
+    public static final SymbolId CALLER = SymbolId.of("io.example.app.Overload#caller()");
+    public static final SymbolId UNRESOLVED = SymbolId.of("?#missing(1)");
 
     /** Indexes {@link #SOURCES} at {@link #COMMIT} and nothing else. */
     protected abstract CodeFacts index(CommitSha commit, Map<String, String> sources);
@@ -99,7 +149,7 @@ public abstract class CodeFactsContract {
     void reportsIndexStatus() {
         assertThat(facts.status(COMMIT)).hasValueSatisfying(s -> {
             assertThat(s.state()).isEqualTo(IndexStatus.State.READY);
-            assertThat(s.files()).isEqualTo(3);
+            assertThat(s.files()).isEqualTo(5);
         });
         assertThat(facts.status(NOT_INDEXED)).isEmpty();
         assertThat(facts.symbol(NOT_INDEXED, MAIN)).isEmpty();
@@ -177,5 +227,92 @@ public abstract class CodeFactsContract {
         assertThat(facts.entryPoints(COMMIT))
                 .extracting(EntryPointFact::symbol, EntryPointFact::kind)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(MAIN, EntryPointKind.MAIN));
+    }
+
+    @Test
+    void containsLambdaEdgeFromEnclosingMethod() {
+        // main contains a lambda, so there should be a CONTAINS_LAMBDA edge from MAIN to LAMBDA
+        assertThat(facts.referencesFrom(COMMIT, MAIN))
+                .filteredOn(r -> r.kind() == ReferenceKind.CONTAINS_LAMBDA)
+                .extracting(ReferenceFact::target)
+                .containsExactly(LAMBDA);
+    }
+
+    @Test
+    void referenceAtFindsCallAtPosition() {
+        // Line 6, column 11 is inside "g.greet(" call
+        Optional<ReferenceFact> ref = facts.referenceAt(COMMIT, RepoPath.of("app/App.java"), 6, 11);
+        assertThat(ref).hasValueSatisfying(r -> {
+            assertThat(r.target()).isEqualTo(GREET);
+            assertThat(r.kind()).isEqualTo(ReferenceKind.CALL);
+        });
+    }
+
+    @Test
+    void referencesInListsAllReferencesInFile() {
+        List<ReferenceFact> refs = facts.referencesIn(COMMIT, RepoPath.of("app/App.java"));
+        assertThat(refs).isNotEmpty();
+        assertThat(refs).extracting(ReferenceFact::kind).contains(ReferenceKind.CONSTRUCTOR_CALL, ReferenceKind.CALL);
+    }
+
+    @Test
+    void bulkSymbolsStreamMustBeClosed() {
+        try (var stream = facts.symbols(COMMIT)) {
+            assertThat(stream).isNotNull();
+            long count = stream.count();
+            assertThat(count).isGreaterThan(0);
+        }
+    }
+
+    @Test
+    void bulkReferencesStreamMustBeClosed() {
+        try (var stream = facts.references(COMMIT)) {
+            assertThat(stream).isNotNull();
+            long count = stream.count();
+            assertThat(count).isGreaterThan(0);
+        }
+    }
+
+    @Test
+    void resolvesOverloadsBySignature() {
+        assertThat(facts.symbol(COMMIT, PROCESS_STRING).orElseThrow().name()).isEqualTo("process");
+        assertThat(facts.symbol(COMMIT, PROCESS_INT).orElseThrow().name()).isEqualTo("process");
+        assertThat(facts.symbol(COMMIT, PROCESS_BOTH).orElseThrow().name()).isEqualTo("process");
+        assertThat(facts.referencesFrom(COMMIT, CALLER))
+                .filteredOn(r -> r.kind() == ReferenceKind.CALL)
+                .extracting(ReferenceFact::target)
+                .contains(PROCESS_STRING, PROCESS_INT, PROCESS_BOTH);
+    }
+
+    @Test
+    void handlesGenericTypes() {
+        SymbolFact generic = facts.symbol(COMMIT, GENERIC_ID).orElseThrow();
+        assertThat(generic.kind()).isEqualTo(SymbolKind.CLASS);
+        assertThat(facts.symbol(COMMIT, GENERIC_GET)).isPresent();
+        assertThat(facts.symbol(COMMIT, GENERIC_SET)).isPresent();
+    }
+
+    @Test
+    void handlesNestedTypes() {
+        SymbolFact nested = facts.symbol(COMMIT, NESTED).orElseThrow();
+        assertThat(nested.kind()).isEqualTo(SymbolKind.CLASS);
+        assertThat(nested.enclosing()).contains(GENERIC_ID);
+        assertThat(facts.symbol(COMMIT, NESTED_METHOD)).isPresent();
+    }
+
+    @Test
+    void handlesMethodReferences() {
+        assertThat(facts.referencesFrom(COMMIT, CALLER))
+                .filteredOn(r -> r.kind() == ReferenceKind.METHOD_REF)
+                .extracting(ReferenceFact::target)
+                .contains(PROCESS_STRING);
+    }
+
+    @Test
+    void handlesUnresolvedCalls() {
+        assertThat(facts.referencesFrom(COMMIT, CALLER))
+                .filteredOn(r -> r.kind() == ReferenceKind.CALL && r.confidence() == Confidence.NAME)
+                .extracting(ReferenceFact::target)
+                .contains(UNRESOLVED);
     }
 }

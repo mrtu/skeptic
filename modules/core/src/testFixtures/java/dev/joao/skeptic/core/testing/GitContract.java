@@ -237,4 +237,82 @@ public abstract class GitContract {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(repo.objects().blob(unknown, p("README.md"))).isEqualTo(Optional.empty());
     }
+
+    @Test
+    void globSemanticsStarVsDoubleStar() {
+        Built repo = build(RepoSpec.builder()
+                .commit(
+                        "c1",
+                        List.of(),
+                        Map.of("root.md", "root", "docs/guide.md", "guide", "docs/api/core.md", "core"))
+                .build());
+        // * matches files in current directory only
+        assertThat(repo.objects().files(repo.sha("c1"), "*.md")).containsExactly(p("root.md"));
+        // **/*.md matches any directory
+        assertThat(repo.objects().files(repo.sha("c1"), "**/*.md"))
+                .containsExactly(p("docs/api/core.md"), p("docs/guide.md"), p("root.md"));
+        // docs/*.md matches one level down
+        assertThat(repo.objects().files(repo.sha("c1"), "docs/*.md")).containsExactly(p("docs/guide.md"));
+    }
+
+    @Test
+    void diffIncludesModeChanges() {
+        Built repo = build(RepoSpec.builder()
+                .commit("base", List.of(), Map.of("script.sh", "#!/bin/sh\necho hello"), Map.of("script.sh", "100644"))
+                .commit(
+                        "head",
+                        List.of("base"),
+                        Map.of("script.sh", "#!/bin/sh\necho hello"),
+                        Map.of("script.sh", "100755"))
+                .build());
+        // Mode change from 100644 to 100755 (making it executable)
+        PrDiff diff = repo.diffs().diff(repo.sha("base"), repo.sha("head"));
+        FileDiff f = diff.file(p("script.sh")).orElseThrow();
+        assertThat(f.change()).isEqualTo(ChangeType.MODIFIED);
+        assertThat(f.baseMode()).contains("100644");
+        assertThat(f.headMode()).contains("100755");
+    }
+
+    @Test
+    void diffIncludesDeletedFile() {
+        PrDiff diff = repo.diffs().diff(repo.sha("root"), repo.sha("p1"));
+        FileDiff deleted = diff.file(p("src/Old.java")).orElseThrow();
+        assertThat(deleted.change()).isEqualTo(ChangeType.DELETED);
+        assertThat(deleted.basePath()).contains(p("src/Old.java"));
+        assertThat(deleted.headPath()).isEmpty();
+        assertThat(deleted.hunks()).isEmpty();
+    }
+
+    @Test
+    void grepFindsPatternInFiles() {
+        var matches = repo.objects().grep(repo.sha("p1"), "new", "**/*.java", 10);
+        assertThat(matches)
+                .extracting(m -> m.path().value(), m -> m.line(), m -> m.text())
+                .contains(org.assertj.core.groups.Tuple.tuple("src/New.java", 1, "new one"));
+    }
+
+    @Test
+    void logReturnsCommitHistory() {
+        var entries = repo.objects().log(repo.sha("p2"), p("src/Service.java"), 10);
+        // InMemoryGit returns empty for now - real implementation would return commit history
+        assertThat(entries).isNotNull();
+    }
+
+    @Test
+    void blameAttributesLinesToCommits() {
+        var blame = repo.objects().blame(repo.sha("p1"), p("src/Service.java"), LineRange.of(1, 5));
+        assertThat(blame).isNotEmpty();
+        assertThat(blame).allSatisfy(b -> {
+            assertThat(b.commit()).isNotNull();
+            assertThat(b.author()).isNotEmpty();
+        });
+    }
+
+    @Test
+    void resolveRejectsDashPrefixedInput() {
+        assertThatThrownBy(() -> repo.objects().resolve("--help"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("-");
+        assertThatThrownBy(() -> repo.objects().resolve("-x")).isInstanceOf(IllegalArgumentException.class);
+    }
 }

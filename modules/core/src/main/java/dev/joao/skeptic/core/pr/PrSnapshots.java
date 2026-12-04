@@ -20,4 +20,7 @@ public interface PrSnapshots {
 
     /** Every head synced for a PR, newest first. */
     List<PrSnapshot> history(PrNumber pr);
+
+    /** All synced PRs, ordered by PR number. */
+    List<PrNumber> list();
 }

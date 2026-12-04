@@ -10,7 +10,7 @@ import java.util.Optional;
  * Reads the overlay for netspring, joined to the code at a viewed commit (DESIGN §9.6). Staleness is
  * relative to {@code viewed}.
  *
- * <p>Implementation: {@code overlay}. Fake: {@code InMemoryOverlay}. Contract: {@code OverlayQueryContract}.
+ * <p>Implementation: {@code overlay}. Fake: {@code InMemoryOverlay}.
  */
 public interface OverlayQuery {
     /** The netspring commit the overlay was generated from. Empty when no overlay is configured. */

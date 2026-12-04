@@ -81,14 +81,20 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
                 .findFirst();
         FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
         List<Anchor> anchors = s.anchors().stream()
-                .map(a -> new Anchor(
-                        a.side() == Side.HEAD ? scope.head() : diff.mergeBase(),
-                        a.path(),
-                        a.side(),
-                        a.lines(),
-                        sha256(a.quotedText()),
-                        a.role(),
-                        false))
+                .map(a -> {
+                    CommitSha commit = a.side() == Side.HEAD ? scope.head() : diff.mergeBase();
+                    String actualText = git.blob(commit, a.path())
+                            .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
+                            .map(content -> {
+                                List<String> lines = List.of(content.split("\n", -1));
+                                return String.join(
+                                        "\n",
+                                        lines.subList(
+                                                a.lines().start() - 1, a.lines().end()));
+                            })
+                            .orElse("");
+                    return new Anchor(commit, a.path(), a.side(), a.lines(), sha256(actualText), a.role(), false);
+                })
                 .toList();
         findings.put(
                 key,
@@ -154,8 +160,8 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
             return;
         }
         String actual = String.join("\n", lines.subList(r.start() - 1, r.end()));
-        if (!actual.strip().equals(a.quotedText().strip())) {
-            errors.add(a.path() + ":" + r + " does not match the quoted text");
+        if (!actual.equals(a.quotedText())) {
+            errors.add(a.path() + ":" + r + " does not match the quoted text (expected exact match)");
         }
     }
 
@@ -192,6 +198,22 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     @Override
     public synchronized Optional<FindingView> finding(FindingKey key) {
         return Optional.ofNullable(findings.get(key));
+    }
+
+    @Override
+    public synchronized Map<dev.joao.skeptic.core.model.FindingFileId, FindingView> pendingDecisions(PrNumber pr) {
+        return findings.values().stream()
+                .filter(f -> f.pr().equals(pr) && f.status() == FindingStatus.OPEN)
+                .filter(f -> f.fileId().isPresent())
+                .collect(LinkedHashMap::new, (map, f) -> map.put(f.fileId().get(), f), LinkedHashMap::putAll);
+    }
+
+    @Override
+    public synchronized Map<dev.joao.skeptic.core.model.FindingFileId, dev.joao.skeptic.core.model.Disposition>
+            latestDispositions(PrNumber pr) {
+        return dispositions.stream()
+                .filter(d -> d.id().pr().equals(pr))
+                .collect(LinkedHashMap::new, (map, d) -> map.put(d.id(), d.disposition()), LinkedHashMap::putAll);
     }
 
     public synchronized List<DispositionSubmission> dispositions() {

@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.model.SymbolId;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Raw facts from the Java index for one commit: declarations, references, overrides and entry points.
@@ -24,8 +25,31 @@ public interface CodeFacts {
     /** The innermost symbol whose declaration contains the position. Columns are 1-based. */
     Optional<SymbolId> symbolAt(CommitSha commit, RepoPath path, int line, int column);
 
+    /**
+     * The reference at the given position, for go-to-definition from a use site. Returns the
+     * reference whose range contains the position. Columns are 1-based.
+     */
+    Optional<ReferenceFact> referenceAt(CommitSha commit, RepoPath path, int line, int column);
+
+    /** Every reference in a file, in source order. */
+    List<ReferenceFact> referencesIn(CommitSha commit, RepoPath path);
+
     /** Every symbol declared in a file, outermost first, then in source order. */
     List<SymbolFact> symbolsIn(CommitSha commit, RepoPath path);
+
+    /**
+     * All symbols declared at the commit. Use for bulk enumeration such as graph diff and path
+     * search. Symbols are streamed to avoid loading the entire index into memory. Callers must
+     * close the stream (try-with-resources).
+     */
+    Stream<SymbolFact> symbols(CommitSha commit);
+
+    /**
+     * All references at the commit. Use for bulk enumeration such as graph diff and path search.
+     * References are streamed to avoid loading the entire index into memory. Callers must close
+     * the stream (try-with-resources).
+     */
+    Stream<ReferenceFact> references(CommitSha commit);
 
     /** Symbols whose simple name or id contains {@code query}, case-insensitively, at most {@code limit}. */
     List<SymbolFact> search(CommitSha commit, String query, int limit);

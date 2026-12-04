@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.NamePosition;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.SourceLocation;
@@ -24,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * {@link CodeFacts} built by hand, one commit at a time.
@@ -75,6 +77,27 @@ public final class InMemoryCodeFacts implements CodeFacts {
                                 && s.location().lines().contains(line))
                         .min(Comparator.comparingInt(s -> s.location().lines().length()))
                         .map(SymbolFact::id));
+    }
+
+    @Override
+    public Optional<ReferenceFact> referenceAt(CommitSha commit, RepoPath path, int line, int column) {
+        return facts(commit)
+                .flatMap(f -> f.references.stream()
+                        .filter(r -> r.path().equals(path)
+                                && r.line() == line
+                                && r.column() <= column
+                                && column < r.endColumn())
+                        .findFirst());
+    }
+
+    @Override
+    public List<ReferenceFact> referencesIn(CommitSha commit, RepoPath path) {
+        return facts(commit)
+                .map(f -> f.references.stream()
+                        .filter(r -> r.path().equals(path))
+                        .sorted(Comparator.comparingInt(ReferenceFact::line).thenComparingInt(ReferenceFact::column))
+                        .toList())
+                .orElse(List.of());
     }
 
     @Override
@@ -146,6 +169,16 @@ public final class InMemoryCodeFacts implements CodeFacts {
         return facts(commit).map(f -> List.copyOf(f.entryPoints)).orElse(List.of());
     }
 
+    @Override
+    public Stream<SymbolFact> symbols(CommitSha commit) {
+        return facts(commit).map(f -> f.symbols.values().stream()).orElse(Stream.empty());
+    }
+
+    @Override
+    public Stream<ReferenceFact> references(CommitSha commit) {
+        return facts(commit).map(f -> f.references.stream()).orElse(Stream.empty());
+    }
+
     /** Builder for one commit's facts. Ids are written as strings for brevity. */
     public static final class CommitFacts {
         private final CommitSha commit;
@@ -183,6 +216,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
                     name,
                     Optional.empty(),
                     new SourceLocation(RepoPath.of(path), LineRange.of(startLine, endLine)),
+                    new NamePosition(startLine, 1, name.length() + 1),
                     enclosing,
                     Set.of("public"),
                     List.of()));
@@ -225,6 +259,8 @@ public final class InMemoryCodeFacts implements CodeFacts {
                     RepoPath.of(path),
                     line,
                     1,
+                    line,
+                    10,
                     Confidence.RESOLVED));
         }
 
@@ -236,6 +272,8 @@ public final class InMemoryCodeFacts implements CodeFacts {
                     RepoPath.of(path),
                     line,
                     1,
+                    line,
+                    10,
                     Confidence.RESOLVED));
         }
 

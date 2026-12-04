@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
 public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
     private static final int RENAME_THRESHOLD = 50;
 
-    private record Commit(CommitSha sha, List<CommitSha> parents, Map<String, String> tree) {}
+    private record Commit(
+            CommitSha sha, List<CommitSha> parents, Map<String, String> tree, Map<String, String> modes) {}
 
     private final Map<CommitSha, Commit> commits = new LinkedHashMap<>();
     private final Map<String, CommitSha> names = new LinkedHashMap<>();
@@ -46,7 +47,10 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         for (RepoSpec.CommitSpec c : spec.commits()) {
             List<CommitSha> parents = c.parents().stream().map(git::sha).toList();
             CommitSha sha = hash(c.name(), parents, c.tree());
-            git.commits.put(sha, new Commit(sha, parents, new TreeMap<>(c.tree())));
+            Map<String, String> modes = new TreeMap<>(c.modes());
+            // Fill in default mode for files not explicitly specified
+            c.tree().keySet().forEach(path -> modes.putIfAbsent(path, "100644"));
+            git.commits.put(sha, new Commit(sha, parents, new TreeMap<>(c.tree()), modes));
             git.names.put(c.name(), sha);
         }
         spec.refs().forEach((ref, name) -> git.refs.put(ref, git.sha(name)));
@@ -98,6 +102,9 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
 
     @Override
     public Optional<CommitSha> resolve(String ref) {
+        if (ref.startsWith("-")) {
+            throw new IllegalArgumentException("ref must not start with -: " + ref);
+        }
         if (refs.containsKey(ref)) {
             return Optional.of(refs.get(ref));
         }
@@ -153,6 +160,59 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
                 .toList();
     }
 
+    @Override
+    public List<dev.joao.skeptic.core.git.GrepMatch> grep(
+            CommitSha commit, String pattern, String pathGlob, int limit) {
+        Pattern p = Pattern.compile(pattern);
+        Pattern pg = globToRegex(pathGlob);
+        return commit(commit).tree().entrySet().stream()
+                .filter(e -> pg.matcher(e.getKey()).matches())
+                .flatMap(e -> {
+                    String[] lines = e.getValue().split("\n", -1);
+                    List<dev.joao.skeptic.core.git.GrepMatch> matches = new ArrayList<>();
+                    for (int i = 0; i < lines.length; i++) {
+                        if (p.matcher(lines[i]).find()) {
+                            matches.add(
+                                    new dev.joao.skeptic.core.git.GrepMatch(RepoPath.of(e.getKey()), i + 1, lines[i]));
+                        }
+                    }
+                    return matches.stream();
+                })
+                .limit(limit)
+                .toList();
+    }
+
+    @Override
+    public List<dev.joao.skeptic.core.git.LogEntry> log(CommitSha commit, RepoPath path, int limit) {
+        List<dev.joao.skeptic.core.git.LogEntry> result = new ArrayList<>();
+        Set<CommitSha> seen = new HashSet<>();
+        ArrayDeque<CommitSha> queue = new ArrayDeque<>(List.of(commit));
+
+        while (!queue.isEmpty() && result.size() < limit) {
+            CommitSha c = queue.removeFirst();
+            if (!seen.add(c)) {
+                continue;
+            }
+            Commit cm = commit(c);
+            // Check if this commit touches the path
+            if (cm.tree().containsKey(path.value())) {
+                result.add(new dev.joao.skeptic.core.git.LogEntry(
+                        c,
+                        "author",
+                        java.time.Instant.EPOCH,
+                        "commit " + c.hex().substring(0, 7)));
+            }
+            queue.addAll(cm.parents());
+        }
+        return result;
+    }
+
+    @Override
+    public List<dev.joao.skeptic.core.git.BlameLine> blame(CommitSha commit, RepoPath path, LineRange lines) {
+        // Simple implementation: attribute all lines to the given commit
+        return List.of(new dev.joao.skeptic.core.git.BlameLine(commit, "author", lines));
+    }
+
     /** Git pathspec glob: {@code **}{@code /} matches zero or more directories, {@code *} stays within one. */
     static Pattern globToRegex(String glob) {
         StringBuilder re = new StringBuilder();
@@ -179,22 +239,29 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
     public PrDiff diff(CommitSha base, CommitSha head) {
         CommitSha mb = mergeBase(base, head)
                 .orElseThrow(() -> new IllegalArgumentException("no common history: " + base + " " + head));
-        return new PrDiff(mb, head, diffTrees(commit(mb).tree(), commit(head).tree()));
+        return new PrDiff(mb, head, diffTrees(commit(mb), commit(head)));
     }
 
-    private static List<FileDiff> diffTrees(Map<String, String> a, Map<String, String> b) {
+    private List<FileDiff> diffTrees(Commit a, Commit b) {
         List<FileDiff> out = new ArrayList<>();
         Set<String> deleted = new TreeSet<>();
         Set<String> added = new TreeSet<>();
-        for (String path : a.keySet()) {
-            if (!b.containsKey(path)) {
+        for (String path : a.tree().keySet()) {
+            if (!b.tree().containsKey(path)) {
                 deleted.add(path);
-            } else if (!a.get(path).equals(b.get(path))) {
-                out.add(fileDiff(ChangeType.MODIFIED, path, a.get(path), path, b.get(path), 0));
+            } else {
+                String aContent = a.tree().get(path);
+                String bContent = b.tree().get(path);
+                String aMode = a.modes().getOrDefault(path, "100644");
+                String bMode = b.modes().getOrDefault(path, "100644");
+                // Modified if content changed OR mode changed
+                if (!aContent.equals(bContent) || !aMode.equals(bMode)) {
+                    out.add(fileDiff(ChangeType.MODIFIED, path, aContent, path, bContent, 0, a, b));
+                }
             }
         }
-        for (String path : b.keySet()) {
-            if (!a.containsKey(path)) {
+        for (String path : b.tree().keySet()) {
+            if (!a.tree().containsKey(path)) {
                 added.add(path);
             }
         }
@@ -202,20 +269,29 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
             String best = null;
             int bestScore = -1;
             for (String to : added) {
-                int score = similarity(a.get(from), b.get(to));
+                int score = similarity(a.tree().get(from), b.tree().get(to));
                 if (score > bestScore) {
                     best = to;
                     bestScore = score;
                 }
             }
             if (best != null && bestScore >= RENAME_THRESHOLD) {
-                out.add(fileDiff(ChangeType.RENAMED, from, a.get(from), best, b.get(best), bestScore));
+                out.add(fileDiff(
+                        ChangeType.RENAMED,
+                        from,
+                        a.tree().get(from),
+                        best,
+                        b.tree().get(best),
+                        bestScore,
+                        a,
+                        b));
                 deleted.remove(from);
                 added.remove(best);
             }
         }
-        deleted.forEach(p -> out.add(fileDiff(ChangeType.DELETED, p, a.get(p), null, "", 0)));
-        added.forEach(p -> out.add(fileDiff(ChangeType.ADDED, null, "", p, b.get(p), 0)));
+        deleted.forEach(p -> out.add(fileDiff(ChangeType.DELETED, p, a.tree().get(p), null, "", 0, a, b)));
+        added.forEach(
+                p -> out.add(fileDiff(ChangeType.ADDED, null, "", p, b.tree().get(p), 0, a, b)));
         out.sort(Comparator.comparing(FileDiff::path));
         return out;
     }
@@ -237,16 +313,33 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         return s.indexOf('\0') >= 0;
     }
 
-    private static FileDiff fileDiff(
-            ChangeType type, String basePath, String base, String headPath, String head, int similarity) {
+    private FileDiff fileDiff(
+            ChangeType type,
+            String basePath,
+            String base,
+            String headPath,
+            String head,
+            int similarity,
+            Commit baseCommit,
+            Commit headCommit) {
         boolean binary = isBinary(base) || isBinary(head);
+        Optional<String> baseMode = basePath == null
+                ? Optional.empty()
+                : Optional.ofNullable(baseCommit.modes().get(basePath)).or(() -> Optional.of("100644"));
+        Optional<String> headMode = headPath == null
+                ? Optional.empty()
+                : Optional.ofNullable(headCommit.modes().get(headPath)).or(() -> Optional.of("100644"));
+        // Deleted files have no hunks (nothing to show)
+        boolean noHunks = binary || type == ChangeType.DELETED;
         return new FileDiff(
                 type,
                 Optional.ofNullable(basePath).map(RepoPath::of),
                 Optional.ofNullable(headPath).map(RepoPath::of),
+                baseMode,
+                headMode,
                 similarity,
                 binary,
-                binary ? List.of() : LineDiff.hunks(base, head, 3));
+                noHunks ? List.of() : LineDiff.hunks(base, head, 3));
     }
 
     @Override
@@ -259,7 +352,7 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         }
         String target = b.containsKey(path.value()) ? path.value() : null;
         if (target == null) {
-            target = diffTrees(a, b).stream()
+            target = diffTrees(commit(from), commit(to)).stream()
                     .filter(f ->
                             f.change() == ChangeType.RENAMED && f.basePath().equals(Optional.of(path)))
                     .map(f -> f.headPath().orElseThrow().value())

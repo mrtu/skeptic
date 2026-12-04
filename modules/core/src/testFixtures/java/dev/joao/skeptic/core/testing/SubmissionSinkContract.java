@@ -207,4 +207,51 @@ public abstract class SubmissionSinkContract {
                                 scope, new HintSubmission(HintKind.RISK, Optional.empty(), Optional.empty(), tooLong))))
                 .isNotEmpty();
     }
+
+    @Test
+    void baseAnchorsOnNonLinearHistoryUseMergeBase() {
+        // Non-linear: base tip has commit C, but merge-base is B
+        // A -> B -> C (base tip, has different content)
+        //       \-> D (head)
+        InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
+                .commit("A", List.of(), Map.of("Svc.java", "class Svc {\n  int x;\n}\n"))
+                .commit("B", List.of("A"), Map.of("Svc.java", "class Svc {\n  int x;\n  int y;\n}\n"))
+                .commit("C", List.of("B"), Map.of("Svc.java", "class Svc {\n  int x;\n  int z;\n}\n"))
+                .commit("D", List.of("B"), Map.of("Svc.java", "class Svc {\n  int x;\n  long y;\n}\n"))
+                .ref("refs/heads/main", "C")
+                .build());
+        Findings f = create(git, git);
+        ReviewScope s =
+                new ReviewScope(JobId.of("01J00000000000000000000000"), PR, git.sha("B"), git.sha("D"), Set.of());
+        // Base anchor should check text at merge-base B, not base tip C
+        var baseAnchor = new AnchorInput(Side.BASE, SVC, LineRange.line(3), "  int y;", AnchorRole.PRIMARY);
+        assertThat(f.sink().submitFinding(s, finding(W1, Introduced.INTRODUCED, baseAnchor)))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+    }
+
+    @Test
+    void quotedTextIsComparedExactly() {
+        // With leading/trailing whitespace that must match exactly
+        var anchor = primary(3, "  long b;  ");
+        assertThat(errors(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, anchor))))
+                .anySatisfy(e -> assertThat(e).contains("does not match"));
+        // Exact match succeeds
+        var exactAnchor = primary(3, "  long b;");
+        assertThat(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, exactAnchor)))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+    }
+
+    @Test
+    void quotedSha256HashesTextAtAnchor() {
+        var anchor = primary(3, "  long b;");
+        SubmissionResult r = findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, anchor));
+        assertThat(r).isInstanceOf(SubmissionResult.Accepted.class);
+        FindingKey key = FindingKey.of(((SubmissionResult.Accepted) r).key());
+        FindingView view = findings.query().finding(key).orElseThrow();
+        // Hash should be of the text read at the anchor, not the submitted text
+        String expectedHash = InMemoryFindings.sha256("  long b;");
+        assertThat(view.anchors()).singleElement().satisfies(a -> {
+            assertThat(a.quotedSha256()).isEqualTo(expectedHash);
+        });
+    }
 }

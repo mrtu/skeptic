@@ -101,4 +101,56 @@ public abstract class ProcessRunnerContract {
         assertThat(out).isEqualTo("hello");
         assertThat(p.isAlive()).isFalse();
     }
+
+    @Test
+    void cleanEnvironmentUsesOnlyProvidedVars() {
+        ProcessResult r = runner().run(ProcessSpec.of("sh", "-c", "printf %s \"$SKEPTIC_X:$PATH\"")
+                .in(dir)
+                .env(Map.of("SKEPTIC_X", "value"))
+                .cleanEnvironment()
+                .build());
+        // Should only have SKEPTIC_X, not PATH from parent
+        assertThat(r.stdoutText()).isEqualTo("value:");
+    }
+
+    @Test
+    void terminateKillsProcess() throws Exception {
+        RunningProcess p = runner().start(ProcessSpec.of("sleep", "30").in(dir).build());
+        assertThat(p.isAlive()).isTrue();
+        p.terminate(Duration.ofMillis(500));
+        assertThat(p.isAlive()).isFalse();
+    }
+
+    @Test
+    void stdinIsClosedByDefault() throws Exception {
+        // cat with no stdin should exit immediately with no output
+        RunningProcess p = runner().start(ProcessSpec.of("cat").in(dir).build());
+        int exitCode = p.waitFor(Duration.ofSeconds(2)).orElse(-1);
+        assertThat(exitCode).isZero();
+        String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(out).isEmpty();
+    }
+
+    @Test
+    void stdinStreamCanBeWritten() throws Exception {
+        RunningProcess p = runner().start(ProcessSpec.of("cat").in(dir).build());
+        p.stdin().write("stream test".getBytes(StandardCharsets.UTF_8));
+        p.stdin().close();
+        String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor()).isZero();
+        assertThat(out).isEqualTo("stream test");
+    }
+
+    @Test
+    void outputCanBeRedirectedToFile() throws Exception {
+        Path outFile = dir.resolve("output.txt");
+        ProcessResult r = runner().run(ProcessSpec.of("printf", "file output")
+                .in(dir)
+                .stdoutToFile(outFile)
+                .build());
+        assertThat(r.exitCode()).isZero();
+        // Output should be in file, not captured
+        assertThat(r.stdoutText()).isEmpty();
+        assertThat(Files.readString(outFile)).isEqualTo("file output");
+    }
 }

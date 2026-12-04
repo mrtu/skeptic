@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.Edge;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.code.SymbolKind;
@@ -166,5 +167,42 @@ public abstract class CodeIntelContract {
         assertThat(diff.added()).containsExactly(new Edge(s(RUN), s(SAVE), ReferenceKind.CALL));
         assertThat(diff.removed()).containsExactly(new Edge(s(RUN), s(SQL_SAVE), ReferenceKind.CALL));
         assertThat(intel.graphDiff(BASE, HEAD, Optional.of(s(API))).added()).isEmpty();
+    }
+
+    @Test
+    void pathThroughLambdaToEntryPoint() {
+        // Add a lambda that calls HELPER
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        String lambda = "x.Service#run()$lambda1";
+        facts.at(HEAD)
+                .type("x.Api", "Api.java", 1, 10)
+                .method(API, "Api.java", 2, 5)
+                .type("x.Service", "Service.java", 1, 20)
+                .method(RUN, "Service.java", 2, 8)
+                .method(HELPER, "Service.java", 10, 12)
+                .symbol(SymbolKind.LAMBDA, lambda, "Service.java", 6, 6)
+                .reference(new ReferenceFact(
+                        s(RUN),
+                        s(lambda),
+                        ReferenceKind.CONTAINS_LAMBDA,
+                        RepoPath.of("Service.java"),
+                        6,
+                        10,
+                        6,
+                        20,
+                        Confidence.RESOLVED))
+                .call(lambda, HELPER, "Service.java", 6)
+                .call(API, RUN, "Api.java", 3)
+                .entryPoint(API, EntryPointKind.GRAPHQL_QUERY, "GraphQL query handle");
+
+        CodeIntel intelWithLambda = intel(facts);
+        // Path from HELPER through lambda to API entry point
+        assertThat(intelWithLambda.pathsToEntryPoints(HEAD, s(HELPER), 5))
+                .extracting(p -> p.entryPoint().symbol(), p -> p.steps().size())
+                .containsExactly(tuple(s(API), 2));
+        EntryPath path = intelWithLambda.pathsToEntryPoints(HEAD, s(HELPER), 5).getFirst();
+        assertThat(path.steps())
+                .extracting(CallSite::caller, CallSite::callee)
+                .containsExactly(tuple(s(lambda), s(HELPER)), tuple(s(API), s(RUN)));
     }
 }

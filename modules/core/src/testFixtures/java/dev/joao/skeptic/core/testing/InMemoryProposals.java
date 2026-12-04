@@ -20,7 +20,8 @@ public final class InMemoryProposals implements ProposalSink {
     }
 
     @Override
-    public synchronized ProposalResult propose(OverlayProposal proposal) {
+    public synchronized ProposalResult propose(
+            dev.joao.skeptic.core.finding.ReviewScope scope, OverlayProposal proposal) {
         if (!modules.contains(proposal.module())) {
             return new ProposalResult.Rejected(List.of("unknown overlay module: " + proposal.module()));
         }

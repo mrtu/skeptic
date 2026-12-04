@@ -40,6 +40,14 @@ class FakesHonourContractsTest {
     }
 
     @Nested
+    class InMemoryFactsStoreContract extends FactsStoreContract {
+        @Override
+        protected dev.joao.skeptic.core.facts.FactsStore store() {
+            return new InMemoryFactsStore();
+        }
+    }
+
+    @Nested
     class InMemoryFindingsContract extends SubmissionSinkContract {
         @Override
         protected Findings create(GitObjects git, DiffSource diffs) {
@@ -61,13 +69,21 @@ class FakesHonourContractsTest {
                     .on(
                             ScriptedProcessRunner.cmd("sh", "-c", "printf %s \"$SKEPTIC_X\""),
                             spec -> ProcessResult.ok(spec.environment().getOrDefault("SKEPTIC_X", "")))
+                    .on(ScriptedProcessRunner.cmd("sh", "-c", "printf %s \"$SKEPTIC_X:$PATH\""), spec -> {
+                        String x = spec.environment().getOrDefault("SKEPTIC_X", "");
+                        String path = spec.inheritEnvironment()
+                                ? System.getenv("PATH")
+                                : spec.environment().getOrDefault("PATH", "");
+                        return ProcessResult.ok(x + ":" + (path == null ? "" : path));
+                    })
                     .on(
                             ScriptedProcessRunner.cmd("cat"),
                             spec -> new ProcessResult(
                                     0, spec.stdin().orElse(new byte[0]), new byte[0], Duration.ZERO, false))
                     .on(
                             ScriptedProcessRunner.cmd("sleep"),
-                            spec -> new ProcessResult(143, new byte[0], new byte[0], spec.timeout(), true));
+                            spec -> new ProcessResult(143, new byte[0], new byte[0], spec.timeout(), true))
+                    .on(ScriptedProcessRunner.cmd("printf", "file output"), ProcessResult.ok("file output"));
         }
 
         private static byte[] bytes(String s) {
@@ -94,14 +110,26 @@ class FakesHonourContractsTest {
                     .symbol(SymbolKind.LAMBDA, LAMBDA.value(), app, 7, 7)
                     .reference(new ReferenceFact(
                             MAIN,
+                            LAMBDA,
+                            ReferenceKind.CONTAINS_LAMBDA,
+                            RepoPath.of(app),
+                            7,
+                            24,
+                            7,
+                            26,
+                            Confidence.RESOLVED))
+                    .reference(new ReferenceFact(
+                            MAIN,
                             HELLO_INIT,
                             ReferenceKind.CONSTRUCTOR_CALL,
                             RepoPath.of(app),
                             5,
                             21,
+                            5,
+                            31,
                             Confidence.RESOLVED))
                     .reference(new ReferenceFact(
-                            MAIN, GREET, ReferenceKind.CALL, RepoPath.of(app), 6, 9, Confidence.RESOLVED))
+                            MAIN, GREET, ReferenceKind.CALL, RepoPath.of(app), 6, 9, 6, 19, Confidence.RESOLVED))
                     .reference(new ReferenceFact(
                             LAMBDA,
                             HELLO_INIT,
@@ -109,12 +137,55 @@ class FakesHonourContractsTest {
                             RepoPath.of(app),
                             7,
                             28,
+                            7,
+                            38,
                             Confidence.RESOLVED))
                     .reference(new ReferenceFact(
-                            LAMBDA, HELLO_GREET, ReferenceKind.CALL, RepoPath.of(app), 7, 40, Confidence.RESOLVED))
+                            LAMBDA,
+                            HELLO_GREET,
+                            ReferenceKind.CALL,
+                            RepoPath.of(app),
+                            7,
+                            40,
+                            7,
+                            50,
+                            Confidence.RESOLVED))
                     .call(HELLO_GREET.value(), HELPER.value(), hello, 6)
                     .override(HELLO_GREET.value(), GREET.value())
                     .entryPoint(MAIN.value(), EntryPointKind.MAIN, "Main App");
+
+            // Generic class with nested type
+            String generic = "app/Generic.java";
+            facts.at(commit)
+                    .type(GENERIC_ID.value(), generic, 5, 14)
+                    .method(GENERIC_GET.value(), generic, 8, 8)
+                    .method(GENERIC_SET.value(), generic, 9, 9)
+                    .type(NESTED.value(), generic, 11, 13)
+                    .method(NESTED_METHOD.value(), generic, 12, 12);
+
+            // Overload class with method references and unresolved calls
+            String overload = "app/Overload.java";
+            facts.at(commit)
+                    .type(OVERLOAD_ID.value(), overload, 3, 14)
+                    .method(PROCESS_STRING.value(), overload, 4, 4)
+                    .method(PROCESS_INT.value(), overload, 5, 5)
+                    .method(PROCESS_BOTH.value(), overload, 6, 6)
+                    .method(CALLER.value(), overload, 8, 14)
+                    .call(CALLER.value(), PROCESS_STRING.value(), overload, 9)
+                    .call(CALLER.value(), PROCESS_INT.value(), overload, 10)
+                    .call(CALLER.value(), PROCESS_BOTH.value(), overload, 11)
+                    .methodRef(CALLER.value(), PROCESS_STRING.value(), overload, 12)
+                    .reference(new ReferenceFact(
+                            CALLER,
+                            UNRESOLVED,
+                            ReferenceKind.CALL,
+                            RepoPath.of(overload),
+                            13,
+                            12,
+                            13,
+                            35,
+                            Confidence.NAME));
+
             return facts;
         }
     }

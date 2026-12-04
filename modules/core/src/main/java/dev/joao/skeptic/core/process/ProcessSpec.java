@@ -13,6 +13,7 @@ import java.util.Optional;
  * @param environment variables to set. With {@code inheritEnvironment} false these are the whole
  *     environment, which is what sandboxed runs use
  * @param stdin bytes to write to standard input, then close it. Empty means stdin is closed at once
+ * @param stdoutFile if present, redirect stdout to this file instead of capturing it
  * @param timeout for {@link ProcessRunner#run}: the process group is terminated when it expires
  */
 public record ProcessSpec(
@@ -21,6 +22,7 @@ public record ProcessSpec(
         Map<String, String> environment,
         boolean inheritEnvironment,
         Optional<byte[]> stdin,
+        Optional<Path> stdoutFile,
         Duration timeout) {
     public ProcessSpec {
         command = List.copyOf(command);
@@ -48,6 +50,7 @@ public record ProcessSpec(
         private Map<String, String> environment = Map.of();
         private boolean inheritEnvironment = true;
         private Optional<byte[]> stdin = Optional.empty();
+        private Optional<Path> stdoutFile = Optional.empty();
         private Duration timeout = Duration.ofMinutes(5);
 
         private Builder(List<String> command) {
@@ -75,13 +78,20 @@ public record ProcessSpec(
             return this;
         }
 
+        /** Redirect stdout to a file instead of capturing it in memory. */
+        public Builder stdoutToFile(Path file) {
+            this.stdoutFile = Optional.of(file);
+            return this;
+        }
+
         public Builder timeout(Duration timeout) {
             this.timeout = timeout;
             return this;
         }
 
         public ProcessSpec build() {
-            return new ProcessSpec(command, workingDirectory, environment, inheritEnvironment, stdin, timeout);
+            return new ProcessSpec(
+                    command, workingDirectory, environment, inheritEnvironment, stdin, stdoutFile, timeout);
         }
     }
 }

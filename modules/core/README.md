@@ -13,12 +13,13 @@ Domain types, ports, ULIDs and errors. Test fixtures hold the fakes and contract
 | `core.model` | `CommitSha`, `PrNumber`, `RepoPath`, `LineRange`, `Side`, `SymbolId`, `Severity`, `FindingFileId`, `FindingKey`, `Anchor`, `AnchorRole`, `Introduced`, `Disposition` |
 | `core.id` | `Ulid`, `UlidGenerator` (monotonic, injected `Clock`) |
 | `core.process` | `ProcessRunner`, `ProcessSpec`, `ProcessResult`, `RunningProcess` |
-| `core.git` | `GitObjects`, `DiffSource`, `LineMapper`, `PrDiff`, `FileDiff`, `Hunk`, `DiffLine` |
-| `core.code` | `CodeFacts` (provisional until S1), `CodeIntel`, facts and call graph types |
+| `core.git` | `GitObjects`, `DiffSource`, `LineMapper`, `PrDiff`, `FileDiff`, `Hunk`, `DiffLine`, `GrepMatch`, `LogEntry`, `BlameLine` |
+| `core.code` | `CodeFacts` (provisional until S1), `CodeIntel`, facts and call graph types, `NamePosition` |
 | `core.overlay` | `OverlayQuery`, `ProposalSink`, `OverlayNote`, `OverlayProposal` |
 | `core.finding` | `SubmissionSink`, `FindingQuery`, `ReviewScope`, submissions, `FindingView` |
 | `core.plan` | `PlanSource`, `Plan`, `ReviewUnit`, `Signal` |
-| `core.pr` | `PrSnapshots`, `PrSnapshot` |
+| `core.pr` | `PrSnapshots`, `PrSnapshot`, `PrContext`, `CiCheck`, `ReviewThread`, `ThreadComment` |
+| `core.facts` | `Fact`, `FactKind`, `FactSource`, `FactsPack`, `FactProvider`, `FactContext`, `FactsStore` |
 | `core.job` | `JobEvents`, `JobId`, `JobType`, `JobStatus`, `JobEvent` |
 
 ## Test fixtures (`testFixtures(project(":core"))`)
@@ -33,6 +34,7 @@ Package `dev.joao.skeptic.core.testing`. Each fake passes the same contract suit
 | `CodeIntel` | `StubCodeIntel` (canned) | `CodeIntelContract` (graph over `InMemoryCodeFacts`) | graph |
 | `SubmissionSink`, `FindingQuery` | `InMemoryFindings` | `SubmissionSinkContract` | findings |
 | `PrSnapshots` | `InMemoryPrSnapshots` | `PrSnapshotsContract` | workflows |
+| `FactsStore` | `InMemoryFactsStore` | `FactsStoreContract` | analyse |
 | `OverlayQuery`, `ProposalSink` | `InMemoryOverlay`, `InMemoryProposals` | written by OVL-1 against `fixtures/overlay` | overlay |
 | `PlanSource` | `StubPlanSource` | none | analyse |
 | `JobEvents` | `RecordingJobEvents` | none | jobs |
@@ -45,5 +47,21 @@ Also `MutableClock`.
 
 - Lambda ids: `Type#method(params)$lambda1`. Constructors: `Type#Type(params)`, including implicit ones. Both wait on S1.
 - `CodeFacts.referencesFrom` excludes references inside nested lambdas and classes. Those belong to the lambda symbol.
+- Lambda edge: `ReferenceKind.CONTAINS_LAMBDA` from enclosing method to lambda symbol, positioned at `->` or start. Pinned in both `CodeFactsContract` and `CodeIntelContract`.
+- Anonymous class edge: `ReferenceKind.CONTAINS_CLASS` from enclosing method to anonymous class symbol, positioned at `new` keyword.
 - BASE anchors refer to the merge-base, not the base branch tip.
 - `Disposition` follows the skill's five labels (Open, Fixed, Not relevant, Voided, Regressed).
+- `GitObjects.resolve` rejects `-`-prefixed input to prevent option injection.
+- `PrSnapshot` has typed `PrContext` only (no legacy `contextJson`).
+- `ProcessSpec.stdin` bytes are written and the stream closed before `start()` returns. The `stdin()` stream on `RunningProcess` can be used for persistent processes.
+- `FileDiff` mode fields are `Optional<String>` octal (100644, 100755, 120000, 160000), validated in constructor.
+- `ProposalSink.propose` takes the `ReviewScope` for base-text and per-job checks (DESIGN §10).
+- Reference positions include end line and column for precise go-to-definition from use sites.
+- Symbol name position allows navigation to the declaration's name, not just its start.
+- `symbols()` and `references()` streams must be closed by callers (try-with-resources).
+- `InMemoryFindings` compares quoted text exactly (no `strip()`), and `quotedSha256` hashes the text read at the anchor.
+- `pendingDecisions`: OPEN findings from latest review whose disposition the user hasn't decided yet (no human disposition recorded).
+- Facts pack tiers grow with phases: tier 1 (phase 1), tier 2 (phase 2), tier 3 (phase 3), tier 4 (phase 4), plus opt-in Bazel results.
+- Unresolved call targets use `?#methodName(argCount)` as the symbol id, with `Confidence.NAME`.
+- Deleted files have no hunks in their `FileDiff` (empty list), as there is nothing to show in the diff view.
+- `ProcessSpec.inheritEnvironment` false means the process sees only the explicitly provided environment variables, not the parent process's environment.
