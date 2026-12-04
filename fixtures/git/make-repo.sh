@@ -28,6 +28,10 @@ if [ -e "$TARGET" ]; then
   exit 1
 fi
 
+# Isolate git config from global settings
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+
 # Deterministic committer and author
 export GIT_AUTHOR_NAME="Test Author"
 export GIT_AUTHOR_EMAIL="author@example.com"
@@ -111,13 +115,28 @@ git add .
 make_commit "Add config file" "2026-01-03T10:00:00Z"
 MASTER_3=$(git rev-parse HEAD)
 
+# Commit 4: Add a file that will be deleted in the PR (for testing deletions)
+mkdir -p docs/archive
+cat > docs/archive/OLD_DESIGN.md <<'EOF'
+# Old Design (Deprecated)
+
+This design document is no longer used.
+
+## Background
+
+...
+EOF
+git add docs/archive/OLD_DESIGN.md
+make_commit "Add old design doc" "2026-01-05T12:00:00Z"
+MASTER_4=$(git rev-parse HEAD)
+
 # --- PR 101: base and head ---
 
-# PR 101 base = MASTER_2
-PR101_BASE="$MASTER_2"
+# PR 101 base = MASTER_4 (includes the file we'll delete)
+PR101_BASE="$MASTER_4"
 
-# Create PR 101 branch from MASTER_2
-git checkout -q -b pr101-branch "$MASTER_2"
+# Create PR 101 branch from MASTER_4
+git checkout -q -b pr101-branch "$MASTER_4"
 
 # Edit: Modify Calculator
 cat > src/main/java/io/example/core/Calculator.java <<'EOF'
@@ -168,12 +187,17 @@ EOF
 git add src/main/java/io/example/model/User.java
 make_commit "Add User model class" "2026-01-05T10:00:00Z"
 
-# Rename: Move and edit StringHelper
+# Rename: Move and significantly edit StringHelper (not 50% similar)
+# This rename adds enough new content to push it below the 50% threshold
 mkdir -p src/main/java/io/example/helpers
-cat > src/main/java/io/example/helpers/StringHelper.java <<'EOF'
+cat > src/main/java/io/example/helpers/TextUtilities.java <<'EOF'
 package io.example.helpers;
 
-public class StringHelper {
+/**
+ * Comprehensive text manipulation utilities.
+ * Provides case conversion, trimming, validation, and formatting.
+ */
+public class TextUtilities {
     public static String toUpperCase(String input) {
         if (input == null) {
             return null;
@@ -187,26 +211,31 @@ public class StringHelper {
         }
         return input.toLowerCase();
     }
+
+    public static String trim(String input) {
+        return input == null ? null : input.trim();
+    }
+
+    public static boolean isBlank(String input) {
+        return input == null || input.trim().isEmpty();
+    }
+
+    public static String capitalize(String input) {
+        if (isBlank(input)) {
+            return input;
+        }
+        return input.substring(0, 1).toUpperCase() + input.substring(1).toLowerCase();
+    }
 }
 EOF
 
 git rm src/main/java/io/example/util/StringHelper.java
-git add src/main/java/io/example/helpers/StringHelper.java
-make_commit "Move StringHelper to helpers package and add toLowerCase" "2026-01-06T10:00:00Z"
+git add src/main/java/io/example/helpers/TextUtilities.java
+make_commit "Replace StringHelper with enhanced TextUtilities" "2026-01-06T10:00:00Z"
 
-# Delete: Remove the Calculator.java backup if it existed (simulate deletion)
-# Since we don't have one, create then delete a temp file
-cat > CHANGELOG.md <<'EOF'
-# Changelog
-
-## 2026-01-04
-- Added subtract method
-EOF
-git add CHANGELOG.md
-make_commit "Add changelog" "2026-01-06T11:00:00Z"
-
-git rm CHANGELOG.md
-make_commit "Remove changelog" "2026-01-07T10:00:00Z"
+# Delete: Remove the design doc that exists in the base
+git rm docs/archive/OLD_DESIGN.md
+make_commit "Remove deprecated design doc" "2026-01-06T11:00:00Z"
 
 # Binary file: Add a small binary
 mkdir -p src/main/resources
@@ -218,6 +247,17 @@ make_commit "Add binary logo" "2026-01-08T10:00:00Z"
 printf 'README for the project' > README.txt
 git add README.txt
 make_commit "Add README without trailing newline" "2026-01-09T10:00:00Z"
+
+# Mode change: Create a script and make it executable
+mkdir -p scripts
+cat > scripts/build.sh <<'EOF'
+#!/usr/bin/env bash
+# Build script
+echo "Building..."
+EOF
+chmod +x scripts/build.sh
+git add scripts/build.sh
+make_commit "Add executable build script" "2026-01-09T11:00:00Z"
 
 PR101_HEAD=$(git rev-parse HEAD)
 
@@ -279,10 +319,10 @@ make_commit "Add divide method with zero check" "2026-01-11T10:00:00Z"
 
 PR101_REREVIEW=$(git rev-parse HEAD)
 
-# --- Rebase-only head: PR 101 rebased onto MASTER_3 ---
+# --- Rebase-only head: PR 101 rebased onto MASTER_4 ---
 
 git checkout -q master
-git checkout -q -b pr101-rebased "$MASTER_3"
+git checkout -q -b pr101-rebased "$MASTER_4"
 
 # Cherry-pick all PR101 commits onto the new base
 # We need to replay the commits with the same timestamps
@@ -305,10 +345,11 @@ MERGE_BASE_102=$(git merge-base "$PR102_HEAD" master)
 
 cat > manifest.json <<EOF
 {
-  "master": "$MASTER_3",
+  "master": "$MASTER_4",
   "master.1": "$MASTER_1",
   "master.2": "$MASTER_2",
   "master.3": "$MASTER_3",
+  "master.4": "$MASTER_4",
   "pr101.base": "$PR101_BASE",
   "pr101.head": "$PR101_HEAD",
   "pr101.rereview": "$PR101_REREVIEW",

@@ -1,0 +1,8 @@
+{
+  "checkSuites": {
+    "nodes": [
+      {"conclusion": "SUCCESS", "workflowRun": {"workflow": {"name": "CI"}}},
+      {"conclusion": "SUCCESS", "workflowRun": {"workflow": {"name": "Tests"}}}
+    ]
+  }
+}

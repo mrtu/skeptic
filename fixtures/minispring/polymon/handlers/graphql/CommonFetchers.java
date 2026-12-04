@@ -13,10 +13,13 @@ public class CommonFetchers {
         return new AsyncDataFetcher<>(fn);
     }
 
-    public <T> Function<DataFetcherContext, Object> org(Class<T> entityClass) {
-        return ctx -> {
-            // Factory method for organization field fetchers
-            return null;
+    public <T> DataFetcher<Object> org(Class<T> entityClass) {
+        return new DataFetcher<Object>() {
+            @Override
+            public Object get(Object environment) {
+                // Factory method for organization field fetchers
+                return null;
+            }
         };
     }
 }

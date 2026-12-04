@@ -1,5 +1,6 @@
 {
-  "module": "polymon",
-  "sourceHash": "a3b7947349455c6cd34bd27f3fad4ef4b26b6598",
-  "lastUpdated": "2026-01-10T00:00:00Z"
+  "module": "minispring",
+  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "reviewNotes": "Synthetic overlay for testing",
+  "entryPoints": []
 }

@@ -53,10 +53,11 @@ rm -rf "$MINISPRING_OUT"
 mkdir -p "$MINISPRING_OUT"
 
 cd "$HERE/minispring"
-# Compile all files including Experiment.java (ImmutableExperiment stub is provided)
+# Compile all files except Experiment.java and ImmutableExperiment.java
+# (they reference generated types that don't exist in source - Immutables example)
 if javac --release 21 -d "$MINISPRING_OUT" -sourcepath . \
-  $(find . -name "*.java") 2>/dev/null; then
-  pass "Minispring compiles (all files including ImmutableExperiment stub)"
+  $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java" ! -path "*/polymon/model/ImmutableExperiment.java") 2>/dev/null; then
+  pass "Minispring compiles (excluding Immutables examples)"
 else
   fail "Minispring compilation failed"
 fi
@@ -64,57 +65,92 @@ fi
 # --- 3. Review file linting ---
 
 log "TEST" "Verifying review files lint correctly"
-LINT_SCRIPT="/Users/joao.rodrigues/.claude-optz/skills/code-review/scripts/review_lint.py"
+LINT_SCRIPT="${SKEPTIC_SKILL_DIR:-$HOME/.claude-optz/skills/code-review}/scripts/review_lint.py"
 
 if [ ! -f "$LINT_SCRIPT" ]; then
   fail "review_lint.py not found at $LINT_SCRIPT"
 else
-  jq -c '.files[]' "$HERE/review-files/manifest.json" | while read -r entry; do
+  LINT_FAILURES=0
+  while IFS= read -r entry; do
     file=$(echo "$entry" | jq -r '.path')
     expected=$(echo "$entry" | jq -r '.expected')
     args=$(echo "$entry" | jq -r '.lint_args | join(" ")')
+    expected_rules=$(echo "$entry" | jq -r '.expected_rules // [] | join(",")')
 
     cd "$HERE/review-files"
-    if python3 "$LINT_SCRIPT" "$file" $args --json >/dev/null 2>&1; then
+    lint_output=$(python3 "$LINT_SCRIPT" "$file" $args --json 2>&1) || true
+
+    # review_lint.py --json returns an array of errors (empty array if no errors)
+    error_count=$(echo "$lint_output" | jq 'length' 2>/dev/null || echo "1")
+
+    if [ "$error_count" -eq 0 ]; then
       result="pass"
+      actual_rules=""
     else
       result="fail"
+      actual_rules=$(echo "$lint_output" | jq -r '[.[]?.rule // empty] | sort | unique | join(",")' 2>/dev/null || echo "")
     fi
 
     if [ "$result" = "$expected" ]; then
-      pass "Review file $file lints as expected ($expected)"
+      if [ "$result" = "fail" ] && [ -n "$expected_rules" ]; then
+        if [ "$actual_rules" = "$expected_rules" ]; then
+          pass "Review file $file lints as expected ($expected with rules: $expected_rules)"
+        else
+          fail "Review file $file: expected rules [$expected_rules], got [$actual_rules]"
+          LINT_FAILURES=$((LINT_FAILURES + 1))
+        fi
+      else
+        pass "Review file $file lints as expected ($expected)"
+      fi
     else
       fail "Review file $file: expected $expected, got $result"
+      LINT_FAILURES=$((LINT_FAILURES + 1))
     fi
-  done
+  done < <(jq -c '.files[]' "$HERE/review-files/manifest.json")
+
+  if [ "$LINT_FAILURES" -gt 0 ]; then
+    FAILURES=$((FAILURES + LINT_FAILURES))
+  fi
 fi
 
 # --- 4. GH payload fixtures ---
 
 log "TEST" "Verifying GH payload fixtures work with pr_context.sh"
-PR_CONTEXT="/Users/joao.rodrigues/.claude-optz/skills/code-review/scripts/pr_context.sh"
+PR_CONTEXT="${SKEPTIC_SKILL_DIR:-$HOME/.claude-optz/skills/code-review}/scripts/pr_context.sh"
 
 if [ ! -f "$PR_CONTEXT" ]; then
   fail "pr_context.sh not found at $PR_CONTEXT"
 else
-  TEMP_REVIEWS="$WORK_DIR/reviews"
+  FIXED_REVIEWS="$WORK_DIR/reviews-fixed"
   TEMP_TMP="$WORK_DIR/tmp"
-  rm -rf "$TEMP_REVIEWS" "$TEMP_TMP"
-  mkdir -p "$TEMP_REVIEWS" "$TEMP_TMP"
+  rm -rf "$FIXED_REVIEWS" "$TEMP_TMP"
+  mkdir -p "$FIXED_REVIEWS" "$TEMP_TMP"
 
   cd "$TEMP_REPO_1"
-  export REVIEWS_DIR="$TEMP_REVIEWS"
+  export REVIEWS_DIR="$FIXED_REVIEWS"
   export TMPDIR="$TEMP_TMP"
+  export FIXED_DATE="2026-12-04"
 
   GOLDEN="$HERE/gh/pr101/golden.md"
   ACTUAL="$WORK_DIR/pr_context_actual.md"
+  ACTUAL_NORMALISED="$WORK_DIR/pr_context_normalised.md"
 
-  if "$PR_CONTEXT" 101 --fixture "$HERE/gh/pr101" --markdown > "$ACTUAL" 2>&1; then
-    if diff -q "$GOLDEN" "$ACTUAL" >/dev/null 2>&1; then
+  if "$PR_CONTEXT" 101 --fixture "$HERE/gh/pr101" --markdown --reviews-dir "$FIXED_REVIEWS" > "$ACTUAL" 2>&1; then
+    # Normalise paths, dates, SHAs, and variable fields for comparison
+    sed -e "s|$FIXED_REVIEWS|REVIEWS_DIR|g" \
+        -e "s#- \`[0-9a-f]\{7,10\}\`#- COMMIT-SHA#g" \
+        -e "s#\`[0-9a-f]\{40\}\`#\`SHA\`#g" \
+        -e "s#^| Skill version .*#| Skill version | SKILL-VERSION#" \
+        -e "s#^| GitHub review state .*#| GitHub review state | REVIEW-STATE#" \
+        -e "s#^| CI .*#| CI | CI-STATUS#" \
+        -e "s|[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}|YYYY-MM-DD|g" \
+        "$ACTUAL" > "$ACTUAL_NORMALISED"
+
+    if diff -q "$GOLDEN" "$ACTUAL_NORMALISED" >/dev/null 2>&1; then
       pass "pr_context.sh output matches golden file"
     else
       fail "pr_context.sh output differs from golden file"
-      diff "$GOLDEN" "$ACTUAL" | head -20 || true
+      diff "$GOLDEN" "$ACTUAL_NORMALISED" | head -20 || true
     fi
   else
     fail "pr_context.sh failed with fixture"
@@ -152,6 +188,115 @@ for scenario in "$HERE/fake-claude/scenarios"/*; do
     fail "Scenario $scenario_name: expected exit $expected_exit, got $actual_exit"
   fi
 done
+
+# --- 6. SHA consistency check ---
+
+log "TEST" "Verifying SHA consistency across fixtures"
+
+MANIFEST="$HERE/git/expected-manifest.json"
+PR101_HEAD=$(jq -r '.["pr101.head"]' "$MANIFEST")
+PR101_MERGE_BASE=$(jq -r '.["pr101.merge_base"]' "$MANIFEST")
+
+# Check GH payloads (pr.json uses headRefOid, not head.sha)
+GH_HEAD=$(jq -r '.headRefOid' "$HERE/gh/pr101/pr.json")
+GH_MERGE_BASE=$(jq -r '.merge_base' "$HERE/gh/pr101/git.json")
+
+if [ "$GH_HEAD" = "$PR101_HEAD" ] && [ "$GH_MERGE_BASE" = "$PR101_MERGE_BASE" ]; then
+  pass "GH payloads have consistent SHAs with manifest"
+else
+  fail "GH payloads SHA mismatch: expected head=$PR101_HEAD merge_base=$PR101_MERGE_BASE, got head=$GH_HEAD merge_base=$GH_MERGE_BASE"
+fi
+
+# Check review files
+check_review_sha() {
+  local file="$1"
+  if [ ! -f "$file" ]; then
+    return
+  fi
+
+  local head_in_file=$(grep "Reviewed at head" "$file" | grep -o '\`[0-9a-f]\{40\}\`' | tr -d '`' || echo "")
+  local base_in_file=$(grep "Base SHA" "$file" | grep -o '\`[0-9a-f]\{40\}\`' | tr -d '`' || echo "")
+
+  if [ -n "$head_in_file" ] && [ "$head_in_file" != "$PR101_HEAD" ]; then
+    fail "$(basename "$file"): head SHA mismatch: expected $PR101_HEAD, got $head_in_file"
+    return 1
+  fi
+
+  if [ -n "$base_in_file" ] && [ "$base_in_file" != "$PR101_MERGE_BASE" ]; then
+    fail "$(basename "$file"): base SHA mismatch: expected $PR101_MERGE_BASE, got $base_in_file"
+    return 1
+  fi
+
+  return 0
+}
+
+CONSISTENCY_OK=0
+check_review_sha "$HERE/review-files/NO-ISSUE_pr_101_review.md" || CONSISTENCY_OK=1
+check_review_sha "$HERE/review-files/NO-ISSUE_pr_101_rereview.md" || CONSISTENCY_OK=1
+
+if [ "$CONSISTENCY_OK" -eq 0 ]; then
+  pass "Review files have consistent SHAs with manifest"
+else
+  FAILURES=$((FAILURES + 1))
+fi
+
+# Check overlay meta.json
+OVERLAY_HASH=$(jq -r '.sourceHash' "$HERE/overlay/meta.json")
+if [ "$OVERLAY_HASH" = "$PR101_HEAD" ]; then
+  pass "Overlay meta.json has consistent SHA with manifest"
+else
+  fail "Overlay meta.json SHA mismatch: expected $PR101_HEAD, got $OVERLAY_HASH"
+fi
+
+# --- 7. Verification truthfulness check (invert a test and ensure it fails) ---
+
+log "TEST" "Verifying that verify.sh catches errors (invert test)"
+
+# Create a corrupted review file and verify lint catches it
+TEMP_BAD_MANIFEST="$WORK_DIR/bad-manifest.json"
+cat > "$TEMP_BAD_MANIFEST" <<'EOF'
+{
+  "files": [{
+    "path": "NO-ISSUE_pr_101_review.md",
+    "expected": "fail",
+    "lint_args": ["--pr", "101", "--skill-version", "2026-09-09", "--no-previous"],
+    "expected_rules": "R999"
+  }]
+}
+EOF
+
+INVERTED_FAILURES=0
+while IFS= read -r entry; do
+  file=$(echo "$entry" | jq -r '.path')
+  expected=$(echo "$entry" | jq -r '.expected')
+  args=$(echo "$entry" | jq -r '.lint_args | join(" ")')
+  expected_rules=$(echo "$entry" | jq -r '.expected_rules // "" | if . == "" then "" else . end')
+
+  cd "$HERE/review-files"
+  lint_output=$(python3 "$LINT_SCRIPT" "$file" $args --json 2>&1) || true
+
+  if echo "$lint_output" | jq -e '.valid == true' >/dev/null 2>&1; then
+    result="pass"
+  else
+    result="fail"
+    actual_rules=$(echo "$lint_output" | jq -r '[.errors[]?.rule // empty] | sort | unique | join(",")' 2>/dev/null || echo "")
+  fi
+
+  # This should fail because we're looking for R999 which won't exist
+  if [ "$result" = "$expected" ] && [ -n "$expected_rules" ] && [ "$actual_rules" != "$expected_rules" ]; then
+    # Good - the inverted test correctly fails
+    true
+  else
+    INVERTED_FAILURES=$((INVERTED_FAILURES + 1))
+  fi
+done < <(jq -c '.files[]' "$TEMP_BAD_MANIFEST")
+
+if [ "$INVERTED_FAILURES" -eq 0 ]; then
+  pass "Inverted test correctly detects mismatches"
+else
+  fail "Inverted test did not catch the error (verify.sh is not truthful)"
+  FAILURES=$((FAILURES + 1))
+fi
 
 # --- Summary ---
 

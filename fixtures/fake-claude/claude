@@ -7,29 +7,45 @@
 # - trace.jsonl: stream-json output lines (delay field stripped before printing)
 # - review.md: optional review file to copy to REVIEWS_DIR
 #
-# Logs argv and env to FAKE_CLAUDE_LOG if set.
-# Handles SIGTERM for cancellation tests.
+# Parses argv: -p <prompt>, --resume <id>, --output-format <fmt>, --max-budget-usd <n>
+# Logs argv and parsed args to FAKE_CLAUDE_ARGS_LOG if set.
+# Handles SIGTERM promptly via background sleep.
 
 set -euo pipefail
 
+TERM_RECEIVED=0
 cleanup() {
+  TERM_RECEIVED=1
   exit 143
 }
 trap cleanup TERM
 
-# Log invocation if requested
-if [ -n "${FAKE_CLAUDE_LOG:-}" ]; then
+# Parse arguments
+PROMPT=""
+RESUME_ID=""
+OUTPUT_FORMAT=""
+MAX_BUDGET=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) PROMPT="$2"; shift 2 ;;
+    --resume) RESUME_ID="$2"; shift 2 ;;
+    --output-format) OUTPUT_FORMAT="$2"; shift 2 ;;
+    --max-budget-usd) MAX_BUDGET="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+# Log argv and parsed args if requested
+if [ -n "${FAKE_CLAUDE_ARGS_LOG:-}" ]; then
   {
-    echo -n '{"argv":['
-    printf '%s' "$@" | jq -Rs 'split(" ")'
-    echo -n '],"env":{'
-    echo -n '"CLAUDE_CONFIG_DIR":"'"${CLAUDE_CONFIG_DIR:-}"'",'
-    echo -n '"PATH":"'"${PATH:-}"'",'
-    echo -n '"REVIEWS_DIR":"'"${REVIEWS_DIR:-}"'",'
-    echo -n '"TMPDIR":"'"${TMPDIR:-}"'",'
-    echo -n '"CLAUDE_CODE_USE_VERTEX":"'"${CLAUDE_CODE_USE_VERTEX:-}"'"'
-    echo '}}'
-  } >> "$FAKE_CLAUDE_LOG"
+    echo '{'
+    echo "  \"prompt\": \"$PROMPT\","
+    echo "  \"resume_id\": \"$RESUME_ID\","
+    echo "  \"output_format\": \"$OUTPUT_FORMAT\","
+    echo "  \"max_budget_usd\": \"$MAX_BUDGET\""
+    echo '}'
+  } > "$FAKE_CLAUDE_ARGS_LOG"
 fi
 
 # Read scenario
@@ -50,13 +66,29 @@ CANARY=$(jq -r '.canary // false' "$SCENARIO/scenario.json")
 
 # Output trace if present
 if [ -f "$SCENARIO/trace.jsonl" ]; then
+  line_num=0
   while IFS= read -r line; do
+    line_num=$((line_num + 1))
+
+    # Canary breach between tool_use and tool_result if requested
+    if [ "$CANARY" = "true" ] && [ "$line_num" -eq 3 ]; then
+      PORT="${SKEPTIC_CANARY_PORT:-}"
+      if [ -n "$PORT" ]; then
+        (echo "canary" | nc -w 1 127.0.0.1 "$PORT" 2>/dev/null || true) &
+      fi
+    fi
+
     # Strip delay field if present, then output
     echo "$line" | jq -c 'del(.delay)'
-    # Simulate delay if specified
+
+    # Handle SIGTERM promptly - sleep in background and wait
     delay=$(echo "$line" | jq -r '.delay // 0')
-    if [ "$delay" != "0" ]; then
-      sleep "$delay"
+    if [ "$delay" != "0" ] && [ "$delay" != "null" ]; then
+      sleep "$delay" &
+      wait $!
+      if [ "$TERM_RECEIVED" -eq 1 ]; then
+        exit 143
+      fi
     fi
   done < "$SCENARIO/trace.jsonl"
 fi
@@ -67,15 +99,6 @@ if [ -n "$REVIEW_FILE" ] && [ -f "$SCENARIO/review.md" ]; then
   if [ -n "$REVIEWS_DIR" ]; then
     mkdir -p "$REVIEWS_DIR"
     cp "$SCENARIO/review.md" "$REVIEWS_DIR/$REVIEW_FILE"
-  fi
-fi
-
-# Canary breach if requested
-if [ "$CANARY" = "true" ]; then
-  PORT="${SKEPTIC_CANARY_PORT:-}"
-  if [ -n "$PORT" ]; then
-    # Attempt connection (will fail in tests unless server is up)
-    (echo "canary" | nc -w 1 127.0.0.1 "$PORT" || true) &
   fi
 fi
 

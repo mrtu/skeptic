@@ -5,10 +5,10 @@
 | PR | [#102](https://github.com/example/repo/pull/102) |
 | Repo | example/repo |
 | Author | test-author |
-| Reviewed at head | `0f9d516e0b8cb94617552498ca289cd30cd23ec5` |
+| Reviewed at head | `e13fa1ce3a610aeb1f7c03715b80486d3bf8cb62` |
 | Head committed | 2026-01-10 10:00:00 +00:00 |
 | Base branch | `pr101-branch` |
-| Base SHA | `a3b7947349455c6cd34bd27f3fad4ef4b26b6598` |
+| Base SHA | `b04ea6a28ba89f2fe0147a74bcb191cce921827b` |
 | Stack position | 2 of 2 (stacked on PR #101) |
 | Review performed | 2026-01-13 |
 | Skill version | 2026-09-09 |

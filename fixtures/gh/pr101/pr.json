@@ -2,35 +2,25 @@
   "number": 101,
   "title": "Add subtract method and User model",
   "url": "https://github.com/example/repo/pull/101",
+  "state": "OPEN",
+  "mergeable": "MERGEABLE",
+  "headRefOid": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "headRefName": "pr101-branch",
+  "baseRefName": "master",
   "author": {
     "login": "test-author"
   },
-  "headRefOid": "a3b7947349455c6cd34bd27f3fad4ef4b26b6598",
-  "headRefName": "pr101-branch",
-  "baseRefName": "master",
-  "state": "OPEN",
-  "isDraft": false,
-  "mergeable": "MERGEABLE",
-  "labels": [],
   "additions": 150,
   "deletions": 20,
   "changedFiles": 6,
-  "reviewDecision": "APPROVED",
-  "statusCheckRollup": [
-    {"name": "build", "conclusion": "SUCCESS"},
-    {"name": "test", "conclusion": "SUCCESS"}
-  ],
   "reviews": [
-    {"author": {"login": "reviewer"}, "state": "APPROVED"}
-  ],
-  "commits": [
     {
-      "oid": "a3b7947349455c6cd34bd27f3fad4ef4b26b6598",
-      "committedDate": "2026-01-09T10:00:00Z",
-      "messageHeadline": "Add README without trailing newline",
-      "messageBody": "",
-      "authors": [{"login": "test-author", "name": "Test Author"}]
+      "author": {"login": "reviewer"},
+      "state": "APPROVED"
     }
   ],
-  "body": "This PR adds Calculator.subtract and a User model class."
+  "commits": [
+    {"oid": "96c6d8484715281fdbe6dd51828350e4a113ae41", "abbreviatedOid": "96c6d84", "committedDate": "2026-01-09T11:00:00Z", "messageHeadline": "Add executable build script", "authors": [{"name": "test-author"}]}
+  ],
+  "body": ""
 }
