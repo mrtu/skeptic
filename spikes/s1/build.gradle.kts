@@ -39,7 +39,7 @@ tasks.withType<JavaCompile> {
 
 tasks.named<JavaExec>("run") {
     // Set heap size for the spike
-    jvmArgs("-Xmx4g", "-Xms4g")
+    jvmArgs("-Xmx4g")
 
     // Pass system properties to control the spike behaviour
     systemProperty("netspring.root", System.getProperty("netspring.root", "/Users/joao.rodrigues/IdeaProjects/netspring"))

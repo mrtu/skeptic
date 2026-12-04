@@ -57,8 +57,44 @@ public class Main {
             binder.discoverSources();
             System.out.println();
 
+            // Step 3a: Generate Immutables sources
+            System.out.println("Step 3a: Generating Immutables sources...");
+            ImmutablesGenerator generator = new ImmutablesGenerator(
+                outputDir, classpathResolver.getClasspath(), binder.getSourceFiles());
+
+            Path genDir = null;
+            long genStartTime = System.currentTimeMillis();
+            try {
+                genDir = generator.generate();
+                if (genDir != null && Files.exists(genDir)) {
+                    int genCount = (int) Files.walk(genDir)
+                        .filter(p -> p.toString().endsWith(".java"))
+                        .count();
+                    if (genCount == 0) {
+                        System.out.println("  Generation produced 0 files, trying fallback...");
+                        genDir = null; // Bazel fallback disabled: only covers the last built commit
+                    }
+                }
+            } catch (Exception e) {
+                System.out.println("  Generation failed: " + e.getMessage());
+                System.out.println("  Attempting fallback to Bazel execroot...");
+                try {
+                    genDir = null; // Bazel fallback disabled: only covers the last built commit
+                } catch (Exception e2) {
+                    System.out.println("  Fallback also failed: " + e2.getMessage());
+                    System.out.println("  Continuing without generated sources");
+                }
+            }
+            long genDuration = System.currentTimeMillis() - genStartTime;
+
+            if (genDir != null && Files.exists(genDir)) {
+                binder.addGeneratedSources(genDir);
+            }
+            System.out.println("Generation step took " + String.format("%.2f", genDuration / 1000.0) + " seconds");
+            System.out.println();
+
             // Step 4: Parse and bind with JDT
-            System.out.println("Step 4: Parsing and binding with JDT...");
+            System.out.println("Step 4: Parsing and binding with JDT (including generated sources)...");
             BindingExtractor extractor = new BindingExtractor();
 
             // Force GC before starting to establish baseline

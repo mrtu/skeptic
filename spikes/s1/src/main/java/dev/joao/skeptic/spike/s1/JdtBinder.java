@@ -13,6 +13,8 @@ import java.util.stream.Stream;
  * Uses Eclipse JDT to parse and bind all Java files in a single batch.
  */
 public class JdtBinder {
+    static final java.util.Map<String,Integer> PROBLEMS = new java.util.HashMap<>();
+    static final int[] ERRORS = {0};
 
     private final Path sourceRoot;
     private final String[] classpath;
@@ -102,6 +104,13 @@ public class JdtBinder {
             public void acceptAST(String sourceFilePath, CompilationUnit ast) {
                 // Extract from AST immediately and drop reference to save memory
                 extractor.extractFromCompilationUnit(sourceFilePath, ast);
+                for (org.eclipse.jdt.core.compiler.IProblem pr : ast.getProblems()) {
+                    if (!pr.isError()) continue;
+                    String args = pr.getArguments().length > 0 ? pr.getArguments()[0] : "";
+                    String key = pr.getID() + " " + (pr.getMessage().contains("cannot be resolved") ? pr.getMessage() : pr.getMessage().replaceAll("\\s+", " "));
+                    PROBLEMS.merge(key.length() > 160 ? key.substring(0, 160) : key, 1, Integer::sum);
+                    ERRORS[0]++;
+                }
 
                 processedCount[0]++;
                 if (processedCount[0] % 100 == 0) {
@@ -120,6 +129,9 @@ public class JdtBinder {
             null  // No progress monitor
         );
 
+        System.out.println("COMPILE ERRORS: " + ERRORS[0]);
+        PROBLEMS.entrySet().stream().sorted(java.util.Map.Entry.<String,Integer>comparingByValue().reversed()).limit(40)
+            .forEach(e -> System.out.println("  " + e.getValue() + "  " + e.getKey()));
         long endTime = System.currentTimeMillis();
         double durationSeconds = (endTime - startTime) / 1000.0;
 
@@ -137,5 +149,27 @@ public class JdtBinder {
 
     public int getTestFiles() {
         return testFiles;
+    }
+
+    public List<String> getSourceFiles() {
+        return Collections.unmodifiableList(sourceFiles);
+    }
+
+    /**
+     * Adds generated source files to the batch.
+     */
+    public void addGeneratedSources(Path genDir) throws IOException {
+        int before = sourceFiles.size();
+        try (Stream<Path> paths = Files.walk(genDir)) {
+            paths.filter(p -> p.toString().endsWith(".java"))
+                .forEach(p -> {
+                    sourceFiles.add(p.toString());
+                    sourcePaths.add(genDir.relativize(p).toString());
+                    totalFiles++;
+                    mainFiles++; // Assume generated files are "main"
+                });
+        }
+        int added = sourceFiles.size() - before;
+        System.out.println("Added " + added + " generated source files");
     }
 }
