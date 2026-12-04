@@ -12,6 +12,10 @@ owns:
   - "frontend/playwright.config.ts"
   - "frontend/package.json"
   - "frontend/yarn.lock"
+  - "frontend/src/test-setup.ts" # granted by the coordinator for jest-dom
+  - "frontend/src/vite-env.d.ts"
+  - "frontend/src/vitest-env.d.ts"
+  - "frontend/vitest.config.ts"
 sec: true
 status: ready
 ---

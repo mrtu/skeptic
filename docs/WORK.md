@@ -44,7 +44,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | APP-6 | M1 |  | todo |  |  |
 | WF-1 | M1 |  | todo |  |  |
 | WF-2 | M1 |  | todo |  |  |
-| UI-1 | M1 |  | in-progress |  |  |
+| UI-1 | M1 |  | merged | b502caf | Queue, job list, job detail with SSE, paged trace viewer, denial, canary and replay panels. Coordinator fixed SSE: the effect reopened the stream on every refetch, and onerror closed it so it never reconnected. Events deduped by sequence |
 | UI-2 | M1 | yes | in-progress |  |  |
 | SKL-1 | M1 |  | todo |  |  |
 | GIT-2 | M2 |  | todo |  |  |
