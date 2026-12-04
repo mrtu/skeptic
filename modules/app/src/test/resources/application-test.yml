@@ -1,4 +1,0 @@
-skeptic:
-  data-dir: ${skeptic.test-data:${java.io.tmpdir}/skeptic-test}/app
-  features:
-    example: true

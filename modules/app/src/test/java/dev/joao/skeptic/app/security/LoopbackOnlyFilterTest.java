@@ -23,34 +23,24 @@ class LoopbackOnlyFilterTest {
 
     @Test
     void readsFromLoopbackHostsPass() {
-        String token = SessionTokenFilter.getSessionToken();
-        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header(SessionTokenFilter.HEADER, token))
-                .hasStatusOk();
-        assertThat(mvc.get().uri("/api/meta").header("Host", "localhost:7779").header(SessionTokenFilter.HEADER, token))
-                .hasStatusOk();
-        assertThat(mvc.get().uri("/api/meta").header("Host", "[::1]:7779").header(SessionTokenFilter.HEADER, token))
-                .hasStatusOk();
+        // GET requests don't need the session token
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779")).hasStatusOk();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "localhost:7779")).hasStatusOk();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "[::1]:7779")).hasStatusOk();
     }
 
     @Test
     void withoutAHostHeaderTheServerNameDecides() {
-        String token = SessionTokenFilter.getSessionToken();
-        assertThat(mvc.get().uri("http://127.0.0.1/api/meta").header(SessionTokenFilter.HEADER, token))
-                .hasStatusOk();
-        assertThat(mvc.get().uri("http://evil.example/api/meta").header(SessionTokenFilter.HEADER, token))
-                .hasStatus(HttpStatus.FORBIDDEN);
+        // GET requests don't need the session token
+        assertThat(mvc.get().uri("http://127.0.0.1/api/meta")).hasStatusOk();
+        assertThat(mvc.get().uri("http://evil.example/api/meta")).hasStatus(HttpStatus.FORBIDDEN);
     }
 
     @Test
-    void readsFromAnotherOriginPass() {
+    void readsFromAnotherOriginAreForbidden() {
         // a cross-origin read can't see the response without CORS, which Skeptic never grants
-        // Origin header on GET is checked by LoopbackOnlyFilter, session token by SessionTokenFilter
-        String token = SessionTokenFilter.getSessionToken();
-        assertThat(mvc.get()
-                        .uri("/api/meta")
-                        .header("Host", "127.0.0.1:7779")
-                        .header("Origin", "https://evil.example")
-                        .header(SessionTokenFilter.HEADER, token))
+        // Origin header on GET is checked by LoopbackOnlyFilter
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header("Origin", "https://evil.example"))
                 .hasStatus(HttpStatus.FORBIDDEN);
     }
 
@@ -87,6 +77,49 @@ class LoopbackOnlyFilterTest {
         assertThat(write().header("Origin", "https://evil.example")).hasStatus(HttpStatus.FORBIDDEN);
         assertThat(write().header("Origin", "null")).hasStatus(HttpStatus.FORBIDDEN);
         assertThat(write().header("Sec-Fetch-Site", "cross-site")).hasStatus(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void requestsWithoutOriginOrSecFetchPass() {
+        // Local processes (curl, bin/skeptic, claude) don't send Origin or Sec-Fetch-* headers.
+        // The Host check stops DNS rebinding, so these are safe to allow.
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779")).hasStatusOk();
+        assertThat(mvc.get().uri("/mcp/endpoint").header("Host", "127.0.0.1:7779"))
+                .hasStatus(HttpStatus.NOT_FOUND); // no handler, but passed the filter
+    }
+
+    @Test
+    void secFetchSiteSameSiteIsRejected() {
+        // Only same-origin and none (not sent) are allowed; same-site is rejected
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header("Sec-Fetch-Site", "same-site"))
+                .hasStatus(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void secFetchSiteNoneIsAllowed() {
+        // Sec-Fetch-Site: none is explicitly allowed (browser navigation)
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header("Sec-Fetch-Site", "none"))
+                .hasStatusOk();
+    }
+
+    @Test
+    void mcpEndpointsAreProtected() {
+        // /mcp also gets Origin and Sec-Fetch-Site checks
+        assertThat(mvc.post()
+                        .uri("/mcp/endpoint")
+                        .header("Host", "127.0.0.1:7779")
+                        .header("Origin", "https://evil.example"))
+                .hasStatus(HttpStatus.FORBIDDEN);
+
+        assertThat(mvc.post()
+                        .uri("/mcp/endpoint")
+                        .header("Host", "127.0.0.1:7779")
+                        .header("Sec-Fetch-Site", "cross-site"))
+                .hasStatus(HttpStatus.FORBIDDEN);
+
+        // Without Origin or Sec-Fetch-*, passes the loopback filter (claude's behaviour)
+        assertThat(mvc.post().uri("/mcp/endpoint").header("Host", "127.0.0.1:7779"))
+                .hasStatus(HttpStatus.NOT_FOUND); // no handler, but passed the filter
     }
 
     @Test

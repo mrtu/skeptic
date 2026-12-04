@@ -19,4 +19,12 @@ spring:
 
 skeptic:
   data-dir: ${user.home}/.skeptic
+  run-root: ${skeptic.data-dir}/runs
+  skill-dir: ${user.home}/.claude-optz/skills/code-review
+  corpus-dir: ${user.home}/IdeaProjects/netspring-extra/_investigations/pr-analysis
+  netspring-clone: ${user.home}/IdeaProjects/netspring
+  cost-cap: 10.00
   features: {}
+  security:
+    # contracts/csp.txt - Monaco requires 'unsafe-inline' for style-src, see DESIGN §11.4 and spikes/s2/REPORT.md
+    content-security-policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data:; font-src 'self' data:"

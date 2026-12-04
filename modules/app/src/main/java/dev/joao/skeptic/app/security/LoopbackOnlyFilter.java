@@ -16,16 +16,21 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Only answers pages served from this machine (DESIGN §14.2).
+ * Only answers requests from this machine (DESIGN §14.2).
  *
- * <p>Binding to 127.0.0.1 keeps other machines out, but not other web pages: any site open in the browser
- * can send requests to loopback. A DNS rebinding site makes its own name resolve to 127.0.0.1 and can then
- * read the responses too, so every request must name a loopback host. {@code Origin} and {@code Sec-Fetch-Site}
- * are checked for all /api/** requests. The session token check happens in SessionTokenFilter.
+ * <p>Binding to 127.0.0.1 keeps other machines out, but not other web pages: any site open in the browser can send
+ * requests to loopback. A DNS rebinding site makes its own name resolve to 127.0.0.1 and can then read the responses
+ * too, so every request must name a loopback host.
+ *
+ * <p>{@code Origin} and {@code Sec-Fetch-Site} are checked for all /api/** and /mcp requests. Browsers send these
+ * headers on cross-origin requests, and {@code Sec-Fetch-Site: same-origin} on same-origin requests. Local processes
+ * (curl, {@code bin/skeptic}, claude) send neither header, and are allowed because the {@code Host} check stops DNS
+ * rebinding. Only {@code same-origin} and {@code none} (not sent) are accepted; {@code cross-site}, {@code same-site}
+ * and other values are rejected.
  */
 @Slf4j
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class LoopbackOnlyFilter extends OncePerRequestFilter {
 
     private static final Set<String> LOOPBACK_HOSTS = Set.of("127.0.0.1", "localhost", "[::1]", "::1");
@@ -51,15 +56,18 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
             return "host " + host + " is not loopback";
         }
 
-        // Check Origin and Sec-Fetch-Site for all /api/** requests
+        // Check Origin and Sec-Fetch-Site for /api/** and /mcp to reject browser cross-site requests.
+        // Local processes (curl, bin/skeptic, claude) send neither header and pass.
         String path = request.getRequestURI();
-        if (path.startsWith("/api/")) {
+        if (path.startsWith("/api/") || path.startsWith("/mcp")) {
             String origin = request.getHeader("Origin");
             if (origin != null && !isLoopbackOrigin(origin)) {
                 return "origin " + origin + " is not loopback";
             }
-            if ("cross-site".equals(request.getHeader("Sec-Fetch-Site"))) {
-                return "cross-site request";
+
+            String fetchSite = request.getHeader("Sec-Fetch-Site");
+            if (fetchSite != null && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite)) {
+                return "Sec-Fetch-Site " + fetchSite + " not allowed";
             }
         }
 
