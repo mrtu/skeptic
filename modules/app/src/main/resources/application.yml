@@ -1,0 +1,22 @@
+server:
+  address: 127.0.0.1
+  port: 7779
+
+spring:
+  application:
+    name: skeptic
+  config:
+    import: optional:file:${user.home}/.config/skeptic/application.yml
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # IMMEDIATE takes the write lock when a transaction begins (DEVELOPMENT.md, Database)
+    url: jdbc:sqlite:${skeptic.data-dir}/skeptic.db?journal_mode=WAL&busy_timeout=5000&foreign_keys=on&transaction_mode=IMMEDIATE
+    hikari:
+      # SQLite allows a single writer, one connection avoids SQLITE_BUSY
+      maximum-pool-size: 1
+
+skeptic:
+  data-dir: ${user.home}/.skeptic
+  features: {}

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The merge gate (IMPLEMENTATION §5). `bin/check --all` adds tests that read files outside the repo.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+all=false
+[[ "${1:-}" == "--all" ]] && all=true
+
+echo "== backend"
+CI=true ./gradlew --quiet check
+if $all; then
+    echo "== backend, external tags"
+    CI=true ./gradlew --quiet corpusTest skillTest netspringTest
+fi
+
+if [[ -f frontend/package.json ]]; then
+    echo "== frontend"
+    (
+        cd frontend
+        nvm_sh="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+        # shellcheck disable=SC1090
+        if [[ -s "$nvm_sh" ]]; then . "$nvm_sh" && nvm use >/dev/null; fi
+        yarn --silent install --frozen-lockfile
+        yarn --silent lint
+        yarn --silent prettier
+        yarn --silent ts-lint
+        yarn --silent test
+        if grep -q '"lint:openapi"' package.json; then yarn --silent lint:openapi; fi
+    )
+fi
+echo "== all checks passed"

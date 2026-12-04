@@ -1,0 +1,1 @@
+CREATE TABLE beta_item (id TEXT PRIMARY KEY, alpha_id TEXT NOT NULL);

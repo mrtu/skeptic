@@ -1,0 +1,41 @@
+# Seeded with every dependency the plan expects, so work packages rarely need to edit it.
+# Versions managed by the Spring Boot BOM have no version here.
+[versions]
+spring-boot = "4.1.1"
+spotless = "8.12.0"
+palantir-java-format = "2.103.0"
+jspecify = "1.0.0"
+archunit = "1.5.1"
+jdt = "3.47.0"
+mcp = "2.2.0"
+json-schema-validator = "3.0.9"
+
+[libraries]
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
+spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }
+
+jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
+lombok = { module = "org.projectlombok:lombok" }
+slf4j-api = { module = "org.slf4j:slf4j-api" }
+spring-jdbc = { module = "org.springframework:spring-jdbc" }
+hikari = { module = "com.zaxxer:HikariCP" }
+flyway-core = { module = "org.flywaydb:flyway-core" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc" }
+jackson-databind = { module = "tools.jackson.core:jackson-databind" }
+jdt-core = { module = "org.eclipse.jdt:org.eclipse.jdt.core", version.ref = "jdt" }
+mcp-core = { module = "io.modelcontextprotocol.sdk:mcp", version.ref = "mcp" }
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
+
+spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
+spring-boot-starter-jdbc = { module = "org.springframework.boot:spring-boot-starter-jdbc" }
+spring-boot-configuration-processor = { module = "org.springframework.boot:spring-boot-configuration-processor" }
+spring-boot-devtools = { module = "org.springframework.boot:spring-boot-devtools" }
+spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
+spring-boot-starter-jdbc-test = { module = "org.springframework.boot:spring-boot-starter-jdbc-test" }
+
+junit-bom = { module = "org.junit:junit-bom" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+assertj = { module = "org.assertj:assertj-core" }
+archunit = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }

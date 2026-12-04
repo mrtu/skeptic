@@ -1,0 +1,1 @@
+CREATE TABLE alpha_item (id TEXT PRIMARY KEY, name TEXT NOT NULL);
