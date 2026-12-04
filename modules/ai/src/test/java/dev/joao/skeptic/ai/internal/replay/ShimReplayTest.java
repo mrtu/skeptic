@@ -3,6 +3,7 @@ package dev.joao.skeptic.ai.internal.replay;
 import static dev.joao.skeptic.core.testing.ScriptedProcessRunner.cmd;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.ai.replay.Recorder;
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.process.ProcessResult;
 import dev.joao.skeptic.core.process.ProcessRunner;
@@ -125,7 +126,7 @@ final class ShimReplayTest {
         ScriptedProcessRunner real = new ScriptedProcessRunner();
         Recorder recorder = recorder(real);
 
-        Recorder.RecordResult result = recorder.record("gh", List.of("pr", "merge", "5"), null);
+        Recorder.RecordResult result = recorder.record("gh", List.of("pr", "merge", "5"), java.util.Optional.empty());
 
         assertThat(result.refused()).isTrue();
         assertThat(real.calls()).isEmpty();
@@ -217,7 +218,7 @@ final class ShimReplayTest {
         scripted.clear();
         scripted.add(new ProcessResult(exit, stdout, stderr, Duration.ZERO, false));
         ScriptedProcessRunner real = new ScriptedProcessRunner().on(cmd(REAL_GH), spec -> scripted.getFirst());
-        Recorder.RecordResult result = recorder(real).record("gh", argv, null);
+        Recorder.RecordResult result = recorder(real).record("gh", argv, java.util.Optional.empty());
         assertThat(result.refused()).as("recorded %s", argv).isFalse();
     }
 

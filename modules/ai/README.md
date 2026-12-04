@@ -13,8 +13,8 @@ Replay recorder and shims, run directory, settings, addendum, stream parser, ass
 
 Records `gh` and `linear` CLI calls during sync and replays them offline inside the sandbox (AI-1).
 
-- **Recording:** `Recorder` class takes a `ProcessRunner`, the real CLI's absolute path, the replay directory and a `Clock` by constructor. It validates calls against an allow list (mirrored from `cli` module), executes allowed read-only calls via the runner, and writes argv, stdout, stderr and exit code to `control/replay/{gh,linear}.jsonl`. 
-  - **No main in ai module:** The launcher main that wires `ProcessRunners.jdk()` into `Recorder` lives in `workflows` or `app` (WF-1).
+- **Recording:** `Recorder` (public, in `ai.replay`) takes a `ProcessRunner`, the real CLI's absolute path, the replay directory and a `Clock` by constructor. It validates calls against an allow list (mirrored from `cli` module), executes allowed read-only calls via the runner, and writes argv, stdout, stderr and exit code to `control/replay/{gh,linear}.jsonl`. 
+  - **No main in ai module:** the recorder process main lives in `app` (it may use the system clock) and calls `RecorderLauncher.run(args, clock)` in `workflows` (WF-1).
   - **Stdin support:** Passed through `ProcessSpec.stdin(bytes)`. Read from the recorder's own stdin only when it's not a TTY or `/dev/null`, hashed into the key per the format.
 - **Records:** `ReplayRecords.append` assigns `dupIndex` under a file lock. `ReplayRecord` and `RecordBody` are public, for WF-1. Text bodies exclude control bytes other than tab, CR and LF, so the shim's awk decoder never meets NUL.
 - **Replay:** POSIX sh shims in `control/bin/{gh,linear}` compute a SHA-256 key from argv, find the record with a string-aware awk reader, and reproduce stdout, stderr and the exit code byte for byte. The shim must live at `<run>/control/bin/<cli>`: it finds the run directory from its own path, never from the environment, and pins `PATH=/usr/bin:/bin`. The duplicate counter lives in `work/tmp/replay-state/`, because each call is a new process. No network, no writes outside `work/tmp`.

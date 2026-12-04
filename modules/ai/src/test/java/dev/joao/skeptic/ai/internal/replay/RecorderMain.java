@@ -1,5 +1,6 @@
 package dev.joao.skeptic.ai.internal.replay;
 
+import dev.joao.skeptic.ai.replay.Recorder;
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import java.nio.file.Path;
@@ -46,7 +47,7 @@ public final class RecorderMain {
                 Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC));
 
         // stdin is not supported in this version
-        Recorder.RecordResult result = recorder.record(cli, argv, null);
+        Recorder.RecordResult result = recorder.record(cli, argv, java.util.Optional.empty());
 
         System.out.write(result.stdout(), 0, result.stdout().length);
         System.err.write(result.stderr(), 0, result.stderr().length);

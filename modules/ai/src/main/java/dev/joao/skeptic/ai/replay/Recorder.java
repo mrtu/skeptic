@@ -1,8 +1,7 @@
-package dev.joao.skeptic.ai.internal.replay;
+package dev.joao.skeptic.ai.replay;
 
-import dev.joao.skeptic.ai.replay.RecordBody;
-import dev.joao.skeptic.ai.replay.ReplayRecord;
-import dev.joao.skeptic.ai.replay.ReplayRecords;
+import dev.joao.skeptic.ai.internal.replay.AllowListValidator;
+import dev.joao.skeptic.ai.internal.replay.RecordKey;
 import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.process.ProcessResult;
 import dev.joao.skeptic.core.process.ProcessRunner;
@@ -14,6 +13,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -53,10 +53,14 @@ public final class Recorder {
      *
      * @param cli "gh" or "linear"
      * @param argv arguments after the executable name
-     * @param stdin stdin bytes if the call reads stdin, otherwise null
+     * @param stdin stdin bytes if the call reads stdin
      * @return the result with exit code, stdout and stderr
      */
-    public RecordResult record(String cli, List<String> argv, byte @Nullable [] stdin) {
+    public RecordResult record(String cli, List<String> argv, Optional<byte[]> stdin) {
+        return record(cli, argv, stdin.orElse(null));
+    }
+
+    private RecordResult record(String cli, List<String> argv, byte @Nullable [] stdin) {
         // Validate
         String error = validate(cli, argv);
         if (error != null) {
