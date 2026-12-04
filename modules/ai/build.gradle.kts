@@ -8,4 +8,5 @@ dependencies {
     implementation(libs.json.schema.validator)
     implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":core")))
+    testImplementation(project(":cli"))
 }

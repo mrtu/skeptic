@@ -5,3 +5,28 @@ Replay recorder and shims, run directory, settings, addendum, stream parser, ass
 - **Public API:** `dev.joao.skeptic.ai`. Everything under `dev.joao.skeptic.ai.internal` is private to this module.
 - **May depend on:** core.
 - **Test:** `CI=true ./gradlew :ai:check`
+- **Skill tests:** `CI=true ./gradlew :ai:skillTest`
+
+## Packages
+
+### `replay`
+
+Records `gh` and `linear` CLI calls during sync and replays them offline inside the sandbox (AI-1).
+
+- **Recording:** `Recorder` class takes a `ProcessRunner`, the real CLI's absolute path, the replay directory and a `Clock` by constructor. It validates calls against an allow list (mirrored from `cli` module), executes allowed read-only calls via the runner, and writes argv, stdout, stderr and exit code to `control/replay/{gh,linear}.jsonl`. 
+  - **No main in ai module:** The launcher main that wires `ProcessRunners.jdk()` into `Recorder` lives in `workflows` or `app` (WF-1).
+  - **Stdin support:** Passed through `ProcessSpec.stdin(bytes)`. Read from the recorder's own stdin only when it's not a TTY or `/dev/null`, hashed into the key per the format.
+- **Records:** `ReplayRecords.append` assigns `dupIndex` under a file lock. `ReplayRecord` and `RecordBody` are public, for WF-1. Text bodies exclude control bytes other than tab, CR and LF, so the shim's awk decoder never meets NUL.
+- **Replay:** POSIX sh shims in `control/bin/{gh,linear}` compute a SHA-256 key from argv, find the record with a string-aware awk reader, and reproduce stdout, stderr and the exit code byte for byte. The shim must live at `<run>/control/bin/<cli>`: it finds the run directory from its own path, never from the environment, and pins `PATH=/usr/bin:/bin`. The duplicate counter lives in `work/tmp/replay-state/`, because each call is a new process. No network, no writes outside `work/tmp`.
+- **Allow list:** refuses mutations, `--hostname`, `@`-prefixed file indirection, non-GET HTTP methods, and GraphQL mutations/subscriptions. Kept in sync with `cli` module via shared test fixture `contracts/replay-cases.json`.
+- **Security:** argv treated as pure data. Hostile arguments (command substitution, globs, etc.) are hashed, never executed.
+
+### `rundir`
+
+Builds the run directory structure for offline AI review jobs (AI-2).
+
+- **Structure:** per DESIGN §7.2: `control/` (settings, mcp.json, shims, replay data), `config/` (skill copy), `work/` (writable: review files, tmp), `repo/` (per-job clone).
+- **Settings:** schema-validated JSON with sandbox rules, permissions and feature flags.
+- **Skill copy:** byte-for-byte copy with SHA-256 hash recorded. Symlinks cause the build to fail (security).
+- **Addendum:** system prompt extension with facts summary, MCP tool list, project CLAUDE.md from merge-base, and writing style.
+- **Public API:** `RunDirectories.builder(settingsSchema, mcpTools, writingStyle)` returns a `RunDirectoryBuilder`.
