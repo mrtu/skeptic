@@ -1,0 +1,43 @@
+plugins {
+    java
+    application
+}
+
+group = "dev.joao.skeptic.spike"
+version = "1.0-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Eclipse JDT for AST parsing
+    implementation("org.eclipse.jdt:org.eclipse.jdt.core:3.47.0")
+
+    // JSON parsing
+    implementation("com.google.code.gson:gson:2.11.0")
+
+    // Logging
+    implementation("org.slf4j:slf4j-api:2.0.9")
+    implementation("org.slf4j:slf4j-simple:2.0.9")
+}
+
+application {
+    mainClass.set("dev.joao.skeptic.spike.s6.Main")
+}
+
+tasks.withType<JavaCompile> {
+    options.encoding = "UTF-8"
+}
+
+tasks.named<JavaExec>("run") {
+    jvmArgs("-Xmx2g")
+    systemProperty("netspring.src", System.getProperty("netspring.src", "../s1/out/netspring-src"))
+    systemProperty("output.dir", System.getProperty("output.dir", project.file("out").absolutePath))
+}
