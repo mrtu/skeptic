@@ -2,6 +2,7 @@ package dev.joao.skeptic.core.testing;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.joao.skeptic.core.git.ChangeType;
 import dev.joao.skeptic.core.git.DiffLine;
@@ -45,6 +46,14 @@ public abstract class GitContract {
 
     /** Builds the history described by {@code spec}, including its refs. */
     protected abstract Built build(RepoSpec spec);
+
+    /**
+     * False for an implementation that provides only {@link GitObjects} so far. The diff and line-mapping
+     * tests are then skipped, and {@code diffs} and {@code lines} in {@link Built} may be stubs that throw.
+     */
+    protected boolean supportsDiffs() {
+        return true;
+    }
 
     static final String SERVICE = numbered("line", 20);
     static final String SERVICE_EDITED =
@@ -130,6 +139,7 @@ public abstract class GitContract {
 
     @Test
     void diffUsesTheMergeBase() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         PrDiff diff = repo.diffs().diff(repo.sha("m2"), repo.sha("p2"));
         assertThat(diff.mergeBase()).isEqualTo(repo.sha("root"));
         assertThat(diff.head()).isEqualTo(repo.sha("p2"));
@@ -140,6 +150,7 @@ public abstract class GitContract {
 
     @Test
     void diffClassifiesEveryChange() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         PrDiff diff = repo.diffs().diff(repo.sha("m2"), repo.sha("p2"));
         assertThat(diff.files())
                 .extracting(f -> f.path().value(), FileDiff::change)
@@ -160,6 +171,7 @@ public abstract class GitContract {
 
     @Test
     void hunksHaveThreeLinesOfContextAndLineNumbers() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         FileDiff service = repo.diffs()
                 .diff(repo.sha("m2"), repo.sha("p2"))
                 .file(p("src/Service.java"))
@@ -185,6 +197,7 @@ public abstract class GitContract {
 
     @Test
     void newFileHunkStartsAtZeroAndMarksMissingNewline() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         FileDiff added = repo.diffs()
                 .diff(repo.sha("root"), repo.sha("p1"))
                 .file(p("src/New.java"))
@@ -197,6 +210,7 @@ public abstract class GitContract {
 
     @Test
     void addingTheFinalNewlineChangesTheLastLine() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         FileDiff fixed = repo.diffs()
                 .diff(repo.sha("p1"), repo.sha("p2"))
                 .file(p("src/New.java"))
@@ -211,6 +225,7 @@ public abstract class GitContract {
 
     @Test
     void mapsUnchangedLinesAcrossEdits() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         // line 15 at root is line 14 at p1, because line 2 was removed
         assertThat(repo.lines().map(p("src/Service.java"), LineRange.of(15, 16), repo.sha("root"), repo.sha("p1")))
                 .contains(new LineMapper.MappedRange(p("src/Service.java"), LineRange.of(14, 15)));
@@ -218,6 +233,7 @@ public abstract class GitContract {
 
     @Test
     void doesNotMapChangedOrRemovedLines() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         assertThat(repo.lines().map(p("src/Service.java"), LineRange.of(9, 11), repo.sha("root"), repo.sha("p1")))
                 .isEmpty();
         assertThat(repo.lines().map(p("src/Old.java"), LineRange.line(1), repo.sha("root"), repo.sha("p1")))
@@ -226,6 +242,7 @@ public abstract class GitContract {
 
     @Test
     void mapsAcrossRenames() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         assertThat(repo.lines().map(p("src/Moved.java"), LineRange.of(2, 3), repo.sha("root"), repo.sha("p1")))
                 .contains(new LineMapper.MappedRange(p("src/pkg/Moved.java"), LineRange.of(2, 3)));
     }
@@ -233,8 +250,10 @@ public abstract class GitContract {
     @Test
     void unknownCommitsAreRejected() {
         CommitSha unknown = CommitSha.of("f".repeat(40));
-        assertThatThrownBy(() -> repo.diffs().diff(unknown, repo.sha("p2")))
-                .isInstanceOf(IllegalArgumentException.class);
+        if (supportsDiffs()) {
+            assertThatThrownBy(() -> repo.diffs().diff(unknown, repo.sha("p2")))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
         assertThat(repo.objects().blob(unknown, p("README.md"))).isEqualTo(Optional.empty());
     }
 
@@ -257,6 +276,7 @@ public abstract class GitContract {
 
     @Test
     void diffIncludesModeChanges() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         Built repo = build(RepoSpec.builder()
                 .commit("base", List.of(), Map.of("script.sh", "#!/bin/sh\necho hello"), Map.of("script.sh", "100644"))
                 .commit(
@@ -275,6 +295,7 @@ public abstract class GitContract {
 
     @Test
     void diffIncludesDeletedFile() {
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
         PrDiff diff = repo.diffs().diff(repo.sha("root"), repo.sha("p1"));
         FileDiff deleted = diff.file(p("src/Old.java")).orElseThrow();
         assertThat(deleted.change()).isEqualTo(ChangeType.DELETED);
