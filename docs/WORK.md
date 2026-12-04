@@ -80,6 +80,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 
 - 2026-12-04: `contracts/csp.txt` holds the one CSP value. APP-1 serves it, UI-2's Playwright test reads it.
 - 2026-12-04: `contracts/replay-cases.json` gains 8 refused forms from the CLI-1 re-review (repo write verbs, GraphQL subscription, `--web`, unknown search verbs, `-f query=@me`). Now 19 allowed, 44 refused. AI-1 must pass them too.
+- 2026-12-04: `contracts/replay-cases.json` refuses two `query=` fields in one `gh api graphql` call (AI-1 security review). Both allow lists refuse it. Now 19 allowed, 45 refused.
 
 | Date | Change | Commit | Dependants updated |
 |---|---|---|---|

@@ -648,6 +648,18 @@
         "query=@me"
       ],
       "reason": "-f reads @values from disk"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "api",
+        "graphql",
+        "-f",
+        "query=mutation { deleteRepository }",
+        "-f",
+        "query=query { viewer { login } }"
+      ],
+      "reason": "two queries: gh may run either, so the check cannot rely on the last one"
     }
   ]
 }

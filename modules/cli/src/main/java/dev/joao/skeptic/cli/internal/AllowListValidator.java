@@ -346,6 +346,10 @@ public final class AllowListValidator {
                                 || flagName.equals("--raw-field"))
                         && flagParse.value != null
                         && flagParse.value.startsWith("query=")) {
+                    // gh may honour either copy, so a second query could hide a mutation from this check
+                    if (query != null) {
+                        return Optional.of("more than one GraphQL query");
+                    }
                     query = flagParse.value.substring("query=".length());
                 }
 
