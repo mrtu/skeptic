@@ -1,0 +1,58 @@
+{
+  "name": "skeptic-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:mock": "VITE_USE_MOCK=1 vite",
+    "build": "yarn generate:api && vite build && node check-csp.js",
+    "preview": "vite preview",
+    "lint": "oxlint",
+    "prettier": "prettier --check .",
+    "format": "prettier --write .",
+    "ts-lint": "yarn generate:api && vite build --mode development && tsc -b",
+    "test": "yarn generate:api && vitest run",
+    "test:watch": "vitest",
+    "generate:api": "openapi-typescript ../contracts/openapi.yaml -o src/api/schema.d.ts",
+    "lint:openapi": "redocly lint ../contracts/openapi.yaml"
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.6.0",
+    "@tanstack/react-query": "^5.104.1",
+    "@tanstack/react-router": "^1.170.46",
+    "@xyflow/react": "^12.4.0",
+    "monaco-editor": "^0.52.2",
+    "openapi-fetch": "^0.13.6",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^1.27.1",
+    "@tanstack/router-plugin": "^1.170.0",
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.1.0",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.1.1",
+    "happy-dom": "^21.0.4",
+    "msw": "^2.8.13",
+    "openapi-typescript": "^7.4.4",
+    "oxlint": "^1.81.0",
+    "prettier": "^3.9.9",
+    "typescript": "~6.0.2",
+    "vite": "^8.3.0",
+    "vitest": "^5.0.3"
+  },
+  "prettier": {
+    "printWidth": 100,
+    "singleQuote": true,
+    "semi": false
+  },
+  "msw": {
+    "workerDirectory": [
+      "public"
+    ]
+  }
+}

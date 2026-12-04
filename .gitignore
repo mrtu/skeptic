@@ -15,6 +15,7 @@ out/
 node_modules/
 frontend/dist/
 frontend/src/api/schema.d.ts
+frontend/src/routeTree.gen.ts
 
 ### Local data ###
 *.db
