@@ -1,0 +1,85 @@
+{
+  "pr" : {
+    "value" : 101
+  },
+  "head" : {
+    "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+  },
+  "mergeBase" : {
+    "hex" : "b04ea6a28ba89f2fe0147a74bcb191cce921827b"
+  },
+  "generatedAt" : "2026-12-04T10:00:00Z",
+  "facts" : [ {
+    "id" : "F1",
+    "kind" : "SIZE",
+    "source" : "GIT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "4 files, +18 -0",
+    "payloadJson" : "{\"added\":18,\"files\":4,\"removed\":0}"
+  }, {
+    "id" : "F2",
+    "kind" : "SIZE",
+    "source" : "GIT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "src: 3 files, +18 -0",
+    "payloadJson" : "{\"added\":18,\"files\":3,\"layer\":\"src\",\"removed\":0}"
+  }, {
+    "id" : "F3",
+    "kind" : "SIZE",
+    "source" : "GIT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "root: 1 files, +0 -0",
+    "payloadJson" : "{\"added\":0,\"files\":1,\"layer\":\"root\",\"removed\":0}"
+  }, {
+    "id" : "F4",
+    "kind" : "FILE_CLASS",
+    "source" : "GIT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "Test files: 1",
+    "payloadJson" : "{\"class\":\"test\",\"files\":[\"src/test/java/io/example/core/CalculatorTest.java\"]}"
+  }, {
+    "id" : "F5",
+    "kind" : "CI_CHECK",
+    "source" : "SNAPSHOT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "CI: SUCCESS",
+    "payloadJson" : "{\"failingJobs\":[],\"logExcerpts\":[],\"name\":\"CI\",\"status\":\"SUCCESS\"}"
+  }, {
+    "id" : "F6",
+    "kind" : "CI_CHECK",
+    "source" : "SNAPSHOT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "Tests: SUCCESS",
+    "payloadJson" : "{\"failingJobs\":[],\"logExcerpts\":[],\"name\":\"Tests\",\"status\":\"SUCCESS\"}"
+  }, {
+    "id" : "F7",
+    "kind" : "STACK",
+    "source" : "SNAPSHOT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "Not stacked",
+    "payloadJson" : "{\"parents\":[],\"stacked\":false}"
+  }, {
+    "id" : "F8",
+    "kind" : "TEXT_SIGNAL",
+    "source" : "GIT",
+    "commit" : {
+      "hex" : "96c6d8484715281fdbe6dd51828350e4a113ae41"
+    },
+    "title" : "TODO without ticket at src/test/java/io/example/core/CalculatorTest.java:8",
+    "payloadJson" : "{\"file\":\"src/test/java/io/example/core/CalculatorTest.java\",\"line\":8,\"signal\":\"todo_without_ticket\",\"text\":\"// TODO implement\"}"
+  } ]
+}
