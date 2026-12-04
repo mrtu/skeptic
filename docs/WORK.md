@@ -16,7 +16,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-1 | W0 |  | merged |  |  |
 | FND-2 | W0 |  | review |  | FND-2b (core revision) in progress |
 | FND-3 | W0 |  | merged | ee4c2e6 | FND-3b review fixes: facts and overlay tools, output schemas, feature keys, GraphQL replay, per-session token, UI endpoints, mocks |
-| FND-4 | W0 |  | merged |  | verify.sh 27/27 |
+| FND-4 | W0 |  | merged | 7506023 | FND-4b review fixes: deterministic verify.sh, SHAs from manifest, minispring entry points, fake-claude scenarios |
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
 | S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
