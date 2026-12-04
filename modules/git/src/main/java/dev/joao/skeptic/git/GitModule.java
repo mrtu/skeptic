@@ -1,0 +1,39 @@
+package dev.joao.skeptic.git;
+
+import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.git.internal.RealGitObjects;
+import java.nio.file.Path;
+
+/**
+ * Public entry point for the git module. Provides {@link GitObjects} over Skeptic's main clone,
+ * and factories for {@link MainClone} and {@link JobClone}.
+ */
+public final class GitModule {
+    private final ProcessRunner runner;
+
+    public GitModule(ProcessRunner runner) {
+        this.runner = runner;
+    }
+
+    /**
+     * Returns a {@link GitObjects} implementation over the given repository path.
+     */
+    public GitObjects objects(Path repoPath) {
+        return new RealGitObjects(runner, repoPath);
+    }
+
+    /**
+     * Creates a {@link MainClone} manager for the given repository path and GitHub URL.
+     */
+    public MainClone mainClone(Path repoPath, String githubUrl) {
+        return new MainClone(runner, repoPath, githubUrl);
+    }
+
+    /**
+     * Creates a {@link JobClone} builder for the given target directory, main clone path, and GitHub URL.
+     */
+    public JobClone jobClone(Path targetDir, Path mainClonePath, String githubUrl) {
+        return new JobClone(runner, targetDir, mainClonePath, githubUrl);
+    }
+}
