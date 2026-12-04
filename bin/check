@@ -8,6 +8,7 @@ all=false
 
 echo "== backend"
 CI=true ./gradlew --quiet check
+CI=true ./gradlew --quiet :app:bootJar
 if $all; then
     echo "== backend, external tags"
     CI=true ./gradlew --quiet corpusTest skillTest netspringTest
@@ -26,6 +27,7 @@ if [[ -f frontend/package.json ]]; then
         yarn --silent ts-lint
         yarn --silent test
         if grep -q '"lint:openapi"' package.json; then yarn --silent lint:openapi; fi
+        if grep -q '"check-csp"' package.json; then yarn --silent check-csp; fi
     )
 fi
 

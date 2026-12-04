@@ -28,7 +28,12 @@ class SkepticApplicationTests {
 
     @Test
     void metaReportsNameAndFeatures() {
-        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779"))
+        assertThat(mvc.get()
+                        .uri("/api/meta")
+                        .header("Host", "127.0.0.1:7779")
+                        .header(
+                                dev.joao.skeptic.app.security.SessionTokenFilter.HEADER,
+                                dev.joao.skeptic.app.security.SessionTokenFilter.getSessionToken()))
                 .hasStatusOk()
                 .bodyJson()
                 .satisfies(json -> {

@@ -9,6 +9,10 @@ archunit = "1.5.1"
 jdt = "3.47.0"
 mcp = "2.2.0"
 json-schema-validator = "3.0.9"
+error-prone = "2.37.0"
+nullaway = "0.12.3"
+graphql-java = "23.0"
+snakeyaml-engine = "2.8"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -23,9 +27,15 @@ hikari = { module = "com.zaxxer:HikariCP" }
 flyway-core = { module = "org.flywaydb:flyway-core" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
+jackson-dataformat-yaml = { module = "tools.jackson.dataformat:jackson-dataformat-yaml" }
 jdt-core = { module = "org.eclipse.jdt:org.eclipse.jdt.core", version.ref = "jdt" }
-mcp-core = { module = "io.modelcontextprotocol.sdk:mcp", version.ref = "mcp" }
+mcp-core = { module = "io.modelcontextprotocol.sdk:mcp-core", version.ref = "mcp" }
+mcp-json-jackson3 = { module = "io.modelcontextprotocol.sdk:mcp-json-jackson3", version.ref = "mcp" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
+graphql-java = { module = "com.graphql-java:graphql-java", version.ref = "graphql-java" }
+snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
+error-prone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "error-prone" }
+nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
 
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
 spring-boot-starter-jdbc = { module = "org.springframework.boot:spring-boot-starter-jdbc" }

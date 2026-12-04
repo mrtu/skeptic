@@ -15,7 +15,8 @@
     "test": "yarn generate:api && vitest run",
     "test:watch": "vitest",
     "generate:api": "openapi-typescript ../contracts/openapi.yaml -o src/api/schema.d.ts",
-    "lint:openapi": "redocly lint --config ../contracts/redocly.yaml ../contracts/openapi.yaml"
+    "lint:openapi": "redocly lint --config ../contracts/redocly.yaml ../contracts/openapi.yaml",
+    "check-csp": "node check-csp.js"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",

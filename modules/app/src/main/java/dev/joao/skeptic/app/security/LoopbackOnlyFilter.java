@@ -16,24 +16,19 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Only answers pages served from this machine, and only lets them change things on purpose.
+ * Only answers pages served from this machine (DESIGN §14.2).
  *
  * <p>Binding to 127.0.0.1 keeps other machines out, but not other web pages: any site open in the browser
  * can send requests to loopback. A DNS rebinding site makes its own name resolve to 127.0.0.1 and can then
- * read the responses too, so every request must name a loopback host. A plain cross-site form or
- * {@code fetch} can't read the response but can still post, so anything other than a read must also carry
- * {@code X-Skeptic: 1}. A custom header makes a cross-origin request need a CORS preflight, which Skeptic never
- * grants. {@code Origin} and {@code Sec-Fetch-Site} are checked as well, for the browsers that send them.
+ * read the responses too, so every request must name a loopback host. {@code Origin} and {@code Sec-Fetch-Site}
+ * are checked for all /api/** requests. The session token check happens in SessionTokenFilter.
  */
 @Slf4j
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class LoopbackOnlyFilter extends OncePerRequestFilter {
 
-    public static final String HEADER = "X-Skeptic";
-
     private static final Set<String> LOOPBACK_HOSTS = Set.of("127.0.0.1", "localhost", "[::1]", "::1");
-    private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -48,26 +43,26 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
     }
 
     /** Why the request is refused, null when it may go on. */
-    private static String rejection(HttpServletRequest request) {
+    private static @org.jspecify.annotations.Nullable String rejection(HttpServletRequest request) {
         String host = request.getHeader("Host");
         // Browsers always send Host. Without one, the server name is the address the request came in on.
         String hostname = hostname(host != null ? host : request.getServerName());
         if (!LOOPBACK_HOSTS.contains(hostname)) {
             return "host " + host + " is not loopback";
         }
-        if (SAFE_METHODS.contains(request.getMethod())) {
-            return null;
+
+        // Check Origin and Sec-Fetch-Site for all /api/** requests
+        String path = request.getRequestURI();
+        if (path.startsWith("/api/")) {
+            String origin = request.getHeader("Origin");
+            if (origin != null && !isLoopbackOrigin(origin)) {
+                return "origin " + origin + " is not loopback";
+            }
+            if ("cross-site".equals(request.getHeader("Sec-Fetch-Site"))) {
+                return "cross-site request";
+            }
         }
-        if (!"1".equals(request.getHeader(HEADER))) {
-            return HEADER + " header missing";
-        }
-        String origin = request.getHeader("Origin");
-        if (origin != null && !isLoopbackOrigin(origin)) {
-            return "origin " + origin + " is not loopback";
-        }
-        if ("cross-site".equals(request.getHeader("Sec-Fetch-Site"))) {
-            return "cross-site request";
-        }
+
         return null;
     }
 

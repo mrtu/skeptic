@@ -23,6 +23,7 @@ dependencies {
     implementation(libs.spring.boot.starter.jdbc)
     runtimeOnly(libs.sqlite.jdbc)
     annotationProcessor(libs.spring.boot.configuration.processor)
+    developmentOnly(platform(libs.spring.boot.bom))
     developmentOnly(libs.spring.boot.devtools)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)

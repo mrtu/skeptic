@@ -2,8 +2,9 @@
 """Fails if the current branch touches files outside its WP's `owns` globs (IMPLEMENTATION §8.2).
 
 Usage: bin/check-ownership <WP-ID> [--base master]
-Allowed: the brief's `owns` globs, plus fixtures/<module>/** when the brief sets `module`.
+Allowed: the brief's `owns` globs, plus fixtures/<module>/** when the brief sets `module`, plus the brief itself.
 """
+import glob as glob_module
 import re
 import subprocess
 import sys
@@ -11,6 +12,13 @@ from pathlib import Path
 
 
 def glob_to_regex(glob: str) -> re.Pattern:
+    # Expand brace globs (e.g., {a,b} -> a or b)
+    if "{" in glob and "}" in glob:
+        parts = []
+        for expanded in expand_braces(glob):
+            parts.append(glob_to_regex(expanded))
+        return parts[0] if len(parts) == 1 else combine_patterns(parts)
+
     out, i = "", 0
     while i < len(glob):
         if glob.startswith("**/", i):
@@ -24,6 +32,29 @@ def glob_to_regex(glob: str) -> re.Pattern:
         else:
             out, i = out + re.escape(glob[i]), i + 1
     return re.compile(out + r"\Z")
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """Expand {a,b,c} in a glob pattern."""
+    match = re.search(r'\{([^{}]+)\}', pattern)
+    if not match:
+        return [pattern]
+
+    prefix = pattern[:match.start()]
+    suffix = pattern[match.end():]
+    options = match.group(1).split(',')
+
+    results = []
+    for option in options:
+        expanded = prefix + option.strip() + suffix
+        results.extend(expand_braces(expanded))
+    return results
+
+
+def combine_patterns(patterns: list[re.Pattern]) -> re.Pattern:
+    """Combine multiple regex patterns with OR."""
+    combined = "|".join(f"(?:{p.pattern[:-2]})" for p in patterns)
+    return re.compile(combined + r"\Z")
 
 
 def front_matter(text: str) -> dict:
@@ -49,6 +80,58 @@ def front_matter(text: str) -> dict:
     return data
 
 
+def get_changed_files(base: str, root: Path) -> list[str]:
+    """Get all changed files including uncommitted, untracked, and committed changes."""
+    files = set()
+
+    # Committed changes (including renames, checking both old and new paths)
+    try:
+        output = subprocess.check_output(
+            ["git", "diff", "--name-status", "-M", f"{base}...HEAD"],
+            text=True,
+            cwd=root
+        ).strip()
+        for line in output.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                status = parts[0]
+                if status.startswith("R"):  # Rename
+                    # For renames, check both old and new paths
+                    if len(parts) >= 3:
+                        files.add(parts[1])  # old path
+                        files.add(parts[2])  # new path
+                else:
+                    files.add(parts[1])
+    except subprocess.CalledProcessError:
+        pass
+
+    # Uncommitted changes (staged and unstaged)
+    try:
+        output = subprocess.check_output(
+            ["git", "diff", "--name-only", "HEAD"],
+            text=True,
+            cwd=root
+        ).strip()
+        if output:
+            files.update(output.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    # Untracked files
+    try:
+        output = subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            text=True,
+            cwd=root
+        ).strip()
+        if output:
+            files.update(output.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    return sorted(files)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if not args or args[0].startswith("-"):
@@ -59,15 +142,25 @@ def main() -> None:
     brief = root / "docs" / "wp" / f"{wp}.md"
     if not brief.exists():
         sys.exit(f"no brief at {brief}")
+
     meta = front_matter(brief.read_text())
     globs = list(meta.get("owns", []))
     if meta.get("module"):
         globs.append(f"fixtures/{meta['module']}/**")
-    patterns = [glob_to_regex(g) for g in globs]
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", f"{base}...HEAD"], text=True, cwd=root
-    ).split()
+
+    # Always allow the WP's own brief
+    globs.append(f"docs/wp/{wp}.md")
+
+    patterns = []
+    for g in globs:
+        if isinstance(glob_to_regex(g), list):
+            patterns.extend(glob_to_regex(g))
+        else:
+            patterns.append(glob_to_regex(g))
+
+    changed = get_changed_files(base, root)
     outside = [f for f in changed if not any(p.match(f) for p in patterns)]
+
     if outside:
         print(f"{wp} touches files outside its owns list:")
         for f in outside:

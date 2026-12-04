@@ -18,6 +18,14 @@ export default defineConfig({
   define: {
     __BUILD_SHA__: JSON.stringify(gitSha()),
   },
+  build: {
+    rollupOptions: {
+      external: (id) => {
+        // Exclude mockServiceWorker.js from production bundle
+        return id.includes('mockServiceWorker.js')
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': process.env.SKEPTIC_BACKEND ?? 'http://127.0.0.1:7779',

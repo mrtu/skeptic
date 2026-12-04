@@ -23,22 +23,35 @@ class LoopbackOnlyFilterTest {
 
     @Test
     void readsFromLoopbackHostsPass() {
-        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779")).hasStatusOk();
-        assertThat(mvc.get().uri("/api/meta").header("Host", "localhost:7779")).hasStatusOk();
-        assertThat(mvc.get().uri("/api/meta").header("Host", "[::1]:7779")).hasStatusOk();
+        String token = SessionTokenFilter.getSessionToken();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header(SessionTokenFilter.HEADER, token))
+                .hasStatusOk();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "localhost:7779").header(SessionTokenFilter.HEADER, token))
+                .hasStatusOk();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "[::1]:7779").header(SessionTokenFilter.HEADER, token))
+                .hasStatusOk();
     }
 
     @Test
     void withoutAHostHeaderTheServerNameDecides() {
-        assertThat(mvc.get().uri("http://127.0.0.1/api/meta")).hasStatusOk();
-        assertThat(mvc.get().uri("http://evil.example/api/meta")).hasStatus(HttpStatus.FORBIDDEN);
+        String token = SessionTokenFilter.getSessionToken();
+        assertThat(mvc.get().uri("http://127.0.0.1/api/meta").header(SessionTokenFilter.HEADER, token))
+                .hasStatusOk();
+        assertThat(mvc.get().uri("http://evil.example/api/meta").header(SessionTokenFilter.HEADER, token))
+                .hasStatus(HttpStatus.FORBIDDEN);
     }
 
     @Test
     void readsFromAnotherOriginPass() {
         // a cross-origin read can't see the response without CORS, which Skeptic never grants
-        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header("Origin", "https://evil.example"))
-                .hasStatusOk();
+        // Origin header on GET is checked by LoopbackOnlyFilter, session token by SessionTokenFilter
+        String token = SessionTokenFilter.getSessionToken();
+        assertThat(mvc.get()
+                        .uri("/api/meta")
+                        .header("Host", "127.0.0.1:7779")
+                        .header("Origin", "https://evil.example")
+                        .header(SessionTokenFilter.HEADER, token))
+                .hasStatus(HttpStatus.FORBIDDEN);
     }
 
     @Test
@@ -51,8 +64,13 @@ class LoopbackOnlyFilterTest {
 
     @Test
     void writeWithoutTheHeaderIsForbidden() {
+        // Without session token
         assertThat(mvc.post().uri(WRITE).header("Host", "127.0.0.1:7779")).hasStatus(HttpStatus.FORBIDDEN);
-        assertThat(mvc.post().uri(WRITE).header("Host", "127.0.0.1:7779").header(LoopbackOnlyFilter.HEADER, "0"))
+        // With wrong session token
+        assertThat(mvc.post()
+                        .uri(WRITE)
+                        .header("Host", "127.0.0.1:7779")
+                        .header(SessionTokenFilter.HEADER, "wrong-token"))
                 .hasStatus(HttpStatus.FORBIDDEN);
     }
 
@@ -80,6 +98,9 @@ class LoopbackOnlyFilterTest {
     }
 
     private MockMvcTester.MockMvcRequestBuilder write() {
-        return mvc.post().uri(WRITE).header("Host", "127.0.0.1:7779").header(LoopbackOnlyFilter.HEADER, "1");
+        return mvc.post()
+                .uri(WRITE)
+                .header("Host", "127.0.0.1:7779")
+                .header(SessionTokenFilter.HEADER, SessionTokenFilter.getSessionToken());
     }
 }
