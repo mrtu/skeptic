@@ -1,0 +1,50 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": [],
+      "strictAllowlist": true,
+      "allowLocalBinding": false
+    },
+    "filesystem": {
+      "denyRead": ["~/"],
+      "allowRead": [
+        "{{RUN}}/repo",
+        "{{RUN}}/work",
+        "{{RUN}}/config/skills",
+        "{{RUN}}/control/bin",
+        "{{RUN}}/control/replay",
+        "~/.skeptic/repo",
+        "/opt/homebrew",
+        "/usr/bin",
+        "/bin",
+        "/usr/lib",
+        "/System/Library",
+        "/Library"
+      ],
+      "denyWrite": [
+        "{{RUN}}/config",
+        "{{RUN}}/control"
+      ]
+    }
+  },
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true,
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.config/**)",
+      "Read(~/.claude*/**)",
+      "Read(~/.aws/**)",
+      "Glob(~/.ssh/**)",
+      "Glob(~/.config/**)",
+      "Grep(~/.ssh/**)",
+      "Grep(~/.config/**)",
+      "Edit({{RUN}}/config/**)",
+      "Edit({{RUN}}/repo/**)",
+      "WebFetch",
+      "WebSearch"
+    ]
+  }
+}
