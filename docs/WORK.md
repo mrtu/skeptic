@@ -24,6 +24,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S3 | W0 |  | merged |  | MCP Java SDK 2.2.0 (`mcp-core`, `mcp-json-jackson3`). Spring AI MCP needs Boot 3 |
 | S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
 | S6 | W0 |  | merged |  | Partial: 59% schema match without bindings. Rework folded into IDX-2 |
+| ANA-0 | M1 |  | todo |  | Facts pack tier 1 |
 | S2 | W0 |  | merged |  | Stacked React diff, Monaco only for the focused file. Monaco needs `style-src 'unsafe-inline'` |
 | CLI-1 | M1 | yes | todo |  |  |
 | GIT-1 | M1 | yes | todo |  |  |
@@ -80,6 +81,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | Date | Change | Commit | Dependants updated |
 |---|---|---|---|
 | 2026-12-04 | Initial `core` ports and `contracts/` | FND-2, FND-3 | - |
+| pending G0 | Facts pack (DESIGN §6.7): `core.facts` (`Fact`, `FactsPack`, `FactProvider`) with a fake, MCP tools `facts`, `ci_log`, `history`, `compile_errors`, `tests_for`, `ci_logs` in the sync snapshot | - | ANA-0, MCP-1, MCP-3, AI-2, WF-1 |
 
 ## Open questions
 
