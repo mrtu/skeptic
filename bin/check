@@ -28,4 +28,8 @@ if [[ -f frontend/package.json ]]; then
         if grep -q '"lint:openapi"' package.json; then yarn --silent lint:openapi; fi
     )
 fi
+
+echo "== validate mcp schemas"
+node contracts/validate-mcp-schemas.js
+
 echo "== all checks passed"

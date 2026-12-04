@@ -65,9 +65,15 @@ The recorder:
   - Accepts GET (default) and refuses `-X`/`--method` with any value other than `GET`.
   - Refuses `--input`.
   - Refuses `-f`/`-F` flags on non-GraphQL endpoints.
+  - Refuses `--hostname` (could bypass allow list).
+  - Refuses paths other than `graphql` or `repos/…` (GET only).
 - For `gh api graphql`:
   - Accepts `-f`/`-F` flags (required for queries).
   - Refuses mutations: strips comments and string literals from the query value, then rejects if the token `mutation` appears (case-insensitive).
+  - Refuses `@`-prefixed field values (`-f query=@file`, `-F var=@file`) that read from files, since that could hide a mutation from the keyword check.
+- For all `gh` commands:
+  - Refuses any argument value starting with `@` (file indirection).
+  - Refuses `--hostname`.
 - Anything else exits 1 with `skeptic: recorder refused a non-read call: <cli> <argv…>` on stderr and is recorded with `"refused": true`.
 
 **Note:** The `ai` module cannot depend on `cli`, so the two allow lists are kept in sync by a shared test fixture in `contracts/` (for example `contracts/replay-cases.json`) that lists allowed and refused calls, including real calls from `~/.claude-optz/skills/code-review/scripts/pr_context.sh` such as `gh api graphql -f query=... -F owner=... -F name=... -F number=...`.

@@ -7,7 +7,19 @@
     },
     {
       "cli": "gh",
+      "argv": ["pr", "view", "18287", "--repo", "netspringio/netspring", "--json", "number,title,url,author,headRefOid,headRefName,baseRefName,state,isDraft,mergeable,labels,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,reviews,commits,body"]
+    },
+    {
+      "cli": "gh",
       "argv": ["pr", "view", "18287", "--json", "number,title,headRefOid,baseRefName,author,body,state,updatedAt"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "list", "--repo", "netspringio/netspring", "--head", "feature-branch", "--state", "all", "--json", "number,title,baseRefName,headRefName,state"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "list", "--repo", "netspringio/netspring", "--base", "master", "--state", "all", "--json", "number,title,baseRefName,headRefName,state"]
     },
     {
       "cli": "gh",
@@ -40,6 +52,14 @@
     {
       "cli": "gh",
       "argv": ["api", "graphql", "-f", "query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads{nodes{id,path,line,isResolved,comments{nodes{author{login},body,createdAt}}}}}}", "-F", "owner=netspringio", "-F", "name=netspring", "-F", "number=18287"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){ pullRequest(number:$number){reviewThreads(first:100, after:$cursor){pageInfo{ hasNextPage endCursor }nodes{ isResolved isOutdated path line originalLine comments(first:1){ nodes{ author{login} body } } } } } } }", "-F", "owner=netspringio", "-F", "name=netspring", "-F", "number=18287"]
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){ pullRequest(number:$number){reviewThreads(first:100, after:$cursor){pageInfo{ hasNextPage endCursor }nodes{ isResolved isOutdated path line originalLine comments(first:1){ nodes{ author{login} body } } } } } } }", "-F", "owner=netspringio", "-F", "name=netspring", "-F", "number=18287", "-F", "cursor=abc123"]
     },
     {
       "cli": "gh",
@@ -113,6 +133,41 @@
       "cli": "gh",
       "argv": ["api", "graphql", "-f", "query=#comment\nmutation{closeIssue(input:{issueId:\"I_123\"}){issue{id}}}"],
       "reason": "GraphQL mutation after comment"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-f", "query=@mutation.graphql"],
+      "reason": "@-prefixed file indirection could hide mutation"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "graphql", "-F", "query=@mutation.graphql"],
+      "reason": "@-prefixed file indirection could hide mutation"
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "view", "@latest"],
+      "reason": "@-prefixed argument value (file indirection)"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "--hostname", "ghe.example.com", "repos/foo/bar/pulls"],
+      "reason": "--hostname could bypass allow list"
+    },
+    {
+      "cli": "gh",
+      "argv": ["pr", "view", "123", "--hostname", "ghe.example.com"],
+      "reason": "--hostname not allowed"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "user/repos"],
+      "reason": "Path not graphql or repos/…"
+    },
+    {
+      "cli": "gh",
+      "argv": ["api", "orgs/netspringio/repos"],
+      "reason": "Path not graphql or repos/…"
     },
     {
       "cli": "linear",

@@ -5,15 +5,15 @@ Shared, language-neutral contracts (IMPLEMENTATION §3.2). Owned by the coordina
 | File | Content | Checked by |
 |---|---|---|
 | `openapi.yaml` | REST API (DESIGN §13, §14) | `yarn lint:openapi` with `redocly.yaml`. Frontend types are generated from it. Backend contract tests validate responses |
-| `mcp-tools.json` | MCP tool names, descriptions, input and output schemas (DESIGN §8) | `mcp` conformance tests. The addendum generator reads tool names from it |
-| `claude-settings.schema.json` | Claude Code settings schema, copied verbatim from https://json.schemastore.org/claude-code-settings.json on 2026-12-04 | AI-2 validates generated `settings.json` before launch |
-| `claude-settings.overlay.schema.json` | Overlay schema adding provisional `blockReadsOutsideWorkingDirectories` to permissions | Composed with claude-settings.schema.json by AI-2 |
+| `mcp-tools.json` | MCP tool names, descriptions, input and output schemas (DESIGN §8) | `mcp` conformance tests and `contracts/validate-mcp-schemas.js`. The addendum generator reads tool names from it |
+| `claude-settings.schema.json` | Claude Code settings schema, copied verbatim from https://json.schemastore.org/claude-code-settings.json on 2026-12-04. Used as-is | AI-2 validates generated `settings.json` before launch against this schema |
 | `replay-format.md` | Recorded `gh`/`linear` calls, the recorder mechanism, and the shim lookup | AI-1 tests. `contracts/replay-cases.json` fixture |
+| `validate-mcp-schemas.js` | Node.js validator that fails if any MCP tool inputSchema contains forbidden constraint keywords (enum, maxLength, minLength, pattern, minimum, maximum). S3 found these cause protocol errors | Run by `bin/check` |
 
-## Known gaps
+## Known gaps and S4 findings
 
-- **`permissions.blockReadsOutsideWorkingDirectories` is not in the SchemaStore schema**, and `permissions` sets `additionalProperties: false`. The settings template in DESIGN §7.4 uses it. The key appears 67 times in the installed 2.1.322 binary, so it likely exists, but the SchemaStore schema (as of 2026-12-04) lags. `claude-settings.overlay.schema.json` adds it provisionally. S4 confirms against the installed `claude`. Until then AI-2 composes the two schemas and validates carefully: invalid settings are ignored in `-p`.
-- `blockWritesOutsideWorkingDirectories` is in the schema.
+- **S4 confirmed `permissions.blockReadsOutsideWorkingDirectories` does not exist** in CLI 2.1.322. The stock SchemaStore schema is used. File-tool reads are confined by scoped `Read(//<run>/…/**)` allows and targeted deny rules instead (DESIGN §7.4).
+- `permissions.blockWritesOutsideWorkingDirectories` is in the schema and works as documented.
 
 ## Changelog
 
@@ -41,9 +41,9 @@ Addressed findings 5 (contracts part), 6, 9, 17 (openapi.yaml part), 18 (tool sh
 - Handle duplicate keys with precomputed `dupIndex` fields in replay files, assigned at sync. No runtime counter or writes to `control/` (finding 6)
 - Added `contracts/replay-cases.json` as the argv test-case fixture for allowed and refused calls, including real `pr_context.sh` calls (finding 6)
 
-**`claude-settings.overlay.schema.json`:**
-- New file extending SchemaStore schema with provisional `permissions.blockReadsOutsideWorkingDirectories` (finding 9)
-- Documents composition method for AI-2 and the need for careful validation
+**`validate-mcp-schemas.js`:**
+- Added Node.js validator run by `bin/check` that fails if any MCP tool inputSchema contains forbidden constraint keywords (enum, maxLength, minLength, pattern, minimum, maximum outside validation blocks)
+- Prevents S3 protocol errors by enforcing the rule that constraints must be in descriptions and validation blocks
 
 **`openapi.yaml`:**
 - Replaced constant `X-Skeptic: 1` with per-session token `X-Skeptic-Session: <random>` (finding 17)

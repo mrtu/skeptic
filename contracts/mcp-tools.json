@@ -426,10 +426,13 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$"
+            "description": "Linear issue ID (e.g., OA-1234). Must match pattern ^[A-Z][A-Z0-9]*-[0-9]+$"
           }
         },
-        "required": ["id"]
+        "required": ["id"],
+        "validation": {
+          "id": {"pattern": "^[A-Z][A-Z0-9]*-[0-9]+$"}
+        }
       },
       "outputSchema": {
         "type": "object",
@@ -463,16 +466,18 @@
           },
           "from": {
             "type": "integer",
-            "minimum": 1
+            "description": "Starting line number (>= 1)"
           },
           "to": {
             "type": "integer",
-            "minimum": 1
+            "description": "Ending line number (>= 1)"
           }
         },
         "required": ["path", "side"],
         "validation": {
-          "side": {"allowedValues": ["BASE", "HEAD"]}
+          "side": {"allowedValues": ["BASE", "HEAD"]},
+          "from": {"minimum": 1},
+          "to": {"minimum": 1}
         }
       },
       "outputSchema": {
@@ -514,7 +519,6 @@
           },
           "limit": {
             "type": "integer",
-            "minimum": 1,
             "description": "Maximum results (1-50)"
           }
         },
@@ -562,11 +566,11 @@
           },
           "line": {
             "type": "integer",
-            "minimum": 1
+            "description": "Line number (>= 1)"
           },
           "col": {
             "type": "integer",
-            "minimum": 1
+            "description": "Column number (>= 1)"
           },
           "side": {
             "type": "string",
@@ -575,6 +579,8 @@
         },
         "required": ["path", "line", "col"],
         "validation": {
+          "line": {"minimum": 1},
+          "col": {"minimum": 1},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
       },
@@ -604,7 +610,6 @@
           },
           "depth": {
             "type": "integer",
-            "minimum": 1,
             "description": "Maximum depth (1-8)"
           },
           "side": {
@@ -746,7 +751,6 @@
           },
           "maxDepth": {
             "type": "integer",
-            "minimum": 1,
             "description": "Maximum path depth (1-12)"
           },
           "side": {
@@ -899,7 +903,8 @@
         "additionalProperties": false,
         "properties": {
           "pattern": {
-            "type": "string"
+            "type": "string",
+            "description": "Search pattern (minimum 1 character)"
           },
           "side": {
             "type": "string",
@@ -946,7 +951,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"
+            "description": "Finding ID in format: PR-[BWSN]N (e.g., 18287-W1). Must match pattern ^[0-9]+-[BWSN][1-9][0-9]*$"
           },
           "severity": {
             "type": "string",
@@ -962,6 +967,7 @@
           },
           "anchors": {
             "type": "array",
+            "description": "1-10 anchors. Each anchor has start and end line numbers >= 1.",
             "items": {
               "type": "object",
               "required": ["side", "path", "start", "end", "quoted", "role"],
@@ -972,8 +978,8 @@
                   "description": "BASE or HEAD"
                 },
                 "path": {"type": "string"},
-                "start": {"type": "integer", "minimum": 1},
-                "end": {"type": "integer", "minimum": 1},
+                "start": {"type": "integer", "description": "Start line number (>= 1)"},
+                "end": {"type": "integer", "description": "End line number (>= 1)"},
                 "quoted": {
                   "type": "string",
                   "description": "The exact lines, joined with \\n. Must match the file"
@@ -987,6 +993,7 @@
           },
           "flow": {
             "type": "array",
+            "description": "Up to 20 flow steps. Each step has optional line number >= 1.",
             "items": {
               "type": "object",
               "required": ["note"],
@@ -994,7 +1001,7 @@
               "properties": {
                 "symbol": {"type": "string"},
                 "path": {"type": "string"},
-                "line": {"type": "integer", "minimum": 1},
+                "line": {"type": "integer", "description": "Line number (>= 1)"},
                 "note": {
                   "type": "string",
                   "description": "Flow note (max 500 characters)"
@@ -1005,13 +1012,17 @@
         },
         "required": ["id", "severity", "title", "introduced", "anchors"],
         "validation": {
+          "id": {"pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"},
           "severity": {"allowedValues": ["blocker", "warning", "suggestion", "nit"]},
           "title": {"minLength": 1, "maxLength": 200},
           "introduced": {"allowedValues": ["introduced", "pre-existing"]},
           "anchors": {"minItems": 1, "maxItems": 10},
           "anchors[].side": {"allowedValues": ["BASE", "HEAD"]},
+          "anchors[].start": {"minimum": 1},
+          "anchors[].end": {"minimum": 1},
           "anchors[].role": {"allowedValues": ["primary", "related"]},
           "flow": {"maxItems": 20},
+          "flow[].line": {"minimum": 1},
           "flow[].note": {"maxLength": 500}
         }
       },
@@ -1039,7 +1050,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"
+            "description": "Finding ID in format: PR-[BWSN]N (e.g., 18287-W1). Must match pattern ^[0-9]+-[BWSN][1-9][0-9]*$"
           },
           "disposition": {
             "type": "string",
@@ -1052,6 +1063,7 @@
         },
         "required": ["id", "disposition", "rationale"],
         "validation": {
+          "id": {"pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"},
           "disposition": {"allowedValues": ["open", "fixed", "not-relevant", "voided", "regressed"]},
           "rationale": {"minLength": 1, "maxLength": 1000}
         }
@@ -1084,6 +1096,7 @@
           },
           "anchor": {
             "type": "object",
+            "description": "Optional anchor with start and end line numbers >= 1",
             "required": ["side", "path", "start", "end", "quoted", "role"],
             "additionalProperties": false,
             "properties": {
@@ -1092,8 +1105,8 @@
                 "description": "BASE or HEAD"
               },
               "path": {"type": "string"},
-              "start": {"type": "integer", "minimum": 1},
-              "end": {"type": "integer", "minimum": 1},
+              "start": {"type": "integer", "description": "Start line number (>= 1)"},
+              "end": {"type": "integer", "description": "End line number (>= 1)"},
               "quoted": {"type": "string"},
               "role": {
                 "type": "string",
@@ -1112,6 +1125,8 @@
           "kind": {"allowedValues": ["intent", "risk", "question", "use-case", "test-gap"]},
           "text": {"minLength": 1, "maxLength": 1000},
           "anchor.side": {"allowedValues": ["BASE", "HEAD"]},
+          "anchor.start": {"minimum": 1},
+          "anchor.end": {"minimum": 1},
           "anchor.role": {"allowedValues": ["primary", "related"]}
         }
       },
@@ -1152,12 +1167,13 @@
           },
           "evidence": {
             "type": "array",
+            "description": "1-10 evidence items. Each has line number >= 1.",
             "items": {
               "type": "object",
               "required": ["path", "line"],
               "properties": {
                 "path": {"type": "string"},
-                "line": {"type": "integer", "minimum": 1},
+                "line": {"type": "integer", "description": "Line number (>= 1)"},
                 "side": {
                   "type": "string",
                   "description": "BASE or HEAD"
@@ -1176,6 +1192,7 @@
           "severity": {"allowedValues": ["high", "medium", "low"]},
           "summary": {"minLength": 1, "maxLength": 300},
           "evidence": {"minItems": 1, "maxItems": 10},
+          "evidence[].line": {"minimum": 1},
           "evidence[].side": {"allowedValues": ["BASE", "HEAD"]},
           "evidence[].note": {"maxLength": 500}
         }
