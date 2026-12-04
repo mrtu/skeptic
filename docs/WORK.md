@@ -24,7 +24,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | S3 | W0 |  | merged |  | S3b: live PASS with claude 2.1.322 (stateless transport, no initialize, protocol 2026-07-28 in `_meta`). $0.0056 |
 | S1 | W0 |  | merged | 977b6bb | S1b: 3 commits over 6 months, 99.64-99.78% strict, 13-14 s, under 2.2 GB. Immutables pinned by coordinate and SHA-256. Precision 30/30. IntelliJ check moves to M3 exit |
 | S6 | W0 |  | merged | 977b6bb | S6b: bindings find 574 fetcher registrations, filters, advice, migrations. Root versus type classification not achieved, so the 95% root match is unproven. IDX-2 must track wiring builders |
-| ANA-0 | M1 |  | in-progress |  | Facts pack tier 1 |
+| ANA-0 | M1 |  | merged | f17f85f | 11 tier 1 providers, FactsBuilder, capped summary with quoting. Coordinator made goldens compare (they were write-only), removed a hard-coded worktree path, and sorted payload keys (facts.json was not deterministic). Golden repo is a simplified InMemoryGit, not the manifest: follow-up for WF-1 |
 | S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
 | CLI-1 | M1 | yes | in-progress |  |  |
 | GIT-1 | M1 | yes | todo |  |  |
