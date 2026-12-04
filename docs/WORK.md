@@ -13,7 +13,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 
 | WP | Milestone | Sec | Status | Branch | Notes |
 |---|---|---|---|---|---|
-| FND-1 | W0 |  | merged |  |  |
+| FND-1 | W0 |  | merged |  | FND-1b: ArchUnit rules generated for every module (main, test, testFixtures), NullAway everywhere, bootJar in bin/check, ownership holes, per-session token, SPA fallback, catalogue. Coordinator fixed inverted clock and field-injection rules |
 | FND-2 | W0 |  | merged | 7a53e53 | FND-2b: core.facts, CodeFacts positions and bulk queries, CONTAINS_LAMBDA, git grep/log/blame, typed PrContext, stdin and output-to-file, contract gaps closed |
 | FND-3 | W0 |  | merged | ee4c2e6 | FND-3b review fixes: facts and overlay tools, output schemas, feature keys, GraphQL replay, per-session token, UI endpoints, mocks |
 | FND-4 | W0 |  | merged | 7506023 | FND-4b review fixes: deterministic verify.sh, SHAs from manifest, minispring entry points, fake-claude scenarios |
