@@ -1,0 +1,237 @@
+package dev.joao.skeptic.findings.internal;
+
+import dev.joao.skeptic.core.finding.AnchorInput;
+import dev.joao.skeptic.core.finding.FindingSubmission;
+import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.model.AnchorRole;
+import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.Introduced;
+import dev.joao.skeptic.core.model.LineRange;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.FindingMerger;
+import dev.joao.skeptic.reviewfile.Finding;
+import dev.joao.skeptic.reviewfile.ReviewFileView;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Merges findings from review file and agent submissions per DESIGN §7.7 table. */
+public final class FindingMergerImpl implements FindingMerger {
+    private static final Pattern WHERE_ENTRY = Pattern.compile("`?([^`:]+\\.java):(?:(\\d+)-(\\d+)|(\\d+))`?");
+
+    private final JdbcClient jdbc;
+    private final TransactionTemplate tx;
+    private final UlidGenerator ids;
+
+    public FindingMergerImpl(JdbcClient jdbc, TransactionTemplate tx, UlidGenerator ids) {
+        this.jdbc = jdbc;
+        this.tx = tx;
+        this.ids = ids;
+    }
+
+    @Override
+    public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, List<FindingSubmission> submissions) {
+        return tx.execute(status -> {
+            // Load existing keys for this PR
+            Map<FindingFileId, FindingKey> existingKeys = jdbc
+                    .sql("SELECT file_id, key FROM finding WHERE pr_number = ?")
+                    .param(pr.value())
+                    .query((rs, rowNum) -> {
+                        String fileIdStr = rs.getString("file_id");
+                        String keyStr = rs.getString("key");
+                        return FindingFileId.parse(fileIdStr).map(id -> Map.entry(id, FindingKey.of(keyStr)));
+                    })
+                    .list()
+                    .stream()
+                    .flatMap(Optional::stream)
+                    .collect(LinkedHashMap::new, (map, e) -> map.put(e.getKey(), e.getValue()), LinkedHashMap::putAll);
+
+            Map<FindingFileId, Finding> fileFindings = new LinkedHashMap<>();
+            for (Finding f : file.findings()) {
+                fileFindings.put(f.id(), f);
+            }
+
+            Map<FindingFileId, FindingSubmission> submittedFindings = new LinkedHashMap<>();
+            for (FindingSubmission s : submissions) {
+                submittedFindings.put(s.id(), s);
+            }
+
+            List<MergedFinding> results = new ArrayList<>();
+
+            // Process findings in file order
+            for (Finding fileFinding : file.findings()) {
+                FindingFileId id = fileFinding.id();
+                FindingSubmission submission = submittedFindings.get(id);
+                FindingKey key = existingKeys.computeIfAbsent(id, unused -> FindingKey.of(ids.next()));
+
+                if (submission != null) {
+                    // BOTH: file text wins, submission anchors/flow, check mismatches
+                    List<MismatchFlag> mismatches = new ArrayList<>();
+
+                    if (!fileFinding.severity().equals(submission.severity())) {
+                        mismatches.add(MismatchFlag.SEVERITY);
+                    }
+
+                    if (!fileFinding.title().equals(submission.title())) {
+                        mismatches.add(MismatchFlag.TITLE);
+                    }
+
+                    // Check if primary anchor is outside Where range
+                    if (isPrimaryAnchorOutsideWhere(fileFinding, submission)) {
+                        mismatches.add(MismatchFlag.PRIMARY_ANCHOR_OUTSIDE_WHERE);
+                    }
+
+                    results.add(new MergedFinding(
+                            key,
+                            id,
+                            fileFinding.title(), // File wins
+                            fileFinding.severity(), // File wins
+                            Optional.of(submission.introduced()),
+                            MergeOrigin.BOTH,
+                            submission.anchors(), // Submission anchors
+                            FlowStatus.SUBMITTED,
+                            submission.flow(), // Submission flow
+                            mismatches));
+                } else {
+                    // FILE_ONLY: no anchors yet, flow marked absent
+                    // Try to extract introduced from file if marked (future: parse What field)
+                    Optional<Introduced> introduced = Optional.empty(); // Unknown from file alone
+
+                    results.add(new MergedFinding(
+                            key,
+                            id,
+                            fileFinding.title(),
+                            fileFinding.severity(),
+                            introduced, // Unknown
+                            MergeOrigin.FILE_ONLY,
+                            List.of(), // No anchors
+                            FlowStatus.ABSENT,
+                            List.of(), // Flow absent
+                            List.of()));
+                }
+            }
+
+            // Process submitted-only findings (preserving submission order)
+            for (FindingSubmission submission : submissions) {
+                FindingFileId id = submission.id();
+                if (!fileFindings.containsKey(id)) {
+                    FindingKey key = existingKeys.computeIfAbsent(id, unused -> FindingKey.of(ids.next()));
+
+                    results.add(new MergedFinding(
+                            key,
+                            id,
+                            submission.title(),
+                            submission.severity(),
+                            Optional.of(submission.introduced()),
+                            MergeOrigin.NOT_IN_FILE,
+                            submission.anchors(),
+                            FlowStatus.SUBMITTED,
+                            submission.flow(),
+                            List.of()));
+                }
+            }
+
+            // Persist keys
+            for (MergedFinding merged : results) {
+                jdbc.sql(
+                                "INSERT OR REPLACE INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced, origin, status) "
+                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        .param(merged.key().value())
+                        .param(pr.value())
+                        .param(merged.fileId().toString())
+                        .param(merged.fileId().letter().name().substring(0, 1))
+                        .param(merged.severity().name())
+                        .param(merged.title())
+                        .param(merged.introduced().map(Introduced::name).orElse(null))
+                        .param(merged.origin().name())
+                        .param("OPEN") // Status will be updated by other logic
+                        .update();
+            }
+
+            return results;
+        });
+    }
+
+    private boolean isPrimaryAnchorOutsideWhere(Finding fileFinding, FindingSubmission submission) {
+        if (fileFinding.where().isEmpty()) {
+            return false; // No Where, can't check
+        }
+
+        String where = fileFinding.where().get();
+        List<WhereEntry> entries = parseWhere(where);
+
+        if (entries.isEmpty()) {
+            return false; // No parseable entries, don't flag
+        }
+
+        // Find primary anchor
+        Optional<AnchorInput> primaryAnchor = submission.anchors().stream()
+                .filter(a -> a.role() == AnchorRole.PRIMARY)
+                .findFirst();
+
+        if (primaryAnchor.isEmpty()) {
+            return false; // No primary anchor
+        }
+
+        AnchorInput anchor = primaryAnchor.get();
+        String anchorPath = anchor.path().value();
+
+        // Check if any Where entry matches
+        for (WhereEntry entry : entries) {
+            // Path match: exact or suffix match (for bare basename)
+            boolean pathMatches = anchorPath.equals(entry.path) || anchorPath.endsWith("/" + entry.path);
+
+            if (pathMatches) {
+                // Check line overlap if entry has lines
+                if (entry.lines.isEmpty()) {
+                    return false; // Path matches, no line restriction
+                }
+
+                LineRange entryRange = entry.lines.get();
+                if (anchor.lines().overlaps(entryRange)) {
+                    return false; // Overlaps, inside Where
+                }
+            }
+        }
+
+        return true; // No matching Where entry
+    }
+
+    @SuppressWarnings("StringSplitter") // Simple comma split is fine here
+    private List<WhereEntry> parseWhere(String where) {
+        List<WhereEntry> entries = new ArrayList<>();
+
+        // Split on comma
+        String[] parts = where.split(",");
+        for (String part : parts) {
+            part = part.trim();
+            Matcher m = WHERE_ENTRY.matcher(part);
+            if (m.find()) {
+                String path = m.group(1);
+                if (m.group(2) != null) {
+                    // Range: a-b
+                    int start = Integer.parseInt(m.group(2));
+                    int end = Integer.parseInt(m.group(3));
+                    entries.add(new WhereEntry(path, Optional.of(LineRange.of(start, end))));
+                } else if (m.group(4) != null) {
+                    // Single line
+                    int line = Integer.parseInt(m.group(4));
+                    entries.add(new WhereEntry(path, Optional.of(LineRange.line(line))));
+                } else {
+                    entries.add(new WhereEntry(path, Optional.empty()));
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    private record WhereEntry(String path, Optional<LineRange> lines) {}
+}
