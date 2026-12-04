@@ -1,0 +1,36 @@
+openapi: 3.1.0
+info:
+  title: Skeptic API
+  version: 0.1.0
+  description: >
+    Seed of the REST contract (FND-3 completes it from DESIGN §13). Loopback only. Every request other than
+    GET, HEAD and OPTIONS must carry `X-Skeptic: 1`.
+servers:
+  - url: http://127.0.0.1:7779
+paths:
+  /api/meta:
+    get:
+      operationId: getMeta
+      summary: Version and feature flags
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meta'
+components:
+  schemas:
+    Meta:
+      type: object
+      required: [name, version, features]
+      properties:
+        name:
+          type: string
+          const: skeptic
+        version:
+          type: string
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
