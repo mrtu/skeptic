@@ -165,14 +165,9 @@ function LightweightFileDiff({ file, findings, index, onExpand, isExpanded }: Li
         </div>
       ) : (
         <div style={{ padding: '12px' }}>
-          {file.hunks.slice(0, 3).map((hunk, i) => (
+          {file.hunks.map((hunk, i) => (
             <LightweightHunk key={i} hunk={hunk} findings={findings} fileIndex={index} onClick={onExpand} />
           ))}
-          {file.hunks.length > 3 && (
-            <div style={{ padding: '12px', textAlign: 'center', color: '#666', cursor: 'pointer' }} onClick={onExpand}>
-              ... {file.hunks.length - 3} more hunks (click to expand)
-            </div>
-          )}
         </div>
       )}
     </div>

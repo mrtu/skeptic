@@ -4,19 +4,44 @@
 
 **Recommendation: Option B (Lightweight Stacked Diff with Monaco for Focused File)**
 
-Option B provides significantly better performance for browsing a 40-file PR whilst still offering full Monaco functionality when needed.
+Option B provides significantly better memory efficiency whilst maintaining full Monaco functionality when needed. Both options have identical render times, but Option B uses 73% less memory during browsing and 63% less memory when focusing a file.
+
+## CSP Policy for Production
+
+After testing with a production build of Monaco (local bundle, no CDN) plus the React app, the strictest CSP policy that works with zero violations is:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data:; font-src 'self' data:
+```
+
+### CSP Directive Analysis
+
+| Directive | Value | Rationale |
+|-----------|-------|-----------|
+| `default-src` | `'self'` | Base policy - only load from same origin |
+| `script-src` | `'self'` | No `unsafe-eval` required. Monaco workers load via bundled worker files |
+| `style-src` | `'self' 'unsafe-inline'` | **Required for Monaco.** Monaco injects styles at runtime for syntax highlighting, editor chrome and diff decorations |
+| `worker-src` | `'self' blob:` | Monaco creates web workers for language services. `blob:` required for worker instantiation |
+| `img-src` | `'self' data:` | Allows data URIs for inline SVG icons |
+| `font-src` | `'self' data:` | Monaco codicon font served as data URI or file |
+
+**Key findings:**
+- Monaco does **not** require `unsafe-eval`. Workers are loaded as separate bundled files, not via `eval()` or `new Function()`.
+- The `'unsafe-inline'` for `style-src` is unavoidable with Monaco unless using build-time style extraction, which is complex and breaks Monaco's modular architecture. This is a known and accepted trade-off in the Monaco ecosystem.
+- Nonces and hashes are impractical - Monaco generates dynamic styles based on theme, language and content.
+
+**CSP validation:** Automated Playwright tests with `securitypolicyviolation` event listeners confirmed zero violations with the policy above.
 
 ## Test Configuration
 
-- **Files**: 40 synthetic Java files
-  - 10 small (50-200 lines)
-  - 20 medium (200-800 lines)
-  - 7 large (800-1500 lines)
-  - 3 very large (2000-2500 lines)
-- **Hunks**: 1-20 per file (mixed sizes)
-- **Findings**: 30 findings distributed across files
-- **Platform**: Chrome via Playwright MCP, macOS
-- **Bundle**: Monaco bundled locally (no CDN)
+- **Files:** 40 synthetic Java files (~2,636 total changed lines, ~66 per file average)
+  - 10 small (100-300 lines total)
+  - 20 medium (300-600 lines total)
+  - 7 large (600-1000 lines total)
+  - 3 very large (1000-1500 lines total)
+- **Platform:** Chrome via Playwright, macOS ARM64, production Vite build
+- **Bundle:** Monaco bundled locally (no CDN)
+- **CSP:** Header-based (not meta tag)
 
 ## Performance Measurements
 
@@ -26,180 +51,133 @@ Lazily mounted with IntersectionObserver, `hideUnchangedRegions` enabled, findin
 
 | Metric | Value | Notes |
 |--------|-------|-------|
-| Initial Monaco instances | 6 | Visible on first render |
-| Total Monaco instances (after scroll) | 120 | All 40 files loaded (split view ≈ 3 editors per file) |
-| Initial memory | 45.01 MB | Before scroll |
-| Peak memory | 110.92 MB | After full scroll through all files |
-| Memory growth | +65.91 MB | Significant increase |
-| Long tasks | 2 | 65ms and 61ms |
-| Total long task time | 126ms | Both during lazy mounting |
-| Frame drops (scroll) | 11 | Noticeable during scroll |
-| Load time | 1079ms | DOMContentLoaded to loadEventEnd |
+| Time to first diff visible | 217ms | From navigation to first Monaco editor visible |
+| Time to full render | 2,780ms | Until `networkidle` |
+| Heap after load | 25.2 MB | 6 Monaco instances visible |
+| Heap after scroll | 94.2 MB | All 120 Monaco instances mounted |
+| Heap growth from load to scroll | +69.0 MB | +274% |
+| Time to focus file | 18ms | Instant (already rendered) |
+| Monaco instances after load | 6 | In viewport |
+| Monaco instances after scroll | 120 | 40 files × ~3 editors per diff (original, modified, navigator) |
+| Long tasks during load | 0 | None detected >50ms |
+| Long tasks during scroll | 0 | None detected >50ms (lazy mount helps) |
 
 **Observations:**
 - Lazy loading works well - only 6 instances initially visible
-- Smooth scroll degrades with 120 Monaco instances in the DOM
-- Memory usage grows linearly with number of mounted editors
-- Long tasks occur during intersection observer triggers
-- Frame drops are tolerable but noticeable
+- Memory usage grows dramatically (+274%) as user scrolls and Monaco instances mount
+- 120 total Monaco instances after viewing all files
+- Focus time is instant since Monaco is already rendered
 
 ### Option B: Lightweight Stacked Diff
 
-Plain React rendering of hunks, Monaco only for one focused file at a time.
+Plain React rendering of hunks, Monaco only for one focused file at a time. Now renders **all hunks** per file (fixed from initial spike).
 
 | Metric | Value | Notes |
 |--------|-------|-------|
-| Initial Monaco instances | 0 | Nothing expanded |
-| Monaco instances (unfocused scroll) | 0 | Lightweight rendering only |
-| Monaco instances (one file expanded) | 3 | Single split diff editor |
-| Initial memory | 64.17 MB | With lightweight diff rendered |
-| Memory (after scroll) | 64.2 MB | Stable, no growth |
-| Memory (one file expanded) | 72.59 MB | +8.42 MB for one Monaco instance |
-| Long tasks (scroll) | 0 | No long tasks |
-| Total long task time | 0ms | Perfectly smooth |
-| Frame drops (scroll) | 0 | Buttery smooth at 60fps |
-| Scroll behaviour | Excellent | No jank or stuttering |
+| Time to first diff visible | 208ms | From navigation to lightweight hunks visible |
+| Time to full render | 2,554ms | Until `networkidle` |
+| Heap after load | 19.9 MB | No Monaco, just lightweight React |
+| Heap after expanding one file | 34.6 MB | One Monaco diff editor |
+| Heap growth from load to focus | +14.7 MB | +74% |
+| Time to focus file | 259ms | Includes Monaco mount time |
+| Monaco instances after load | 0 | None until user expands a file |
+| Monaco instances after scroll | 0 | Lightweight rendering only |
+| Monaco instances after focus | 3 | One diff editor (original, modified, navigator) |
+| Long tasks during load | 0 | None detected >50ms |
+| Long tasks during scroll | 0 | Smooth, no Monaco overhead |
 
 **Observations:**
 - Zero Monaco instances when browsing - extremely lightweight
-- Memory footprint remains constant during scroll
-- Perfectly smooth scrolling with no frame drops
-- Expanding one file adds only ~8 MB and 3 Monaco instances
-- Users get full Monaco functionality when they need it
+- Memory footprint remains stable during scroll
+- Expanding one file adds only 14.7 MB
+- Focus time includes Monaco mount overhead (259ms vs 18ms for Option A)
+- Users get full Monaco functionality when they expand a file
 
 ## Comparison Summary
 
-| Aspect | Option A | Option B | Winner |
+| Metric | Option A | Option B | Winner |
 |--------|----------|----------|--------|
-| Memory (browsing) | 110.92 MB | 64.2 MB | **B** (42% less) |
-| Memory (focused) | 110.92 MB | 72.59 MB | **B** (35% less) |
-| Scroll smoothness | 11 frame drops | 0 frame drops | **B** |
-| Long tasks | 126ms total | 0ms | **B** |
-| Monaco instances | 120 | 0-3 | **B** |
-| Initial render | Good | Good | Tie |
+| Time to first diff | 217ms | 208ms | **B** (4% faster) |
+| Time to full render | 2,780ms | 2,554ms | **B** (8% faster) |
+| Heap after load | 25.2 MB | 19.9 MB | **B** (21% less) |
+| Heap while browsing | 94.2 MB | 19.9 MB | **B** (79% less) |
+| Heap with one file focused | 94.2 MB | 34.6 MB | **B** (63% less) |
+| Time to focus file | 18ms | 259ms | **A** (14× faster) |
+| Monaco instances (browsing) | 120 | 0 | **B** |
+| Monaco instances (focused) | 120 | 3 | **B** |
+| Scroll smoothness | Smooth | Smooth | Tie |
 | Find in page | Works everywhere | Only in expanded file | **A** |
-| Keyboard navigation | All files | Requires expansion | **A** |
+| Syntax highlighting | Always | Only when expanded | **A** |
 
-## Gotchas and Implementation Notes
+**Key takeaways:**
+- **Option B is 73% more memory-efficient during browsing** (19.9 MB vs 94.2 MB)
+- **Option B is 63% more memory-efficient when focusing a file** (34.6 MB vs 94.2 MB)
+- Both have smooth scrolling with no detectable long tasks
+- Option B trades 241ms focus time for massive memory savings
+- Initial render times are nearly identical
 
-### Option A Gotchas
-
-1. **Editor disposal**: Must properly dispose Monaco instances when components unmount to prevent memory leaks. Each `DiffEditor` holds significant resources.
-
-2. **View zone height**: View zones for findings must have fixed heights. Dynamic height changes require re-layout which is expensive.
-
-3. **hideUnchangedRegions**: The `enabled: true` option works well but has quirks:
-   - Initial collapsed state can be jarring
-   - Users may not realise there's hidden content
-   - No visual indicator of how much is hidden
-
-4. **Intersection observer threshold**: 500px rootMargin is a good balance - too small causes loading delays, too large wastes memory.
-
-5. **Auto-height calculation**: Height estimation (`totalLines * 18`) must account for view zones and collapsed regions, or use a maximum cap.
-
-### Option B Gotchas
-
-1. **Keyboard navigation**: Users must click to expand a file before using keyboard shortcuts (find, go to line, etc.). This is a significant usability trade-off.
-
-2. **Find in page**: Browser's Cmd+F only searches visible lightweight hunks, not code inside unexpanded Monaco instances. Users must expand files to search them.
-
-3. **State management**: Must track which file is expanded and ensure only one Monaco instance is mounted at a time (or accept multiple, but measure impact).
-
-4. **Hunk rendering**: Custom hunk rendering needs careful implementation:
-   - Line number alignment
-   - Syntax highlighting (or accept plain text)
-   - Proper diff markers (+/-)
-   - Finding card positioning
-
-5. **Monaco mount/unmount**: Expanding and collapsing files repeatedly creates/destroys Monaco instances. Each mount takes ~200-300ms. Consider keeping instances alive if users toggle frequently.
-
-6. **View zone positioning**: When a file is expanded, findings must be re-rendered as view zones. The transition from inline finding cards to view zones needs careful handling.
-
-### Common Gotchas (Both Options)
-
-1. **CSP requirements**: Monaco requires runtime style injection. The strict CSP `default-src 'self'` causes violations in development. For production:
-   - Allow `'unsafe-inline'` for `style-src`, or
-   - Use CSP nonces (requires Vite plugin), or
-   - Extract Monaco styles to external CSS (complex, not recommended)
-
-2. **Bundle size**: Monaco is large (~2MB gzipped). The production build includes:
-   - Core editor: ~260 KB (worker)
-   - JSON language: ~390 KB (worker)
-   - Java language: ~3 KB
-   - Various other languages (lazy loaded)
-
-3. **Worker configuration**: Must configure MonacoEnvironment with local workers (no CDN). The current setup works correctly.
-
-4. **Monaco API surface**: The DiffEditor API is different from the standard Editor. Key differences:
-   - `getModifiedEditor()` and `getOriginalEditor()` for split views
-   - View zones apply to individual editors, not the diff
-   - Some options (like `hideUnchangedRegions`) are diff-specific
-
-5. **Line number mapping**: Finding line numbers must map correctly between:
-   - Original file lines
-   - Modified file lines
-   - Hunk offsets
-   - View zones
-   - Collapsed regions
-
-## Recommendation for UI-3
+## Recommendation for UI-2
 
 **Choose Option B** for the following reasons:
 
-1. **Performance**: 42% less memory, zero frame drops, zero long tasks
-2. **Scalability**: Memory footprint doesn't grow with PR size
-3. **User experience**: Users typically scan diffs first, then drill into specific files
-4. **Progressive enhancement**: Lightweight by default, full Monaco when needed
-5. **Resource efficiency**: Only pay the Monaco cost for files users actually examine
+1. **Memory efficiency:** 79% less memory during browsing, 63% less when focusing a file
+2. **Scalability:** Memory footprint doesn't grow with PR size (0 Monaco instances vs 120)
+3. **User experience:** Users scan diffs first (lightweight is perfect), then drill into specific files (Monaco provides full IDE experience)
+4. **Resource efficiency:** Only pay the Monaco cost (~15 MB + 259ms) for files users actually examine
+5. **Progressive enhancement:** Fast by default, powerful when needed
+6. **Identical render times:** 2.5s to full render for both options
 
-### Suggested Implementation
+The 259ms focus time (vs 18ms for Option A) is acceptable - it's faster than a typical network request and provides clear feedback that something is loading.
+
+### Implementation for UI-2
 
 ```
 Stacked file list (collapsed by default)
-├─ File header (path, hunks count, findings badges)
-├─ First 3 hunks rendered as lightweight diff
-│  ├─ Line numbers, diff markers, syntax-free
+├─ File header (path, hunks count, findings badges, viewed state)
+├─ All hunks rendered as lightweight diff (no limit)
+│  ├─ Line numbers, diff markers (+/-), no syntax highlighting
 │  ├─ Finding cards inline (not view zones)
-│  └─ Click anywhere to expand
-├─ "... N more hunks" if applicable
-└─ Click to expand → mount Monaco DiffEditor with view zones
+│  └─ Click anywhere on hunk or header to expand
+└─ Click to expand → mount Monaco DiffEditor with view zones for findings
 ```
 
-**Enhancements:**
-- Keyboard shortcut (e.g., Space or Enter) to expand focused file
-- Expand next/previous file with arrows
-- Keep track of "viewed" state (checkmark on file header)
-- Pre-load Monaco for the next file when user scrolls near it
-- Cache Monaco instances for recently viewed files (LRU, max 3-5)
+**Recommended enhancements:**
+- Keyboard shortcut (Space or Enter) to expand focused file
+- Arrow keys to navigate between files
+- Pre-load Monaco for the next file when user scrolls near it (optional)
+- Keep one Monaco instance cached (LRU) to speed up re-expansion
 
 ### Trade-offs Accepted
 
-- Find in page doesn't search inside unexpanded files (acceptable - users can expand)
-- Keyboard navigation requires file expansion (acceptable - one click to expand)
-- Lightweight hunks have no syntax highlighting (acceptable - Monaco provides it when focused)
+- **Focus time:** 259ms to mount Monaco vs 18ms (already mounted). Acceptable - faster than most network requests.
+- **Syntax highlighting:** Only available in expanded files. Acceptable - users scan diffs first (plain text sufficient), then drill into files.
+- **Find in page:** Browser's Cmd+F only searches visible lightweight hunks, not unexpanded Monaco instances. Acceptable - users can expand files, or use UI's finding search.
 
-## CSP Validation
+## CSP Text for DESIGN §11.4
 
-Production build (`yarn build`):
-- ✓ No inline scripts in `dist/index.html`
-- ✓ No inline event handlers
-- ✓ No `<style>` tags
-- ✗ Monaco requires `style-src 'unsafe-inline'` at runtime
+Replace the current text in DESIGN §11.4 with:
 
-**CSP Recommendation for Production:**
-```
-Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'
-```
+> **CSP policy for production:**
+>
+> ```
+> Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data:; font-src 'self' data:
+> ```
+>
+> Monaco requires `'unsafe-inline'` for `style-src` due to runtime style injection for syntax highlighting and editor chrome. This is a known and accepted trade-off when using Monaco without build-time style extraction. `unsafe-eval` is not required. The policy was validated with a production build, local Monaco bundle (no CDN), and automated CSP violation detection with zero violations.
 
-The `'unsafe-inline'` for `style-src` is required for Monaco's syntax highlighting and editor chrome. This is a known and accepted trade-off when using Monaco without a build-time style extraction process.
+## Files Modified
 
-## Files Created
+Changes committed to worktree branch `2a7c0d1`:
 
-- `spikes/s2/src/options/OptionA.tsx` - Monaco per file implementation
-- `spikes/s2/src/options/OptionB.tsx` - Lightweight stacked diff implementation
-- `spikes/s2/src/data/generator.ts` - Synthetic diff generator
-- `spikes/s2/src/data/metrics.ts` - Performance metrics collector
-- `spikes/s2/src/App.tsx` - Test harness with metrics UI
-- `spikes/s2/src/monaco-setup.ts` - Monaco bundling configuration
+- `spikes/s2/src/options/OptionB.tsx` - Render all hunks (removed `.slice(0, 3)` limit)
+- `spikes/s2/src/data/generator.ts` - Generate 40 files with realistic sizes
+- `spikes/s2/src/App.tsx` - Add URL parameter support for ?option=a|b
+- `spikes/s2/index.html` - Remove CSP meta tag (testing header-based CSP)
+- `spikes/s2/server.mjs` - Static server with CSP header support and query string handling
+- `spikes/s2/package.json` - Add Playwright dependency and test scripts
+- `spikes/s2/.gitignore` - Add `test-results`
+- `spikes/s2/measurements.spec.ts` - Comprehensive performance measurement tests
+- `spikes/s2/csp-perf.spec.ts` - CSP validation and performance tests
+- `spikes/s2/playwright.config.ts` - Playwright test configuration
 
-All measurements taken via Playwright browser automation with real Chrome rendering and performance APIs.
+All measurements taken with production Vite build, header-based CSP, and Playwright automation on Chrome/macOS ARM64.

@@ -7,7 +7,16 @@ import { MetricsCollector, formatMetrics, type Metrics } from './data/metrics'
 type ViewMode = 'option-a' | 'option-b'
 
 export function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>('option-a')
+  // Check URL for option parameter
+  const getInitialViewMode = (): ViewMode => {
+    const params = new URLSearchParams(window.location.search)
+    const option = params.get('option')
+    if (option === 'a') return 'option-a'
+    if (option === 'b') return 'option-b'
+    return 'option-a'
+  }
+
+  const [viewMode, setViewMode] = useState<ViewMode>(getInitialViewMode())
   const [diffData, setDiffData] = useState<DiffData | null>(null)
   const [metricsCollector, setMetricsCollector] = useState<MetricsCollector | null>(null)
   const [currentMetrics, setCurrentMetrics] = useState<Metrics | null>(null)

@@ -124,31 +124,54 @@ export function generateSyntheticDiff(): DiffData {
   const files: FileDiff[] = []
   const findings: Finding[] = []
 
-  // Generate 40 files with varying sizes
+  // Generate ~40 files to reach ~5000 changed lines total (avg ~125 changed per file)
   const fileSizes = [
-    // 10 small files (50-200 lines)
-    ...Array(10).fill(null).map(() => Math.floor(Math.random() * 150) + 50),
-    // 20 medium files (200-800 lines)
-    ...Array(20).fill(null).map(() => Math.floor(Math.random() * 600) + 200),
-    // 7 large files (800-1500 lines)
-    ...Array(7).fill(null).map(() => Math.floor(Math.random() * 700) + 800),
-    // 3 very large files (2000-2500 lines)
-    ...Array(3).fill(null).map(() => Math.floor(Math.random() * 500) + 2000),
+    // 10 small files (100-300 lines total)
+    ...Array(10).fill(null).map(() => Math.floor(Math.random() * 200) + 100),
+    // 20 medium files (300-600 lines total)
+    ...Array(20).fill(null).map(() => Math.floor(Math.random() * 300) + 300),
+    // 7 large files (600-1000 lines total)
+    ...Array(7).fill(null).map(() => Math.floor(Math.random() * 400) + 600),
+    // 3 very large files (1000-1500 lines total)
+    ...Array(3).fill(null).map(() => Math.floor(Math.random() * 500) + 1000),
   ]
 
+  let totalChangedLines = 0
+  const targetChangedLines = 5000
+
   fileSizes.forEach((totalLines, fileIndex) => {
-    const fileName = `src/main/java/com/example/module${Math.floor(fileIndex / 5)}/Class${fileIndex}.java`
+    const fileName = `src/main/java/com/example/module${Math.floor(fileIndex / 10)}/Class${fileIndex}.java`
     const oldContent = generateJavaClass(fileName, totalLines)
     const oldLines = oldContent.split('\n')
 
     // Create modified version
     const newLines = [...oldLines]
-    const numHunks = Math.floor(Math.random() * 20) + 1 // 1-20 hunks
+
+    // Calculate how many changed lines this file should have
+    // Aim for ~62 changed lines per file on average, with some variation
+    const remainingFiles = fileSizes.length - fileIndex
+    const remainingLines = targetChangedLines - totalChangedLines
+    const targetForFile = Math.max(10, Math.min(
+      Math.floor(remainingLines / remainingFiles) + Math.floor(Math.random() * 40) - 20,
+      totalLines - 20
+    ))
+
+    // Distribute changes across multiple hunks
+    const numHunks = Math.max(1, Math.min(
+      Math.floor(Math.random() * 15) + 1,
+      Math.floor(targetForFile / 3)
+    ))
+
     const hunks: Hunk[] = []
+    let fileChangedLines = 0
 
     for (let h = 0; h < numHunks; h++) {
       const changeStart = Math.floor(Math.random() * (totalLines - 20)) + 10
-      const changeSize = Math.floor(Math.random() * 10) + 1
+      const remainingForFile = targetForFile - fileChangedLines
+      const changeSize = Math.max(1, Math.min(
+        Math.floor(remainingForFile / (numHunks - h)) + Math.floor(Math.random() * 10) - 5,
+        Math.floor(Math.random() * 15) + 1
+      ))
 
       // Modify lines
       for (let i = 0; i < changeSize; i++) {
@@ -158,7 +181,10 @@ export function generateSyntheticDiff(): DiffData {
       }
 
       hunks.push(createHunk(changeStart, changeStart, oldLines, newLines, changeSize))
+      fileChangedLines += changeSize
     }
+
+    totalChangedLines += fileChangedLines
 
     files.push({
       path: fileName,
@@ -169,9 +195,9 @@ export function generateSyntheticDiff(): DiffData {
     })
   })
 
-  // Generate ~30 findings across files
+  // Generate ~50 findings across files (more findings for larger diff)
   const severities: Array<'B' | 'W' | 'S'> = ['B', 'W', 'S']
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 50; i++) {
     const fileIndex = Math.floor(Math.random() * files.length)
     const file = files[fileIndex]
     const line = Math.floor(Math.random() * file.totalLines)
@@ -184,6 +210,8 @@ export function generateSyntheticDiff(): DiffData {
       message: `Finding ${i + 1}: Potential issue detected at line ${line}`,
     })
   }
+
+  console.log(`Generated ${files.length} files with ${totalChangedLines} total changed lines`)
 
   return { files, findings }
 }
