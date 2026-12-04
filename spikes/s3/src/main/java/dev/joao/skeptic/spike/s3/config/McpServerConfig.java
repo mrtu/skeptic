@@ -25,9 +25,16 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Spring configuration for the MCP HTTP server.
+ * Spring configuration for the MCP HTTP server using the modern stateless transport.
+ * <p>
+ * This is the default. Use -Dmcp.transport=streamable for the streamable transport.
  */
 @Configuration
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    name = "mcp.transport",
+    havingValue = "modern",
+    matchIfMissing = true
+)
 public class McpServerConfig {
 
     private static final Logger log = LoggerFactory.getLogger(McpServerConfig.class);

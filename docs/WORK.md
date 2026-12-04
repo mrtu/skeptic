@@ -21,7 +21,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FND-6 | W0 |  | merged |  |  |
 | S4 | W0 | yes | merged | f48ce97 | All escapes blocked with scoped file-tool allows. `--bare` dropped (skills don't load). Preamble sandboxed. $0.022. Opus confirmation skipped |
 | S5 | W0 |  | todo |  |  |
-| S3 | W0 |  | merged |  | MCP Java SDK 2.2.0 (`mcp-core`, `mcp-json-jackson3`). Spring AI MCP needs Boot 3 |
+| S3 | W0 |  | merged |  | S3b: live PASS with claude 2.1.322 (stateless transport, no initialize, protocol 2026-07-28 in `_meta`). $0.0056 |
 | S1 | W0 |  | merged |  | Pass: 99.8% strict, 17 s, 2 GB. Needs `.jar` links and per-commit Immutables generation |
 | S6 | W0 |  | merged |  | Partial: 59% schema match without bindings. Rework folded into IDX-2 |
 | ANA-0 | M1 |  | todo |  | Facts pack tier 1 |

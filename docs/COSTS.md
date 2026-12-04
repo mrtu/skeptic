@@ -2,7 +2,7 @@
 
 Every live `claude` or Vertex call made while building Skeptic. Cost comes from the `result` event of `--output-format stream-json` (`total_cost_usd`), or the equivalent field. No cap for now (user, 2026-12-04). Keep the running total up to date.
 
-**Running total: $0.0221**
+**Running total: $0.0277**
 
 | Date | WP | Purpose | Model | Effort | Cost (USD) | Input tokens | Output tokens | Duration | Notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -28,3 +28,4 @@ Every live `claude` or Vertex call made while building Skeptic. Cost comes from 
 | 2026-12-04 | S4 | Preamble: disabled | claude-haiku-5-5 | - | 0.0015 | ~300 | ~450 | ~5s | Escapes succeed |
 | 2026-12-04 | S4 | Bare blocker (5) | claude-haiku-5-5 | - | 0.0033 | varies | varies | ~15s | --bare blocks skills |
 | 2026-12-04 | S4 | CLAUDE.md (4) | claude-haiku-5-5 | - | 0.0041 | varies | varies | ~12s | Repo CLAUDE.md safe |
+| 2026-12-04 | S3b | Live MCP check: claude CLI lists and calls the S3 server's tools | claude-haiku-5-5 | - | 0.0056 | 6 + 39473c create + 18802c read | 955 | ~6.4s | PASS, stateless transport, protocol 2026-07-28 in `_meta` |
