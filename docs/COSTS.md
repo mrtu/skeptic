@@ -2,7 +2,7 @@
 
 Every live `claude` or Vertex call made while building Skeptic. Cost comes from the `result` event of `--output-format stream-json` (`total_cost_usd`), or the equivalent field. No cap for now (user, 2026-12-04). Keep the running total up to date.
 
-**Running total: $0.4714**
+**Running total: $2.0331**
 
 | Date | WP | Purpose | Model | Effort | Cost (USD) | Input tokens | Output tokens | Duration | Notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -31,3 +31,10 @@ Every live `claude` or Vertex call made while building Skeptic. Cost comes from 
 | 2026-12-04 | S3b | Live MCP check: claude CLI lists and calls the S3 server's tools | claude-haiku-5-5 | - | 0.0056 | 6 + 39473c create + 18802c read | 955 | ~6.4s | PASS, stateless transport, protocol 2026-07-28 in `_meta` |
 | 2026-12-04 | S5 | PR 18297 test run (empty replay, no review completed) | claude-opus-5-5 | high | 0.2355 | 16 + 30358c create + 203331c read | 2147 (347 thinking) | ~30s | Failed: empty replay, sandbox blocks |
 | 2026-12-04 | S5 | PR 18295 live run (network allowed) | claude-opus-5-5 | high | 0.2082 | varies | varies | varies | Preamble succeeded, no review file written |
+| 2026-12-04 | AI-3 | normal-run trace | claude-haiku-5-5 | - | 0.0052 | 2 + 25865c | 52 | ~25s | Basic event shapes |
+| 2026-12-04 | AI-3 | skill-loaded trace | claude-haiku-5-5 | - | 0.5007 | 2 + cache | 80 | ~36s | Skills array in system/init |
+| 2026-12-04 | AI-3 | tool-use trace | claude-haiku-5-5 | - | 0.5234 | 2 + cache | 109 | ~35s | tool_use and tool_result blocks |
+| 2026-12-04 | AI-3 | budget-exceeded trace | claude-haiku-5-5 | - | 0.0025 | 0 | 0 | ~25s | Error subtype, budget_exhausted |
+| 2026-12-04 | AI-3 | mcp-missing trace | claude-haiku-5-5 | - | 0.0009 | varies | varies | ~20s | MCP server status "failed" |
+| 2026-12-04 | AI-3 | denied-tool trace | claude-haiku-5-5 | - | 0.5223 | 2 + cache | varies | ~30s | Tool error in tool_result |
+| 2026-12-04 | AI-3 | Recapture all 6 traces (isolated) | claude-haiku-5-5 | - | 0.0066 | varies | varies | ~2min | Clean traces, no personal MCP servers |

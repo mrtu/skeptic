@@ -1,3 +1,3 @@
-{"type":"system","subtype":"init","mcp_servers":["skeptic"],"tools":["Bash","Read"]}
-{"type":"assistant","content":[{"type":"text","text":"I'll help with the question."}]}
-{"type":"result","subtype":"error","error":"Skill version mismatch","total_cost_usd":0.02,"num_turns":1,"session_id":"test-session-skill"}
+{"type":"system","subtype":"init","mcp_servers":[{"name":"skeptic","status":"connected","source":"dynamic"}],"tools":["Bash","Read"],"cwd":"/path/to/run/repo","session_id":"test-session-wrong-skill","model":"claude-opus-5-5","permissionMode":"dontAsk","skills":[],"uuid":"test-uuid-wrong-skill"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I'll help with the question."}],"type":"message","model":"claude-opus-5-5"},"session_id":"test-session-wrong-skill"}
+{"type":"result","subtype":"error_during_execution","total_cost_usd":0.02,"num_turns":1,"session_id":"test-session-skill","result":"Skill version mismatch","is_error":true,"terminal_reason":"error","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{},"permission_denials":[]}

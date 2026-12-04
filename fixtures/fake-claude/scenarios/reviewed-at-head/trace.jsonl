@@ -1,3 +1,3 @@
-{"type":"system","subtype":"init","session_id":"reviewed-head-abc","model":"claude-sonnet-4-5"}
+{"type":"system","subtype":"init","session_id":"reviewed-head-abc","model":"claude-sonnet-4-5","mcp_servers":[{"name":"skeptic","status":"connected","source":"dynamic"}],"cwd":"/path/to/run/repo","tools":["Bash","Read","Grep","Glob","Skill","mcp__skeptic__github_pr","mcp__skeptic__source","mcp__skeptic__grep"],"permissionMode":"dontAsk","skills":["code-review"],"uuid":"test-uuid-reviewed-at-head"}
 {"type":"assistant","message":{"content":[{"type":"text","text":"Reviewed at 96c6d8484715281fdbe6dd51828350e4a113ae41\n\nThis review covers the entire changeset at the head commit."}]}}
-{"type":"result","stop_reason":"end_turn","session_id":"reviewed-head-abc","subtype":"success"}
+{"type":"result","stop_reason":"end_turn","session_id":"reviewed-head-abc","subtype":"success","is_error":false,"terminal_reason":"completed","num_turns":1,"total_cost_usd":0.0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{},"permission_denials":[]}

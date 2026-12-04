@@ -1,0 +1,68 @@
+[
+  {
+    "file": "normal-run.jsonl",
+    "scenario": "Simple text response",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 1,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  },
+  {
+    "file": "tool-use.jsonl",
+    "scenario": "Tool call with Bash",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 2,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  },
+  {
+    "file": "skill-loaded.jsonl",
+    "scenario": "Skill in --tools",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 1,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  },
+  {
+    "file": "budget-exceeded.jsonl",
+    "scenario": "--max-budget-usd tiny",
+    "expectedSubtype": "error_max_budget_usd",
+    "expectedTerminalReason": "budget_exhausted",
+    "expectedTurns": 1,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  },
+  {
+    "file": "mcp-missing.jsonl",
+    "scenario": "MCP server unreachable",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 1,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  },
+  {
+    "file": "denied-tool.jsonl",
+    "scenario": "Tool denied in settings",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 2,
+    "expectedDenialsCount": 1,
+    "startupAssertions": [
+      "MCP_NOT_CONNECTED"
+    ]
+  }
+]

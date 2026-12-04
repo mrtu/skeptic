@@ -9,6 +9,17 @@ Replay recorder and shims, run directory, settings, addendum, stream parser, ass
 
 ## Packages
 
+### `stream`
+
+Parses `claude --output-format stream-json` traces into typed events (AI-3).
+
+- **Streaming:** reads from `InputStream`, tracking byte offsets correctly for multi-byte UTF-8 and CRLF.
+- **Never throws:** emits `ParseProblemEvent` for bad JSON, truncated lines, unknown events. No exceptions.
+- **Events:** `SystemInitEvent` (tools, skills, MCP servers), `AssistantMessageEvent`, `UserMessageEvent`, `ResultEvent` (cost, usage, denials), `UnknownEvent`, `ParseProblemEvent`.
+- **Start-up assertions:** pure function checking MCP server connected with expected tools, skill loaded, model, permission mode. Each failure has a reason code.
+- **Trace writer:** appends lines with byte offset index for UI seeking.
+- **Fixtures:** `fixtures/stream-json/` has 6 real traces captured with isolated settings (no personal MCP servers), plus a manifest for parameterised tests.
+
 ### `replay`
 
 Records `gh` and `linear` CLI calls during sync and replays them offline inside the sandbox (AI-1).
