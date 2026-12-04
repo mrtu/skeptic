@@ -38,7 +38,7 @@ Human reviewer accepted the warning as low priority.
 
 | ID | Disposition | Rationale |
 |---|---|---|
-| 104-W1 | Accepted | Low priority - internal API only |
+| 104-W1 | Not relevant | Low priority - internal API only |
 
 ### 2026-01-15 - initial review @ `abc1234` (skill 2026-09-09) - Hold
 
