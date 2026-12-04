@@ -1,13 +1,18 @@
 package dev.joao.skeptic.git;
 
+import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.LineMapper;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.git.internal.RealGitObjects;
+import dev.joao.skeptic.git.internal.diff.RealDiffSource;
+import dev.joao.skeptic.git.internal.mapping.RealLineMapper;
 import java.nio.file.Path;
 
 /**
- * Public entry point for the git module. Provides {@link GitObjects} over Skeptic's main clone,
- * and factories for {@link MainClone} and {@link JobClone}.
+ * Public entry point for the git module. Provides {@link GitObjects}, {@link DiffSource},
+ * and {@link LineMapper} over Skeptic's main clone, and factories for {@link MainClone}
+ * and {@link JobClone}.
  */
 public final class GitModule {
     private final ProcessRunner runner;
@@ -21,6 +26,22 @@ public final class GitModule {
      */
     public GitObjects objects(Path repoPath) {
         return new RealGitObjects(runner, repoPath);
+    }
+
+    /**
+     * Returns a {@link DiffSource} implementation over the given repository path.
+     */
+    public DiffSource diffs(Path repoPath) {
+        GitObjects objects = objects(repoPath);
+        return new RealDiffSource(runner, repoPath, objects);
+    }
+
+    /**
+     * Returns a {@link LineMapper} implementation over the given repository path.
+     */
+    public LineMapper lines(Path repoPath) {
+        GitObjects objects = objects(repoPath);
+        return new RealLineMapper(new RealDiffSource(runner, repoPath, objects), objects);
     }
 
     /**
