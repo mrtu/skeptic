@@ -14,8 +14,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WP | Milestone | Sec | Status | Branch | Notes |
 |---|---|---|---|---|---|
 | FND-1 | W0 |  | merged |  |  |
-| FND-2 | W0 |  | review |  |  |
-| FND-3 | W0 |  | review |  |  |
+| FND-2 | W0 |  | review |  | FND-2b (core revision) in progress |
+| FND-3 | W0 |  | merged | ee4c2e6 | FND-3b review fixes: facts and overlay tools, output schemas, feature keys, GraphQL replay, per-session token, UI endpoints, mocks |
 | FND-4 | W0 |  | merged |  | verify.sh 27/27 |
 | FND-5 | W0 |  | merged |  |  |
 | FND-6 | W0 |  | merged |  |  |
