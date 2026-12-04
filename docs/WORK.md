@@ -37,7 +37,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | AI-4 | M1 | yes | todo |  |  |
 | MCP-1 | M1 |  | todo |  |  |
 | MCP-2 | M1 |  | todo |  |  |
-| JOB-1 | M1 |  | in-progress |  |  |
+| JOB-1 | M1 |  | merged | 79e1c33 | Queue with Condition signalling, PR and global locks, recovery, cost caps, events. Coordinator replaced the remaining fixed sleeps with condition waits and restored contracts/replay-cases.json (stale squash had reverted it) |
 | APP-1 | M1 | yes | merged | 2b7a9e1 | Properties, CSP from `contracts/csp.txt`, headers on every response incl. rejections, constant-time session token, Origin and Sec-Fetch-Site on `/api` and `/mcp`, migrations per module, Core and Store wiring. Second review done, findings fixed |
 | APP-2 | M1 |  | todo |  |  |
 | APP-5 | M1 | yes | todo |  |  |
