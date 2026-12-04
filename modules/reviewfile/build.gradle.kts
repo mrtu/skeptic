@@ -5,8 +5,7 @@ plugins {
 // Allowed module dependencies: IMPLEMENTATION §2.2
 dependencies {
     api(project(":core"))
+    implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":core")))
-    testImplementation(libs.jackson.databind)
-    testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jdk8")
-    testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    testImplementation(project(":cli"))
 }
