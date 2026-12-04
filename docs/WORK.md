@@ -27,11 +27,11 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | ANA-0 | M1 |  | merged | f17f85f | 11 tier 1 providers, FactsBuilder, capped summary with quoting. Coordinator made goldens compare (they were write-only), removed a hard-coded worktree path, and sorted payload keys (facts.json was not deterministic). Golden repo is a simplified InMemoryGit, not the manifest: follow-up for WF-1 |
 | S2 | W0 |  | merged | c52f059 | S2b rerun on production build: CSP header decided (style-src 'unsafe-inline'), Option B |
 | CLI-1 | M1 | yes | merged | 6438c77 | JdkProcessRunner with concurrent stream readers, GitHubCli, LinearCli, Preflight, allow-list validator. Second security review found `gh repo` allowed every verb (delete, edit, fork) and GraphQL subscriptions: fixed. Coordinator also fixed `@me` being refused, the conformance test's regex JSON parser, and two wrong ProcessRunner contract tests in core (FND-2c) |
-| GIT-1 | M1 | yes | todo |  |  |
+| GIT-1 | M1 | yes | in-progress |  |  |
 | RVF-1 | M1 |  | merged | 43bd60e | Parser, writer, typed view. 258 corpus files round-trip byte-identically and all build views. Agent goldens were dumped from buggy output (no findings, no log entries): coordinator fixed nested sections swallowing findings and log entries, multi-field lines, Raised and Head committed formats, separator rows and decorated labels, then hand-checked goldens. Shared fixture pr_104 used `Accepted`, not a skill label: fixed (f9c755d). Follow-ups: corpus view problems are legacy shapes (94 old-style IDs such as bare `W1`, 25 unknown labels, 8 date-times). Problem line numbers are 1 for metadata and block-relative for dispositions |
-| RVF-2 | M1 |  | todo |  |  |
-| FIN-1 | M1 |  | todo |  |  |
-| AI-1 | M1 | yes | todo |  |  |
+| RVF-2 | M1 |  | in-progress |  |  |
+| FIN-1 | M1 |  | in-progress |  |  |
+| AI-1 | M1 | yes | in-progress |  |  |
 | AI-2 | M1 | yes | merged | df227e9 | Run directory builder, schema-validated settings, mcp.json, skill copy with hash, addendum. Security review fixed: symlinks in the skill fail the build, project CLAUDE.md fences escaped, mcp.json 0600, single-pass placeholders with an unresolved check. `rundir` README text pending in `modules/ai/README.md` (AI-1 owns it) |
 | AI-3 | M1 |  | todo |  |  |
 | AI-4 | M1 | yes | todo |  |  |
@@ -84,6 +84,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | Date | Change | Commit | Dependants updated |
 |---|---|---|---|
 | 2026-12-04 | Initial `core` ports and `contracts/` | FND-2, FND-3 | - |
+| 2026-12-04 | `GitContract.supportsDiffs()` lets a `GitObjects`-only implementation skip diff and mapping tests | FND-2d | GIT-1 |
 | pending G0 | Facts pack (DESIGN §6.7): `core.facts` (`Fact`, `FactsPack`, `FactProvider`) with a fake, MCP tools `facts`, `ci_log`, `history`, `compile_errors`, `tests_for`, `ci_logs` in the sync snapshot | - | ANA-0, MCP-1, MCP-3, AI-2, WF-1 |
 
 ## Open questions
