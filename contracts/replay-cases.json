@@ -384,7 +384,7 @@
         "api",
         "user/repos"
       ],
-      "reason": "Path not graphql or repos/\u2026"
+      "reason": "Path not graphql or repos/…"
     },
     {
       "cli": "gh",
@@ -392,7 +392,7 @@
         "api",
         "orgs/netspringio/repos"
       ],
-      "reason": "Path not graphql or repos/\u2026"
+      "reason": "Path not graphql or repos/…"
     },
     {
       "cli": "linear",
@@ -570,6 +570,84 @@
         "ci"
       ],
       "reason": "write form found in CLI-1 security review"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "repo",
+        "delete",
+        "a/b"
+      ],
+      "reason": "repo write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "repo",
+        "edit",
+        "a/b",
+        "--description",
+        "x"
+      ],
+      "reason": "repo write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "repo",
+        "fork",
+        "a/b"
+      ],
+      "reason": "repo write verb"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "-R",
+        "a/b",
+        "repo",
+        "sync"
+      ],
+      "reason": "repo write verb after global flag"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "api",
+        "graphql",
+        "-f",
+        "query=subscription{issueCommentAdded{id}}"
+      ],
+      "reason": "GraphQL subscription"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "pr",
+        "view",
+        "1",
+        "--web"
+      ],
+      "reason": "opens a browser on the host"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "search",
+        "unknown",
+        "x"
+      ],
+      "reason": "unknown search verb"
+    },
+    {
+      "cli": "gh",
+      "argv": [
+        "api",
+        "graphql",
+        "-f",
+        "query=@me"
+      ],
+      "reason": "-f reads @values from disk"
     }
   ]
 }
