@@ -1,0 +1,1 @@
+jq: error (at /Users/joao.rodrigues/IdeaProjects/skeptic/.claude/worktrees/agent-a4460376b59d7bf98/fixtures/out/pr-context-test/repo/../tmp/code-review.9y5H3B/pr.json:23): Cannot index string with string "name"

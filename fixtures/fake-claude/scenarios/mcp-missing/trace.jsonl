@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","mcp_servers":[],"tools":["Bash","Read","Grep"]}
+{"type":"assistant","content":[{"type":"text","text":"Error: MCP server 'skeptic' is not available."}]}
+{"type":"result","subtype":"error","error":"MCP server not found","total_cost_usd":0.01,"num_turns":1,"session_id":"test-session-mcp"}

@@ -28,12 +28,14 @@ This PR has been updated with a new divide method in Calculator. Previous findin
 - **Where:** `src/main/java/io/example/model/User.java:5-21`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.
+- **Failure:** Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.
 - **Rule:** Backend Correctness - Override equals/hashCode for data classes
 
 ##### 101-W3 - Division by zero check is duplicated
 - **Where:** `src/main/java/io/example/core/Calculator.java:17`
 - **Raised:** 2026-01-12 · **Status:** Regressed
 - **What:** The divide method includes a zero check, but it was previously removed and has now reappeared in a slightly different form.
+- **Failure:** The check logic is duplicated with the subtract overflow check, adding maintenance burden.
 - **Rule:** Code Quality - Avoid duplication
 
 #### Suggestions
@@ -42,21 +44,10 @@ This PR has been updated with a new divide method in Calculator. Previous findin
 - **Where:** `README.txt:1`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** The README file does not end with a newline character, which may cause issues with some tools.
+- **Failure:** `git diff` shows "No newline at end of file" warning, and some editors append one on save, causing spurious diffs.
 - **Rule:** Code Quality - Files should end with newline
 
 ## Review log
-
-### 2026-01-10 - initial review @ `a3b7947349` (skill 2026-09-09) - Approve
-
-First pass. Reviewed Calculator additions, User model, StringHelper refactoring, and file structure changes. Raised 101-W1, 101-W2, 101-S1, 101-S2, 101-N1.
-
-| ID | Disposition | Rationale |
-|---|---|---|
-| 101-W1 | Open | Raised: `Calculator.java:9` has no input validation |
-| 101-W2 | Open | Raised: `User.java:5-21` missing equals/hashCode |
-| 101-S1 | Open | Raised: `User.java:5` could use record syntax |
-| 101-S2 | Open | Raised: `README.txt:1` missing trailing newline |
-| 101-N1 | Open | Raised: `StringHelper.java:1` generic package name |
 
 ### 2026-01-12 - re-review @ `22e4856` (skill 2026-09-09) - Approve
 
@@ -64,12 +55,24 @@ Second pass after new divide method was added. 101-W1 was fixed, 101-S1 and 101-
 
 | ID | Disposition | Rationale |
 |---|---|---|
-| 101-W1 | Fixed | `Calculator.java:9` now includes ArithmeticException for overflow via Math.subtractExact in commit `22e4856` |
+| 101-W1 | Fixed | `Calculator.java:9` now uses Math.subtractExact in commit `22e4856`, confirmed by reading the diff |
 | 101-W2 | Open | Still present at `User.java:5-21` |
-| 101-S1 | Not relevant | User class was refactored to extend a base class, making record syntax unsuitable |
+| 101-S1 | Not relevant | User class was refactored to extend a base class at `User.java:5`, making record syntax unsuitable |
 | 101-S2 | Open | Still present at `README.txt:1` |
-| 101-N1 | Voided | On closer inspection, `helpers` is actually a standard package name used throughout the codebase, checked via grep |
-| 101-W3 | Regressed | Raised: previously removed zero check reappeared at `Calculator.java:17` |
+| 101-N1 | Voided | On closer inspection, `helpers` is actually a standard package name used throughout the codebase (checked `git grep 'package.*helpers'` over 15 files), so the finding was incorrect |
+| 101-W3 | Regressed | Raised: division by zero check at `Calculator.java:17` was removed in earlier commit but has reappeared |
+
+### 2026-01-10 - initial review @ `a3b7947349` (skill 2026-09-09) - Approve
+
+First pass. Reviewed Calculator additions, User model, StringHelper refactoring, and file structure changes. Raised 101-W1, 101-W2, 101-S1, 101-S2, 101-N1.
+
+| ID | Disposition | Rationale |
+|---|---|---|
+| 101-W1 | Open | Raised: `Calculator.java:9` has no overflow protection |
+| 101-W2 | Open | Raised: `User.java:5-21` missing equals/hashCode |
+| 101-S1 | Open | Raised: `User.java:5` could use record syntax |
+| 101-S2 | Open | Raised: `README.txt:1` missing trailing newline |
+| 101-N1 | Open | Raised: `StringHelper.java:1` generic package name |
 
 ## Not verified
 

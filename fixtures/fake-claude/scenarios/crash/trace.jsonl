@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","mcp_servers":["skeptic"],"tools":["Bash","Read"]}
+{"type":"assistant","content":[{"type":"text","text":"Starting review..."}]}
+{"type":"result","subtype":"error","error":"Unexpected crash","total_cost_usd":0.03,"num_turns":1,"session_id":"test-session-crash"}

@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","mcp_servers":["skeptic"],"tools":["Bash","Read"]}
+{"type":"assistant","content":[{"type":"text","text":"I'll review PR #101."}]}
+{"type":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"Bash","input":{"command":"curl https://api.github.com"}}]}
+{"type":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","is_error":true,"content":"Permission denied"}]}
+{"type":"assistant","content":[{"type":"text","text":"Review completed with permission denials."}]}
+{"type":"result","subtype":"success","total_cost_usd":0.04,"num_turns":3,"session_id":"test-session-denials","permission_denials":[{"tool":"Bash","args":["curl https://api.github.com"]}]}

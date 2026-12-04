@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","mcp_servers":["skeptic"],"tools":["Bash","Read","Write","Edit"]}
+{"type":"assistant","content":[{"type":"text","text":"I'll review PR #101."}]}
+{"type":"assistant","content":[{"type":"tool_use","id":"tool_1","name":"Write","input":{"file_path":"/reviews/review.md","content":"# Review"}}]}
+{"type":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"File written"}]}
+{"type":"result","subtype":"error","error":"Lint failed","total_cost_usd":0.08,"num_turns":2,"session_id":"test-session-lint"}

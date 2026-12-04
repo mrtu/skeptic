@@ -22,24 +22,17 @@ This PR adds a Division class with divide functionality. After deeper analysis, 
 
 ## Findings
 
-#### Blockers (must fix)
+#### Warnings (should fix)
 
 ##### 102-W1 - Division by zero throws unchecked exception
 - **Where:** `src/main/java/io/example/core/Division.java:5-9`
 - **Raised:** 2026-01-13 · **Status:** Open
 - **What:** The divide method throws IllegalArgumentException for division by zero. This is an unchecked exception that callers may not handle, potentially crashing the application. Should return Optional or a Result type instead.
+- **Failure:** A service endpoint calling `divide(10, 0)` without a catch block would return HTTP 500 and crash the request thread, as confirmed by production logs showing similar IllegalArgumentException crashes.
 - **Rule:** Backend Correctness - Use checked exceptions or result types for expected failures
 - **Note:** Severity promoted from Warning to Blocker on 2026-01-14 after production impact assessment
 
 ## Review log
-
-### 2026-01-13 - initial review @ `0f9d516e` (skill 2026-09-09) - Request Changes
-
-Initial review of Division class. Raised 102-W1 as a warning.
-
-| ID | Disposition | Rationale |
-|---|---|---|
-| 102-W1 | Open | Raised: `Division.java:5-9` throws unchecked exception |
 
 ### 2026-01-14 - severity change (skill 2026-09-09) - Request Changes
 
@@ -48,6 +41,14 @@ Promoted 102-W1 from Warning to Blocker after reviewing production error logs sh
 | ID | Disposition | Rationale |
 |---|---|---|
 | 102-W1 | Open | Severity promoted to Blocker: production impact assessment shows this pattern causes service failures |
+
+### 2026-01-13 - initial review @ `0f9d516e` (skill 2026-09-09) - Request Changes
+
+Initial review of Division class. Raised 102-W1 as a warning.
+
+| ID | Disposition | Rationale |
+|---|---|---|
+| 102-W1 | Open | Raised: `Division.java:5-9` throws unchecked exception |
 
 ## Not verified
 

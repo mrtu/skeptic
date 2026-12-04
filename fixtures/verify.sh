@@ -2,6 +2,8 @@
 #
 # verify.sh - Verify all fixtures
 #
+# Usage: verify.sh [work-dir]
+#
 # Runs checks on:
 # - Repository determinism (rebuild and compare manifest)
 # - Minispring compilation
@@ -14,6 +16,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK_DIR="${1:-$HERE/out/verify}"
 FAILURES=0
 
 log() { echo "[$1]" "$2"; }
@@ -23,9 +26,10 @@ fail() { log "FAIL" "$1"; FAILURES=$((FAILURES + 1)); }
 # --- 1. Repository determinism ---
 
 log "TEST" "Verifying repository determinism"
-TEMP_REPO_1=$(mktemp -d)
-TEMP_REPO_2=$(mktemp -d)
-trap 'rm -rf "$TEMP_REPO_1" "$TEMP_REPO_2"' EXIT
+mkdir -p "$WORK_DIR"
+TEMP_REPO_1="$WORK_DIR/repo1"
+TEMP_REPO_2="$WORK_DIR/repo2"
+rm -rf "$TEMP_REPO_1" "$TEMP_REPO_2"
 
 "$HERE/git/make-repo.sh" "$TEMP_REPO_1" >/dev/null 2>&1
 "$HERE/git/make-repo.sh" "$TEMP_REPO_2" >/dev/null 2>&1
@@ -44,13 +48,15 @@ fi
 # --- 2. Minispring compilation ---
 
 log "TEST" "Verifying minispring compiles"
-MINISPRING_OUT=$(mktemp -d)
-trap 'rm -rf "$MINISPRING_OUT"' EXIT
+MINISPRING_OUT="$WORK_DIR/minispring-out"
+rm -rf "$MINISPRING_OUT"
+mkdir -p "$MINISPRING_OUT"
 
 cd "$HERE/minispring"
+# Compile with ExperimentStub instead of Experiment (which has the missing generated type reference)
 if javac --release 21 -d "$MINISPRING_OUT" -sourcepath . \
   $(find . -name "*.java" ! -path "*/polymon/model/Experiment.java") 2>/dev/null; then
-  pass "Minispring compiles (excluding Experiment.java)"
+  pass "Minispring compiles (Experiment.java excluded due to ImmutableExperiment reference)"
 else
   fail "Minispring compilation failed"
 fi
@@ -91,9 +97,10 @@ PR_CONTEXT="/Users/joao.rodrigues/.claude-optz/skills/code-review/scripts/pr_con
 if [ ! -f "$PR_CONTEXT" ]; then
   fail "pr_context.sh not found at $PR_CONTEXT"
 else
-  TEMP_REVIEWS=$(mktemp -d)
-  TEMP_TMP=$(mktemp -d)
-  trap 'rm -rf "$TEMP_REVIEWS" "$TEMP_TMP"' EXIT
+  TEMP_REVIEWS="$WORK_DIR/reviews"
+  TEMP_TMP="$WORK_DIR/tmp"
+  rm -rf "$TEMP_REVIEWS" "$TEMP_TMP"
+  mkdir -p "$TEMP_REVIEWS" "$TEMP_TMP"
 
   cd "$TEMP_REPO_1"
   export REVIEWS_DIR="$TEMP_REVIEWS"
@@ -117,8 +124,9 @@ for scenario in "$HERE/fake-claude/scenarios"/*; do
 
   expected_exit=$(jq -r '.exit_code // 0' "$scenario/scenario.json")
 
-  FAKE_TEMP_REVIEWS=$(mktemp -d)
-  trap 'rm -rf "$FAKE_TEMP_REVIEWS"' EXIT
+  FAKE_TEMP_REVIEWS="$WORK_DIR/fake-reviews-$scenario_name"
+  rm -rf "$FAKE_TEMP_REVIEWS"
+  mkdir -p "$FAKE_TEMP_REVIEWS"
 
   export FAKE_CLAUDE_SCENARIO="$scenario"
   export REVIEWS_DIR="$FAKE_TEMP_REVIEWS"

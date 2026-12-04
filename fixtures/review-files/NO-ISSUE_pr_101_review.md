@@ -24,16 +24,18 @@ This PR adds a subtract method to the Calculator class and introduces a new User
 
 #### Warnings (should fix)
 
-##### 101-W1 - Missing null check in Calculator.subtract
+##### 101-W1 - Missing overflow protection in Calculator.subtract
 - **Where:** `src/main/java/io/example/core/Calculator.java:9`
 - **Raised:** 2026-01-10 · **Status:** Open
-- **What:** The subtract method does not validate its inputs. While Java primitives cannot be null, there is no overflow protection.
+- **What:** The subtract method does not validate for integer overflow.
+- **Failure:** `subtract(Integer.MIN_VALUE, 1)` wraps to `Integer.MAX_VALUE` without detection, causing silent data corruption.
 - **Rule:** Backend Correctness - Validate inputs
 
 ##### 101-W2 - User class lacks equals and hashCode
 - **Where:** `src/main/java/io/example/model/User.java:5-21`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.
+- **Failure:** Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.
 - **Rule:** Backend Correctness - Override equals/hashCode for data classes
 
 #### Suggestions
@@ -42,12 +44,14 @@ This PR adds a subtract method to the Calculator class and introduces a new User
 - **Where:** `src/main/java/io/example/model/User.java:5`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** Since User is a simple immutable data class, it could be implemented as a Java record to reduce boilerplate.
+- **Failure:** The current implementation requires 15 lines of manual getters and constructor that a record would generate in one line.
 - **Rule:** Code Quality - Use modern Java features
 
 ##### 101-S2 - README missing newline at end of file
 - **Where:** `README.txt:1`
 - **Raised:** 2026-01-10 · **Status:** Open
 - **What:** The README file does not end with a newline character, which may cause issues with some tools.
+- **Failure:** `git diff` shows "No newline at end of file" warning, and some editors append one on save, causing spurious diffs.
 - **Rule:** Code Quality - Files should end with newline
 
 #### Nitpicks
@@ -66,7 +70,7 @@ First pass. Reviewed Calculator additions, User model, StringHelper refactoring,
 
 | ID | Disposition | Rationale |
 |---|---|---|
-| 101-W1 | Open | Raised: `Calculator.java:9` has no input validation |
+| 101-W1 | Open | Raised: `Calculator.java:9` has no overflow protection |
 | 101-W2 | Open | Raised: `User.java:5-21` missing equals/hashCode |
 | 101-S1 | Open | Raised: `User.java:5` could use record syntax |
 | 101-S2 | Open | Raised: `README.txt:1` missing trailing newline |
