@@ -29,13 +29,11 @@ public class SubmitHintTool {
         "properties", Map.of(
             "kind", Map.of(
                 "type", "string",
-                "enum", List.of("intent", "risk", "question", "use-case", "test-gap"),
-                "description", "Type of hint"
+                "description", "Type of hint (intent, risk, question, use-case, test-gap)"
             ),
             "text", Map.of(
                 "type", "string",
-                "description", "Hint text (max 1000 characters)",
-                "maxLength", MAX_TEXT_LENGTH
+                "description", "Hint text (max 1000 characters)"
             )
         ),
         "required", List.of("kind", "text")
