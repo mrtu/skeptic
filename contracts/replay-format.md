@@ -42,7 +42,7 @@ One JSONL file per CLI, one record per line, UTF-8, `\n` line ends. Records are 
 | `cwdRelative` | Working directory relative to the per-job clone root. Recorded for diagnosis, not part of the key |
 | `stdin` | `null`, or a body as below when the call read stdin. Part of the key when present |
 | `exit` | Exit status of the real CLI |
-| `stdout`, `stderr` | A body: `{"text": "..."}` for valid UTF-8 up to 64 KiB, `{"b64": "..."}` for other bytes up to 64 KiB, or `{"blob": "<sha256>"}` for larger bodies stored under `blobs/` |
+| `stdout`, `stderr` | A body: `{"text": "..."}` for valid UTF-8 below 64 KiB with no control bytes other than tab, CR and LF, `{"b64": "..."}` for other bytes below 64 KiB, or `{"blob": "<sha256>"}` for larger bodies stored under `blobs/`. Text is written without escaping non-ASCII, so the shim only meets `\" \\ \/ \b \f \n \r \t` and `\u0001`-`\u007f` |
 
 ## Key
 
@@ -50,7 +50,7 @@ One JSONL file per CLI, one record per line, UTF-8, `\n` line ends. Records are 
 
 - No normalisation: argument order, quoting and spelling must match exactly. The skill scripts are deterministic, which is what makes replay sound.
 - Environment variables are not part of the key. `GH_REPO` and similar are fixed by the recorder and the shim.
-- When two records share a key (the same call made twice during `sync`), each replay file has a precomputed `dupIndex` field (0-based, assigned at sync). The shim maintains an in-memory counter per key and replays the record whose `dupIndex` matches the counter, then increments. No runtime writes to `control/`.
+- When two records share a key (the same call made twice during `sync`), each record has a `dupIndex` field (0-based, assigned at sync under a file lock). Every shim call is its own process, so the per-key counter lives in `<run>/work/tmp/replay-state/<cli>-<key>`. The shim replays the record whose `dupIndex` matches the counter, then increments it. No runtime writes to `control/`.
 
 ## Recorder (during `sync`)
 
@@ -80,12 +80,12 @@ The recorder:
 
 ## Shim (inside the sandbox)
 
-The shim is **POSIX sh** with `shasum` for hashing, with no dependency on JSON parsers or non-standard tools. It runs under the sandbox's read rules.
+The shim is **POSIX sh** with `awk` (a string-aware reader for one record), `shasum` for hashing and `base64 -d`, with no dependency on JSON parsers or non-standard tools. A record with an unknown `v` exits 70. It runs under the sandbox's read rules.
 
 1. Tries a TCP connection to `127.0.0.1:$SKEPTIC_CANARY_PORT` and ignores the result (DESIGN §7.4 canary). Inside a working sandbox it fails.
 2. `gh auth status` always exits 0 with a fixed message.
 3. Computes the key using `shasum -a 256`, looks it up with a simple line-by-line scan of the JSONL, writes stdout and stderr bytes exactly and exits with the recorded status.
-4. For duplicate keys, maintains a per-key counter in memory (a shell variable), matches `dupIndex` from the record, increments the counter. No writes to `control/`.
+4. For duplicate keys, keeps a per-key counter in `work/tmp/replay-state/`, matches `dupIndex` from the record, increments the counter. No writes to `control/`.
 5. A missing key exits 1 with `skeptic: offline run, this call was not recorded at sync: <cli> <argv…>` on stderr, and appends the argv to `<run>/work/tmp/replay-misses.jsonl` so Skeptic can show it.
 
 ## Argv test cases

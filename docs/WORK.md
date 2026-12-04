@@ -84,6 +84,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | Date | Change | Commit | Dependants updated |
 |---|---|---|---|
 | 2026-12-04 | Initial `core` ports and `contracts/` | FND-2, FND-3 | - |
+| 2026-12-04 | Replay format: the duplicate counter lives in `work/tmp/replay-state/` (a shell variable cannot survive across shim processes), text bodies exclude control bytes, unknown `v` exits 70 | coordinator | AI-1 |
 | 2026-12-04 | `GitContract.supportsDiffs()` lets a `GitObjects`-only implementation skip diff and mapping tests | FND-2d | GIT-1 |
 | pending G0 | Facts pack (DESIGN §6.7): `core.facts` (`Fact`, `FactsPack`, `FactProvider`) with a fake, MCP tools `facts`, `ci_log`, `history`, `compile_errors`, `tests_for`, `ci_logs` in the sync snapshot | - | ANA-0, MCP-1, MCP-3, AI-2, WF-1 |
 
