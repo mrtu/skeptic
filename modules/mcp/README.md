@@ -62,3 +62,4 @@ All tools:
 - `submit.SubmitTools.register(registry, submissions, proposals, git, diffs, mapper[, overlayTools])` adds `submit_finding`, `submit_disposition` and `submit_hint`, and the `overlay_*` tools only when the overlay flag is on (off until M4).
 - Handlers reach only `SubmissionSink`, `ProposalSink` and git `blob`/`diff`. A rejection is a successful call with `status: "rejected"` and fix-it messages. Schema and `validation` block failures stay registry tool errors.
 - Anchors: BASE means the merge-base. Quoted text must match exactly. The primary anchor must touch an added or removed line unless `introduced=pre-existing`. Binary files and files over 2 MiB can't be anchored.
+- Tokens: `auth.TokenIssuers.inMemory(clock)` is the issuer the app uses. `/mcp` (APP-5) speaks the stateless protocol revision 2026-07-28 that claude CLI 2.1.322 uses.

@@ -14,7 +14,8 @@ import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
 import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.mcp.auth.BearerToken;
-import dev.joao.skeptic.mcp.internal.auth.TokenIssuerImpl;
+import dev.joao.skeptic.mcp.auth.TokenIssuer;
+import dev.joao.skeptic.mcp.auth.TokenIssuers;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
@@ -34,7 +35,7 @@ final class TokenScopingTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final MutableClock clock = new MutableClock();
-    private final TokenIssuerImpl issuer = new TokenIssuerImpl(clock);
+    private final TokenIssuer issuer = TokenIssuers.inMemory(clock);
     private final InMemoryGit git = InMemoryGit.of(new RepoSpec(
             List.of(
                     new RepoSpec.CommitSpec("a", List.of(), Map.of("only-in-a.txt", "secret of A\n"), Map.of()),
