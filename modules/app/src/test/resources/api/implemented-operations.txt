@@ -1,0 +1,10 @@
+# Contract operations the app serves. ApiCoverageTest keeps this in step with the controllers.
+GET /api/jobs
+GET /api/jobs/{id}
+GET /api/jobs/{id}/events
+GET /api/meta
+GET /api/prs
+GET /api/prs/{n}
+POST /api/jobs
+POST /api/jobs/{id}/cancel
+POST /api/jobs/{id}/resume

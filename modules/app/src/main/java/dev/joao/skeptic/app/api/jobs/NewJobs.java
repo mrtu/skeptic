@@ -1,0 +1,115 @@
+package dev.joao.skeptic.app.api.jobs;
+
+import dev.joao.skeptic.core.job.JobType;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.pr.PrSnapshot;
+import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.jobs.EnqueueRequest;
+import dev.joao.skeptic.jobs.JobPriority;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Turns the contract's {@code NewJob} into an {@link EnqueueRequest}. Params are written canonically (keys sorted at
+ * every level), so the queue's deduplication on the params hash doesn't depend on key order.
+ */
+final class NewJobs {
+
+    private static final JsonMapper CANONICAL = JsonMapper.builder()
+            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+            .build();
+    private static final String SHA = "^[0-9a-f]{40}$";
+    private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents");
+    private static final String BRANCH = "^[A-Za-z0-9._/-]{1,200}$";
+
+    private NewJobs() {}
+
+    /** The contract's {@code NewJob}. */
+    record NewJob(
+            @Nullable JobType type,
+            @Nullable Integer pr,
+            @Nullable String head,
+            @Nullable Map<String, Object> params) {}
+
+    static EnqueueRequest toRequest(NewJob job, PrSnapshots snapshots) {
+        JobType type = job.type();
+        if (type == null) {
+            throw ApiProblems.badRequest("type is required");
+        }
+        Integer pr = job.pr();
+        if (pr != null && pr < 1) {
+            throw ApiProblems.badRequest("pr must be at least 1");
+        }
+        String head = job.head();
+        if (head != null && !head.matches(SHA)) {
+            throw ApiProblems.badRequest("head must be a 40 character lower case hex commit SHA");
+        }
+        Map<String, Object> params = job.params() == null ? Map.of() : job.params();
+
+        Map<String, Object> stored = type == JobType.SYNC ? syncParams(pr, params, snapshots) : params;
+        return new EnqueueRequest(
+                type,
+                pr == null ? OptionalInt.empty() : OptionalInt.of(pr),
+                // The queue's head is not optional. Empty stands for "not known yet" and never leaves the API.
+                head == null ? "" : head,
+                canonical(stored),
+                JobPriority.USER);
+    }
+
+    /**
+     * What {@code SyncHandler} reads: the PR, its base branch and its stack parents. Both default to the latest
+     * snapshot of the PR, then to {@code master} and no parents.
+     */
+    private static Map<String, Object> syncParams(
+            @Nullable Integer pr, Map<String, Object> params, PrSnapshots snapshots) {
+        if (pr == null) {
+            throw ApiProblems.badRequest("a SYNC job needs pr");
+        }
+        for (String key : params.keySet()) {
+            if (!SYNC_KEYS.contains(key)) {
+                throw ApiProblems.badRequest("unknown SYNC param " + key + ", expected baseRef or stackParents");
+            }
+        }
+        Optional<PrSnapshot> latest = snapshots.latest(PrNumber.of(pr));
+
+        Object baseRef = params.containsKey("baseRef")
+                ? params.get("baseRef")
+                : latest.map(PrSnapshot::baseRef).orElse("master");
+        if (!(baseRef instanceof String ref) || !ref.matches(BRANCH) || ref.startsWith("-") || ref.contains("..")) {
+            throw ApiProblems.badRequest("baseRef must be a branch name");
+        }
+
+        List<Integer> parents = new ArrayList<>();
+        if (params.containsKey("stackParents")) {
+            if (!(params.get("stackParents") instanceof List<?> list)) {
+                throw ApiProblems.badRequest("stackParents must be an array of PR numbers");
+            }
+            for (Object parent : list) {
+                if (!(parent instanceof Integer n) || n < 1) {
+                    throw ApiProblems.badRequest("stackParents must be an array of PR numbers");
+                }
+                parents.add(n);
+            }
+        } else {
+            latest.ifPresent(s -> s.context().stackParents().forEach(p -> parents.add(p.value())));
+        }
+
+        Map<String, Object> sync = new LinkedHashMap<>();
+        sync.put("pr", pr);
+        sync.put("baseRef", ref);
+        sync.put("stackParents", parents);
+        return sync;
+    }
+
+    static String canonical(Map<String, Object> params) {
+        return CANONICAL.writeValueAsString(params);
+    }
+}

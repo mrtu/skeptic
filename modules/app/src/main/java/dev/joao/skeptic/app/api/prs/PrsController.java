@@ -1,0 +1,169 @@
+package dev.joao.skeptic.app.api.prs;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.joao.skeptic.app.api.jobs.ApiProblems;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.pr.PrSnapshot;
+import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.jobs.Job;
+import dev.joao.skeptic.jobs.JobFilter;
+import dev.joao.skeptic.jobs.JobQueue;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Snapshotted PRs ({@code /api/prs}, {@code /api/prs/{n}}). PR text (title, body, author) is untrusted and only ever
+ * leaves as JSON strings.
+ */
+@RestController
+@RequestMapping(path = "/api/prs", produces = MediaType.APPLICATION_JSON_VALUE)
+public class PrsController {
+
+    private static final Set<String> FILTERS = Set.of("review-requested", "all");
+    private static final Set<String> STATES = Set.of("OPEN", "CLOSED", "MERGED");
+
+    private final PrSnapshots snapshots;
+    private final JobQueue queue;
+
+    public PrsController(PrSnapshots snapshots, JobQueue queue) {
+        this.snapshots = snapshots;
+        this.queue = queue;
+    }
+
+    /** The contract's {@code PrSummary}. */
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record PrSummary(
+            int number,
+            String title,
+            String author,
+            String url,
+            String state,
+            String head,
+            String reviewState,
+            Instant updatedAt) {}
+
+    /** The contract's {@code PrHead}. */
+    public record PrHead(String head, String mergeBase, Instant syncedAt) {}
+
+    /** The contract's {@code PrDetail}: a {@code PrSummary} and the snapshot of the latest synced head. */
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record PrDetail(
+            int number,
+            String title,
+            String author,
+            String url,
+            String state,
+            String head,
+            String reviewState,
+            Instant updatedAt,
+            String baseRef,
+            String mergeBase,
+            String baseTip,
+            List<PrHead> heads,
+            List<Integer> stackParents,
+            List<String> linearIds,
+            String body) {}
+
+    /**
+     * Every snapshotted PR, newest activity first. Until the poller (a later WP) records review requests, both
+     * filters return every snapshotted PR.
+     */
+    @GetMapping
+    public List<PrSummary> list(@RequestParam(defaultValue = "review-requested") String filter) {
+        if (!FILTERS.contains(filter)) {
+            throw ApiProblems.badRequest("filter must be one of review-requested, all");
+        }
+        return snapshots.list().stream()
+                .flatMap(pr -> snapshots.latest(pr).stream())
+                .map(this::summary)
+                .sorted(Comparator.comparing(PrSummary::updatedAt)
+                        .reversed()
+                        .thenComparing(PrSummary::number, Comparator.reverseOrder()))
+                .toList();
+    }
+
+    @GetMapping("/{n}")
+    public PrDetail get(@PathVariable("n") String n) {
+        PrNumber pr = parse(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
+        PrSnapshot latest = snapshots.latest(pr).orElseThrow(() -> ApiProblems.notFound("PR " + n + " is not synced"));
+        PrSummary summary = summary(latest);
+        return new PrDetail(
+                summary.number(),
+                summary.title(),
+                summary.author(),
+                summary.url(),
+                summary.state(),
+                summary.head(),
+                summary.reviewState(),
+                summary.updatedAt(),
+                latest.baseRef(),
+                latest.mergeBase().hex(),
+                latest.baseTip().hex(),
+                snapshots.history(pr).stream()
+                        .map(s -> new PrHead(s.head().hex(), s.mergeBase().hex(), s.syncedAt()))
+                        .toList(),
+                latest.context().stackParents().stream().map(PrNumber::value).toList(),
+                latest.context().linearIds(),
+                latest.context().body());
+    }
+
+    private PrSummary summary(PrSnapshot latest) {
+        Optional<Job> lastJob = queue.list(JobFilter.forPr(latest.pr().value())).stream()
+                .max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
+        Instant updatedAt = lastJob.map(PrsController::lastActivity)
+                .filter(t -> t.isAfter(latest.syncedAt()))
+                .orElse(latest.syncedAt());
+        return new PrSummary(
+                latest.pr().value(),
+                latest.title(),
+                latest.author(),
+                latest.url(),
+                state(latest.context().state()),
+                latest.head().hex(),
+                reviewState(lastJob),
+                updatedAt);
+    }
+
+    private static Instant lastActivity(Job job) {
+        return job.finished().or(job::started).orElse(job.created());
+    }
+
+    /**
+     * The latest job's status. Promoted reviews (FIN-3, WF-2) will add {@code reviewed} and {@code behind}; until
+     * then a PR with no running or stuck job is {@code none}.
+     */
+    static String reviewState(Optional<Job> lastJob) {
+        return lastJob.map(Job::status)
+                .map(status -> switch (status) {
+                    case QUEUED, RUNNING -> "running";
+                    case NEEDS_ATTENTION -> "needs-attention";
+                    default -> "none";
+                })
+                .orElse("none");
+    }
+
+    /** {@code gh} reports OPEN, CLOSED or MERGED. Anything else (an empty state) is a PR synced as open. */
+    static String state(String state) {
+        String upper = state.toUpperCase(Locale.ROOT);
+        return STATES.contains(upper) ? upper : "OPEN";
+    }
+
+    private static Optional<PrNumber> parse(String n) {
+        try {
+            int value = Integer.parseInt(n);
+            return value >= 1 ? Optional.of(PrNumber.of(value)) : Optional.empty();
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+}
