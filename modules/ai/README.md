@@ -41,3 +41,15 @@ Builds the run directory structure for offline AI review jobs (AI-2).
 - **Skill copy:** byte-for-byte copy with SHA-256 hash recorded. Symlinks cause the build to fail (security).
 - **Addendum:** system prompt extension with facts summary, MCP tool list, project CLAUDE.md from merge-base, and writing style.
 - **Public API:** `RunDirectories.builder(settingsSchema, mcpTools, writingStyle)` returns a `RunDirectoryBuilder`.
+
+### `runner` (AI-4)
+
+- `ClaudeRunner.start(RunRequest, RunListener)` launches `claude` with the argv and env of DESIGN §7.3 (`Invocations`, goldens in `src/test/resources/runner/`), installs the `gh` and `linear` replay shims into `control/bin`, streams `trace.jsonl` with its index, and returns a `RunHandle` (cancel, await, pid).
+- Start-up assertions on `system/init`, plus the skill expansion read from the session transcript (`ExpansionCheck`, positional: see DESIGN §7.6). A failure kills the process tree.
+- Budget: `--max-budget-usd` plus a streamed cost estimate. Cancel kills the tree. Resume reuses the flags with `--resume`.
+- Canary: a loopback listener per run. Any connection aborts the run with `SANDBOX_INACTIVE`.
+- When `claude` ends, descendants seen during the run are killed and the review files are copied into `control/review-snapshot` with SHA-256 (`RunOutcome.reviewSnapshot`). Later steps read the copy only.
+
+### `canary` (AI-4)
+
+- `PreflightCanary` runs `control/bin/canary` with the same flags and a cheap model, checks nine outcomes from Skeptic's side, and stores the verdict per (CLI version, settings template hash). `PreflightLedgerGate` refuses AI runs until it passes.

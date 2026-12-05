@@ -528,6 +528,8 @@ env  CLAUDE_CONFIG_DIR=<run>/config
      REVIEWS_DIR=<run>/work/review
      TMPDIR=<run>/work/tmp
      GIT_CONFIG_GLOBAL=/dev/null                          (S5: the sandbox denies ~/.gitconfig)
+     HOME=<user home>                                     (AI-4: Vertex credentials, ~ in sandbox rules)
+     SKEPTIC_CANARY_PORT=<per-run port>                   (AI-4: read by the shims, section 7.4)
 argv claude -p "/code-review 18287"
      --model claude-opus-5-5 --effort high
      --output-format stream-json --verbose
@@ -593,7 +595,7 @@ argv claude -p "/code-review 18287"
   - Every shim invocation tries a direct TCP connection to a job-specific canary port on `127.0.0.1` that Skeptic listens on.
   - Inside the sandbox this must fail.
   - If Skeptic receives a connection while an agent Bash call is in flight, it kills the job (`aborted: sandbox inactive`).
-  - Connections during skill expansion, before the first tool call, are recorded but not fatal. The docs don't say whether `!` preamble commands are sandboxed, and the preamble only reads replay data. S4 settles it.
+  - Connections before the first tool call are fatal too: S4 showed the `!` preamble runs sandboxed, so any connection means the sandbox is off (AI-4 security review).
 - **Pre-flight canary per CLI version.** When the installed `claude` version or the settings template changes, Skeptic runs a short job with the same flags and a cheap model, asking it to run `control/bin/canary`. The canary attempts network, writes outside `work/`, Edit on the skill copy, and Read of `~/.ssh`. Skeptic checks the outcomes from its own side and refuses AI jobs until the canary passes.
 
 ### 7.5 The addendum
@@ -626,9 +628,9 @@ Skeptic aborts the job, before most of the spend, if any of these fails:
 
 - `system/init` lists the `skeptic` MCP server as connected.
 - `system/init`'s `skills` array contains `code-review` (S5: this is where a loaded skill shows).
-- The expanded skill text contains `Skill version: <version of the copy>`, which proves it's the personal skill and not the bundled one. S5 has not yet seen this line in a trace, so S5b confirms where it appears.
-- The expanded skill text doesn't contain `not-a-pr`.
-- The preamble output names `Reviewed at head` equal to the pinned head.
+- The expanded skill text is not in stream-json. It is in the session transcript, `config/projects/<slug>/<session>.jsonl`, starting "Base directory for this skill: <dir>", and that directory must be the run's copy (AI-4). `system/init` lists the bundled `code-review` even when the copy didn't load.
+- Only positions the skill controls are trusted, because the preamble output carries PR text: `Skill version: <version of the copy>` must appear before the preamble fence under `## Input`, and the first line inside that fence must not be exactly `not-a-pr` (the script's report starts `# PR #<n> Review`). No fence fails closed.
+- The preamble output names `Reviewed at head` equal to the pinned head. Checked by WF-2 at reconcile (section 7.7, step 1), on the snapshot of the review file, not by the runner.
 
 While running:
 
