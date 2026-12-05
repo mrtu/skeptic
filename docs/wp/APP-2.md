@@ -11,6 +11,7 @@ owns:
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/GitWiring.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/CliWiring.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/AnalyseWiring.java"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/FindingsWiring.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/**"
   - "modules/app/src/test/resources/api/**"
   - "modules/workflows/src/*/java/dev/joao/skeptic/workflows/internal/facts/**"
