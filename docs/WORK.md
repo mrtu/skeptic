@@ -87,7 +87,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | 2026-12-04 | Initial `core` ports and `contracts/` | FND-2, FND-3 | - |
 | 2026-12-04 | Replay format: the duplicate counter lives in `work/tmp/replay-state/` (a shell variable cannot survive across shim processes), text bodies exclude control bytes, unknown `v` exits 70 | coordinator | AI-1 |
 | 2026-12-04 | `GitContract.supportsDiffs()` lets a `GitObjects`-only implementation skip diff and mapping tests | FND-2d | GIT-1 |
-| 2026-12-05 | Additive: `jobs` gains `JobEventStream` (`after`, `subscribe`), `JobQueue.stages` and `JobsModule.events`, `costLedger`, `queue`. `workflows` gains `WorkflowsModule.SCHEMA` (order 20) and `prSnapshots`. `analyse` gains `FactsBuilder.tier1(findings, clock)`. `app` test classpath gains the JSON Schema validator | APP-2 | APP-2, APP-5, WF-2 |
+| 2026-12-05 | Additive: `jobs` gains `JobEventStream` (`after`, `subscribe`), `JobQueue.stages` and `JobsModule.events`, `costLedger`, `queue`. `workflows` gains `WorkflowsModule.SCHEMA` (order 20) and `prSnapshots`. `analyse` gains `FactsBuilder.tier1(findings, clock)`. `findings` gains `FindingsModule.SCHEMA` (order 30) and `store(dataSource, git, diffs, ids)`. `app` test classpath gains the JSON Schema validator | APP-2 | APP-2, APP-5, WF-2 |
 | pending G0 | Facts pack (DESIGN §6.7): `core.facts` (`Fact`, `FactsPack`, `FactProvider`) with a fake, MCP tools `facts`, `ci_log`, `history`, `compile_errors`, `tests_for`, `ci_logs` in the sync snapshot | - | ANA-0, MCP-1, MCP-3, AI-2, WF-1 |
 
 ## Open questions
