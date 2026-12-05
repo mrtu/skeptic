@@ -43,6 +43,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * recovery and cost caps (DESIGN §5).
  */
 public final class JobQueueImpl implements JobQueue {
+    private static final int DETERMINISTIC_WORKERS = 2;
 
     private static final Logger log = LoggerFactory.getLogger(JobQueueImpl.class);
 
@@ -74,7 +75,7 @@ public final class JobQueueImpl implements JobQueue {
         this.costLedger = costLedger;
 
         // Create executors immediately (started in start())
-        this.deterministicExecutor = Executors.newFixedThreadPool(2, r -> {
+        this.deterministicExecutor = Executors.newFixedThreadPool(DETERMINISTIC_WORKERS, r -> {
             Thread t = new Thread(r, "job-deterministic");
             t.setDaemon(true);
             return t;
@@ -106,8 +107,11 @@ public final class JobQueueImpl implements JobQueue {
         recover();
 
         // Start polling
-        @SuppressWarnings("unused")
-        var deterministicFuture = deterministicExecutor.submit(this::pollLoop);
+        // One poll loop per worker: DESIGN §5.3 runs two deterministic jobs at once
+        for (int i = 0; i < DETERMINISTIC_WORKERS; i++) {
+            @SuppressWarnings("unused")
+            var deterministicFuture = deterministicExecutor.submit(this::pollLoop);
+        }
         @SuppressWarnings("unused")
         var aiFuture = aiExecutor.submit(this::pollLoop);
     }
@@ -121,7 +125,7 @@ public final class JobQueueImpl implements JobQueue {
             // Check for existing job
             Optional<Job> existing = jdbc.sql("""
                             SELECT * FROM job
-                            WHERE type = ? AND pr_number = ? AND head_sha = ? AND params_hash = ?
+                            WHERE type = ? AND pr_number IS ? AND head_sha = ? AND params_hash = ?
                                 AND status NOT IN ('SUCCEEDED', 'FAILED', 'ABORTED', 'CANCELLED')
                             ORDER BY created_at DESC
                             LIMIT 1

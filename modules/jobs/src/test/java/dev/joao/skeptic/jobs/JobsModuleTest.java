@@ -93,4 +93,40 @@ final class JobsModuleTest {
         assertThat(stages.getFirst().payload()).contains("{\"head\":\"x\"}");
         assertThat(queue.stages(JobId.of("01JDNXSXCHJB0000000000000Z"))).isEmpty();
     }
+
+    @Test
+    void twoDeterministicJobsRunAtOnce() throws Exception {
+        java.util.concurrent.CountDownLatch bothRunning = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        queue.registerHandler(JobType.SYNC, new JobHandler() {
+            @Override
+            public void handle(JobId job, String params, JobContext context) throws Exception {
+                bothRunning.countDown();
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+
+            @Override
+            public boolean isDeterministic() {
+                return true;
+            }
+        });
+        queue.start();
+        queue.enqueue(new EnqueueRequest(JobType.SYNC, OptionalInt.of(1), "h", "{}", JobPriority.USER));
+        queue.enqueue(new EnqueueRequest(JobType.SYNC, OptionalInt.of(2), "h", "{}", JobPriority.USER));
+
+        assertThat(bothRunning.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                .as("DESIGN §5.3: two deterministic workers")
+                .isTrue();
+        release.countDown();
+    }
+
+    @Test
+    void jobsWithoutAPrAreDeduplicatedToo() {
+        Job first = queue.enqueue(new EnqueueRequest(JobType.INDEX, OptionalInt.empty(), "h", "{}", JobPriority.USER));
+        Job again = queue.enqueue(new EnqueueRequest(JobType.INDEX, OptionalInt.empty(), "h", "{}", JobPriority.USER));
+        Job other = queue.enqueue(new EnqueueRequest(JobType.INDEX, OptionalInt.empty(), "h2", "{}", JobPriority.USER));
+
+        assertThat(again.id()).isEqualTo(first.id());
+        assertThat(other.id()).isNotEqualTo(first.id());
+    }
 }

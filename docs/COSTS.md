@@ -38,3 +38,5 @@ Every live `claude` or Vertex call made while building Skeptic. Cost comes from 
 | 2026-12-04 | AI-3 | mcp-missing trace | claude-haiku-5-5 | - | 0.0009 | varies | varies | ~20s | MCP server status "failed" |
 | 2026-12-04 | AI-3 | denied-tool trace | claude-haiku-5-5 | - | 0.5223 | 2 + cache | varies | ~30s | Tool error in tool_result |
 | 2026-12-04 | AI-3 | Recapture all 6 traces (isolated) | claude-haiku-5-5 | - | 0.0066 | varies | varies | ~2min | Clean traces, no personal MCP servers |
+| 2026-12-05 | APP-5 | Manual probe capturing CLI traffic against the S3 spike | - | - | 0.1755 | - | - | - | Wire format for `/mcp` |
+| 2026-12-05 | APP-5 | `McpLiveTest`: claude -p lists the skeptic tools and calls `github_pr` | - | - | 0.1748 | - | - | - | `skeptic` connected with 9 tools |
