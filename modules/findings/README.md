@@ -8,4 +8,4 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 ## Factory
 
-`FindingsModule.SCHEMA` (order 30) and `FindingsModule.store(dataSource, git, diffs, ids)`, which returns the SQLite store as a `SubmissionSink` and a `FindingQuery`.
+`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids)` and `promoter()`.

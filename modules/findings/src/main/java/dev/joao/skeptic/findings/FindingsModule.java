@@ -5,6 +5,8 @@ import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.findings.internal.FindingMergerImpl;
+import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
 import dev.joao.skeptic.store.ModuleSchema;
 import javax.sql.DataSource;
@@ -31,5 +33,18 @@ public final class FindingsModule {
                 diffs,
                 ids);
         return new Store(findings, findings);
+    }
+
+    /** Merges a parsed review file with the job's submissions (DESIGN §7.7, step 5). */
+    public static FindingMerger merger(DataSource dataSource, UlidGenerator ids) {
+        return new FindingMergerImpl(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                ids);
+    }
+
+    /** Writes a staged review file over its target only if the target still has the expected bytes (step 6). */
+    public static Promoter promoter() {
+        return new PromoterImpl();
     }
 }
