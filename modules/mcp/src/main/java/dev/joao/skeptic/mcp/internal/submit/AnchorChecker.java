@@ -102,7 +102,7 @@ final class AnchorChecker {
                 if (lines.end() > text.lines().size()) {
                     errors.add(label + ": " + describe(lines) + " of " + path + " at " + side + " "
                             + (lines.length() == 1 ? "is" : "are") + " past the end of the file, which has "
-                            + text.lines().size() + " lines");
+                            + AnchorChecker.count(text.lines().size()));
                     return false;
                 }
                 String actual = String.join("\n", text.lines().subList(lines.start() - 1, lines.end()));
@@ -214,7 +214,7 @@ final class AnchorChecker {
         if (file instanceof FileText.Text text) {
             if (line.getAsInt() > text.lines().size()) {
                 errors.add(label + ": line " + line.getAsInt() + " is past the end of " + path + " at " + side
-                        + ", which has " + text.lines().size() + " lines");
+                        + ", which has " + AnchorChecker.count(text.lines().size()));
             }
         } else {
             errors.add(label + ": " + path + " at " + side + " is binary or too large to cite a line in. Drop"
@@ -253,6 +253,11 @@ final class AnchorChecker {
     /** {@code line 3} or {@code lines 3-5}. */
     static String describe(LineRange lines) {
         return (lines.length() == 1 ? "line " : "lines ") + lines;
+    }
+
+    /** {@code 1 line} or {@code 7 lines}. */
+    static String count(int lines) {
+        return lines + (lines == 1 ? " line" : " lines");
     }
 
     /** {@code 3, 10-12}, at most {@link #MAX_RANGES} ranges. */

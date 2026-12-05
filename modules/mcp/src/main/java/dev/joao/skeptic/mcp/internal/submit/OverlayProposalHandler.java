@@ -111,7 +111,7 @@ public final class OverlayProposalHandler implements ToolHandler {
             case FileText.Text text -> {
                 if (line > text.lines().size()) {
                     reasons.add(label + ": line " + line + " is past the end of " + path + " at " + side
-                            + ", which has " + text.lines().size() + " lines");
+                            + ", which has " + AnchorChecker.count(text.lines().size()));
                 }
             }
             case FileText.Binary b -> reasons.add(label + ": " + path + " at " + side + " is a binary file");
