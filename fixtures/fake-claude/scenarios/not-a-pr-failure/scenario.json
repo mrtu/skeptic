@@ -1,1 +1,4 @@
-{"exit_code": 1}
+{
+  "exit_code": 1,
+  "expansion": "**Skill version: 2026-09-09.**\n\n## Input\n\n```\nnot-a-pr\n```"
+}

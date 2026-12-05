@@ -1,0 +1,45 @@
+# DESIGN §7.3 argv, one argument per line, written by hand from the §7.3 block for
+# <run> = /home/u/.skeptic/runs/01JRUN, PR 18287, opus at high effort, budget min(20, remaining cap) = 20.
+# Path rules use the documented absolute form //path: Read(//<run>/repo/**) with <run> = /home/u/...
+# is Read(//home/u/.skeptic/runs/01JRUN/repo/**).
+/usr/local/bin/claude
+-p
+/code-review 18287
+--model
+claude-opus-5-5
+--effort
+high
+--output-format
+stream-json
+--verbose
+--settings
+/home/u/.skeptic/runs/01JRUN/control/settings.json
+--setting-sources
+user
+--mcp-config
+/home/u/.skeptic/runs/01JRUN/control/mcp.json
+--strict-mcp-config
+--permission-mode
+dontAsk
+--tools
+Bash,Read,Grep,Glob,Edit,Write,Skill
+--allowedTools
+Bash
+Read(//home/u/.skeptic/runs/01JRUN/repo/**)
+Read(//home/u/.skeptic/runs/01JRUN/work/**)
+Read(//home/u/.skeptic/runs/01JRUN/config/skills/**)
+Glob(//home/u/.skeptic/runs/01JRUN/repo/**)
+Glob(//home/u/.skeptic/runs/01JRUN/work/**)
+Grep(//home/u/.skeptic/runs/01JRUN/repo/**)
+Grep(//home/u/.skeptic/runs/01JRUN/work/**)
+Edit(//home/u/.skeptic/runs/01JRUN/work/**)
+Skill(code-review)
+mcp__skeptic
+--add-dir
+/home/u/.skeptic/runs/01JRUN/work
+--add-dir
+/home/u/.skeptic/runs/01JRUN/config/skills/code-review
+--append-system-prompt-file
+/home/u/.skeptic/runs/01JRUN/control/addendum.md
+--max-budget-usd
+20

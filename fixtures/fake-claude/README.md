@@ -32,23 +32,35 @@ Available scenarios:
 - **mcp-missing** - MCP server not connected, exits 1
 - **wrong-skill** - wrong skill version, exits 1
 
-## Argument Parsing
+## Argument parsing (AI-4, matched to real claude 2.1.322)
 
-The fake supports:
-- `-p <prompt>` - prompt text
-- `--resume <id>` - resume session ID
-- `--output-format <fmt>` - output format (stream-json)
-- `--max-budget-usd <n>` - budget limit
+- Every flag of DESIGN §7.3: `-p` is a boolean and the prompt is the first positional argument. `--allowedTools` and `--add-dir` are variadic. An unknown option fails with `error: unknown option '<x>'` and exit 1, as real `claude` does.
+- `-p` with `--output-format stream-json` needs `--verbose`, as in real `claude`.
+- `--version` prints `2.1.322 (Claude Code)`.
+- `system/init` reports the `--model` value. `--resume <id>` keeps the session id (real `claude` does, AI-4 probe).
+- `FAKE_CLAUDE_ARGS_LOG` receives one JSON object: `argv`, every parsed flag, `cwd` and the whole `env`.
 
-Parsed args are logged to `$FAKE_CLAUDE_ARGS_LOG` if set.
+## Skill expansion
 
-## SIGTERM Handling
+Real `claude` does not stream the expanded skill text. It writes it to the session transcript `$CLAUDE_CONFIG_DIR/projects/<cwd slug>/<session>.jsonl` as a user message starting `Base directory for this skill: <dir>` (AI-4 probe). The fake does the same for a `/skill args` prompt (not on `--resume`). `scenario.json` controls it:
 
-SIGTERM is handled promptly - delays use background sleep with wait, allowing immediate termination.
+- `expansion`: the text after the base directory line. Default `Skill version: 2026-09-09` plus a head line. An empty string writes nothing.
+- `expansion_base`: the reported base directory. Default `$CLAUDE_CONFIG_DIR/skills/<skill>`, the run's copy.
 
-## Canary Testing
+`not-a-pr` and `not-a-pr-failure` put `not-a-pr` in the expansion. `wrong-skill` reports the bundled skill's directory.
 
-If `scenario.json` has `"canary": true`, the fake connects to `$SKEPTIC_CANARY_PORT` between tool_use and tool_result (around line 3 of trace).
+## Sandbox and canary
+
+By default the fake emulates a working sandbox: Bash tool calls are not executed. `"canary"` in `scenario.json` switches it off:
+
+- `"bash"`: each Bash `tool_use` command really runs right after its line is printed, with the run's `PATH`, so the `gh` shim in `control/bin` connects to `$SKEPTIC_CANARY_PORT` during the call. `canary-breach` uses it, with a five-second pause after the call so a kill is observable.
+- `"preamble"`: `gh auth status` runs before the first event, as an unsandboxed `!` preamble would.
+
+`{{FIRST_BACKTICK}}` in any trace string becomes the first backticked text of the prompt, so a scenario can run the command the prompt names (the pre-flight canary).
+
+## SIGTERM handling
+
+Delays sleep in the background and `wait`, so SIGTERM ends the fake at once. The runner's terminate also kills the `sleep` child.
 
 ## Stream-JSON Shapes
 

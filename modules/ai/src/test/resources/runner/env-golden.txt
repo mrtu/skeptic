@@ -1,0 +1,14 @@
+# DESIGN §7.3 environment for <run> = /home/u/.skeptic/runs/01JRUN, sorted. The whole environment:
+# nothing is inherited. HOME (Vertex credentials, ~ in sandbox rules) and SKEPTIC_CANARY_PORT (§7.4, read
+# by the shims) are added to the §7.3 list.
+ANTHROPIC_VERTEX_PROJECT_ID=cmp-opal-dev-tbon
+CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+CLAUDE_CODE_USE_VERTEX=1
+CLAUDE_CONFIG_DIR=/home/u/.skeptic/runs/01JRUN/config
+CLOUD_ML_REGION=global
+GIT_CONFIG_GLOBAL=/dev/null
+HOME=/home/u
+PATH=/home/u/.skeptic/runs/01JRUN/control/bin:/opt/homebrew/bin:/usr/bin:/bin
+REVIEWS_DIR=/home/u/.skeptic/runs/01JRUN/work/review
+SKEPTIC_CANARY_PORT=40123
+TMPDIR=/home/u/.skeptic/runs/01JRUN/work/tmp

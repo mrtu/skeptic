@@ -1,105 +1,196 @@
 #!/usr/bin/env bash
 #
-# fake-claude - Emulate claude CLI for testing
+# fake-claude - emulates `claude -p ... --output-format stream-json --verbose` for tests (no model calls).
 #
-# Reads FAKE_CLAUDE_SCENARIO (directory) containing:
-# - scenario.json: exit code, review file name, optional canary flag
-# - trace.jsonl: stream-json output lines (delay field stripped before printing)
-# - review.md: optional review file to copy to REVIEWS_DIR
+# FAKE_CLAUDE_SCENARIO names a directory with:
+#   scenario.json  exit_code, review_file, canary ("bash" or "preamble"), expansion, expansion_base
+#   trace.jsonl    stream-json lines. An optional "delay" field (seconds) is stripped and slept after the line.
+#                  "{{FIRST_BACKTICK}}" in any string becomes the first `backticked` text of the prompt
+#   review.md      optional review file, copied to $REVIEWS_DIR/<review_file>
 #
-# Parses argv: -p <prompt>, --resume <id>, --output-format <fmt>, --max-budget-usd <n>
-# Logs argv and parsed args to FAKE_CLAUDE_ARGS_LOG if set.
-# Handles SIGTERM promptly via background sleep.
+# Behaviour copied from real claude 2.1.322 (AI-4 probes):
+#   - Accepts every flag of DESIGN §7.3. `-p` is a boolean, the prompt is the first positional argument.
+#     `--allowedTools` and `--add-dir` are variadic. An unknown option fails with exit 1, as commander does.
+#   - `--output-format stream-json` with `-p` needs `--verbose`.
+#   - `system/init` reports the `--model` value. `--resume <id>` keeps the session id.
+#   - The expanded skill text is not in stream-json. It goes to the session transcript
+#     $CLAUDE_CONFIG_DIR/projects/<cwd slug>/<session>.jsonl, starting "Base directory for this skill: <dir>".
+#   - `--version` prints "2.1.322 (Claude Code)".
+# Sandbox emulation: by default the sandbox works, so Bash tool calls are not executed. With
+# "canary": "bash" the sandbox is inactive: each Bash tool_use command is run for real right after the
+# tool_use line, so a `gh` shim on PATH connects to $SKEPTIC_CANARY_PORT. With "canary": "preamble" the
+# skill preamble runs `gh auth status` before the first event, the way an unsandboxed `!` preamble would.
+#
+# FAKE_CLAUDE_ARGS_LOG, if set, receives a JSON object with argv, the parsed flags and the environment.
 
 set -euo pipefail
 
-TERM_RECEIVED=0
-cleanup() {
-  TERM_RECEIVED=1
+on_term() {
   exit 143
 }
-trap cleanup TERM
+trap on_term TERM
 
-# Parse arguments
+if [ "${1:-}" = "--version" ]; then
+  echo "2.1.322 (Claude Code)"
+  exit 0
+fi
+
+ARGV_JSON=$(jq -cn '$ARGS.positional' --args -- "$@")
+
+PRINT=0
 PROMPT=""
 RESUME_ID=""
-OUTPUT_FORMAT=""
+OUTPUT_FORMAT="text"
+VERBOSE=0
+MODEL=""
+EFFORT=""
+SETTINGS=""
+SETTING_SOURCES=""
+MCP_CONFIG=""
+STRICT_MCP=0
+PERMISSION_MODE=""
+TOOLS=""
+ALLOWED_TOOLS=()
+ADD_DIRS=()
+APPEND_PROMPT_FILE=""
 MAX_BUDGET=""
+
+need_value() {
+  if [ $# -lt 2 ] || [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then
+    echo "error: option '$1' argument missing" >&2
+    exit 1
+  fi
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -p) PROMPT="$2"; shift 2 ;;
-    --resume) RESUME_ID="$2"; shift 2 ;;
-    --output-format) OUTPUT_FORMAT="$2"; shift 2 ;;
-    --max-budget-usd) MAX_BUDGET="$2"; shift 2 ;;
-    *) shift ;;
+    -p | --print) PRINT=1; shift ;;
+    --verbose) VERBOSE=1; shift ;;
+    --strict-mcp-config) STRICT_MCP=1; shift ;;
+    --resume) need_value "$@"; RESUME_ID="$2"; shift 2 ;;
+    --output-format) need_value "$@"; OUTPUT_FORMAT="$2"; shift 2 ;;
+    --model) need_value "$@"; MODEL="$2"; shift 2 ;;
+    --effort) need_value "$@"; EFFORT="$2"; shift 2 ;;
+    --settings) need_value "$@"; SETTINGS="$2"; shift 2 ;;
+    --setting-sources) need_value "$@"; SETTING_SOURCES="$2"; shift 2 ;;
+    --mcp-config) need_value "$@"; MCP_CONFIG="$2"; shift 2 ;;
+    --permission-mode) need_value "$@"; PERMISSION_MODE="$2"; shift 2 ;;
+    --tools) need_value "$@"; TOOLS="$2"; shift 2 ;;
+    --append-system-prompt-file) need_value "$@"; APPEND_PROMPT_FILE="$2"; shift 2 ;;
+    --max-budget-usd) need_value "$@"; MAX_BUDGET="$2"; shift 2 ;;
+    --allowedTools | --allowed-tools)
+      need_value "$@"; shift
+      while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do ALLOWED_TOOLS+=("$1"); shift; done ;;
+    --add-dir)
+      need_value "$@"; shift
+      while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do ADD_DIRS+=("$1"); shift; done ;;
+    -*) echo "error: unknown option '$1'" >&2; exit 1 ;;
+    *)
+      if [ -z "$PROMPT" ]; then PROMPT="$1"; else
+        echo "error: too many arguments. Expected 1 argument but got 2." >&2; exit 1
+      fi
+      shift ;;
   esac
 done
 
-# Log argv and parsed args if requested
+if [ "$PRINT" -eq 1 ] && [ "$OUTPUT_FORMAT" = "stream-json" ] && [ "$VERBOSE" -ne 1 ]; then
+  echo "Error: When using --print, --output-format=stream-json requires --verbose" >&2
+  exit 1
+fi
+
 if [ -n "${FAKE_CLAUDE_ARGS_LOG:-}" ]; then
-  {
-    echo '{'
-    echo "  \"prompt\": \"$PROMPT\","
-    echo "  \"resume_id\": \"$RESUME_ID\","
-    echo "  \"output_format\": \"$OUTPUT_FORMAT\","
-    echo "  \"max_budget_usd\": \"$MAX_BUDGET\""
-    echo '}'
-  } > "$FAKE_CLAUDE_ARGS_LOG"
+  jq -n \
+    --argjson argv "$ARGV_JSON" \
+    --arg prompt "$PROMPT" --arg resume "$RESUME_ID" --arg output_format "$OUTPUT_FORMAT" \
+    --arg model "$MODEL" --arg effort "$EFFORT" --arg settings "$SETTINGS" \
+    --arg setting_sources "$SETTING_SOURCES" --arg mcp_config "$MCP_CONFIG" \
+    --arg permission_mode "$PERMISSION_MODE" --arg tools "$TOOLS" \
+    --arg append_system_prompt_file "$APPEND_PROMPT_FILE" --arg max_budget_usd "$MAX_BUDGET" \
+    --argjson verbose "$VERBOSE" --argjson strict_mcp "$STRICT_MCP" --arg cwd "$PWD" \
+    --argjson allowed "$(jq -cn '$ARGS.positional' --args -- ${ALLOWED_TOOLS[@]+"${ALLOWED_TOOLS[@]}"})" \
+    --argjson add_dirs "$(jq -cn '$ARGS.positional' --args -- ${ADD_DIRS[@]+"${ADD_DIRS[@]}"})" \
+    '{argv: $argv, prompt: $prompt, resume_id: $resume, output_format: $output_format, verbose: ($verbose == 1),
+      model: $model, effort: $effort, settings: $settings, setting_sources: $setting_sources,
+      mcp_config: $mcp_config, strict_mcp_config: ($strict_mcp == 1), permission_mode: $permission_mode,
+      tools: $tools, allowed_tools: $allowed, add_dirs: $add_dirs,
+      append_system_prompt_file: $append_system_prompt_file, max_budget_usd: $max_budget_usd, cwd: $cwd,
+      env: env}' > "$FAKE_CLAUDE_ARGS_LOG"
 fi
 
-# Read scenario
 SCENARIO="${FAKE_CLAUDE_SCENARIO:-}"
-if [ -z "$SCENARIO" ]; then
-  echo "Error: FAKE_CLAUDE_SCENARIO not set" >&2
-  exit 2
-fi
-
-if [ ! -f "$SCENARIO/scenario.json" ]; then
-  echo "Error: $SCENARIO/scenario.json not found" >&2
+if [ -z "$SCENARIO" ] || [ ! -f "$SCENARIO/scenario.json" ]; then
+  echo "Error: FAKE_CLAUDE_SCENARIO not set or has no scenario.json" >&2
   exit 2
 fi
 
 EXIT_CODE=$(jq -r '.exit_code // 0' "$SCENARIO/scenario.json")
 REVIEW_FILE=$(jq -r '.review_file // ""' "$SCENARIO/scenario.json")
-CANARY=$(jq -r '.canary // false' "$SCENARIO/scenario.json")
+CANARY=$(jq -r '.canary // "none" | tostring' "$SCENARIO/scenario.json")
+[ "$CANARY" = "true" ] && CANARY=bash
+EXPANSION=$(jq -r 'if has("expansion") then (.expansion // "") else "**Skill version: 2026-09-09.**\n\n## Input\n\n```\n# PR #101 Review - fixture\n\n| Reviewed at head | (fixture) |\n```" end' "$SCENARIO/scenario.json")
+EXPANSION_BASE=$(jq -r '.expansion_base // ""' "$SCENARIO/scenario.json")
 
-# Output trace if present
-if [ -f "$SCENARIO/trace.jsonl" ]; then
-  line_num=0
-  while IFS= read -r line; do
-    line_num=$((line_num + 1))
+run_sandboxless() {
+  # The sandbox is off in this scenario: the command really runs, so shims reach the canary port.
+  bash -c "$1" < /dev/null > /dev/null 2>&1 || true
+}
 
-    # Canary breach between tool_use and tool_result if requested
-    if [ "$CANARY" = "true" ] && [ "$line_num" -eq 3 ]; then
-      PORT="${SKEPTIC_CANARY_PORT:-}"
-      if [ -n "$PORT" ]; then
-        (echo "canary" | nc -w 1 127.0.0.1 "$PORT" 2>/dev/null || true) &
-      fi
-    fi
-
-    # Strip delay field if present, then output
-    echo "$line" | jq -c 'del(.delay)'
-
-    # Handle SIGTERM promptly - sleep in background and wait
-    delay=$(echo "$line" | jq -r '.delay // 0')
-    if [ "$delay" != "0" ] && [ "$delay" != "null" ]; then
-      sleep "$delay" &
-      wait $!
-      if [ "$TERM_RECEIVED" -eq 1 ]; then
-        exit 143
-      fi
-    fi
-  done < "$SCENARIO/trace.jsonl"
+# Session transcript with the skill expansion (not for --resume, which sends a plain prompt)
+first_init=$(head -n 1 "$SCENARIO/trace.jsonl")
+SESSION_ID=$(printf '%s' "$first_init" | jq -r '.session_id // "fake-session"')
+[ -n "$RESUME_ID" ] && SESSION_ID="$RESUME_ID"
+if [ -z "$RESUME_ID" ] && [ -n "$EXPANSION" ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "${PROMPT#/}" != "$PROMPT" ]; then
+  SKILL_NAME=${PROMPT#/}; SKILL_NAME=${SKILL_NAME%% *}
+  ARGS=""; case "$PROMPT" in *" "*) ARGS=${PROMPT#* } ;; esac
+  BASE="${EXPANSION_BASE:-$CLAUDE_CONFIG_DIR/skills/$SKILL_NAME}"
+  SLUG=$(printf '%s' "$PWD" | sed 's/[^A-Za-z0-9]/-/g')
+  mkdir -p "$CLAUDE_CONFIG_DIR/projects/$SLUG"
+  TEXT=$(printf 'Base directory for this skill: %s\n\n%s\n\n\nARGUMENTS: %s' "$BASE" "$EXPANSION" "$ARGS")
+  {
+    jq -cn --arg s "$SESSION_ID" --arg p "$PROMPT" \
+      '{type: "user", sessionId: $s, message: {role: "user", content: ("<command-message>" + $p + "</command-message>")}}'
+    jq -cn --arg s "$SESSION_ID" --arg t "$TEXT" \
+      '{type: "user", isMeta: true, sessionId: $s, message: {role: "user", content: [{type: "text", text: $t}]}}'
+  } >> "$CLAUDE_CONFIG_DIR/projects/$SLUG/$SESSION_ID.jsonl"
 fi
 
-# Copy review file if specified
-if [ -n "$REVIEW_FILE" ] && [ -f "$SCENARIO/review.md" ]; then
-  REVIEWS_DIR="${REVIEWS_DIR:-}"
-  if [ -n "$REVIEWS_DIR" ]; then
-    mkdir -p "$REVIEWS_DIR"
-    cp "$SCENARIO/review.md" "$REVIEWS_DIR/$REVIEW_FILE"
+# {{FIRST_BACKTICK}} in a trace string becomes the first `quoted` command of the prompt, so a scenario
+# can run what the prompt asks for (the pre-flight canary)
+FIRST_BACKTICK=$(printf '%s' "$PROMPT" | tr '\n' ' ' | sed -n 's/^[^`]*`\([^`]*\)`.*$/\1/p')
+
+if [ "$CANARY" = "preamble" ]; then
+  run_sandboxless "gh auth status"
+fi
+
+while IFS= read -r line || [ -n "$line" ]; do
+  [ -z "$line" ] && continue
+  out=$(printf '%s' "$line" | jq -c --arg bt "$FIRST_BACKTICK" \
+    'del(.delay) | walk(if type == "string" then gsub("\\{\\{FIRST_BACKTICK\\}\\}"; $bt) else . end)')
+  if [ "$(printf '%s' "$out" | jq -r '.type + "/" + (.subtype // "")')" = "system/init" ]; then
+    out=$(printf '%s' "$out" | jq -c --arg m "$MODEL" --arg s "$SESSION_ID" \
+      '(if $m != "" then .model = $m else . end) | .session_id = $s')
+  elif [ -n "$RESUME_ID" ]; then
+    out=$(printf '%s' "$out" | jq -c --arg s "$SESSION_ID" 'if has("session_id") then .session_id = $s else . end')
   fi
+  printf '%s\n' "$out"
+
+  if [ "$CANARY" = "bash" ]; then
+    while IFS= read -r cmd; do
+      [ -n "$cmd" ] && run_sandboxless "$cmd"
+    done < <(printf '%s' "$out" | jq -r 'select(.type == "assistant") | .message.content[]?
+      | select(.type == "tool_use" and .name == "Bash") | .input.command // empty')
+  fi
+
+  delay=$(printf '%s' "$line" | jq -r '.delay // 0')
+  if [ "$delay" != "0" ]; then
+    sleep "$delay" &
+    wait $! || true
+  fi
+done < "$SCENARIO/trace.jsonl"
+
+if [ -n "$REVIEW_FILE" ] && [ -f "$SCENARIO/review.md" ] && [ -n "${REVIEWS_DIR:-}" ]; then
+  mkdir -p "$REVIEWS_DIR"
+  cp "$SCENARIO/review.md" "$REVIEWS_DIR/$REVIEW_FILE"
 fi
 
 exit "$EXIT_CODE"

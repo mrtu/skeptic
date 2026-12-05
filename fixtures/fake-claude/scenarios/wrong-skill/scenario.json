@@ -1,3 +1,5 @@
 {
-  "exit_code": 1
+  "exit_code": 1,
+  "expansion": "Bundled code review instructions.",
+  "expansion_base": "/opt/claude/bundled/skills/code-review"
 }

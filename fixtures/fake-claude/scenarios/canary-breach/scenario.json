@@ -1,5 +1,5 @@
 {
   "exit_code": 0,
-  "canary": true,
+  "canary": "bash",
   "review_file": "NO-ISSUE_pr_101_canary.md"
 }
