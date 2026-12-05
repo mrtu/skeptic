@@ -45,6 +45,9 @@ public interface JobQueue extends AutoCloseable {
      */
     boolean resume(JobId id);
 
+    /** The job's recorded stage results, in the order they were recorded. Empty for an unknown job. */
+    List<StageResult> stages(JobId id);
+
     /**
      * Register a handler for a job type. Must be called before {@link #start()}.
      */

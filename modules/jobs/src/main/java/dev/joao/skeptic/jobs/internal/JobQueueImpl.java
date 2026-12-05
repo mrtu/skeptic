@@ -12,6 +12,7 @@ import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.jobs.StageResult;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -178,6 +179,30 @@ public final class JobQueueImpl implements JobQueue {
         } finally {
             queueLock.unlock();
         }
+    }
+
+    @Override
+    public List<StageResult> stages(JobId id) {
+        return jdbc.sql("""
+                        SELECT stage, status, payload_json, error, duration_ms
+                        FROM stage_result
+                        WHERE job_id = ?
+                        ORDER BY rowid
+                        """)
+                .param(id.value())
+                .query((rs, row) -> {
+                    long millis = rs.getLong("duration_ms");
+                    Optional<java.time.Duration> duration =
+                            rs.wasNull() ? Optional.empty() : Optional.of(java.time.Duration.ofMillis(millis));
+                    return new StageResult(
+                            id,
+                            rs.getString("stage"),
+                            rs.getString("status"),
+                            Optional.ofNullable(rs.getString("payload_json")),
+                            Optional.ofNullable(rs.getString("error")),
+                            duration);
+                })
+                .list();
     }
 
     @Override

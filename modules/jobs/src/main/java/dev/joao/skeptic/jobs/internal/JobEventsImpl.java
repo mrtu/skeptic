@@ -1,20 +1,21 @@
 package dev.joao.skeptic.jobs.internal;
 
 import dev.joao.skeptic.core.job.JobEvent;
-import dev.joao.skeptic.core.job.JobEvents;
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.jobs.JobEventStream;
 import java.time.Clock;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import javax.sql.DataSource;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Job events implementation: writes to the database, fans out to listeners, and sets the job id in the SLF4J MDC.
  */
-public final class JobEventsImpl implements JobEvents {
+public final class JobEventsImpl implements JobEventStream {
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -47,8 +48,45 @@ public final class JobEventsImpl implements JobEvents {
                 .param(traceOffset.isPresent() ? Long.valueOf(traceOffset.getAsLong()) : null)
                 .update();
 
-        listeners.forEach(listener -> listener.onEvent(event));
+        for (JobEventListener listener : listeners) {
+            try {
+                listener.onEvent(event);
+            } catch (RuntimeException e) {
+                LoggerFactory.getLogger(JobEventsImpl.class).warn("Job event listener failed", e);
+            }
+        }
         return event;
+    }
+
+    @Override
+    public List<JobEvent> after(JobId job, long afterSequence) {
+        return jdbc.sql("""
+                        SELECT sequence, at, type, summary, trace_offset
+                        FROM job_event
+                        WHERE job_id = ? AND sequence > ?
+                        ORDER BY sequence
+                        """)
+                .param(job.value())
+                .param(afterSequence)
+                .query((rs, row) -> {
+                    long offset = rs.getLong("trace_offset");
+                    OptionalLong traceOffset = rs.wasNull() ? OptionalLong.empty() : OptionalLong.of(offset);
+                    return new JobEvent(
+                            job,
+                            rs.getLong("sequence"),
+                            java.time.Instant.parse(rs.getString("at")),
+                            rs.getString("type"),
+                            rs.getString("summary"),
+                            traceOffset);
+                })
+                .list();
+    }
+
+    @Override
+    public Subscription subscribe(java.util.function.Consumer<JobEvent> listener) {
+        JobEventListener adapter = listener::accept;
+        listeners.add(adapter);
+        return () -> listeners.remove(adapter);
     }
 
     /**

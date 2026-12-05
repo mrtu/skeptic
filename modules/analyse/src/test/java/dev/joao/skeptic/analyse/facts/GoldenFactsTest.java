@@ -48,20 +48,7 @@ class GoldenFactsTest {
         InMemoryFindings findings =
                 new InMemoryFindings(git, (b, h) -> diff, new dev.joao.skeptic.core.id.UlidGenerator(clock));
 
-        List<FactProvider> providers = List.of(
-                new SizeFactProvider(),
-                new FileClassFactProvider(),
-                new CiCheckFactProvider(),
-                new ThreadsFactProvider(),
-                new StackFactProvider(),
-                new DependencyChangeFactProvider(),
-                new MigrationFactProvider(),
-                new ConfigKeyFactProvider(),
-                new SchemaChangeFactProvider(),
-                new TextSignalFactProvider(),
-                new PriorFindingsFactProvider(findings));
-
-        FactsBuilder builder = new FactsBuilder(providers, clock);
+        FactsBuilder builder = FactsBuilder.tier1(findings, clock);
         FactsPack pack = builder.build(context);
 
         // Serialize to JSON

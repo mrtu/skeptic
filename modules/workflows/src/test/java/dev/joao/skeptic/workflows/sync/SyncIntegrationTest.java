@@ -23,6 +23,7 @@ import dev.joao.skeptic.git.GitModule;
 import dev.joao.skeptic.git.MainClone;
 import dev.joao.skeptic.store.ModuleSchema;
 import dev.joao.skeptic.store.TestDatabase;
+import dev.joao.skeptic.workflows.WorkflowsModule;
 import dev.joao.skeptic.workflows.internal.snapshot.SqlitePrSnapshots;
 import dev.joao.skeptic.workflows.internal.sync.SyncParams;
 import java.nio.file.Files;
@@ -94,7 +95,7 @@ final class SyncIntegrationTest {
         Path fakeGh = createFakeGh(pr101Fixtures, ghInvocationLog);
 
         // Set up the sync handler and job queue
-        db = TestDatabase.create(new ModuleSchema("store", 1), new ModuleSchema("workflows", 1));
+        db = TestDatabase.create(new ModuleSchema("store", 1), WorkflowsModule.SCHEMA);
         MutableClock clock = new MutableClock();
         UlidGenerator ulidGen = new UlidGenerator(clock, new Random(42));
 

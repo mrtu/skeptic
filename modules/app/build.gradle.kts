@@ -31,6 +31,7 @@ dependencies {
     testImplementation(libs.archunit)
     testImplementation(testFixtures(project(":core")))
     testImplementation(testFixtures(project(":store")))
+    testImplementation(libs.json.schema.validator)
 }
 
 // Frontend: built with the project's Node (nvm and .nvmrc when available) and bundled into static/

@@ -4,6 +4,7 @@ Job handlers that combine modules: sync, review, export, index, analyse, overlay
 
 - **Public API:** `dev.joao.skeptic.workflows`. Everything under `dev.joao.skeptic.workflows.internal` is private to this module.
 - **May depend on:** core, cli, git, store, reviewfile, findings, index, graph, analyse, overlay, ai, mcp, jobs.
+- **Factories:** `WorkflowsModule.SCHEMA` (order 20, after jobs) and `WorkflowsModule.prSnapshots(dataSource)`.
 - **Test:** `CI=true ./gradlew :workflows:check`
 
 ## Sync (WF-1)

@@ -2,8 +2,8 @@ package dev.joao.skeptic.workflows.snapshot;
 
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.testing.PrSnapshotsContract;
-import dev.joao.skeptic.store.ModuleSchema;
 import dev.joao.skeptic.store.TestDatabase;
+import dev.joao.skeptic.workflows.WorkflowsModule;
 import dev.joao.skeptic.workflows.internal.snapshot.SqlitePrSnapshots;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,7 +15,7 @@ final class SqlitePrSnapshotsTest extends PrSnapshotsContract {
 
     @BeforeEach
     void setUp() {
-        db = TestDatabase.create(new ModuleSchema("workflows", 1));
+        db = TestDatabase.create(WorkflowsModule.SCHEMA);
     }
 
     @AfterEach
