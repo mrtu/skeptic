@@ -56,3 +56,9 @@ All tools:
 - `source`, `grep` and `history` read git objects at the scope's commits, never the working tree, so a committed symlink is only its target text and cannot escape the repository.
 - The `validation` block inside each contract input schema is enforced by `ToolRegistryImpl.validateCustomConstraints` after JSON Schema validation (which ignores it as an unknown keyword). Field paths may be nested (`anchor.side`, `anchors[].side`), and an unknown rule fails closed. Errors use code `validation_error`.
 - `source` refuses blobs over 2 MiB with `too_large`, and `history` omits blame for them.
+
+## Submission and proposal tools (MCP-2)
+
+- `submit.SubmitTools.register(registry, submissions, proposals, git, diffs, mapper[, overlayTools])` adds `submit_finding`, `submit_disposition` and `submit_hint`, and the `overlay_*` tools only when the overlay flag is on (off until M4).
+- Handlers reach only `SubmissionSink`, `ProposalSink` and git `blob`/`diff`. A rejection is a successful call with `status: "rejected"` and fix-it messages. Schema and `validation` block failures stay registry tool errors.
+- Anchors: BASE means the merge-base. Quoted text must match exactly. The primary anchor must touch an added or removed line unless `introduced=pre-existing`. Binary files and files over 2 MiB can't be anchored.
