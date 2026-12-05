@@ -17,6 +17,9 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.core.testing.InMemoryGit;
+import dev.joao.skeptic.core.testing.RepoSpec;
+import dev.joao.skeptic.mcp.internal.read.ToolRegistryImpl;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.Optional;
@@ -245,6 +248,33 @@ final class SubmitFindingToolTest {
     void baseAnchorsAreReadAtTheMergeBase() {
         ObjectNode anchor = f.anchor("BASE", "src/Svc.java", 3, 3, "  int b;", "primary");
         assertThat(out(withAnchor(anchor)).path("status").asString()).isEqualTo("accepted");
+    }
+
+    @Test
+    void baseMeansTheMergeBaseNotTheBaseBranchTip() {
+        // B is the merge-base. The base branch moved on to C, which changed line 3, while the PR (D) branched from B
+        InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
+                .commit("A", java.util.List.of(), java.util.Map.of("S.java", "class S {\n  int x;\n}\n"))
+                .commit("B", java.util.List.of("A"), java.util.Map.of("S.java", "class S {\n  int x;\n  int y;\n}\n"))
+                .commit("C", java.util.List.of("B"), java.util.Map.of("S.java", "class S {\n  int x;\n  int z;\n}\n"))
+                .commit("D", java.util.List.of("B"), java.util.Map.of("S.java", "class S {\n  int x;\n  long y;\n}\n"))
+                .build());
+        ToolRegistry r = new ToolRegistryImpl();
+        var sink = new dev.joao.skeptic.core.testing.InMemoryFindings(
+                git, git, new dev.joao.skeptic.core.id.UlidGenerator(new dev.joao.skeptic.core.testing.MutableClock()));
+        SubmitTools.register(r, sink, f.proposals, git, git, f.mapper);
+        ReviewScope scope = new ReviewScope(f.scope.job(), f.scope.pr(), git.sha("C"), git.sha("D"), Set.of());
+        ObjectNode args = f.finding();
+        array(args, "anchors").removeAll().add(f.anchor("BASE", "S.java", 3, 3, "  int y;", "primary"));
+        array(args, "flow").removeAll();
+
+        assertThat(out(r.call(scope, "submit_finding", args)).path("status").asString())
+                .isEqualTo("accepted");
+
+        array(args, "anchors").removeAll().add(f.anchor("BASE", "S.java", 3, 3, "  int z;", "primary"));
+        assertThat(errors(r.call(scope, "submit_finding", args)))
+                .containsExactly("anchor 1: line 3 of S.java at BASE reads \"  int y;\", not \"  int z;\". Quote the"
+                        + " exact lines, joined with \\n, or fix start and end");
     }
 
     // The primary anchor is inside the diff unless introduced=pre-existing
