@@ -113,6 +113,8 @@ class JobsApiTest {
         String b = enqueue(1102);
         gates.open(1101);
         await("job a to succeed", () -> status(a) == JobStatus.SUCCEEDED);
+        // Two deterministic workers (DESIGN §5.3): keep c from finishing while the test lists
+        gates.reclose(1101);
         String c = enqueue(1101);
 
         Api.Response forPr = api.get("/api/jobs", "/api/jobs?pr=1101");

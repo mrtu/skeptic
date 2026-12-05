@@ -69,6 +69,11 @@ public final class GateHandler implements JobHandler {
         gate(pr).countDown();
     }
 
+    /** Closes the PR's gate again, for the next job of that PR. */
+    public void reclose(int pr) {
+        gates.put(pr, new CountDownLatch(1));
+    }
+
     public void failOnOpen(int pr) {
         failing.add(pr);
     }
