@@ -5,12 +5,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.process.ProcessResult;
+import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.core.process.ProcessSpec;
+import dev.joao.skeptic.core.process.RunningProcess;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -108,5 +113,62 @@ class CatFileBatchTest {
                     .isInstanceOf(IllegalArgumentException.class);
             assertThat(batch.blob(rev("a.txt"))).isPresent();
         }
+    }
+
+    /** Records every spec it is given, then runs it for real. */
+    private static final class Recording implements ProcessRunner {
+        final List<ProcessSpec> specs = new CopyOnWriteArrayList<>();
+        private final ProcessRunner real = ProcessRunners.jdk();
+
+        @Override
+        public ProcessResult run(ProcessSpec spec) {
+            specs.add(spec);
+            return real.run(spec);
+        }
+
+        @Override
+        public RunningProcess start(ProcessSpec spec) {
+            specs.add(spec);
+            return real.start(spec);
+        }
+    }
+
+    @Test
+    void sizesComeFromBatchCheckHeadersAlone() {
+        Recording runner = new Recording();
+        try (CatFileBatch sizes = CatFileBatch.check(runner, repo)) {
+            assertThat(sizes.size(rev("a.txt"))).hasValue(6);
+            assertThat(sizes.size(rev("bin.dat"))).hasValue(7);
+            assertThat(sizes.size(rev("nope.txt"))).isEmpty();
+            assertThat(sizes.size(rev("dir"))).isEmpty();
+            // the stream stays in step: no body follows a --batch-check header
+            assertThat(sizes.size(rev("dir/b.txt"))).hasValue(4);
+            assertThat(sizes.pid()).isPresent();
+        }
+        assertThat(runner.specs)
+                .singleElement()
+                .extracting(ProcessSpec::command)
+                .isEqualTo(List.of("git", "cat-file", "--batch-check"));
+    }
+
+    @Test
+    void eachReaderAnswersOnlyItsOwnKind() {
+        try (CatFileBatch sizes = CatFileBatch.check(ProcessRunners.jdk(), repo);
+                CatFileBatch blobs = new CatFileBatch(ProcessRunners.jdk(), repo)) {
+            assertThatThrownBy(() -> sizes.blob(rev("a.txt"))).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> blobs.size(rev("a.txt"))).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    void realObjectsLookUpSizesWithoutReadingBlobs() {
+        Recording runner = new Recording();
+        try (RealGitObjects objects = new RealGitObjects(runner, repo)) {
+            assertThat(objects.blobSize(head, dev.joao.skeptic.core.model.RepoPath.of("dir/b.txt")))
+                    .hasValue(4);
+        }
+        assertThat(runner.specs)
+                .extracting(ProcessSpec::command)
+                .containsExactly(List.of("git", "cat-file", "--batch-check"));
     }
 }

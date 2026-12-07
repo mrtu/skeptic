@@ -9,6 +9,7 @@ import dev.joao.skeptic.core.git.DiffLine;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.FileDiff;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.git.Hunk;
 import dev.joao.skeptic.core.git.LineMapper;
 import dev.joao.skeptic.core.git.PrDiff;
@@ -331,7 +332,11 @@ public abstract class GitContract {
         assertThat(deleted.change()).isEqualTo(ChangeType.DELETED);
         assertThat(deleted.basePath()).contains(p("src/Old.java"));
         assertThat(deleted.headPath()).isEmpty();
-        assertThat(deleted.hunks()).isEmpty();
+        // a deleted file carries its removed lines, as git and GitHub show them, so size facts count them
+        assertThat(deleted.hunks()).extracting(Hunk::header).containsExactly("@@ -1,1 +0,0 @@");
+        assertThat(deleted.hunks().getFirst().lines()).containsExactly(DiffLine.removed(1, "old"));
+        assertThat(deleted.deletions()).isEqualTo(1);
+        assertThat(deleted.additions()).isZero();
     }
 
     @Test
@@ -365,5 +370,95 @@ public abstract class GitContract {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("-");
         assertThatThrownBy(() -> repo.objects().resolve("-x")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** Files whose names git quotes, or that a colon-splitting parser would misread. */
+    private Built oddNames() {
+        return build(RepoSpec.builder()
+                .commit(
+                        "c1",
+                        List.of(),
+                        Map.of(
+                                "a:b.txt", "needle: one\n",
+                                "café.txt", "x\nneedle\there\n",
+                                "x b/c.txt", "needle\n",
+                                "bin.dat", "needle\0binary\n"))
+                .build());
+    }
+
+    @Test
+    void grepReturnsPathsWithColonsSpacesAndNonAsciiAsTheyAre() {
+        Built odd = oddNames();
+        assertThat(odd.objects().grep(odd.sha("c1"), "needle", "**", 10))
+                .containsExactly(
+                        new GrepMatch(p("a:b.txt"), 1, "needle: one"),
+                        new GrepMatch(p("café.txt"), 2, "needle\there"),
+                        new GrepMatch(p("x b/c.txt"), 1, "needle"));
+    }
+
+    @Test
+    void grepStopsAtTheLimitInPathThenLineOrder() {
+        Built r = build(RepoSpec.builder()
+                .commit("c1", List.of(), Map.of("a.txt", numbered("hit", 5), "b.txt", numbered("hit", 5)))
+                .build());
+        assertThat(r.objects().grep(r.sha("c1"), "hit", "**", 3))
+                .extracting(m -> m.path().value(), GrepMatch::line)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 1),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 2),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 3));
+        assertThat(r.objects().grep(r.sha("c1"), "hit", "**", 7))
+                .extracting(m -> m.path().value(), GrepMatch::line)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 1),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 2),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 3),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 4),
+                        org.assertj.core.groups.Tuple.tuple("a.txt", 5),
+                        org.assertj.core.groups.Tuple.tuple("b.txt", 1),
+                        org.assertj.core.groups.Tuple.tuple("b.txt", 2));
+        assertThat(r.objects().grep(r.sha("c1"), "hit", "**", 1)).hasSize(1);
+        assertThat(r.objects().grep(r.sha("c1"), "absent", "**", 5)).isEmpty();
+    }
+
+    @Test
+    void grepRejectsALimitBelowOne() {
+        assertThatThrownBy(() -> repo.objects().grep(repo.sha("p1"), "new", "**", 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void grepCutsLongLinesAtACharacterBoundary() {
+        // 7 ASCII bytes then two-byte characters: the 4096-byte limit falls inside one, which is dropped
+        String accented = "needle!" + "é".repeat(5000);
+        String ascii = "needle?" + "x".repeat(10_000);
+        Built r = build(RepoSpec.builder()
+                .commit("c1", List.of(), Map.of("long.txt", accented + "\n" + ascii + "\n"))
+                .build());
+        List<GrepMatch> matches = r.objects().grep(r.sha("c1"), "needle", "**", 5);
+        assertThat(matches).hasSize(2);
+        assertThat(matches.get(0).text()).isEqualTo("needle!" + "é".repeat((GrepMatch.MAX_TEXT_BYTES - 7) / 2));
+        assertThat(matches.get(1).text()).isEqualTo(ascii.substring(0, GrepMatch.MAX_TEXT_BYTES));
+        assertThat(GrepMatch.MAX_TEXT_BYTES).isEqualTo(4096);
+    }
+
+    @Test
+    void blobSizeIsTheSizeInBytesWithoutReadingTheBlob() {
+        Built odd = oddNames();
+        CommitSha c1 = odd.sha("c1");
+        assertThat(odd.objects().blobSize(c1, p("café.txt")))
+                .hasValue("x\nneedle\there\n".getBytes(StandardCharsets.UTF_8).length);
+        assertThat(odd.objects().blobSize(c1, p("bin.dat"))).hasValue(14);
+        assertThat(odd.objects().blobSize(c1, p("nope.txt"))).isEmpty();
+        assertThat(odd.objects().blobSize(c1, p("x b"))).as("a directory").isEmpty();
+        assertThat(odd.objects().blobSize(CommitSha.of("f".repeat(40)), p("café.txt")))
+                .isEmpty();
+    }
+
+    @Test
+    void listsFilesWhoseNamesGitQuotes() {
+        Built odd = oddNames();
+        assertThat(odd.objects().files(odd.sha("c1"), "**"))
+                .containsExactly(p("a:b.txt"), p("bin.dat"), p("café.txt"), p("x b/c.txt"));
     }
 }

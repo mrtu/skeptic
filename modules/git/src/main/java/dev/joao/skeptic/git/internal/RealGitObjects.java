@@ -1,5 +1,6 @@
 package dev.joao.skeptic.git.internal;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.git.BlameLine;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.GrepMatch;
@@ -10,12 +11,22 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.process.ProcessResult;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.core.process.ProcessSpec;
+import dev.joao.skeptic.core.process.RunningProcess;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,17 +37,30 @@ import java.util.regex.Pattern;
 public final class RealGitObjects implements GitObjects, AutoCloseable {
     private final ProcessRunner runner;
     private final Path repoPath;
+    private static final Duration GREP_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration GRACE = Duration.ofSeconds(2);
+    /** A path longer than this in grep output is not a path git would store, so the output is not trusted. */
+    private static final int MAX_PATH_BYTES = 64 * 1024;
+
     private final CatFileBatch batch;
+    private final CatFileBatch sizes;
 
     public RealGitObjects(ProcessRunner runner, Path repoPath) {
         this.runner = runner;
         this.repoPath = repoPath;
         this.batch = new CatFileBatch(runner, repoPath);
+        this.sizes = CatFileBatch.check(runner, repoPath);
     }
 
     @Override
     public Optional<byte[]> blob(CommitSha commit, RepoPath path) {
         return batch.blob(commit.hex() + ":" + path.value());
+    }
+
+    /** From a long-lived {@code git cat-file --batch-check}, which reads object headers only. */
+    @Override
+    public OptionalLong blobSize(CommitSha commit, RepoPath path) {
+        return sizes.size(commit.hex() + ":" + path.value());
     }
 
     @Override
@@ -87,7 +111,8 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
 
         // git ls-tree uses shell glob syntax, not pathspec
         // Use git ls-files for better glob support via pathspec
-        ProcessResult result = runner.run(ProcessSpec.of("git", "ls-tree", "-r", "--name-only", commit.hex())
+        // -z: paths are NUL-terminated and never quoted, so non-ASCII and other special names come out as they are
+        ProcessResult result = runner.run(ProcessSpec.of("git", "ls-tree", "-r", "-z", "--name-only", commit.hex())
                 .in(repoPath)
                 .env(GitEnv.secure())
                 .cleanEnvironment()
@@ -100,9 +125,8 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
 
         // Filter in-process using the pathspec glob semantics
         Pattern pattern = globToPattern(glob);
-        return result.stdoutText()
-                .lines()
-                .filter(line -> !line.isBlank())
+        return Arrays.stream(result.stdoutText().split("\0"))
+                .filter(line -> !line.isEmpty())
                 .filter(line -> pattern.matcher(line).matches())
                 .map(RepoPath::of)
                 .sorted()
@@ -146,60 +170,162 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         return result.exitCode() == 0;
     }
 
+    /**
+     * Streams {@code git grep -z} and stops reading, and kills git, once it has {@code limit} matches. Records are
+     * {@code <commit>:<path>\0<line>\0<text>\n}, with the path unquoted, so a colon or any other byte in it is
+     * safe. {@code --max-count} stops git early within each file too. Exit 1 (no match) is an empty list, as is any
+     * other failure of git, such as a bad pattern. A search that runs past its timeout is an
+     * {@link InfrastructureException}, since what it found so far may not be the first matches.
+     */
     @Override
     public List<GrepMatch> grep(CommitSha commit, String pattern, String pathGlob, int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1: " + limit);
+        }
         validateGlob(pathGlob);
 
-        List<String> cmd = new ArrayList<>();
-        cmd.add("git");
-        cmd.add("grep");
-        cmd.add("-E"); // Extended regex
-        cmd.add("-n"); // Show line numbers
-        cmd.add("-e"); // The pattern is never read as an option, e.g. --open-files-in-pager=<cmd>
-        cmd.add(pattern);
-        cmd.add(commit.hex());
-
-        // Add path restriction
-        cmd.add("--");
-        cmd.add(pathGlob);
-
-        ProcessResult result = runner.run(ProcessSpec.of(cmd)
+        List<String> cmd = List.of(
+                "git",
+                "grep",
+                "-E", // extended regex
+                "-n", // line numbers
+                "-z", // NUL after the name and the line number, and no quoting
+                "-I", // skip binary files
+                "--no-color",
+                "--max-count=" + limit,
+                "-e", // the pattern is never read as an option, e.g. --open-files-in-pager=<cmd>
+                pattern,
+                commit.hex(),
+                "--",
+                pathGlob);
+        RunningProcess process = runner.start(ProcessSpec.of(cmd)
                 .in(repoPath)
                 .env(GitEnv.secure())
                 .cleanEnvironment()
-                .timeout(Duration.ofSeconds(30))
                 .build());
+        drain(process.stderr());
+        AtomicBoolean timedOut = new AtomicBoolean();
+        Thread watchdog = Thread.ofVirtual().start(() -> {
+            try {
+                if (process.waitFor(GREP_TIMEOUT).isEmpty()) {
+                    timedOut.set(true);
+                    process.terminate(GRACE);
+                }
+            } catch (InterruptedException e) {
+                // the search finished first
+            }
+        });
 
-        if (result.exitCode() != 0 && result.exitCode() != 1) {
-            // exit 1 means no matches, which is fine
-            return List.of();
-        }
-
+        String prefix = commit.hex() + ":";
         List<GrepMatch> matches = new ArrayList<>();
-        for (String line : result.stdoutText().lines().limit(limit).toList()) {
-            // Format when grepping a commit: commit:path:line:text
-            // We need to skip the commit SHA at the front
-            int firstColon = line.indexOf(':');
-            if (firstColon < 0) {
-                continue;
+        try (InputStream in = new BufferedInputStream(process.stdout())) {
+            while (matches.size() < limit) {
+                Optional<byte[]> name = readUntil(in, (byte) 0, MAX_PATH_BYTES);
+                if (name.isEmpty()) {
+                    break;
+                }
+                String qualified = new String(name.get(), StandardCharsets.UTF_8);
+                int line = Integer.parseInt(new String(
+                        readUntil(in, (byte) 0, 16).orElseThrow(() -> new IOException("grep output ends early")),
+                        StandardCharsets.US_ASCII));
+                String text = readText(in);
+                if (!qualified.startsWith(prefix)) {
+                    throw new IOException("grep output without the commit prefix");
+                }
+                toRepoPath(qualified.substring(prefix.length()))
+                        .ifPresent(path -> matches.add(new GrepMatch(path, line, text)));
             }
-            int secondColon = line.indexOf(':', firstColon + 1);
-            if (secondColon < 0) {
-                continue;
+            if (matches.size() >= limit) {
+                // enough: stop git rather than read the rest of its output
+                process.terminate(GRACE);
+                return List.copyOf(matches);
             }
-            int thirdColon = line.indexOf(':', secondColon + 1);
-            if (thirdColon < 0) {
-                continue;
+            int exit = process.waitFor();
+            if (timedOut.get()) {
+                throw new InfrastructureException("git grep timed out after " + GREP_TIMEOUT + " in " + repoPath);
             }
-
-            String path = line.substring(firstColon + 1, secondColon);
-            int lineNum = Integer.parseInt(line.substring(secondColon + 1, thirdColon));
-            String text = line.substring(thirdColon + 1);
-
-            matches.add(new GrepMatch(RepoPath.of(path), lineNum, text));
+            return exit == 0 ? List.copyOf(matches) : List.of();
+        } catch (IOException | NumberFormatException e) {
+            if (timedOut.get()) {
+                throw new InfrastructureException("git grep timed out after " + GREP_TIMEOUT + " in " + repoPath);
+            }
+            throw new InfrastructureException("cannot read git grep output in " + repoPath, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InfrastructureException("interrupted during git grep", e);
+        } finally {
+            watchdog.interrupt();
+            if (process.isAlive()) {
+                try {
+                    process.terminate(GRACE);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
+    }
 
-        return matches;
+    /** A path git printed, or empty for one {@link RepoPath} cannot hold, such as a name with a backslash. */
+    private static Optional<RepoPath> toRepoPath(String path) {
+        try {
+            return Optional.of(RepoPath.of(path));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Bytes up to {@code end}, which is consumed. Empty at a clean end of stream. */
+    private static Optional<byte[]> readUntil(InputStream in, byte end, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != end) {
+            if (b < 0) {
+                if (out.size() == 0) {
+                    return Optional.empty();
+                }
+                throw new IOException("grep output ends inside a record");
+            }
+            if (out.size() >= max) {
+                throw new IOException("grep record field longer than " + max + " bytes");
+            }
+            out.write(b);
+        }
+        return Optional.of(out.toByteArray());
+    }
+
+    /**
+     * The rest of the line: its first {@link GrepMatch#MAX_TEXT_BYTES} bytes are kept and the rest is skipped
+     * without being held. A character cut in two by the limit is dropped.
+     */
+    private static String readText(InputStream in) throws IOException {
+        // one byte past the limit is kept, to see whether the limit falls inside a character
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != '\n' && b >= 0) {
+            if (out.size() <= GrepMatch.MAX_TEXT_BYTES) {
+                out.write(b);
+            }
+        }
+        byte[] bytes = out.toByteArray();
+        if (bytes.length <= GrepMatch.MAX_TEXT_BYTES) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        // back off to the start of the character the limit falls in
+        int end = GrepMatch.MAX_TEXT_BYTES;
+        while (end > 0 && (bytes[end] & 0xC0) == 0x80) {
+            end--;
+        }
+        return new String(bytes, 0, end, StandardCharsets.UTF_8);
+    }
+
+    private static void drain(InputStream stream) {
+        Thread.ofVirtual().start(() -> {
+            try (stream) {
+                stream.transferTo(OutputStream.nullOutputStream());
+            } catch (IOException ignored) {
+                // the process ended
+            }
+        });
     }
 
     @Override
@@ -349,6 +475,7 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
     @Override
     public void close() {
         batch.close();
+        sizes.close();
     }
 
     private void validateGlob(String glob) {

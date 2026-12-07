@@ -18,6 +18,11 @@ import java.util.Optional;
  *     for long-lived request and response processes such as {@code git cat-file --batch}
  * @param stdoutFile if present, redirect stdout to this file instead of capturing it
  * @param timeout for {@link ProcessRunner#run}: the process group is terminated when it expires
+ * @param maxOutputBytes for {@link ProcessRunner#run}: the most bytes captured from each of stdout and stderr,
+ *     {@link #DEFAULT_MAX_OUTPUT_BYTES} unless set. Once a stream would exceed it, the runner stops reading,
+ *     terminates the process group and returns a result with {@link ProcessResult#truncated()} set, holding the
+ *     first {@code maxOutputBytes} bytes of each stream. Output of exactly this size is not truncated. Stdout
+ *     redirected to a file is not capped. {@link ProcessRunner#start} ignores it: the caller reads the streams
  */
 public record ProcessSpec(
         List<String> command,
@@ -27,13 +32,45 @@ public record ProcessSpec(
         Optional<byte[]> stdin,
         boolean openStdin,
         Optional<Path> stdoutFile,
-        Duration timeout) {
+        Duration timeout,
+        long maxOutputBytes) {
+    /** 64 MiB. */
+    public static final long DEFAULT_MAX_OUTPUT_BYTES = 64L * 1024 * 1024;
+
+    /** The largest cap a runner can honour, since captured output is held in one array. */
+    public static final long MAX_OUTPUT_BYTES_LIMIT = Integer.MAX_VALUE - 8;
+
     public ProcessSpec {
         command = List.copyOf(command);
         environment = Map.copyOf(environment);
         Checks.require(!command.isEmpty(), "empty command");
         Checks.require(!timeout.isNegative() && !timeout.isZero(), "timeout must be positive");
         Checks.require(!(openStdin && stdin.isPresent()), "openStdin and stdin bytes are exclusive");
+        Checks.require(
+                maxOutputBytes > 0 && maxOutputBytes <= MAX_OUTPUT_BYTES_LIMIT,
+                "maxOutputBytes must be between 1 and " + MAX_OUTPUT_BYTES_LIMIT);
+    }
+
+    /** The spec before the output cap existed, with {@link #DEFAULT_MAX_OUTPUT_BYTES}. */
+    public ProcessSpec(
+            List<String> command,
+            Path workingDirectory,
+            Map<String, String> environment,
+            boolean inheritEnvironment,
+            Optional<byte[]> stdin,
+            boolean openStdin,
+            Optional<Path> stdoutFile,
+            Duration timeout) {
+        this(
+                command,
+                workingDirectory,
+                environment,
+                inheritEnvironment,
+                stdin,
+                openStdin,
+                stdoutFile,
+                timeout,
+                DEFAULT_MAX_OUTPUT_BYTES);
     }
 
     public static Builder of(String... command) {
@@ -58,6 +95,7 @@ public record ProcessSpec(
         private boolean openStdin;
         private Optional<Path> stdoutFile = Optional.empty();
         private Duration timeout = Duration.ofMinutes(5);
+        private long maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES;
 
         private Builder(List<String> command) {
             this.command = command;
@@ -101,9 +139,23 @@ public record ProcessSpec(
             return this;
         }
 
+        /** Caps each captured stream at {@code bytes}. See {@link ProcessSpec#maxOutputBytes()}. */
+        public Builder maxOutputBytes(long bytes) {
+            this.maxOutputBytes = bytes;
+            return this;
+        }
+
         public ProcessSpec build() {
             return new ProcessSpec(
-                    command, workingDirectory, environment, inheritEnvironment, stdin, openStdin, stdoutFile, timeout);
+                    command,
+                    workingDirectory,
+                    environment,
+                    inheritEnvironment,
+                    stdin,
+                    openStdin,
+                    stdoutFile,
+                    timeout,
+                    maxOutputBytes);
         }
     }
 }

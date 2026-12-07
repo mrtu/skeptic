@@ -1,0 +1,7 @@
+diff --git "a/q\"t.txt" "b/q\"t.txt"
+index b04fedbe6c307caf738551314749c0819e238e97..0671a0146587fce3aff5c0f4787623a96d16f00b 100644
+--- "a/q\"t.txt"
++++ "b/q\"t.txt"
+@@ -1 +1 @@
+-quoted
++quoted changed

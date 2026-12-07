@@ -1,0 +1,8 @@
+diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"
+index 814f4a422927b82f5f8a43f8fab6d3839e3983f2..f4f67625bfe490bb042c84d4d23ea1232a03f4fd 100644
+--- "a/caf\303\251.txt"
++++ "b/caf\303\251.txt"
+@@ -1,2 +1,2 @@
+ one
+-two
++two changed

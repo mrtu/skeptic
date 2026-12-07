@@ -1,0 +1,7 @@
+diff --git "a/t\tab.txt" "b/t\tab.txt"
+index 72e24eca8d673e856cecd06d146be65fb3ff1971..e159a4ae5a829d4713eea2b5acd7d63270d40149 100644
+--- "a/t\tab.txt"
++++ "b/t\tab.txt"
+@@ -1 +1 @@
+-tabbed
++tabbed changed

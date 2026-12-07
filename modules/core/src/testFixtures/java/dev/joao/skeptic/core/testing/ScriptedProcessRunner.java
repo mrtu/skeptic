@@ -18,6 +18,8 @@ import java.util.function.Predicate;
 /**
  * A {@link ProcessRunner} that answers from scripts instead of running anything. The first matching
  * script wins. An unmatched command fails like a command that is not installed. Every call is recorded.
+ * {@link ProcessSpec#maxOutputBytes()} is applied to the scripted output, so a scripted answer larger than the cap
+ * comes back truncated, as from the real runner.
  *
  * <pre>{@code
  * var runner = new ScriptedProcessRunner()
@@ -25,6 +27,8 @@ import java.util.function.Predicate;
  * }</pre>
  */
 public final class ScriptedProcessRunner implements ProcessRunner {
+    private static final int SIGTERM_EXIT = 143;
+
     private final List<Script> scripts = new ArrayList<>();
     private final List<ProcessSpec> calls = new CopyOnWriteArrayList<>();
 
@@ -60,22 +64,37 @@ public final class ScriptedProcessRunner implements ProcessRunner {
                 .orElseThrow(() -> new InfrastructureException(
                         "cannot run " + spec.executable() + ": no script for " + spec.command()));
 
-        // Handle output redirection
+        byte[] stdout = baseResult.stdout();
         if (spec.stdoutFile().isPresent()) {
             try {
-                java.nio.file.Files.write(spec.stdoutFile().get(), baseResult.stdout());
-                return new ProcessResult(
-                        baseResult.exitCode(),
-                        new byte[0],
-                        baseResult.stderr(),
-                        baseResult.elapsed(),
-                        baseResult.timedOut());
+                java.nio.file.Files.write(spec.stdoutFile().get(), stdout);
             } catch (java.io.IOException e) {
                 throw new InfrastructureException(
                         "failed to write to " + spec.stdoutFile().get(), e);
             }
+            stdout = new byte[0];
         }
-        return baseResult;
+        return capped(spec, baseResult, stdout);
+    }
+
+    /**
+     * Applies {@link ProcessSpec#maxOutputBytes()} as the real runner does: each stream keeps its first bytes, and
+     * a stream over the cap marks the result truncated and the process as killed by SIGTERM.
+     */
+    private static ProcessResult capped(ProcessSpec spec, ProcessResult result, byte[] stdout) {
+        byte[] stderr = result.stderr();
+        long max = spec.maxOutputBytes();
+        if (stdout.length <= max && stderr.length <= max) {
+            return new ProcessResult(
+                    result.exitCode(), stdout, stderr, result.elapsed(), result.timedOut(), result.truncated());
+        }
+        return new ProcessResult(
+                SIGTERM_EXIT,
+                java.util.Arrays.copyOf(stdout, (int) Math.min(stdout.length, max)),
+                java.util.Arrays.copyOf(stderr, (int) Math.min(stderr.length, max)),
+                result.elapsed(),
+                result.timedOut(),
+                true);
     }
 
     /** Starts a process that has already finished with the scripted result. */

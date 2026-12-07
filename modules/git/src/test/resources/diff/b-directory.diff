@@ -1,0 +1,7 @@
+diff --git a/x b/c.txt b/x b/c.txt
+index bd4269ff9d6818e647e89bacacf357bc8b8eb33c..c90ac6ef413de4fae33c521c5ec124c429d10a97 100644
+--- a/x b/c.txt	
++++ b/x b/c.txt	
+@@ -1 +1 @@
+-spaced
++spaced changed

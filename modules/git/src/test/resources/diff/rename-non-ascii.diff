@@ -1,0 +1,13 @@
+diff --git "a/r\303\251sum\303\251.md" "b/na\303\257ve.md"
+similarity index 54%
+rename from "r\303\251sum\303\251.md"
+rename to "na\303\257ve.md"
+index 0ec1772728d194cd451203c28b1d4184aa1575cc..798908a60bb992526b88258d99c74f23a50d82a3 100644
+--- "a/r\303\251sum\303\251.md"
++++ "b/na\303\257ve.md"
+@@ -2,4 +2,4 @@ r1
+ r2
+ r3
+ r4
+-r5
++r5 edited

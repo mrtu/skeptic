@@ -13,12 +13,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
 
 /**
  * One long-lived {@code git cat-file --batch} per repository (DESIGN §9.1). Requests are
  * {@code <rev>:<path>\n}, answers are a header line then exactly {@code size} bytes then {@code \n}.
  * Only the raw byte stream is read, never a {@code Reader}, so binary blobs stay intact.
+ *
+ * <p>{@link #check} makes the {@code --batch-check} variant instead, whose answers are the header line alone, for
+ * {@link #size} lookups that never read a body.
  */
 final class CatFileBatch implements AutoCloseable {
     private static final Duration GRACE = Duration.ofSeconds(2);
@@ -26,16 +30,47 @@ final class CatFileBatch implements AutoCloseable {
 
     private final ProcessRunner runner;
     private final Path repo;
+    private final boolean contents;
     private @Nullable RunningProcess process;
     private @Nullable InputStream out;
 
+    /** A {@code --batch} reader, for {@link #blob}. */
     CatFileBatch(ProcessRunner runner, Path repo) {
+        this(runner, repo, true);
+    }
+
+    private CatFileBatch(ProcessRunner runner, Path repo, boolean contents) {
         this.runner = runner;
         this.repo = repo;
+        this.contents = contents;
     }
+
+    /** A {@code --batch-check} reader, for {@link #size}. */
+    static CatFileBatch check(ProcessRunner runner, Path repo) {
+        return new CatFileBatch(runner, repo, false);
+    }
+
+    private record Answer(String type, long size, Optional<byte[]> body) {}
 
     /** The blob's bytes, or empty when the object is missing or is not a blob. */
     synchronized Optional<byte[]> blob(String rev) {
+        if (!contents) {
+            throw new IllegalStateException("a --batch-check reader has no contents");
+        }
+        return ask(rev).filter(a -> a.type().equals("blob")).flatMap(Answer::body);
+    }
+
+    /** The blob's size in bytes, read from the header only, or empty when it is missing or not a blob. */
+    synchronized OptionalLong size(String rev) {
+        if (contents) {
+            throw new IllegalStateException("size lookups use a --batch-check reader");
+        }
+        return ask(rev).filter(a -> a.type().equals("blob"))
+                .map(a -> OptionalLong.of(a.size()))
+                .orElse(OptionalLong.empty());
+    }
+
+    private Optional<Answer> ask(String rev) {
         if (rev.indexOf('\n') >= 0 || rev.indexOf('\r') >= 0 || rev.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("object name must be a single line");
         }
@@ -48,12 +83,16 @@ final class CatFileBatch implements AutoCloseable {
                 return request(rev);
             } catch (IOException second) {
                 stop();
-                throw new InfrastructureException("git cat-file --batch failed in " + repo, second);
+                throw new InfrastructureException("git cat-file " + mode() + " failed in " + repo, second);
             }
         }
     }
 
-    private Optional<byte[]> request(String rev) throws IOException {
+    private String mode() {
+        return contents ? "--batch" : "--batch-check";
+    }
+
+    private Optional<Answer> request(String rev) throws IOException {
         ensureStarted();
         RunningProcess p = java.util.Objects.requireNonNull(process);
         InputStream in = java.util.Objects.requireNonNull(out);
@@ -76,14 +115,20 @@ final class CatFileBatch implements AutoCloseable {
         } catch (NumberFormatException e) {
             throw new IOException("bad cat-file header: " + header, e);
         }
-        if (size < 0 || size > Integer.MAX_VALUE - 8) {
+        if (size < 0) {
+            throw new IOException("bad cat-file size: " + header);
+        }
+        if (!contents) {
+            return Optional.of(new Answer(type, size, Optional.empty()));
+        }
+        if (size > Integer.MAX_VALUE - 8) {
             throw new IOException("object too large: " + size);
         }
         byte[] body = in.readNBytes((int) size);
         if (body.length != size || in.read() != '\n') {
             throw new IOException("short read from cat-file");
         }
-        return "blob".equals(type) ? Optional.of(body) : Optional.empty();
+        return Optional.of(new Answer(type, size, Optional.of(body)));
     }
 
     private static String readLine(InputStream in) throws IOException {
@@ -106,7 +151,7 @@ final class CatFileBatch implements AutoCloseable {
             return;
         }
         stop();
-        RunningProcess p = runner.start(ProcessSpec.of("git", "cat-file", "--batch")
+        RunningProcess p = runner.start(ProcessSpec.of("git", "cat-file", mode())
                 .in(repo)
                 .env(GitEnv.secure())
                 .cleanEnvironment()

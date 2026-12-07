@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.git.ChangeType;
+import dev.joao.skeptic.core.git.DiffLine;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.FileDiff;
+import dev.joao.skeptic.core.git.Hunk;
 import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -16,6 +18,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -114,52 +117,111 @@ class DiffGoldenTest {
     }
 
     @Test
-    void pathWithNonAsciiQuoting() throws IOException, InterruptedException {
-        // Git quotes paths with high-bit characters using octal escapes
-        // For this test, we verify that quoted paths are handled correctly
-        // by using a path that git will quote (contains newline)
-        // Note: RepoPath doesn't allow certain special characters, so we test
-        // that C-quoting is parsed, not that all quoted paths are accepted
+    void quotedPathsThroughRealGit() throws IOException, InterruptedException {
+        // git quotes each of these paths in the diff header and on the ---/+++ lines
+        Map<String, String> base = Map.of(
+                "café.txt", "one\n",
+                "t\tab.txt", "tab\n",
+                "q\"t.txt", "quote\n",
+                "x b/c.txt", "space\n",
+                "dir/😀.txt", "emoji\n");
+        Map<String, String> head = Map.of(
+                "café.txt", "one changed\n",
+                "t\tab.txt", "tab changed\n",
+                "q\"t.txt", "quote changed\n",
+                "x b/c.txt", "space changed\n",
+                "dir/😀.txt", "emoji changed\n");
         RepoSpec spec = RepoSpec.builder()
-                .commit("base", List.of(), Map.of("path-with-dashes.txt", "content\n"))
-                .commit("head", List.of("base"), Map.of("path-with-dashes.txt", "changed\n"))
+                .commit("base", List.of(), base)
+                .commit("head", List.of("base"), head)
                 .build();
 
         PrDiff diff = buildAndDiff(spec, "base", "head");
 
-        assertThat(diff.files()).hasSize(1);
-        FileDiff file = diff.files().getFirst();
-        assertThat(file.path().value()).isEqualTo("path-with-dashes.txt");
+        assertThat(diff.files()).hasSize(5);
+        for (String path : base.keySet()) {
+            String before = base.get(path).strip();
+            String after = head.get(path).strip();
+            assertThat(diff.file(RepoPath.of(path)))
+                    .as(path)
+                    .contains(new FileDiff(
+                            ChangeType.MODIFIED,
+                            Optional.of(RepoPath.of(path)),
+                            Optional.of(RepoPath.of(path)),
+                            Optional.of("100644"),
+                            Optional.of("100644"),
+                            0,
+                            false,
+                            List.of(new Hunk(
+                                    1, 1, 1, 1, List.of(DiffLine.removed(1, before), DiffLine.added(1, after))))));
+        }
     }
 
     @Test
-    void pathWithSpecialChars() throws IOException, InterruptedException {
-        // Paths with characters that git quotes but are still valid in RepoPath
+    void renamedNonAsciiFileThroughRealGit() throws IOException, InterruptedException {
+        String body = "l1\nl2\nl3\nl4\n";
         RepoSpec spec = RepoSpec.builder()
-                .commit("base", List.of(), Map.of("file+special=chars.txt", "content\n"))
-                .commit("head", List.of("base"), Map.of("file+special=chars.txt", "changed\n"))
+                .commit("base", List.of(), Map.of("café.txt", body))
+                .commit("head", List.of("base"), Map.of("naïve dir b/naïve.txt", body))
                 .build();
 
         PrDiff diff = buildAndDiff(spec, "base", "head");
 
-        assertThat(diff.files()).hasSize(1);
-        FileDiff file = diff.files().getFirst();
-        assertThat(file.path().value()).isEqualTo("file+special=chars.txt");
+        assertThat(diff.files())
+                .containsExactly(new FileDiff(
+                        ChangeType.RENAMED,
+                        Optional.of(RepoPath.of("café.txt")),
+                        Optional.of(RepoPath.of("naïve dir b/naïve.txt")),
+                        Optional.empty(),
+                        Optional.empty(),
+                        100,
+                        false,
+                        List.of()));
     }
 
     @Test
-    void deletedFileHasNoHunks() throws IOException, InterruptedException {
+    void headerOnlyEntriesUnderABDirectoryThroughRealGit() throws IOException, InterruptedException {
         RepoSpec spec = RepoSpec.builder()
-                .commit("base", List.of(), Map.of("deleted.txt", "content\n"))
-                .commit("head", List.of("base"), Map.of())
+                .commit("base", List.of(), Map.of("x b/img.png", "PNG\0one", "x b/keep.txt", "k\n"))
+                .commit("head", List.of("base"), Map.of("x b/img.png", "PNG\0two", "x b/keep.txt", "k\n", "x b/e", ""))
                 .build();
 
         PrDiff diff = buildAndDiff(spec, "base", "head");
 
-        assertThat(diff.files()).hasSize(1);
-        FileDiff file = diff.files().getFirst();
-        assertThat(file.change()).isEqualTo(ChangeType.DELETED);
-        assertThat(file.hunks()).isEmpty();
+        assertThat(diff.files())
+                .extracting(f -> f.path().value(), FileDiff::change, FileDiff::binary)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("x b/e", ChangeType.ADDED, false),
+                        org.assertj.core.groups.Tuple.tuple("x b/img.png", ChangeType.MODIFIED, true));
+    }
+
+    @Test
+    void deletedFileCarriesItsRemovedLines() throws IOException, InterruptedException {
+        RepoSpec spec = RepoSpec.builder()
+                .commit("base", List.of(), Map.of("deleted.txt", "one\ntwo\nthree\n", "kept.txt", "k\n"))
+                .commit("head", List.of("base"), Map.of("kept.txt", "k\n"))
+                .build();
+
+        PrDiff diff = buildAndDiff(spec, "base", "head");
+
+        assertThat(diff.files())
+                .containsExactly(new FileDiff(
+                        ChangeType.DELETED,
+                        Optional.of(RepoPath.of("deleted.txt")),
+                        Optional.empty(),
+                        Optional.of("100644"),
+                        Optional.empty(),
+                        0,
+                        false,
+                        List.of(new Hunk(
+                                1,
+                                3,
+                                0,
+                                0,
+                                List.of(
+                                        DiffLine.removed(1, "one"),
+                                        DiffLine.removed(2, "two"),
+                                        DiffLine.removed(3, "three"))))));
     }
 
     private PrDiff buildAndDiff(RepoSpec spec, String baseName, String headName)

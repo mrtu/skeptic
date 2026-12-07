@@ -14,7 +14,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -23,88 +26,152 @@ import org.jspecify.annotations.Nullable;
  */
 public final class JdkProcessRunner implements ProcessRunner {
 
+    /** How long the runner waits for the tree to exit after SIGTERM before SIGKILL. */
+    private static final Duration GRACE = Duration.ofSeconds(5);
+
+    /**
+     * Runs to completion. Stdin is written and both streams are read concurrently, each into a buffer capped at
+     * {@link ProcessSpec#maxOutputBytes()}. A stream that would exceed the cap stops being read and the process
+     * tree is terminated, and the result is marked truncated. On timeout the tree is terminated too.
+     */
     @Override
     public ProcessResult run(ProcessSpec spec) {
         // Elapsed time is a duration, not a wall-clock reading, so it uses the monotonic clock
         long start = System.nanoTime();
-        ExecutorService executor = Executors.newFixedThreadPool(2);
+        ProcessBuilder pb = buildProcess(spec);
+        spec.stdoutFile().ifPresent(file -> pb.redirectOutput(file.toFile()));
+        Process process;
         try {
-            ProcessBuilder pb = buildProcess(spec);
-
-            // Handle stdout redirection
-            if (spec.stdoutFile().isPresent()) {
-                pb.redirectOutput(spec.stdoutFile().get().toFile());
-            }
-
-            Process process = startProcess(pb, spec.executable());
-
-            // Write stdin if provided
-            if (spec.stdin().isPresent()) {
-                try (OutputStream out = process.getOutputStream()) {
-                    out.write(spec.stdin().get());
-                }
-            } else {
-                process.getOutputStream().close();
-            }
-
-            // Start concurrent readers for stdout and stderr
-            Future<byte[]> stdoutFuture = null;
-            if (!spec.stdoutFile().isPresent()) {
-                stdoutFuture = executor.submit(() -> readAllBytes(process.getInputStream()));
-            }
-            Future<byte[]> stderrFuture = executor.submit(() -> readAllBytes(process.getErrorStream()));
-
-            // Wait with timeout
-            boolean completed = process.waitFor(spec.timeout().toMillis(), TimeUnit.MILLISECONDS);
-            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
-
-            if (!completed) {
-                // Timeout - terminate the whole process tree
-                terminateTree(process, Duration.ofSeconds(5));
-
-                // Try to get whatever output we captured so far
-                byte[] stdout = captureOrEmpty(stdoutFuture);
-                byte[] stderr = captureOrEmpty(stderrFuture);
-
-                return new ProcessResult(process.exitValue(), stdout, stderr, elapsed, true);
-            }
-
-            // Process completed normally - wait for readers to finish
-            byte[] stdout;
-            if (spec.stdoutFile().isPresent()) {
-                stdout = new byte[0];
-            } else {
-                if (stdoutFuture == null) {
-                    throw new InfrastructureException("stdout future is null but file not present");
-                }
-                stdout = stdoutFuture.get();
-            }
-            byte[] stderr = stderrFuture.get();
-
-            return new ProcessResult(process.exitValue(), stdout, stderr, elapsed, false);
+            process = startProcess(pb, spec.executable());
         } catch (IOException e) {
             throw new InfrastructureException("cannot run " + spec.executable(), e);
+        }
+
+        CompletableFuture<Void> overflow = new CompletableFuture<>();
+        Optional<CappedReader> stdout = spec.stdoutFile().isPresent()
+                ? Optional.empty()
+                : Optional.of(CappedReader.start(process.getInputStream(), spec.maxOutputBytes(), overflow));
+        CappedReader stderr = CappedReader.start(process.getErrorStream(), spec.maxOutputBytes(), overflow);
+        writeStdin(process, spec.stdin());
+
+        try {
+            boolean timedOut = false;
+            try {
+                CompletableFuture.anyOf(process.onExit(), overflow)
+                        .get(spec.timeout().toNanos(), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException e) {
+                timedOut = true;
+            } catch (ExecutionException e) {
+                throw new InfrastructureException("error waiting for " + spec.executable(), e);
+            }
+            boolean killed = process.isAlive();
+            if (killed) {
+                terminateTree(process, GRACE);
+            }
+            // After a kill, a reader can be stuck behind a grandchild that escaped the tree, so wait only so long
+            Optional<Duration> readerWait = killed ? Optional.of(GRACE) : Optional.empty();
+            byte[] out = stdout.isPresent() ? stdout.get().finish(readerWait) : new byte[0];
+            byte[] err = stderr.finish(readerWait);
+            boolean truncated = overflow.isDone();
+            if (!killed && !truncated) {
+                stdout.ifPresent(CappedReader::rethrow);
+                stderr.rethrow();
+            }
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+            return new ProcessResult(process.exitValue(), out, err, elapsed, timedOut, truncated);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
             throw new InfrastructureException("interrupted while running " + spec.executable(), e);
-        } catch (ExecutionException e) {
-            throw new InfrastructureException("error reading process output for " + spec.executable(), e);
-        } finally {
-            executor.shutdownNow();
+        }
+    }
+
+    /** Writes stdin on its own thread, so a process that writes before it reads cannot deadlock with us. */
+    private static void writeStdin(Process process, Optional<byte[]> bytes) {
+        OutputStream in = process.getOutputStream();
+        if (bytes.isEmpty()) {
+            closeQuietly(in);
+            return;
+        }
+        byte[] data = bytes.get();
+        Thread.ofVirtual().name("stdin-" + process.pid()).start(() -> {
+            try (in) {
+                in.write(data);
+            } catch (IOException e) {
+                // The process exited or closed stdin without reading all of it, which is its choice
+            }
+        });
+    }
+
+    private static void closeQuietly(OutputStream out) {
+        try {
+            out.close();
+        } catch (IOException e) {
+            // already closed by the process exiting
         }
     }
 
     /**
-     * Tries to get the result from a future with a short timeout, returns empty array if unavailable.
+     * Reads one stream on a virtual thread into a buffer of at most {@code max} bytes. When more arrives it keeps
+     * the first {@code max}, stops reading and completes {@code overflow}.
      */
-    private byte[] captureOrEmpty(@Nullable Future<byte[]> future) {
-        if (future == null) {
-            return new byte[0];
+    static final class CappedReader {
+        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private final long max;
+        private final CompletableFuture<Void> overflow;
+        private final Thread thread;
+        private volatile @Nullable IOException failure;
+
+        private CappedReader(InputStream in, long max, CompletableFuture<Void> overflow) {
+            this.max = max;
+            this.overflow = overflow;
+            this.thread = Thread.ofVirtual().unstarted(() -> read(in));
         }
-        try {
-            return future.get(100, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException | InterruptedException | ExecutionException e) {
-            return new byte[0];
+
+        static CappedReader start(InputStream in, long max, CompletableFuture<Void> overflow) {
+            CappedReader reader = new CappedReader(in, max, overflow);
+            reader.thread.start();
+            return reader;
+        }
+
+        private void read(InputStream in) {
+            byte[] chunk = new byte[8192];
+            try (in) {
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    synchronized (buffer) {
+                        long room = max - buffer.size();
+                        if (n > room) {
+                            buffer.write(chunk, 0, (int) room);
+                            overflow.complete(null);
+                            return;
+                        }
+                        buffer.write(chunk, 0, n);
+                    }
+                }
+            } catch (IOException e) {
+                failure = e;
+            }
+        }
+
+        /** Waits for the stream to end, at most {@code wait} if given, then returns what was read. */
+        byte[] finish(Optional<Duration> wait) throws InterruptedException {
+            if (wait.isPresent()) {
+                thread.join(wait.get());
+            } else {
+                thread.join();
+            }
+            synchronized (buffer) {
+                return buffer.toByteArray();
+            }
+        }
+
+        void rethrow() {
+            IOException e = failure;
+            if (e != null) {
+                throw new InfrastructureException("error reading process output", e);
+            }
         }
     }
 
@@ -150,16 +217,6 @@ public final class JdkProcessRunner implements ProcessRunner {
         } catch (IOException e) {
             throw new InfrastructureException("cannot run " + executable + ": command not found or not executable", e);
         }
-    }
-
-    private byte[] readAllBytes(InputStream in) throws IOException {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[8192];
-        int read;
-        while ((read = in.read(chunk)) != -1) {
-            buffer.write(chunk, 0, read);
-        }
-        return buffer.toByteArray();
     }
 
     private void terminateTree(Process process, Duration grace) throws InterruptedException {

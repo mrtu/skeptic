@@ -177,4 +177,82 @@ public abstract class ProcessRunnerContract {
         assertThat(r.stdoutText()).isEmpty();
         assertThat(Files.readString(outFile)).isEqualTo("file output");
     }
+
+    @Test
+    void outputIsCappedByDefaultAt64MiB() {
+        assertThat(ProcessSpec.of("printf", "hello").build().maxOutputBytes()).isEqualTo(64L * 1024 * 1024);
+        assertThat(ProcessSpec.DEFAULT_MAX_OUTPUT_BYTES).isEqualTo(64L * 1024 * 1024);
+    }
+
+    @Test
+    void stdoutPastTheCapIsTruncated() {
+        ProcessResult r = runner().run(ProcessSpec.of("printf", "hello")
+                .in(dir)
+                .maxOutputBytes(3)
+                .build());
+        assertThat(r.truncated()).isTrue();
+        assertThat(r.stdoutText()).isEqualTo("hel");
+        assertThat(r.timedOut()).isFalse();
+        assertThat(r.succeeded()).isFalse();
+    }
+
+    @Test
+    void aTruncatedResultNeverSucceeds() {
+        // even when the process managed to exit 0 before the runner killed it
+        ProcessResult r = new ProcessResult(0, new byte[0], new byte[0], Duration.ZERO, false, true);
+        assertThat(r.succeeded()).isFalse();
+        assertThat(new ProcessResult(0, new byte[0], new byte[0], Duration.ZERO, false).truncated())
+                .isFalse();
+    }
+
+    @Test
+    void outputOfExactlyTheCapIsNotTruncated() {
+        ProcessResult r = runner().run(ProcessSpec.of("printf", "hello")
+                .in(dir)
+                .maxOutputBytes(5)
+                .build());
+        assertThat(r.truncated()).isFalse();
+        assertThat(r.stdoutText()).isEqualTo("hello");
+        assertThat(r.succeeded()).isTrue();
+    }
+
+    @Test
+    void stderrIsCappedToo() {
+        ProcessResult r = runner().run(ProcessSpec.of("sh", "-c", "printf out; printf err >&2; exit 3")
+                .in(dir)
+                .maxOutputBytes(2)
+                .build());
+        assertThat(r.truncated()).isTrue();
+        assertThat(r.stdoutText()).isEqualTo("ou");
+        assertThat(r.stderrText()).isEqualTo("er");
+        assertThat(r.succeeded()).isFalse();
+    }
+
+    @Test
+    void capMustBePositive() {
+        assertThatThrownBy(() ->
+                        ProcessSpec.of("printf", "hello").maxOutputBytes(0).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ProcessSpec.of("printf", "hello")
+                        .maxOutputBytes(ProcessSpec.MAX_OUTPUT_BYTES_LIMIT + 1)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(ProcessSpec.of("printf", "hello")
+                        .maxOutputBytes(ProcessSpec.MAX_OUTPUT_BYTES_LIMIT)
+                        .build()
+                        .maxOutputBytes())
+                .isEqualTo(ProcessSpec.MAX_OUTPUT_BYTES_LIMIT);
+    }
+
+    @Test
+    void redirectedStdoutIsNotCapped() throws Exception {
+        Path outFile = dir.resolve("capped.txt");
+        ProcessResult r = runner().run(ProcessSpec.of("printf", "file output")
+                .in(dir)
+                .stdoutToFile(outFile)
+                .maxOutputBytes(4)
+                .build());
+        assertThat(r.truncated()).isFalse();
+        assertThat(Files.readString(outFile)).isEqualTo("file output");
+    }
 }

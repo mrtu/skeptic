@@ -101,6 +101,11 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
     }
 
     @Override
+    public java.util.OptionalLong blobSize(CommitSha commit, RepoPath path) {
+        return blob(commit, path).map(b -> java.util.OptionalLong.of(b.length)).orElse(java.util.OptionalLong.empty());
+    }
+
+    @Override
     public Optional<CommitSha> resolve(String ref) {
         if (ref.startsWith("-")) {
             throw new IllegalArgumentException("ref must not start with -: " + ref);
@@ -163,23 +168,43 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
     @Override
     public List<dev.joao.skeptic.core.git.GrepMatch> grep(
             CommitSha commit, String pattern, String pathGlob, int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1: " + limit);
+        }
         Pattern p = Pattern.compile(pattern);
         Pattern pg = globToRegex(pathGlob);
         return commit(commit).tree().entrySet().stream()
                 .filter(e -> pg.matcher(e.getKey()).matches())
+                // git grep -I skips binary files
+                .filter(e -> !isBinary(e.getValue()))
                 .flatMap(e -> {
                     String[] lines = e.getValue().split("\n", -1);
                     List<dev.joao.skeptic.core.git.GrepMatch> matches = new ArrayList<>();
                     for (int i = 0; i < lines.length; i++) {
                         if (p.matcher(lines[i]).find()) {
-                            matches.add(
-                                    new dev.joao.skeptic.core.git.GrepMatch(RepoPath.of(e.getKey()), i + 1, lines[i]));
+                            matches.add(new dev.joao.skeptic.core.git.GrepMatch(
+                                    RepoPath.of(e.getKey()), i + 1, grepText(lines[i])));
                         }
                     }
                     return matches.stream();
                 })
                 .limit(limit)
                 .toList();
+    }
+
+    /** The first {@code MAX_TEXT_BYTES} bytes of a line, without a character cut in two, as the real grep does. */
+    private static String grepText(String line) {
+        byte[] bytes = line.getBytes(StandardCharsets.UTF_8);
+        int max = dev.joao.skeptic.core.git.GrepMatch.MAX_TEXT_BYTES;
+        if (bytes.length <= max) {
+            return line;
+        }
+        // back off to the start of the character the limit falls in
+        int end = max;
+        while (end > 0 && (bytes[end] & 0xC0) == 0x80) {
+            end--;
+        }
+        return new String(bytes, 0, end, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -329,8 +354,8 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         Optional<String> headMode = headPath == null
                 ? Optional.empty()
                 : Optional.ofNullable(headCommit.modes().get(headPath)).or(() -> Optional.of("100644"));
-        // Deleted files have no hunks (nothing to show)
-        boolean noHunks = binary || type == ChangeType.DELETED;
+        // Binary files have no hunks. Deleted files keep their removed lines, as git prints them
+        boolean noHunks = binary;
         return new FileDiff(
                 type,
                 Optional.ofNullable(basePath).map(RepoPath::of),

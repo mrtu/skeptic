@@ -100,4 +100,66 @@ final class JdkProcessRunnerOutputTest {
         // Should have captured some output before timeout
         assertThat(result.stdoutText()).isNotEmpty();
     }
+
+    @Test
+    void endlessOutputIsCutAtTheCapLongBeforeTheTimeout() {
+        // yes never stops on its own: only the cap can end this run, since the timeout is far away
+        ProcessResult result = runner.run(ProcessSpec.of("yes")
+                .in(tempDir)
+                .maxOutputBytes(4096)
+                .timeout(Duration.ofHours(1))
+                .build());
+
+        assertThat(result.truncated()).isTrue();
+        assertThat(result.timedOut()).isFalse();
+        assertThat(result.stdout()).hasSize(4096);
+        assertThat(result.stdoutText()).startsWith("y\ny\n");
+        assertThat(result.succeeded()).isFalse();
+    }
+
+    @Test
+    void truncationTerminatesTheWholeProcessTree() throws Exception {
+        Path pidFile = tempDir.resolve("child.pid");
+        // The shell's child writes the output, so the shell itself must not be the only process killed. The child
+        // records its pid before it writes anything, then becomes yes
+        ProcessResult result = runner.run(ProcessSpec.of("sh", "-c", "sh -c 'echo $$ > child.pid; exec yes' & wait")
+                .in(tempDir)
+                .maxOutputBytes(1024)
+                .timeout(Duration.ofHours(1))
+                .build());
+
+        assertThat(result.truncated()).isTrue();
+        long child = Long.parseLong(Files.readString(pidFile).strip());
+        // Waits for the child's exit, which only happens if the runner killed it
+        ProcessHandle.of(child).ifPresent(h -> h.onExit().join());
+        assertThat(ProcessHandle.of(child).map(ProcessHandle::isAlive)).isNotEqualTo(java.util.Optional.of(true));
+    }
+
+    @Test
+    void endlessStderrIsCappedToo() {
+        ProcessResult result = runner.run(ProcessSpec.of("sh", "-c", "printf ok; yes >&2")
+                .in(tempDir)
+                .maxOutputBytes(2048)
+                .timeout(Duration.ofHours(1))
+                .build());
+
+        assertThat(result.truncated()).isTrue();
+        assertThat(result.timedOut()).isFalse();
+        assertThat(result.stderr()).hasSize(2048);
+        assertThat(result.stdoutText()).isEqualTo("ok");
+    }
+
+    @Test
+    void largeStdinIsWrittenWhileOutputIsRead() {
+        // 1 MB in and out: writing all of stdin before reading stdout would fill both pipes and deadlock
+        byte[] input = "z".repeat(1_000_000).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        ProcessResult result = runner.run(ProcessSpec.of("cat")
+                .in(tempDir)
+                .stdin(input)
+                .timeout(Duration.ofHours(1))
+                .build());
+
+        assertThat(result.succeeded()).isTrue();
+        assertThat(result.stdout()).hasSize(1_000_000);
+    }
 }

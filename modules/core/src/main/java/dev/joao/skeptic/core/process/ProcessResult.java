@@ -8,11 +8,20 @@ import java.time.Duration;
  *
  * @param exitCode the exit status. A process killed by a signal reports {@code 128 + signal}
  * @param timedOut true when the runner terminated the process because its timeout expired
+ * @param truncated true when a captured stream exceeded {@link ProcessSpec#maxOutputBytes()}: the runner stopped
+ *     reading and terminated the process group, and {@code stdout} and {@code stderr} hold only the first
+ *     {@code maxOutputBytes} bytes of each. A truncated result never {@link #succeeded()}
  */
-public record ProcessResult(int exitCode, byte[] stdout, byte[] stderr, Duration elapsed, boolean timedOut) {
+public record ProcessResult(
+        int exitCode, byte[] stdout, byte[] stderr, Duration elapsed, boolean timedOut, boolean truncated) {
     public ProcessResult {
         stdout = stdout.clone();
         stderr = stderr.clone();
+    }
+
+    /** A result whose output was not truncated. */
+    public ProcessResult(int exitCode, byte[] stdout, byte[] stderr, Duration elapsed, boolean timedOut) {
+        this(exitCode, stdout, stderr, elapsed, timedOut, false);
     }
 
     public static ProcessResult ok(String stdout) {
@@ -24,7 +33,7 @@ public record ProcessResult(int exitCode, byte[] stdout, byte[] stderr, Duration
     }
 
     public boolean succeeded() {
-        return exitCode == 0 && !timedOut;
+        return exitCode == 0 && !timedOut && !truncated;
     }
 
     @Override

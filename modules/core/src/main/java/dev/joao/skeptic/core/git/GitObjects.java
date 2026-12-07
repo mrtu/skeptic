@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * Read-only access to objects in Skeptic's main clone. Never touches a working tree.
@@ -12,8 +13,21 @@ import java.util.Optional;
  * <p>Implementation: {@code git}. Fake: {@code InMemoryGit}. Contract: {@code GitContract}.
  */
 public interface GitObjects {
-    /** File content at a commit. Empty when the path does not exist there. */
+    /**
+     * File content at a commit. Empty when the path does not exist there. The whole file is read into memory, so a
+     * caller that has a size limit checks {@link #blobSize} first.
+     */
     Optional<byte[]> blob(CommitSha commit, RepoPath path);
+
+    /**
+     * The size in bytes of a file at a commit, without reading its content ({@code git cat-file --batch-check}).
+     * Empty when the path does not exist there or is not a file. Use it to refuse big files before {@link #blob}.
+     *
+     * <p>The default reads the blob, so it is only right for small in-memory implementations. Real ones override it.
+     */
+    default OptionalLong blobSize(CommitSha commit, RepoPath path) {
+        return blob(commit, path).map(b -> OptionalLong.of(b.length)).orElse(OptionalLong.empty());
+    }
 
     /**
      * Resolves a ref or commit-ish to a full sha. Empty when it does not exist. Rejects
@@ -33,12 +47,16 @@ public interface GitObjects {
     boolean isAncestor(CommitSha ancestor, CommitSha descendant);
 
     /**
-     * Searches for a pattern at a commit, within files matching the path glob. Returns at most
-     * {@code limit} matches, in path-then-line order.
+     * Searches for a pattern at a commit, within files matching the path glob. Returns the first {@code limit}
+     * matches in path-then-line order, and stops searching once it has them, so memory and time are bounded by the
+     * limit rather than by the repository. Binary files are skipped. Any path git can store is returned as it is,
+     * including colons, spaces and non-ASCII. A match's text is at most {@link GrepMatch#MAX_TEXT_BYTES} bytes of
+     * the line.
      *
      * @param pattern regex pattern for {@code git grep -E}
      * @param pathGlob path glob to restrict the search, or {@code **} for all files
-     * @param limit maximum number of matches to return
+     * @param limit maximum number of matches to return, at least 1
+     * @throws IllegalArgumentException if {@code limit} is less than 1
      */
     List<GrepMatch> grep(CommitSha commit, String pattern, String pathGlob, int limit);
 
