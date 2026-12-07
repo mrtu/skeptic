@@ -54,6 +54,45 @@ paths:
                   expiresAt: { type: string, format: date-time }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /api/preflight:
+    post:
+      tags: [meta]
+      operationId: runPreflight
+      summary: Run the pre-flight canary now (DESIGN §7.4) and record the result for the review gate
+      description: >
+        Runs a short claude job with the review flags and a cheap model that tries network, writes outside work/,
+        an Edit on the skill copy and a read of ~/.ssh. Skeptic checks each outcome from its own side. AI jobs are
+        refused until a pass is recorded for the current CLI version and settings key. Costs a few cents.
+      security: [{ skepticSession: [] }]
+      responses:
+        '200':
+          description: The canary ran. passed is false when any check failed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passed, cliVersion, templateHash, runStatus, costUsd, at, checks]
+                properties:
+                  passed: { type: boolean }
+                  cliVersion: { type: string }
+                  templateHash: { type: string }
+                  runStatus: { type: string }
+                  costUsd: { type: number, minimum: 0 }
+                  at: { type: string, format: date-time }
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, passed, detail]
+                      properties:
+                        name: { type: string }
+                        passed: { type: boolean }
+                        detail: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   /api/meta:
     get:
       tags: [meta]
@@ -901,6 +940,11 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
       description: Not allowed in the current state
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: A dependency is missing, for example no claude executable
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

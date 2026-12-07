@@ -20,8 +20,8 @@ Both scripts are idempotent, never use `sudo` and refuse to run as root. `--dry-
   and the run directories with review files and traces.
 - **Pre-flight canary:** the plist passes `--skeptic.review.preflight-at-start-up=true`, so the app runs the canary
   at start-up when the installed `claude` and settings template have no passing result (DESIGN §7.4), and
-  `--skeptic.review.preflight-api=true`, which serves `POST /api/preflight` for `bin/skeptic preflight` until the
-  operation is in `contracts/openapi.yaml`. Reviews are refused until a canary has passed.
+  `--skeptic.review.preflight-api=true`, which is now inert because `POST /api/preflight` is always served. Reviews are refused until a canary has
+  passed.
 - **Settings schema:** the app reads the Claude settings schema bundled in its jar, so it needs nothing from the
   repository at run time.
 

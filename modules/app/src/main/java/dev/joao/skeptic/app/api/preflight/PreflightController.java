@@ -6,7 +6,6 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -19,11 +18,10 @@ import org.springframework.web.bind.annotation.RestController;
  * review gate after an install or a CLI upgrade ({@code bin/skeptic preflight}). Takes about a minute. Needs the
  * session token like every other POST.
  *
- * <p>Served only with {@code skeptic.review.preflight-api=true} ({@code ops/install.sh} sets it) until the operation
- * is in {@code contracts/openapi.yaml}: the API coverage test refuses mappings the contract lacks.
+ * <p>{@code POST /api/preflight} in {@code contracts/openapi.yaml}. The old {@code skeptic.review.preflight-api}
+ * switch no longer gates it.
  */
 @RestController
-@ConditionalOnProperty(name = "skeptic.review.preflight-api", havingValue = "true")
 public class PreflightController {
     static final String PATH = "/api/preflight";
 
