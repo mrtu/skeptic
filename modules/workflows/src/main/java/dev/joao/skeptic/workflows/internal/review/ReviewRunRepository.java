@@ -3,6 +3,7 @@ package dev.joao.skeptic.workflows.internal.review;
 import dev.joao.skeptic.ai.runner.RunOutcome;
 import dev.joao.skeptic.ai.stream.ResultEvent;
 import dev.joao.skeptic.ai.stream.StartupAssertions.AssertionFailure;
+import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
@@ -22,14 +23,17 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 
-/** The review tables of {@code V003__review.sql}. */
+/** The review tables of {@code V003__review.sql} and {@code V006__review_model_effort.sql}. */
 public final class ReviewRunRepository implements ReviewRuns {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcClient jdbc;
+    private final FindingQuery findings;
 
-    public ReviewRunRepository(DataSource dataSource) {
+    /** @param findings where each job's submitted findings are read: the findings store records them by job */
+    public ReviewRunRepository(DataSource dataSource, FindingQuery findings) {
         this.jdbc = JdbcClient.create(dataSource);
+        this.findings = findings;
     }
 
     /** Usage tokens read: input plus cache writes and reads. */
@@ -50,11 +54,13 @@ public final class ReviewRunRepository implements ReviewRuns {
             Path runDirectory,
             Optional<String> reviewName,
             Optional<String> previousSha256,
+            String model,
+            String effort,
             Instant at) {
         jdbc.sql("""
                         INSERT INTO review_run (job_id, pr, head_sha, merge_base, run_dir, review_name, previous_sha256,
-                            status, started_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            model, effort, status, started_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """)
                 .param(job.value())
                 .param(pr.value())
@@ -63,6 +69,8 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .param(runDirectory.toString())
                 .param(reviewName.orElse(null))
                 .param(previousSha256.orElse(null))
+                .param(model)
+                .param(effort)
                 .param(JobStatus.RUNNING.name())
                 .param(at.toString())
                 .update();
@@ -74,6 +82,34 @@ public final class ReviewRunRepository implements ReviewRuns {
                         + " WHERE job_id = ?")
                 .param(JobStatus.RUNNING.name())
                 .param(job.value())
+                .update();
+    }
+
+    /**
+     * Stores the session id as soon as {@code system/init} reports it, so a run the app never saw end can still be
+     * resumed (W3). The call's own row is written when the call ends.
+     */
+    public void recordSession(JobId job, String sessionId) {
+        jdbc.sql("UPDATE review_run SET session_id = ? WHERE job_id = ?")
+                .param(sessionId)
+                .param(job.value())
+                .update();
+    }
+
+    /**
+     * Marks every {@code RUNNING} run {@code INTERRUPTED}. Called once at start-up, before any review can run, so a
+     * {@code RUNNING} row is one the previous process never finished.
+     *
+     * @return how many runs were marked
+     */
+    public int markRunningInterrupted(String reason, Instant at) {
+        return jdbc.sql("UPDATE review_run SET status = ?, reason_code = ?, reason = ?, finished_at = ?"
+                        + " WHERE status = ?")
+                .param(JobStatus.INTERRUPTED.name())
+                .param("APP_STOPPED")
+                .param(reason)
+                .param(at.toString())
+                .param(JobStatus.RUNNING.name())
                 .update();
     }
 
@@ -197,20 +233,6 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .update();
     }
 
-    /** Records an accepted {@code submit_finding}. A resubmitted id replaces the earlier one and keeps its place. */
-    public void recordSubmission(JobId job, FindingSubmission submission) {
-        jdbc.sql("""
-                        INSERT INTO review_submission (job_id, file_id, position, submission_json)
-                        VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM review_submission WHERE job_id = ?), ?)
-                        ON CONFLICT (job_id, file_id) DO UPDATE SET submission_json = excluded.submission_json
-                        """)
-                .param(job.value())
-                .param(submission.id().toString())
-                .param(job.value())
-                .param(SubmissionCodec.encode(submission))
-                .update();
-    }
-
     @Override
     public Optional<ReviewRun> find(JobId job) {
         return jdbc.sql("SELECT * FROM review_run WHERE job_id = ?")
@@ -267,10 +289,7 @@ public final class ReviewRunRepository implements ReviewRuns {
 
     @Override
     public List<FindingSubmission> submissions(JobId job) {
-        return jdbc.sql("SELECT submission_json FROM review_submission WHERE job_id = ? ORDER BY position")
-                .param(job.value())
-                .query((rs, row) -> SubmissionCodec.decode(rs.getString(1)))
-                .list();
+        return findings.submissions(job);
     }
 
     private static ReviewRun run(ResultSet rs, int row) throws SQLException {
@@ -285,6 +304,8 @@ public final class ReviewRunRepository implements ReviewRuns {
                 optional(rs.getString("skill_sha256")),
                 optional(rs.getString("review_name")),
                 optional(rs.getString("previous_sha256")),
+                optional(rs.getString("model")),
+                optional(rs.getString("effort")),
                 optional(rs.getString("session_id")),
                 rs.getDouble("session_cost_usd"),
                 rs.getDouble("cost_usd"),

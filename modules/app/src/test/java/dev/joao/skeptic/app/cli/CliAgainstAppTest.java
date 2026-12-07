@@ -31,7 +31,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /**
  * {@code bin/skeptic} against the real app on a random port, with {@link GateHandler} as the SYNC handler and no
- * REVIEW handler, as on master until WF-2 lands: real filters, real problem details, real SSE frames.
+ * REVIEW handler, because the test profile's {@code claude} doesn't exist: real filters, real problem details, real SSE frames.
  *
  * <p>Most tests hand the CLI the token through {@code SKEPTIC_SESSION_TOKEN}.
  * {@link #withoutATokenTheCliAsksTheAppForOne()} leaves it out, so the CLI asks {@code POST /api/session} as it does
@@ -112,7 +112,7 @@ class CliAgainstAppTest {
     }
 
     @Test
-    void theAppRefusesReviewsUntilTheReviewHandlerLands() {
+    void anAppWithoutClaudeRefusesReviewsAndTheCliSaysWhy() {
         snapshots.save(snapshot(6103));
         gates.open(6103);
 
@@ -121,7 +121,8 @@ class CliAgainstAppTest {
         assertThat(result.exit()).as("%s", result).isEqualTo(1);
         assertThat(result.out()).contains("sync job " + jobId(result) + " SUCCEEDED");
         assertThat(result.err())
-                .contains("this app can't run reviews yet")
+                .contains("this app can't run reviews")
+                .contains("found no claude when it started")
                 .contains("The app said: No handler for REVIEW jobs yet");
     }
 

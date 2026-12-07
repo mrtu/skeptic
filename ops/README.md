@@ -6,9 +6,26 @@ Runs Skeptic on the user's Mac as the launchd agent `dev.joao.skeptic` (DESIGN ย
 |---|---|
 | `dev.joao.skeptic.plist` | Agent template. `install.sh` fills in the `@NAME@` placeholders, XML-escaped |
 | `install.sh [--dry-run] [--jar PATH] [--port N] [--no-wait]` | Builds the boot jar (`./gradlew :app:bootJar`) unless `--jar` names one, installs it, (re)loads the agent and waits until `bin/skeptic status` answers |
-| `uninstall.sh [--dry-run]` | Unloads the agent, removes the plist and `~/.skeptic/app`. Keeps data, logs and config |
+| `uninstall.sh [--dry-run]` | Unloads the agent, removes the plist, `~/.skeptic/app` and what a stopped install left (`app.new`, `app.old`, `config.new`). Keeps data, logs and config |
 
 Both scripts are idempotent, never use `sudo` and refuse to run as root. `--dry-run` prints each step and changes nothing.
+
+- **Stopping the old agent:** `install.sh` waits up to 40 seconds for it to exit after `launchctl bootout`, longer
+  than launchd's 20-second exit timeout and the app's own wait for running jobs. It then tries
+  `launchctl bootstrap` up to 5 times, 2 seconds apart, and stops with the commands that fix a stuck agent if all
+  fail.
+- **Uninstall:** if `launchctl bootout` fails, or the agent is still loaded 40 seconds later, `uninstall.sh` stops
+  and removes nothing, so the plist and jar never disappear under a running agent.
+- **Permissions:** `install.sh` makes `~/.skeptic` owner-only (0700) on every run: it holds the database, the logs
+  and the run directories with review files and traces.
+- **Pre-flight canary:** the plist passes `--skeptic.review.preflight-at-start-up=true`, so the app runs the canary
+  at start-up when the installed `claude` and settings template have no passing result (DESIGN ยง7.4), and
+  `--skeptic.review.preflight-api=true`, which serves `POST /api/preflight` for `bin/skeptic preflight` until the
+  operation is in `contracts/openapi.yaml`. Reviews are refused until a canary has passed.
+- **Settings schema:** the app reads the Claude settings schema bundled in its jar, so it needs nothing from the
+  repository at run time.
+
+`SKEPTIC_STOP_TIMEOUT`, `SKEPTIC_BOOTSTRAP_PAUSE` and `SKEPTIC_START_TIMEOUT` (seconds) exist for tests.
 
 ## Layout
 
@@ -19,7 +36,8 @@ Both scripts are idempotent, never use `sudo` and refuse to run as root. `--dry-
 ~/.skeptic/logs/skeptic.log         application log (rolling)
 ~/.skeptic/logs/stderr.log          anything printed before logging starts
 ~/.skeptic/config                   port=N, read by bin/skeptic
-~/.skeptic/                         skeptic.db, runs/, clones: untouched by install and uninstall
+~/.skeptic/preflight.jsonl          pre-flight canary results, read by the review gate
+~/.skeptic/                         skeptic.db, runs/, clones: untouched by install and uninstall. Mode 0700
 ```
 
 The `gh` and `linear` recorder wrappers that sync generates start `dev.joao.skeptic.app.RecorderMain` with a plain
@@ -37,8 +55,11 @@ writes it to the config, so `bin/skeptic` finds the app.
 ## Tests
 
 `modules/app/src/test/java/dev/joao/skeptic/app/cli/InstallScriptTest.java` runs both scripts with `HOME` in a
-temporary directory, a fake `launchctl` on `PATH` and a hand-made boot jar: the dry run changes nothing and runs
-nothing, the install is idempotent and writes a valid plist, uninstall keeps the data. `RecorderClasspathTest`
+temporary directory, a fake `launchctl` on `PATH` (it can fail bootstraps and bootouts and exit slowly, see
+`FakeMac`), `fixtures/workflows/claude` as `claude` and a hand-made boot jar: the dry run changes nothing and runs
+nothing, the install is idempotent and writes a valid plist, uninstall keeps the data and removes nothing when the
+unload fails. One test starts the installed app from the unpacked jar with the plist's arguments, working directory
+and `PATH`, and checks that it registers the review handler and runs the start-up canary. `RecorderClasspathTest`
 runs a sync whose skill script calls `gh` through the generated recorder wrapper, with the classpath the install
 wrote. No test touches the real `~/.skeptic` or launchd.
 
@@ -59,14 +80,18 @@ For the coordinator, on the Mac that runs Skeptic. Uses the real `~/.skeptic` an
 8. The recorder classpath: run
    `java -cp "$HOME/.skeptic/app/recorder/BOOT-INF/classes:$HOME/.skeptic/app/recorder/BOOT-INF/lib/*" dev.joao.skeptic.app.RecorderMain`.
    Expect `usage: RecorderLauncher ...` and exit code 2.
-9. `bin/skeptic sync <N> --wait` for an open PR. Until the app serves `POST /api/session` it stops with
+9. `cat ~/.skeptic/preflight.jsonl` shows a result for the installed `claude --version` within a minute or two of
+   the start (the start-up canary, a short Haiku run: record its cost in `docs/COSTS.md`). If it failed,
+   `grep -i pre-flight ~/.skeptic/logs/skeptic.log` says which checks, and `bin/skeptic preflight` runs it again.
+   `stat -f %Sp ~/.skeptic` shows `drwx------`.
+10. `bin/skeptic sync <N> --wait` for an open PR. Until the app serves `POST /api/session` it stops with
    "the app did not issue a session token": that is the expected result today (see the APP-6 report). Once it
    does, expect the stages to stream and `sync job ... SUCCEEDED`, then
    `ls ~/.skeptic/runs/<job id>/control/replay` shows `gh.jsonl`: the recorder ran from the unpacked jar.
-10. Idempotence: run `ops/install.sh` again. Same output, exit code 0, a new pid in step 4.
-11. Restart: `launchctl kickstart -k gui/$(id -u)/dev.joao.skeptic`, then `bin/skeptic status` answers again within
+11. Idempotence: run `ops/install.sh` again. Same output, exit code 0, a new pid in step 4.
+12. Restart: `launchctl kickstart -k gui/$(id -u)/dev.joao.skeptic`, then `bin/skeptic status` answers again within
     a minute. Kill the java process (`kill <pid>`): launchd starts it again (KeepAlive).
-12. `ops/uninstall.sh --dry-run` lists the steps and changes nothing. `ops/uninstall.sh` then prints
+13. `ops/uninstall.sh --dry-run` lists the steps and changes nothing. `ops/uninstall.sh` then prints
     `Skeptic uninstalled`. `bin/skeptic status` fails with "not reachable", the plist and `~/.skeptic/app` are
     gone, `~/.skeptic/skeptic.db`, `~/.skeptic/logs` and `~/.skeptic/config` are still there.
-13. Reinstall with `ops/install.sh` to leave Skeptic running.
+14. Reinstall with `ops/install.sh` to leave Skeptic running.

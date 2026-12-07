@@ -6,12 +6,14 @@ Errors (exit 1):
   R002  no "## Findings", "## Review log" or "## Verdict" section
   R003  the file's "| Skill version |" row differs from --skill-version
   R004  --previous names a file that does not exist
-Always a warning, so a test can see which history flag it got:
+Always two warnings, so a test can see what the linter was given:
   W900  "history: previous=<file name>" or "history: none"
+  W901  "file: <absolute path of the linted file>"
 
-Test hook: a file containing TAMPER-AFTER-RUN makes this script overwrite the run's work/review copy of the file
-it lints (it lints <run>/control/review-snapshot/<name>), standing in for a process that changes work/review after
-the run ended. The handler must promote the snapshot, not work/review.
+Test markers, anywhere in the linted file:
+  MANY-VIOLATIONS    3000 more R005 errors, so the output is far over what a repair prompt or a reason may carry
+  MODIFY-LINT-INPUT  appends a line to the linted file, standing in for something that changes it while lint runs
+  LINT-CRASH         a traceback on stderr and exit 3 with no JSON, as when the real script breaks
 """
 import argparse
 import json
@@ -36,6 +38,10 @@ def main():
     with open(args.file, encoding="utf-8") as f:
         text = f.read()
 
+    if "LINT-CRASH" in text:
+        print("Traceback (most recent call last):\n  RuntimeError: the stub was told to crash", file=sys.stderr)
+        return 3
+
     problems = []
     if "| Reviewed at head |" not in text:
         problems.append({"code": "R001", "severity": "E", "line": 1, "message": "no metadata table"})
@@ -48,15 +54,18 @@ def main():
                          "message": "skill version " + version.group(1).strip() + " is not " + args.skill_version})
     if args.previous and not os.path.isfile(args.previous):
         problems.append({"code": "R004", "severity": "E", "line": None, "message": "no previous file"})
+    if "MANY-VIOLATIONS" in text:
+        for i in range(3000):
+            problems.append({"code": "R005", "severity": "E", "line": i + 1,
+                             "message": "violation number %d of a very long list of lint violations" % (i + 1)})
     history = "previous=" + os.path.basename(args.previous) if args.previous else "none"
     problems.append({"code": "W900", "severity": "W", "line": None, "message": "history: " + history})
+    problems.append({"code": "W901", "severity": "W", "line": None,
+                     "message": "file: " + os.path.abspath(args.file)})
 
-    if "TAMPER-AFTER-RUN" in text:
-        snapshot_dir = os.path.dirname(os.path.abspath(args.file))
-        run = os.path.dirname(os.path.dirname(snapshot_dir))
-        target = os.path.join(run, "work", "review", os.path.basename(args.file))
-        with open(target, "w", encoding="utf-8") as f:
-            f.write("tampered after the run\n")
+    if "MODIFY-LINT-INPUT" in text:
+        with open(args.file, "a", encoding="utf-8") as f:
+            f.write("\nchanged while lint ran\n")
 
     print(json.dumps(problems))
     return 1 if any(p["severity"] == "E" for p in problems) else 0

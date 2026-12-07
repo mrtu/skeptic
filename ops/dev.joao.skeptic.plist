@@ -15,6 +15,10 @@
         <!-- The gh and linear recorder wrappers can't load classes from inside the boot jar: they use the
              unpacked copy next to it -->
         <string>--skeptic.sync.recorder-classpath=@RECORDER_CLASSPATH@</string>
+        <!-- Run the pre-flight canary at start-up when the installed claude and settings template have no passing
+             result, and serve POST /api/preflight for bin/skeptic preflight (DESIGN §7.4) -->
+        <string>--skeptic.review.preflight-at-start-up=true</string>
+        <string>--skeptic.review.preflight-api=true</string>
         <!-- Rolling log file. Console output is dropped -->
         <string>--logging.file.name=@LOG_DIR@/skeptic.log</string>
     </array>

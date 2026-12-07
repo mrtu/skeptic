@@ -4,6 +4,7 @@ import static dev.joao.skeptic.workflows.review.ReviewHarness.HEAD;
 import static dev.joao.skeptic.workflows.review.ReviewHarness.MERGE_BASE;
 import static dev.joao.skeptic.workflows.review.ReviewHarness.PR;
 import static dev.joao.skeptic.workflows.review.ReviewHarness.REREVIEW;
+import static dev.joao.skeptic.workflows.review.ReviewHarness.flag;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.joao.skeptic.core.job.JobEvent;
@@ -11,6 +12,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.jobs.CostLedger;
 import dev.joao.skeptic.jobs.EnqueueRequest;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
@@ -19,6 +21,7 @@ import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.JobsModule;
 import dev.joao.skeptic.store.TestDatabase;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -32,8 +35,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The review handler through the real job queue: job rows give it the PR and head, the sync's {@code refs} stage
- * gives it the recording, two reviews of one PR run one after the other, and an outcome other than success reaches
- * the job's error text.
+ * gives it the recording, two reviews of one PR run one after the other, a review that does not succeed ends with its
+ * own status (DESIGN §5.2) and its cost in the ledger, and a budget-exceeded review resumes through the queue.
  */
 class ReviewQueueTest {
     @TempDir
@@ -42,18 +45,31 @@ class ReviewQueueTest {
     private ReviewHarness h;
     private TestDatabase queueDb;
     private JobQueue queue;
+    private CostLedger ledger;
 
     @BeforeEach
     void setUp() throws Exception {
         h = new ReviewHarness(temp);
         queueDb = TestDatabase.create(JobsModule.SCHEMA);
-        queue = JobsModule.queue(
-                queueDb.dataSource(), h.clock, h.ids, h.events, JobsModule.costLedger(queueDb.dataSource()));
-        queue.registerHandler(JobType.SYNC, new FakeSync());
-        queue.registerHandler(
+        ledger = JobsModule.costLedger(queueDb.dataSource());
+        queue = startQueue();
+    }
+
+    /** A queue over the test's database whose review handler runs the harness's current scenarios. */
+    private JobQueue startQueue() throws Exception {
+        JobQueue started = JobsModule.queue(queueDb.dataSource(), h.clock, h.ids, h.events, ledger);
+        started.registerHandler(JobType.SYNC, new FakeSync());
+        started.registerHandler(
                 JobType.REVIEW,
-                h.handler(ReviewSources.jobs(() -> queue), ReviewSources.replays(() -> queue, h.runBase)));
-        queue.start();
+                h.handler(ReviewSources.jobs(() -> started), ReviewSources.replays(() -> started, h.runBase)));
+        started.start();
+        return started;
+    }
+
+    /** The scenarios are read when the handler's runner is built: a test that changes them restarts the queue. */
+    private void restartQueue() throws Exception {
+        queue.close();
+        queue = startQueue();
     }
 
     @AfterEach
@@ -132,21 +148,63 @@ class ReviewQueueTest {
         assertThat(a.model()).contains("claude-opus-5-5");
         assertThat(a.cliVersion()).contains("2.1.322");
         assertThat(queue.stages(first.id()).stream().map(s -> s.stage()).toList())
-                .containsExactly("prepare", "run", "head-check", "lint", "parse", "merge", "promote");
+                .containsExactly("prepare", "run", "head-check", "lint", "parse", "promote", "merge");
     }
 
     @Test
-    void aReviewThatNeedsAttentionCarriesItsStateInTheJobError() throws Exception {
+    void aReviewThatNeedsAttentionEndsNeedsAttentionWithItsCostInTheLedger() throws Exception {
         h.synced(REREVIEW, MERGE_BASE);
         Job synced = sync(REREVIEW);
         assertThat(synced.status()).isEqualTo(JobStatus.SUCCEEDED);
 
         Job job = finished(review(REREVIEW.hex(), "{}").id());
 
-        // The queue records every throw as FAILED: the review's own state leads the error text
-        assertThat(job.status()).isEqualTo(JobStatus.FAILED);
-        assertThat(job.error()).hasValueSatisfying(e -> assertThat(e).startsWith("needs-attention: HEAD_MISMATCH"));
+        assertThat(job.status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+        assertThat(job.error()).hasValueSatisfying(e -> assertThat(e).startsWith("HEAD_MISMATCH: Reviewed at head"));
         assertThat(h.runs.find(job.id()).orElseThrow().status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+        // The success trace's 0.05 USD counts against the PR's cap although the review did not succeed
+        assertThat(job.cost()).hasValueSatisfying(c -> assertThat(c).isEqualByComparingTo("0.05"));
+        BigDecimal unlimited = new BigDecimal("1000");
+        assertThat(ledger.defaultCap()
+                        .subtract(ledger.remainingBudget(OptionalInt.of(PR.value()), REREVIEW.hex(), unlimited)))
+                .isEqualByComparingTo("0.05");
+    }
+
+    @Test
+    void anAbortedReviewEndsAborted() throws Exception {
+        h.scenario("mcp-missing");
+        restartQueue();
+        sync(HEAD);
+
+        Job job = finished(review(HEAD.hex(), "{}").id());
+
+        assertThat(job.status()).isEqualTo(JobStatus.ABORTED);
+        assertThat(job.error()).hasValueSatisfying(e -> assertThat(e).startsWith("MCP_NOT_CONNECTED: "));
+    }
+
+    @Test
+    void aBudgetExceededReviewResumesThroughTheQueueAndSucceeds() throws Exception {
+        h.scenario("budget-exceeded");
+        h.resumeScenario("resume");
+        restartQueue();
+        sync(HEAD);
+
+        Job stopped = finished(review(HEAD.hex(), "{}").id());
+        assertThat(stopped.status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+        assertThat(stopped.error()).hasValueSatisfying(e -> assertThat(e).contains("Resumable within the PR cost cap"));
+
+        assertThat(queue.resume(stopped.id())).isTrue();
+        ReviewHarness.await(
+                "the resumed review to start",
+                Duration.ofSeconds(60),
+                () -> queue.findById(stopped.id()).orElseThrow().attempt() > 1);
+        Job resumed = finished(stopped.id());
+
+        assertThat(resumed.status()).as(resumed.error().orElse("")).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resumed.attempt()).isEqualTo(2);
+        assertThat(h.runs.calls(stopped.id())).extracting(ReviewRuns.Call::kind).containsExactly("review", "resume");
+        assertThat(flag(h.calls().get(1), "--resume")).contains("test-session-budget-exceeded");
+        assertThat(h.target()).hasBinaryContent(ReviewHarness.scenarioReview("resume"));
     }
 
     private static int index(List<JobEvent> events, JobId job, String type) {

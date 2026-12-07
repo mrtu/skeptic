@@ -21,6 +21,19 @@ final class ReviewContext implements JobContext {
     private volatile Optional<String> model = Optional.empty();
     private volatile Optional<String> cliVersion = Optional.empty();
     private volatile Optional<String> skillHash = Optional.empty();
+    private final java.util.Map<String, StageHook> hooks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Runs when the handler reports a stage complete, before it goes on: a test's way into the gap between stages. */
+    @FunctionalInterface
+    interface StageHook {
+        void run() throws Exception;
+    }
+
+    /** {@code hook} runs when {@code stage} completes. */
+    ReviewContext after(String stage, StageHook hook) {
+        hooks.put(stage, hook);
+        return this;
+    }
 
     ReviewContext(BigDecimal remaining) {
         this.remaining = Optional.of(remaining);
@@ -71,8 +84,18 @@ final class ReviewContext implements JobContext {
     }
 
     @Override
-    public synchronized void completeStage(String stage, Optional<String> payload) {
-        stages.add(stage);
+    public void completeStage(String stage, Optional<String> payload) {
+        synchronized (this) {
+            stages.add(stage);
+        }
+        StageHook hook = hooks.get(stage);
+        if (hook != null) {
+            try {
+                hook.run();
+            } catch (Exception e) {
+                throw new IllegalStateException("the test's hook after " + stage + " failed", e);
+            }
+        }
     }
 
     @Override

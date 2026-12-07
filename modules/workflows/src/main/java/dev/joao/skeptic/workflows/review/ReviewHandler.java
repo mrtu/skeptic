@@ -14,6 +14,7 @@ import dev.joao.skeptic.ai.runner.StartupExpectations;
 import dev.joao.skeptic.analyse.facts.FactsSummaryRenderer;
 import dev.joao.skeptic.core.facts.FactsPack;
 import dev.joao.skeptic.core.facts.FactsStore;
+import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.job.JobEvents;
@@ -31,12 +32,13 @@ import dev.joao.skeptic.git.JobClone;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
+import dev.joao.skeptic.jobs.JobOutcome;
+import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ParseResult;
-import dev.joao.skeptic.reviewfile.ReviewFile;
 import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import dev.joao.skeptic.reviewfile.lint.LintResult;
@@ -67,34 +69,47 @@ import javax.sql.DataSource;
  * The {@code review} job (DESIGN §7). An AI job: never resumed automatically after a restart.
  *
  * <ol>
- *   <li><b>prepare:</b> needs a snapshot and facts for the pinned (PR, head), a sync recording, and an open pre-flight
- *       gate. Under the per-PR lock it reads the review file (if any) as {@code previous.md}, issues an MCP token for
- *       the job's {@link ReviewScope}, builds the run directory, clones the repo at the pinned refs and copies the
- *       replay data.
+ *   <li><b>prepare:</b> reads the job's params (model, effort), needs a snapshot and facts for the pinned (PR, head),
+ *       a sync recording, an open pre-flight gate and some budget under the PR cap. Under the per-PR lock it reads
+ *       the review file (if any) as {@code previous.md}, issues an MCP token for the job's {@link ReviewScope},
+ *       builds the run directory, clones the repo at the pinned refs and copies the replay data.
  *   <li><b>run:</b> {@code claude} through {@link ClaudeRunner} with budget {@code min(type default, remaining cap)}.
- *   <li><b>head-check, lint, repair, parse, merge, promote</b> (DESIGN §7.7), on the runner's snapshot of the review
- *       file only, never on {@code work/review}.
+ *       The session id is stored as soon as {@code system/init} reports it.
+ *   <li><b>head-check, lint, repair, parse, promote, merge</b> (DESIGN §7.7), on the runner's snapshot of the review
+ *       file only, never on {@code work/review}. Lint reads a copy of the checked bytes in a directory only Skeptic
+ *       writes. The findings store is changed only after the file was promoted.
  * </ol>
  *
- * <p>The token is revoked when the job stops, whatever the outcome. A {@code BUDGET_EXCEEDED} job handled again
- * resumes its session in the same run directory with a fresh token.
+ * <p>Every {@code claude} call gets its own MCP token, valid for {@link ReviewSettings#tokenValidity()}: the first
+ * run, the one repair and each resume. All are revoked when the job stops, whatever the outcome. A
+ * {@code BUDGET_EXCEEDED} or {@code INTERRUPTED} job handled again resumes its session in the same run directory,
+ * with the model and effort it started with.
  */
 public final class ReviewHandler implements JobHandler {
     /** The stages recorded for the UI. */
     public static final List<String> STAGES =
-            List.of("prepare", "run", "head-check", "lint", "repair", "parse", "merge", "promote");
+            List.of("prepare", "run", "head-check", "lint", "repair", "parse", "promote", "merge");
 
     static final String RESUME_PROMPT = "The run stopped when it reached its budget. Continue the review from where"
             + " you stopped and finish the review file.";
 
+    static final String INTERRUPTED_PROMPT = "The run was interrupted when Skeptic stopped. Continue the review from"
+            + " where you stopped and finish the review file.";
+
+    /** The most lint output a repair prompt carries: it is one argv element, and macOS limits those. */
+    static final int REPAIR_LINT_LIMIT = 64 * 1024;
+
     private static final System.Logger log = System.getLogger(ReviewHandler.class.getName());
     private static final Duration POLL = Duration.ofMillis(100);
+    /** How long an interrupted call may take to stop, so its cost and session are still recorded. */
+    private static final Duration STOP_WAIT = Duration.ofSeconds(30);
 
     /**
      * What the handler reads and writes through.
      *
      * @param tokens the MCP token issuer the {@code /mcp} transport validates against
      * @param lint {@code review_lint.py} of the user's skill (never the copy)
+     * @param findingQuery reads the findings each job submitted through MCP, for the merge
      * @param dataSource {@code skeptic.db}, for the review tables
      */
     public record Ports(
@@ -109,6 +124,7 @@ public final class ReviewHandler implements JobHandler {
             TokenIssuer tokens,
             ReviewLint lint,
             FindingMerger merger,
+            FindingQuery findingQuery,
             Promoter promoter,
             JobEvents events,
             ProcessRunner processes,
@@ -124,14 +140,24 @@ public final class ReviewHandler implements JobHandler {
     public ReviewHandler(ReviewSettings settings, Ports ports) {
         this.settings = settings;
         this.ports = ports;
-        this.runs = new ReviewRunRepository(ports.dataSource());
+        this.runs = new ReviewRunRepository(ports.dataSource(), ports.findingQuery());
     }
 
+    /**
+     * Runs the review and ends the job with its outcome (DESIGN §5.2): returns on success, throws a
+     * {@link JobOutcomeException} for {@code NEEDS_ATTENTION}, {@code ABORTED}, {@code BUDGET_EXCEEDED} and
+     * {@code FAILED}. A cancelled or interrupted job returns too: the queue already holds that status, and keeps it.
+     */
     @Override
     public void handle(JobId job, String params, JobContext context) throws Exception {
-        ReviewOutcome outcome = review(job, context);
-        if (outcome.status() != JobStatus.SUCCEEDED && outcome.status() != JobStatus.CANCELLED) {
-            throw new ReviewOutcomeException(outcome);
+        ReviewOutcome outcome = review(job, params, context);
+        switch (outcome.status()) {
+            case SUCCEEDED, CANCELLED, INTERRUPTED -> {
+                // The queue records SUCCEEDED on return, and a cancel or a shutdown has already set the status
+            }
+            case NEEDS_ATTENTION, ABORTED, BUDGET_EXCEEDED, FAILED ->
+                throw new JobOutcomeException(new JobOutcome(outcome.status(), outcome.reasonText()));
+            case QUEUED, RUNNING -> throw new IllegalStateException("a review can't end " + outcome.status());
         }
     }
 
@@ -145,13 +171,40 @@ public final class ReviewHandler implements JobHandler {
         return STAGES;
     }
 
-    /** Runs the job, or resumes a {@code BUDGET_EXCEEDED} one, and returns how it ended. */
+    /**
+     * Marks the review runs a previous process left {@code RUNNING} as {@code INTERRUPTED}, so they can be resumed.
+     * Call once at start-up, before the queue runs jobs.
+     *
+     * @return how many runs were marked
+     */
+    public int markInterruptedRuns() {
+        int marked = runs.markRunningInterrupted(
+                "Skeptic stopped while the review ran. Resume the job to continue its session",
+                ports.clock().instant());
+        if (marked > 0) {
+            log.log(System.Logger.Level.WARNING, marked + " review run(s) were left running and are now interrupted");
+        }
+        return marked;
+    }
+
+    /** Runs the job with the params of its row. */
     public ReviewOutcome review(JobId job, JobContext context) throws InterruptedException {
+        return review(job, ports.jobs().find(job).map(Job::params).orElse(""), context);
+    }
+
+    /**
+     * Runs the job, or resumes a {@code BUDGET_EXCEEDED} or {@code INTERRUPTED} one, and returns how it ended.
+     *
+     * @param params the job's params: {@code {"effort": ..., "model": ...}}, both optional
+     */
+    public ReviewOutcome review(JobId job, String params, JobContext context) throws InterruptedException {
         ReviewOutcome outcome;
         try {
-            outcome = reviewOrResume(job, context);
+            outcome = reviewOrResume(job, params, context);
         } catch (InterruptedException e) {
-            finishIfStarted(job, ReviewOutcome.of(JobStatus.CANCELLED, "INTERRUPTED", "the app stopped mid-job"));
+            ReviewOutcome interrupted = interrupted();
+            finishIfStarted(job, interrupted);
+            ports.events().emit(job, "review-outcome", interrupted.describe());
             throw e;
         } catch (IOException | RuntimeException e) {
             log.log(System.Logger.Level.ERROR, "Review " + job + " failed", e);
@@ -168,7 +221,8 @@ public final class ReviewHandler implements JobHandler {
         }
     }
 
-    private ReviewOutcome reviewOrResume(JobId jobId, JobContext context) throws IOException, InterruptedException {
+    private ReviewOutcome reviewOrResume(JobId jobId, String params, JobContext context)
+            throws IOException, InterruptedException {
         Optional<Job> row = ports.jobs().find(jobId);
         if (row.isEmpty()) {
             return failed("JOB_NOT_FOUND", "no job " + jobId);
@@ -180,13 +234,22 @@ public final class ReviewHandler implements JobHandler {
 
         Optional<ReviewRuns.ReviewRun> prior = runs.find(jobId);
         if (prior.isPresent()) {
-            if (prior.get().status() != JobStatus.BUDGET_EXCEEDED) {
+            JobStatus status = prior.get().status();
+            if (status != JobStatus.BUDGET_EXCEEDED && status != JobStatus.INTERRUPTED) {
                 return failed(
                         "ALREADY_RAN",
-                        "this review job already ran and ended " + prior.get().status()
-                                + ". Only a budget-exceeded review resumes. Enqueue a new review");
+                        "this review job already ran and ended " + status
+                                + ". Only a budget-exceeded or interrupted review resumes. Enqueue a new review");
             }
             return resume(jobId, context, prior.get());
+        }
+
+        ReviewParams choice;
+        switch (ReviewParams.parse(params, settings)) {
+            case ReviewParams.Parsed.Valid valid -> choice = valid.params();
+            case ReviewParams.Parsed.Invalid invalid -> {
+                return failed("INVALID_PARAMS", invalid.reason());
+            }
         }
 
         Optional<CommitSha> pinned = row.get()
@@ -219,18 +282,40 @@ public final class ReviewHandler implements JobHandler {
             return failed(
                     "NO_RECORDING", "no sync recording of PR " + pr.value() + " at " + head.hex() + ". Run sync first");
         }
+        // Before anything is built: with nothing left under the cap there is no session to resume, so the job
+        // leaves no run behind and can simply be handled again once the cap allows (W7)
+        Optional<BigDecimal> budget = budget(jobId, context);
+        if (budget.isEmpty()) {
+            return noBudget();
+        }
         if (context.isCancelled()) {
-            return cancelled();
+            return stopped(jobId);
         }
 
         ReentrantLock lock = locks.of(pr);
         lockPr(jobId, pr, lock);
         try {
-            return firstRun(jobId, context, pr, snapshot.get(), facts.get(), skillVersion.get(), replay.get());
+            return firstRun(
+                    new Attempt(
+                            jobId,
+                            context,
+                            pr,
+                            snapshot.get().head(),
+                            snapshot.get().mergeBase(),
+                            choice),
+                    snapshot.get(),
+                    facts.get(),
+                    skillVersion.get(),
+                    replay.get(),
+                    budget.get());
         } finally {
             lock.unlock();
         }
     }
+
+    /** What every stage of one attempt needs. */
+    private record Attempt(
+            JobId job, JobContext context, PrNumber pr, CommitSha head, CommitSha mergeBase, ReviewParams choice) {}
 
     private void lockPr(JobId job, PrNumber pr, ReentrantLock lock) throws InterruptedException {
         if (!lock.tryLock()) {
@@ -240,17 +325,17 @@ public final class ReviewHandler implements JobHandler {
     }
 
     private ReviewOutcome firstRun(
-            JobId job,
-            JobContext context,
-            PrNumber pr,
+            Attempt attempt,
             PrSnapshot snapshot,
             FactsPack facts,
             LocalDate skillVersion,
-            Path replay)
+            Path replay,
+            BigDecimal budget)
             throws IOException, InterruptedException {
+        JobId job = attempt.job();
+        JobContext context = attempt.context();
+        PrNumber pr = attempt.pr();
         stage(job, "prepare");
-        CommitSha head = snapshot.head();
-        CommitSha mergeBase = snapshot.mergeBase();
         Optional<ExistingReview> previous;
         try {
             previous = ReviewFiles.existing(settings.reviewsDir(), pr);
@@ -264,27 +349,28 @@ public final class ReviewHandler implements JobHandler {
         runs.start(
                 job,
                 pr,
-                head,
-                mergeBase,
+                attempt.head(),
+                attempt.mergeBase(),
                 runRoot,
                 previous.map(ExistingReview::name),
                 previous.map(p -> ReviewFiles.sha256(p.bytes())),
+                attempt.choice().model(),
+                attempt.choice().effort(),
                 ports.clock().instant());
 
-        ReviewScope scope = new ReviewScope(job, pr, mergeBase, head, findingIds(previous));
-        BearerToken token = ports.tokens().issue(scope, settings.tokenValidity());
-        try {
+        ReviewScope scope = new ReviewScope(job, pr, attempt.mergeBase(), attempt.head(), findingIds(previous));
+        try (JobToken token = new JobToken(scope)) {
             RunSpec spec = new RunSpec(
                     pr,
-                    head,
-                    mergeBase,
+                    attempt.head(),
+                    attempt.mergeBase(),
                     runRoot,
                     settings.skillDir(),
                     settings.mcpUrl(),
                     token.value(),
                     settings.featureKeys(),
                     new FactsSummaryRenderer().render(facts),
-                    settings.effort());
+                    attempt.choice().effort());
             RunDirectoryResult built = ports.runDirectories().build(spec, ports.git(), ports.clock());
             if (built instanceof RunDirectoryResult.Invalid invalid) {
                 return failed(
@@ -297,30 +383,28 @@ public final class ReviewHandler implements JobHandler {
             if (previous.isPresent()) {
                 byte[] bytes = previous.get().bytes();
                 Files.write(directory.work().resolve("previous.md"), bytes);
-                // The copy lint reads lives where the agent can't write
+                // The copy a resume reads lives where the agent can't write
                 Files.write(previousCopy(directory), bytes);
                 Files.write(directory.reviewsDir().resolve(previous.get().name()), bytes);
             }
             new JobClone(ports.processes(), directory.repo(), settings.mainClone(), settings.githubUrl())
-                    .create(pr, snapshot.baseRef(), head, snapshot.baseTip());
+                    .create(pr, snapshot.baseRef(), attempt.head(), snapshot.baseTip());
             ReviewFiles.copyTree(replay, directory.control().resolve("replay"));
-            context.setModel(settings.model(), settings.effort());
+            context.setModel(attempt.choice().model(), attempt.choice().effort());
             context.setCliInfo(cliVersion(), directory.skillSha256());
             context.completeStage("prepare");
             if (context.isCancelled()) {
-                return cancelled();
+                return stopped(job);
             }
 
-            Optional<BigDecimal> budget = budget(job, context);
-            if (budget.isEmpty()) {
-                return noBudget();
-            }
             RunRequest request = RunRequest.review(
-                    directory, pr, settings.model(), settings.effort(), budget.get(), expectations(skillVersion));
-            return runAndReconcile(
-                    job, context, pr, head, mergeBase, directory, previous, skillVersion, "review", request);
-        } finally {
-            ports.tokens().revoke(token);
+                    directory,
+                    pr,
+                    attempt.choice().model(),
+                    attempt.choice().effort(),
+                    budget,
+                    expectations(skillVersion));
+            return runAndReconcile(attempt, token, directory, previous, skillVersion, "review", request);
         }
     }
 
@@ -328,7 +412,7 @@ public final class ReviewHandler implements JobHandler {
             throws IOException, InterruptedException {
         Optional<String> session = prior.sessionId();
         if (session.isEmpty()) {
-            return failed("NO_SESSION", "the budget-exceeded run has no session to resume");
+            return failed("NO_SESSION", "the " + prior.status() + " run has no session to resume");
         }
         Optional<String> refusal = ports.gate().refusal();
         if (refusal.isPresent()) {
@@ -338,6 +422,14 @@ public final class ReviewHandler implements JobHandler {
         if (skillVersion.isEmpty()) {
             return failed("SKILL_VERSION_UNKNOWN", "no 'Skill version: YYYY-MM-DD' in " + settings.skillDir());
         }
+        Optional<BigDecimal> budget = budget(job, context);
+        if (budget.isEmpty()) {
+            return noBudget();
+        }
+        String prompt = prior.status() == JobStatus.INTERRUPTED ? INTERRUPTED_PROMPT : RESUME_PROMPT;
+        // What the run started with, so a resume can't switch model or effort mid-session
+        ReviewParams choice = new ReviewParams(
+                prior.model().orElse(settings.model()), prior.effort().orElse(settings.effort()));
         PrNumber pr = prior.pr();
         ReentrantLock lock = locks.of(pr);
         lockPr(job, pr, lock);
@@ -353,36 +445,27 @@ public final class ReviewHandler implements JobHandler {
                 String name = prior.reviewName().orElseThrow();
                 previous = Optional.of(new ExistingReview(name, bytes));
             }
+            context.setModel(choice.model(), choice.effort());
             ReviewScope scope = new ReviewScope(job, pr, prior.mergeBase(), prior.head(), findingIds(previous));
-            BearerToken token = ports.tokens().issue(scope, settings.tokenValidity());
-            try {
-                ReviewFiles.writeMcpConfig(directory.mcpConfigFile(), settings.mcpUrl(), token.value());
-                Optional<BigDecimal> budget = budget(job, context);
-                if (budget.isEmpty()) {
-                    return noBudget();
-                }
+            try (JobToken token = new JobToken(scope)) {
+                token.write(directory.mcpConfigFile());
                 RunRequest request = RunRequest.resume(
                         directory,
                         session.get(),
-                        RESUME_PROMPT,
-                        settings.model(),
-                        settings.effort(),
+                        prompt,
+                        choice.model(),
+                        choice.effort(),
                         budget.get(),
                         expectations(skillVersion.get()),
                         prior.sessionCostUsd());
                 return runAndReconcile(
-                        job,
-                        context,
-                        pr,
-                        prior.head(),
-                        prior.mergeBase(),
+                        new Attempt(job, context, pr, prior.head(), prior.mergeBase(), choice),
+                        token,
                         directory,
                         previous,
                         skillVersion.get(),
                         "resume",
                         request);
-            } finally {
-                ports.tokens().revoke(token);
             }
         } finally {
             lock.unlock();
@@ -390,30 +473,44 @@ public final class ReviewHandler implements JobHandler {
     }
 
     private ReviewOutcome runAndReconcile(
-            JobId job,
-            JobContext context,
-            PrNumber pr,
-            CommitSha head,
-            CommitSha mergeBase,
+            Attempt attempt,
+            JobToken token,
             RunDirectory directory,
             Optional<ExistingReview> previous,
             LocalDate skillVersion,
             String kind,
             RunRequest request)
             throws IOException, InterruptedException {
+        JobId job = attempt.job();
+        JobContext context = attempt.context();
+        PrNumber pr = attempt.pr();
         stage(job, "run");
         RunOutcome outcome = call(job, context, kind, request);
-        Optional<ReviewOutcome> stopped = stopUnlessSucceeded(outcome);
+        Optional<ReviewOutcome> stopped = stopUnlessSucceeded(job, outcome);
         if (stopped.isPresent()) {
             return stopped.get();
         }
         context.completeStage("run");
 
-        boolean repaired = false;
+        // One repair per job, counted across resumes (DESIGN §7.7)
+        boolean repaired = runs.calls(job).stream().anyMatch(c -> c.kind().equals("repair"));
         Staged staged;
+        ReviewFileView view;
         while (true) {
             Optional<Staged> picked = pick(outcome, pr);
             if (picked.isEmpty()) {
+                List<String> skipped = outcome.skippedReviews().stream()
+                        .filter(s -> s.name().equals("*") || ReviewFiles.isReviewFileName(s.name(), pr))
+                        .map(s -> s.name() + " (" + s.reason() + ")")
+                        .toList();
+                if (!skipped.isEmpty()) {
+                    // The agent wrote a review file the runner would not copy: too large, not a regular file, or a
+                    // link swapped in. Nothing of it is read
+                    return ReviewOutcome.of(
+                            JobStatus.NEEDS_ATTENTION,
+                            "REVIEW_FILE_SKIPPED",
+                            "the run's review file was not copied out of work/review: " + skipped);
+                }
                 return ReviewOutcome.of(
                         JobStatus.NEEDS_ATTENTION,
                         "NO_REVIEW_FILE",
@@ -423,21 +520,37 @@ public final class ReviewHandler implements JobHandler {
                                         .toList());
             }
             staged = picked.get();
+            if (previous.isPresent() && !previous.get().name().equals(staged.name())) {
+                return ReviewOutcome.of(
+                        JobStatus.NEEDS_ATTENTION,
+                        "REVIEW_FILE_RENAMED",
+                        "the run wrote " + staged.name() + " but the review file is "
+                                + previous.get().name());
+            }
 
             stage(job, "head-check");
-            Optional<String> mismatch = headMismatch(staged.bytes(), head, mergeBase);
+            ParseResult parsed = parser.parse(staged.bytes());
+            if (parsed.file().isEmpty()) {
+                return ReviewOutcome.of(
+                        JobStatus.NEEDS_ATTENTION,
+                        "PARSE_FAILED",
+                        "the review file did not parse: " + parsed.problems());
+            }
+            view = parsed.file().get().buildView();
+            Optional<String> mismatch = headMismatch(view, attempt.head(), attempt.mergeBase());
             if (mismatch.isPresent()) {
                 return ReviewOutcome.of(JobStatus.NEEDS_ATTENTION, "HEAD_MISMATCH", mismatch.get());
             }
             context.completeStage("head-check");
 
             stage(job, "lint");
-            LintResult lint = ports.lint()
-                    .lint(
-                            staged.copy(),
-                            pr,
-                            skillVersion,
-                            previous.isPresent() ? Optional.of(previousCopy(directory)) : Optional.empty());
+            Optional<LintResult> linted = lint(staged, pr, skillVersion, previous);
+            if (linted.isEmpty()) {
+                return failed(
+                        "LINT_INPUT_CHANGED",
+                        "the copy of the review file lint read changed while it ran, so its result is not trusted");
+            }
+            LintResult lint = linted.get();
             runs.recordLint(job, lint.rawOutput());
             if (lint.passed()) {
                 context.completeStage("lint");
@@ -454,7 +567,7 @@ public final class ReviewHandler implements JobHandler {
             repaired = true;
             stage(job, "repair");
             if (context.isCancelled()) {
-                return cancelled();
+                return stopped(job);
             }
             Optional<String> session =
                     outcome.sessionId().or(() -> runs.find(job).flatMap(r -> r.sessionId()));
@@ -467,6 +580,8 @@ public final class ReviewHandler implements JobHandler {
             }
             double sessionCost =
                     runs.find(job).map(ReviewRuns.ReviewRun::sessionCostUsd).orElse(0.0);
+            // The first token was valid for one call's maximum duration from the start of the run (W5)
+            token.renew(directory.mcpConfigFile());
             outcome = call(
                     job,
                     context,
@@ -475,41 +590,25 @@ public final class ReviewHandler implements JobHandler {
                             directory,
                             session.get(),
                             repairPrompt(lint),
-                            settings.model(),
-                            settings.effort(),
+                            attempt.choice().model(),
+                            attempt.choice().effort(),
                             budget.get(),
                             expectations(skillVersion),
                             sessionCost));
-            stopped = stopUnlessSucceeded(outcome);
+            stopped = stopUnlessSucceeded(job, outcome);
             if (stopped.isPresent()) {
                 return stopped.get();
             }
             context.completeStage("repair");
         }
 
+        // The view of the bytes that passed the head check and lint
         stage(job, "parse");
-        ParseResult parsed = parser.parse(staged.bytes());
-        if (parsed.file().isEmpty()) {
-            return ReviewOutcome.of(
-                    JobStatus.NEEDS_ATTENTION, "PARSE_FAILED", "the review file did not parse: " + parsed.problems());
-        }
-        ReviewFileView view = parsed.file().get().buildView();
         context.completeStage("parse");
-
-        stage(job, "merge");
-        ports.merger().mergeAndPersist(pr, view, runs.submissions(job));
-        context.completeStage("merge");
 
         stage(job, "promote");
         if (context.isCancelled()) {
-            return cancelled();
-        }
-        if (previous.isPresent() && !previous.get().name().equals(staged.name())) {
-            return ReviewOutcome.of(
-                    JobStatus.NEEDS_ATTENTION,
-                    "REVIEW_FILE_RENAMED",
-                    "the run wrote " + staged.name() + " but the review file is "
-                            + previous.get().name());
+            return stopped(job);
         }
         Path target = settings.reviewsDir().resolve(staged.name());
         Files.createDirectories(settings.reviewsDir());
@@ -524,9 +623,43 @@ public final class ReviewHandler implements JobHandler {
                             + staged.copy());
         }
         runs.recordPromotion(job, target, staged.sha256());
+        // The path bin/skeptic prints at the end of `review --wait` (DESIGN §5.4)
+        ports.events().emit(job, "review-file", target.toString());
         context.completeStage("promote");
+
+        // Only now: the findings store must describe the review file on disk, so nothing merges before promotion
+        stage(job, "merge");
+        ports.merger().mergeAndPersist(pr, view, ports.findingQuery().submissions(job));
+        context.completeStage("merge");
         // Overlay findings submitted during the job stay queued proposals: applying them is M4 (DESIGN §7.7 step 7)
         return ReviewOutcome.succeeded();
+    }
+
+    /**
+     * Lints a copy of the checked bytes in a fresh directory only Skeptic writes, so the result is about the bytes
+     * that get promoted and not about whatever is at the snapshot's path by then (W6). Empty if the copy changed
+     * while lint ran.
+     */
+    private Optional<LintResult> lint(
+            Staged staged, PrNumber pr, LocalDate skillVersion, Optional<ExistingReview> previous) throws IOException {
+        Path dir = Files.createTempDirectory("skeptic-lint-");
+        try {
+            Path file = dir.resolve(staged.name());
+            Files.write(file, staged.bytes());
+            Optional<Path> history = Optional.empty();
+            if (previous.isPresent()) {
+                Path copy = dir.resolve("previous.md");
+                Files.write(copy, previous.get().bytes());
+                history = Optional.of(copy);
+            }
+            LintResult result = ports.lint().lint(file, pr, skillVersion, history);
+            if (!ReviewFiles.sha256(Files.readAllBytes(file)).equals(staged.sha256())) {
+                return Optional.empty();
+            }
+            return Optional.of(result);
+        } finally {
+            ReviewFiles.deleteTree(dir);
+        }
     }
 
     /** The review file the runner copied out of {@code work/review}, checked against the digest it recorded. */
@@ -560,6 +693,41 @@ public final class ReviewHandler implements JobHandler {
         }
     }
 
+    /**
+     * The job's MCP token. Each {@code claude} call gets a fresh one valid for a call's maximum duration, and every
+     * token issued is revoked by {@link #close()} at the latest.
+     */
+    private final class JobToken implements AutoCloseable {
+        private final ReviewScope scope;
+        private BearerToken current;
+
+        JobToken(ReviewScope scope) {
+            this.scope = scope;
+            this.current = ports.tokens().issue(scope, settings.tokenValidity());
+        }
+
+        String value() {
+            return current.value();
+        }
+
+        void write(Path mcpConfig) throws IOException {
+            ReviewFiles.writeMcpConfig(mcpConfig, settings.mcpUrl(), current.value());
+        }
+
+        /** Replaces the token with a fresh one in {@code mcpConfig} and revokes the old one. */
+        void renew(Path mcpConfig) throws IOException {
+            BearerToken old = current;
+            current = ports.tokens().issue(scope, settings.tokenValidity());
+            ports.tokens().revoke(old);
+            write(mcpConfig);
+        }
+
+        @Override
+        public void close() {
+            ports.tokens().revoke(current);
+        }
+    }
+
     private static Optional<Staged> pick(RunOutcome outcome, PrNumber pr) throws IOException {
         List<RunOutcome.ReviewSnapshot> candidates = outcome.reviewSnapshot().stream()
                 .filter(s -> ReviewFiles.isReviewFileName(s.name(), pr))
@@ -576,9 +744,8 @@ public final class ReviewHandler implements JobHandler {
     }
 
     /** DESIGN §7.7 step 1: {@code Reviewed at head} and {@code Base SHA} must be the pinned values. */
-    private Optional<String> headMismatch(byte[] bytes, CommitSha head, CommitSha mergeBase) {
-        Optional<Metadata> metadata =
-                parser.parse(bytes).file().map(ReviewFile::buildView).flatMap(ReviewFileView::metadata);
+    private static Optional<String> headMismatch(ReviewFileView view, CommitSha head, CommitSha mergeBase) {
+        Optional<Metadata> metadata = view.metadata();
         if (metadata.isEmpty()) {
             return Optional.of("the review file has no metadata table, so its head can't be checked");
         }
@@ -601,14 +768,27 @@ public final class ReviewHandler implements JobHandler {
             throws InterruptedException {
         int seq = runs.nextCallSeq(job);
         Instant started = ports.clock().instant();
-        RunHandle handle = ports.runner().start(request, new ProgressListener(ports.events(), job));
+        RunHandle handle = ports.runner().start(request, new ProgressListener(ports.events(), job, session -> {
+            runs.recordSession(job, session);
+            context.setSessionId(session);
+        }));
         RunOutcome outcome;
         try {
             outcome = awaitOrCancel(handle, context);
         } catch (InterruptedException e) {
+            // Stop claude, then keep what the call cost and reported before the job ends INTERRUPTED (W3)
             handle.cancel();
+            Optional<RunOutcome> ended = handle.await(STOP_WAIT);
+            if (ended.isPresent()) {
+                record(job, context, seq, kind, ended.get(), started);
+            }
             throw e;
         }
+        record(job, context, seq, kind, outcome, started);
+        return outcome;
+    }
+
+    private void record(JobId job, JobContext context, int seq, String kind, RunOutcome outcome, Instant started) {
         runs.recordCall(job, seq, kind, outcome);
         outcome.sessionId().ifPresent(context::setSessionId);
         for (var failure : outcome.assertionFailures()) {
@@ -619,7 +799,6 @@ public final class ReviewHandler implements JobHandler {
                     .emit(job, "flagged-denials", outcome.permissionDenials().size() + " permission denials");
         }
         recordTotals(job, context, Duration.between(started, ports.clock().instant()));
-        return outcome;
     }
 
     private static RunOutcome awaitOrCancel(RunHandle handle, JobContext context) throws InterruptedException {
@@ -646,13 +825,22 @@ public final class ReviewHandler implements JobHandler {
                 lastCall);
     }
 
-    /** Maps a call that didn't succeed onto the job states of DESIGN §5.2. */
-    private static Optional<ReviewOutcome> stopUnlessSucceeded(RunOutcome outcome) {
+    /**
+     * Maps a call that didn't succeed onto the job states of DESIGN §5.2. A run the runner stopped because it was
+     * closed ({@code RUNNER_CLOSED}), or one cancelled while the queue shut down, is {@code INTERRUPTED}: it
+     * resumes. The runner's other codes ({@code NO_SYSTEM_INIT}, {@code SKILL_EXPANSION_UNVERIFIED},
+     * {@code STREAM_LINE_TOO_LONG}...) keep the status it gave them.
+     */
+    private Optional<ReviewOutcome> stopUnlessSucceeded(JobId job, RunOutcome outcome) {
         String code = outcome.reasonCode().orElse("UNKNOWN");
         String message = outcome.reasonMessage().orElse(code);
+        if (code.equals("RUNNER_CLOSED")) {
+            return Optional.of(interrupted());
+        }
         return switch (outcome.status()) {
             case SUCCEEDED -> Optional.empty();
-            case CANCELLED -> Optional.of(ReviewOutcome.of(JobStatus.CANCELLED, code, message));
+            case CANCELLED ->
+                Optional.of(shuttingDown(job) ? interrupted() : ReviewOutcome.of(JobStatus.CANCELLED, code, message));
             case ABORTED, REFUSED -> Optional.of(ReviewOutcome.of(JobStatus.ABORTED, code, message));
             case BUDGET_EXCEEDED ->
                 Optional.of(ReviewOutcome.of(
@@ -675,7 +863,8 @@ public final class ReviewHandler implements JobHandler {
     }
 
     private StartupExpectations expectations(LocalDate skillVersion) {
-        return StartupExpectations.review(Optional.of(skillVersion.toString()), settings.expectedMcpTools());
+        // The skeptic server's whole tool set: a missing tool or an extra one aborts the run
+        return StartupExpectations.reviewExact(Optional.of(skillVersion.toString()), settings.expectedMcpTools());
     }
 
     private Optional<LocalDate> skillVersion() throws IOException {
@@ -696,13 +885,14 @@ public final class ReviewHandler implements JobHandler {
                 .orElse(Set.of());
     }
 
+    /** The repair prompt, with at most {@link #REPAIR_LINT_LIMIT} characters of lint output (W6). */
     static String repairPrompt(LintResult lint) {
         return "Skeptic ran review_lint.py on the review file you wrote and it failed. Fix every error below in the"
                 + " review file under $REVIEWS_DIR, then run the linter again.\n\nLint output:\n\n```\n"
-                + lint.rawOutput().replace("```", "'''") + "\n```";
+                + ReviewOutcome.cut(lint.rawOutput(), REPAIR_LINT_LIMIT).replace("```", "'''") + "\n```";
     }
 
-    /** {@code control/previous.md}: the copy of the review file at job start that lint and resume read. */
+    /** {@code control/previous.md}: the copy of the review file at job start that a resume reads. */
     private static Path previousCopy(RunDirectory directory) {
         return directory.control().resolve("previous.md");
     }
@@ -732,8 +922,28 @@ public final class ReviewHandler implements JobHandler {
         return ReviewOutcome.of(JobStatus.FAILED, code, reason);
     }
 
-    private static ReviewOutcome cancelled() {
-        return ReviewOutcome.of(JobStatus.CANCELLED, "CANCELLED", "cancelled by the user");
+    /**
+     * The job's context says it was cancelled: by the user ({@code CANCELLED}), or by the queue shutting down, which
+     * marks the job {@code INTERRUPTED} before it cancels the context. {@code JobContext} has no shutting-down signal,
+     * so the job's row tells the two apart.
+     */
+    private ReviewOutcome stopped(JobId job) {
+        return shuttingDown(job)
+                ? interrupted()
+                : ReviewOutcome.of(JobStatus.CANCELLED, "CANCELLED", "cancelled by the user");
+    }
+
+    private boolean shuttingDown(JobId job) {
+        return ports.jobs()
+                .find(job)
+                .map(Job::status)
+                .filter(s -> s == JobStatus.INTERRUPTED)
+                .isPresent();
+    }
+
+    private static ReviewOutcome interrupted() {
+        return ReviewOutcome.of(
+                JobStatus.INTERRUPTED, "INTERRUPTED", "Skeptic stopped mid-job. The run's session can be resumed");
     }
 
     private static ReviewOutcome noBudget() {

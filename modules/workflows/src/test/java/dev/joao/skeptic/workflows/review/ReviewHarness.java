@@ -75,6 +75,9 @@ final class ReviewHarness implements AutoCloseable {
 
     static final String REVIEW_NAME = "NO-ISSUE_pr_101_review.md";
     static final String MODEL = "claude-opus-5-5";
+    /** A second model the settings allow, for jobs whose params choose it. */
+    static final String OTHER_MODEL = "claude-sonnet-5-5";
+
     static final String SKILL_VERSION = "2026-09-09";
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -94,13 +97,16 @@ final class ReviewHarness implements AutoCloseable {
     final GitObjects git;
     final DiffSource diffs;
     final FindingsModule.Store findings;
-    final ReviewSubmissions submissions;
+    /** The findings store's submission port, which the MCP tools write to. */
+    final dev.joao.skeptic.core.finding.SubmissionSink submissions;
+
     final ReviewRuns runs;
     final Path reviewsDir;
     final Path runBase;
     final Path replayDir;
     final Path callsLog;
     PreflightGate gate = Optional::empty;
+    List<String> expectedMcpTools = MCP_TOOLS;
 
     ReviewHarness(Path temp) throws IOException {
         this.temp = temp;
@@ -109,8 +115,8 @@ final class ReviewHarness implements AutoCloseable {
         this.git = module.objects(repo);
         this.diffs = module.diffs(repo);
         this.findings = FindingsModule.store(db.dataSource(), git, diffs, ids);
-        this.submissions = ReviewSubmissions.recording(findings.submissions(), db::dataSource);
-        this.runs = ReviewRuns.sqlite(db.dataSource());
+        this.submissions = findings.submissions();
+        this.runs = ReviewRuns.sqlite(db.dataSource(), findings.query());
         this.reviewsDir = Files.createDirectories(temp.resolve("pr-analysis"));
         this.runBase = Files.createDirectories(temp.resolve("runs"));
         this.replayDir = Files.createDirectories(temp.resolve("sync-run/control/replay"));
@@ -203,6 +209,11 @@ final class ReviewHarness implements AutoCloseable {
     }
 
     JobId job(Optional<CommitSha> head) {
+        return job(head, "{}");
+    }
+
+    /** A review job of PR 101 at {@code head} whose row carries {@code params}. */
+    JobId job(Optional<CommitSha> head, String params) {
         JobId id = JobId.of(ids.next());
         jobs.put(
                 id,
@@ -211,7 +222,7 @@ final class ReviewHarness implements AutoCloseable {
                         JobType.REVIEW,
                         OptionalInt.of(PR.value()),
                         Optional.of(head.map(CommitSha::hex).orElse("")),
-                        "{}",
+                        params,
                         "hash",
                         JobStatus.RUNNING,
                         JobPriority.USER,
@@ -236,6 +247,36 @@ final class ReviewHarness implements AutoCloseable {
         return job(Optional.of(HEAD));
     }
 
+    /** Sets the status of the job's row, as the queue does: {@code INTERRUPTED} when it shuts down. */
+    void status(JobId id, JobStatus status) {
+        Job j = jobs.get(id);
+        jobs.put(
+                id,
+                new Job(
+                        j.id(),
+                        j.type(),
+                        j.prNumber(),
+                        j.headSha(),
+                        j.params(),
+                        j.paramsHash(),
+                        status,
+                        j.priority(),
+                        j.attempt(),
+                        j.sessionId(),
+                        j.model(),
+                        j.effort(),
+                        j.cliVersion(),
+                        j.skillHash(),
+                        j.cost(),
+                        j.tokensIn(),
+                        j.tokensOut(),
+                        j.turns(),
+                        j.created(),
+                        j.started(),
+                        j.finished(),
+                        j.error()));
+    }
+
     ReviewSettings settings() {
         return new ReviewSettings(
                 runBase,
@@ -246,11 +287,16 @@ final class ReviewHarness implements AutoCloseable {
                 "http://127.0.0.1:7779/mcp",
                 MODEL,
                 "high",
+                Set.of(MODEL, OTHER_MODEL),
                 ReviewSettings.DEFAULT_TYPE_BUDGET,
                 Duration.ofHours(3),
                 Set.of("core"),
-                List.of("mcp__skeptic__submit_finding"));
+                expectedMcpTools);
     }
+
+    /** The skeptic server's tools the fake traces' {@code system/init} lists, all of them. */
+    static final List<String> MCP_TOOLS =
+            List.of("mcp__skeptic__plan", "mcp__skeptic__source", "mcp__skeptic__submit_finding");
 
     private static Path fixtureRepoUnchecked() {
         try {
@@ -268,11 +314,7 @@ final class ReviewHarness implements AutoCloseable {
                 "global",
                 Map.copyOf(env));
         RunnerOptions options = new RunnerOptions(
-                Duration.ofSeconds(5),
-                Duration.ofSeconds(10),
-                Duration.ofMillis(250),
-                Duration.ofMinutes(2),
-                PriceTable.defaults());
+                Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofMinutes(2), PriceTable.defaults());
         return new ClaudeRunner(processes, clock, settings, Optional::empty, options);
     }
 
@@ -293,6 +335,24 @@ final class ReviewHarness implements AutoCloseable {
 
     /** A handler that finds jobs and sync recordings through {@code lookup} and {@code replays}. */
     ReviewHandler handler(JobLookup lookup, ReplaySource replays) throws IOException {
+        return built(lookup, replays, runner()).handler();
+    }
+
+    /** A handler and the runner it starts claude through, so a test can close the runner as the app does. */
+    record Built(ReviewHandler handler, ClaudeRunner runner) {}
+
+    Built built() throws IOException {
+        return built(
+                id -> Optional.ofNullable(jobs.get(id)),
+                (pr, head) -> pr.equals(PR) ? Optional.of(replayDir) : Optional.empty(),
+                runner());
+    }
+
+    private Built built(JobLookup lookup, ReplaySource replays, ClaudeRunner runner) throws IOException {
+        return new Built(handlerWith(lookup, replays, runner), runner);
+    }
+
+    private ReviewHandler handlerWith(JobLookup lookup, ReplaySource replays, ClaudeRunner runner) throws IOException {
         return new ReviewHandler(
                 settings(),
                 new ReviewHandler.Ports(
@@ -302,11 +362,12 @@ final class ReviewHarness implements AutoCloseable {
                         git,
                         replays,
                         runDirectories(),
-                        runner(),
+                        runner,
                         () -> gate.refusal(),
                         tokens,
                         new ReviewLint(repoRoot().resolve("fixtures/workflows/skill"), processes),
                         FindingsModule.merger(db.dataSource(), ids),
+                        findings.query(),
                         FindingsModule.promoter(),
                         events,
                         processes,
@@ -359,17 +420,17 @@ final class ReviewHarness implements AutoCloseable {
     }
 
     /**
-     * The PR's rows in the findings module's {@code finding} table as {@code "<file id> <origin> <title>"}.
-     * {@code FindingQuery.findings} can't read merged rows yet (FIN-1 writes {@code MergeOrigin} names and a null
-     * {@code introduced}, which its own reader rejects), so the test reads the table.
+     * The PR's findings as {@code FindingQuery.findings} reads them, by file id, as
+     * {@code "<file id> <origin> <title> (<n> anchors)"}. A finding in the file is {@code FILE}, with the anchors of
+     * the job's submission when there was one, or none. One only submitted is {@code SUBMISSION}.
      */
     List<String> findingRows() {
-        return db.jdbc()
-                .sql("SELECT file_id, origin, title FROM finding WHERE pr_number = ? ORDER BY file_id")
-                .param(PR.value())
-                .query((rs, row) ->
-                        rs.getString("file_id") + " " + rs.getString("origin") + " " + rs.getString("title"))
-                .list();
+        return findings.query().findings(PR).stream()
+                .sorted(java.util.Comparator.comparing(
+                        f -> f.fileId().map(Object::toString).orElse("")))
+                .map(f -> f.fileId().map(Object::toString).orElse("-") + " " + f.origin() + " " + f.title() + " ("
+                        + f.anchors().size() + " anchors)")
+                .toList();
     }
 
     /** Anchors stored for the PR's finding {@code fileId}, as {@code "<side> <path>:<start>-<end> <role>"}. */

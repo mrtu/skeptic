@@ -16,11 +16,13 @@ import java.util.Set;
  * @param mainClone Skeptic's main clone, the source of the per-job clone
  * @param githubUrl the {@code origin} URL kept in the per-job clone
  * @param mcpUrl the MCP endpoint written to {@code control/mcp.json}
- * @param model the model of review runs
- * @param effort the effort of review runs
+ * @param model the model of review runs when the job's params name none
+ * @param effort the effort of review runs when the job's params name none, one of {@link #EFFORTS}
+ * @param allowedModels the models a job's params may choose. Always contains {@code model}
  * @param typeBudgetUsd the per-type budget of a review call (DESIGN §5.6: 20 USD). A call gets the lesser of this
  *     and what remains under the PR cap
- * @param tokenValidity how long the job's MCP token is valid: the job's maximum duration
+ * @param tokenValidity how long each MCP token of the job is valid: the maximum duration of one call. The repair and
+ *     each resume get a fresh token
  * @param featureKeys feature keys whose MCP tools the addendum advertises
  * @param expectedMcpTools tools {@code system/init} must list for the {@code skeptic} server
  */
@@ -33,6 +35,7 @@ public record ReviewSettings(
         String mcpUrl,
         String model,
         String effort,
+        Set<String> allowedModels,
         BigDecimal typeBudgetUsd,
         Duration tokenValidity,
         Set<String> featureKeys,
@@ -41,13 +44,25 @@ public record ReviewSettings(
     /** The per-type default of a review call (DESIGN §5.6). */
     public static final BigDecimal DEFAULT_TYPE_BUDGET = new BigDecimal("20");
 
+    /** The {@code --effort} values {@code claude} accepts, and so the ones a job's params may name. */
+    public static final List<String> EFFORTS = List.of("low", "medium", "high", "xhigh", "max");
+
     public ReviewSettings {
         featureKeys = Set.copyOf(featureKeys);
         expectedMcpTools = List.copyOf(expectedMcpTools);
+        if (!allowedModels.contains(model)) {
+            java.util.Set<String> all = new java.util.LinkedHashSet<>(allowedModels);
+            all.add(model);
+            allowedModels = all;
+        }
+        allowedModels = Set.copyOf(allowedModels);
         for (Path path : List.of(runBaseDir, skillDir, reviewsDir, mainClone)) {
             if (!path.isAbsolute()) {
                 throw new IllegalArgumentException("path must be absolute: " + path);
             }
+        }
+        if (!EFFORTS.contains(effort)) {
+            throw new IllegalArgumentException("effort must be one of " + EFFORTS + ": " + effort);
         }
         if (typeBudgetUsd.signum() <= 0) {
             throw new IllegalArgumentException("type budget must be positive: " + typeBudgetUsd);

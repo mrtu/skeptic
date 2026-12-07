@@ -13,7 +13,6 @@ import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.facts.FactsPack;
 import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.ReviewScope;
-import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -31,7 +30,6 @@ import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.workflows.review.ReplaySource;
 import dev.joao.skeptic.workflows.review.ReviewHandler;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
-import dev.joao.skeptic.workflows.review.ReviewSubmissions;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +44,6 @@ import java.util.OptionalInt;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -112,12 +109,14 @@ class ReviewWiringTest {
         registry.add(
                 "skeptic.review.claude-path",
                 () -> REPO_ROOT.resolve("fixtures/workflows/claude").toString());
-        registry.add(
-                "skeptic.review.settings-schema",
-                () -> REPO_ROOT.resolve("contracts/claude-settings.schema.json").toString());
+        // No skeptic.review.settings-schema: the bundled copy is used, as in the installed app (FIX-6 C1)
         registry.add(
                 "skeptic.review.reviews-dir", () -> ROOT.resolve("pr-analysis").toString());
         registry.add("skeptic.review.preflight-ledger", ledger::toString);
+        // The tools fake-claude's system/init lists, which the start-up check expects exactly
+        registry.add(
+                "skeptic.review.expected-mcp-tools",
+                () -> "mcp__skeptic__plan,mcp__skeptic__source,mcp__skeptic__submit_finding");
         registry.add(
                 "skeptic.review.user-claude-md",
                 () -> ROOT.resolve("no-claude-md").toString());
@@ -160,8 +159,7 @@ class ReviewWiringTest {
     ReviewRuns runs;
 
     @Autowired
-    @Qualifier(ReviewWiring.SUBMISSION_SINK)
-    SubmissionSink submissionSink;
+    JobsWiring.ProcessOwner[] processOwners;
 
     @Autowired
     Clock clock;
@@ -170,8 +168,37 @@ class ReviewWiringTest {
     void reviewIsRegisteredAndSubmissionsAreRecorded() {
         assertThat(handlers.handler(JobType.REVIEW)).containsInstanceOf(ReviewHandler.class);
         assertThat(handlers.stages(JobType.REVIEW)).containsExactlyElementsOf(ReviewHandler.STAGES);
-        assertThat(submissionSink).isInstanceOf(ReviewSubmissions.class);
+        // The review's runner is closed with the app (FIX-5's ProcessOwner hook)
+        assertThat(processOwners).isNotEmpty();
     }
+
+    @Test
+    void withoutConfiguredToolsTheStartUpCheckExpectsEveryToolTheServerServes() {
+        McpWiring.Ports ports = new McpWiring.Ports(
+                snapshots, facts, git, submissions, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());
+
+        List<String> tools = ReviewWiring.serverTools(ports, new dev.joao.skeptic.app.mcp.McpJson());
+
+        assertThat(tools)
+                .contains("mcp__skeptic__facts", "mcp__skeptic__source", "mcp__skeptic__submit_finding")
+                .allSatisfy(t -> assertThat(t).startsWith("mcp__skeptic__"))
+                .isSorted()
+                .hasSizeGreaterThan(10);
+        McpWiring.Ports missing = new McpWiring.Ports(
+                snapshots, facts, git, null, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());
+        assertThat(ReviewWiring.serverTools(missing, new dev.joao.skeptic.app.mcp.McpJson()))
+                .isEmpty();
+    }
+
+    @Autowired
+    dev.joao.skeptic.core.git.GitObjects git;
+
+    @Autowired
+    dev.joao.skeptic.core.git.DiffSource diffs;
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("submissionSink")
+    dev.joao.skeptic.core.finding.SubmissionSink submissions;
 
     @Test
     void aReviewRunsEndToEndAndMcpRefusesItsTokenAfterwards() throws Exception {

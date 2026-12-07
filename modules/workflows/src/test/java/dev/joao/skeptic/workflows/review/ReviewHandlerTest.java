@@ -28,6 +28,7 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.PrSnapshot;
+import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -85,7 +86,7 @@ class ReviewHandlerTest {
         assertThat(run.previousSha256()).isEmpty();
 
         // Findings from the file are in the store (merge, step 5)
-        assertThat(h.findingRows()).containsExactly("101-W1 FILE_ONLY Shell script lacks error handling");
+        assertThat(h.findingRows()).containsExactly("101-W1 FILE Shell script lacks error handling (0 anchors)");
 
         // One token, scoped to the job's PR and pinned commits, valid for the job's maximum duration, in mcp.json,
         // revoked at the end
@@ -115,7 +116,12 @@ class ReviewHandlerTest {
         assertThat(context.cliVersion()).contains("2.1.322");
         assertThat(context.skillHash()).hasValueSatisfying(s -> assertThat(s).hasSize(64));
         assertThat(context.stages())
-                .containsExactly("prepare", "run", "head-check", "lint", "parse", "merge", "promote");
+                .containsExactly("prepare", "run", "head-check", "lint", "parse", "promote", "merge");
+        // No params: the settings' model and effort, on the command line and on the run
+        assertThat(flag(calls.getFirst(), "--model")).contains(ReviewHarness.MODEL);
+        assertThat(flag(calls.getFirst(), "--effort")).contains("high");
+        assertThat(run.model()).contains(ReviewHarness.MODEL);
+        assertThat(run.effort()).contains("high");
 
         // First review: lint ran with --no-previous
         assertThat(run.lintOutput()).hasValueSatisfying(o -> assertThat(o).contains("history: none"));
@@ -130,8 +136,13 @@ class ReviewHandlerTest {
         assertThat(events)
                 .filteredOn(e -> e.type().equals("stage-started"))
                 .extracting(JobEvent::summary)
-                .containsExactly("prepare", "run", "head-check", "lint", "parse", "merge", "promote");
+                .containsExactly("prepare", "run", "head-check", "lint", "parse", "promote", "merge");
         assertThat(h.eventTypes(job)).contains("claude-started").endsWith("review-outcome");
+        // The promoted file's path, which bin/skeptic prints at the end of `review --wait`
+        assertThat(events)
+                .filteredOn(e -> e.type().equals("review-file"))
+                .extracting(JobEvent::summary)
+                .containsExactly(h.target().toString());
     }
 
     @Test
@@ -162,12 +173,26 @@ class ReviewHandlerTest {
     }
 
     @Test
-    void nothingLeftUnderTheCapIsBudgetExceededWithoutACall() throws Exception {
+    void nothingLeftUnderTheCapIsBudgetExceededBeforeAnythingIsBuiltAndTheJobCanRunLater() throws Exception {
         JobId job = h.job();
-        ReviewOutcome outcome = h.handler().review(job, new ReviewContext(BigDecimal.ZERO));
+        ReviewHandler handler = h.handler();
+
+        ReviewOutcome outcome = handler.review(job, new ReviewContext(BigDecimal.ZERO));
+
         assertThat(outcome.status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+        assertThat(outcome.reasonCode()).contains("NO_BUDGET");
         assertThat(h.calls()).isEmpty();
-        assertThat(h.tokens.revoked).hasSize(1);
+        assertThat(h.tokens.issued)
+                .as("no token for a job that can't call claude")
+                .isEmpty();
+        assertThat(h.runDir(job)).as("no clone or run directory").doesNotExist();
+        assertThat(h.runs.find(job))
+                .as("no run, so no session-less run to resume")
+                .isEmpty();
+
+        // Once the cap allows, handling the job again runs it (W7: before, the resume failed NO_SESSION forever)
+        assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(h.calls()).hasSize(1);
     }
 
     @Test
@@ -201,13 +226,12 @@ class ReviewHandlerTest {
 
         assertThat(h.handler().review(job, new ReviewContext()).status()).isEqualTo(JobStatus.SUCCEEDED);
 
+        // The merge got exactly this job's submissions: W1 is in the file and keeps the submission's anchor, S1 was
+        // only submitted
         assertThat(h.findingRows())
                 .containsExactly(
-                        "101-S1 NOT_IN_FILE Print where the build goes",
-                        "101-W1 BOTH Shell script lacks error handling");
-        // DESIGN §7.7 keeps the submission's anchors, but FIN-1's merger replaces the finding row and the anchors
-        // cascade away (reported to the coordinator). The check above is the one this WP owns: the merge got the
-        // job's submissions, so W1 is BOTH and S1 is NOT_IN_FILE
+                        "101-S1 SUBMISSION Print where the build goes (1 anchors)",
+                        "101-W1 FILE Shell script lacks error handling (1 anchors)");
     }
 
     @Test
@@ -229,6 +253,17 @@ class ReviewHandlerTest {
         assertThat(h.runs.calls(job)).extracting(ReviewRuns.Call::kind).containsExactly("review", "repair");
         assertThat(h.target()).hasBinaryContent(scenarioReview("repair"));
         assertThat(context.stages()).contains("repair");
+
+        // W5: the repair ran with a fresh token, valid for a whole call from the repair's start, written to
+        // mcp.json in place of the first one, which was revoked. Both are revoked at the end
+        assertThat(h.tokens.issued).hasSize(2);
+        BearerToken first = h.tokens.issued.getFirst().token();
+        ReviewHarness.RecordingTokens.Issued repair = h.tokens.issued.get(1);
+        assertThat(repair.token()).isNotEqualTo(first);
+        assertThat(repair.validity()).isEqualTo(Duration.ofHours(3));
+        assertThat(repair.scope()).isEqualTo(h.tokens.issued.getFirst().scope());
+        assertThat(h.tokenOf(job)).isEqualTo(repair.token());
+        assertThat(h.tokens.revoked).containsExactly(first, repair.token());
     }
 
     @Test
@@ -252,16 +287,27 @@ class ReviewHandlerTest {
     }
 
     @Test
-    void handleThrowsTheOutcomeWhenTheJobDidNotSucceed() throws Exception {
+    void handleEndsTheJobWithTheOutcomeWhenItDidNotSucceed() throws Exception {
         h.scenario("lint-bad");
         h.resumeScenario("lint-bad");
         JobId job = h.job();
 
         assertThatThrownBy(() -> h.handler().handle(job, "{}", new ReviewContext()))
-                .isInstanceOfSatisfying(
-                        ReviewOutcomeException.class,
-                        e -> assertThat(e.outcome().status()).isEqualTo(JobStatus.NEEDS_ATTENTION))
-                .hasMessageStartingWith("needs-attention: LINT_FAILED");
+                .isInstanceOfSatisfying(JobOutcomeException.class, e -> {
+                    assertThat(e.outcome().status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+                    assertThat(e.outcome().reason()).startsWith("LINT_FAILED: lint failed after one repair");
+                });
+    }
+
+    @Test
+    void handleReturnsForACancelledJob() throws Exception {
+        JobId job = h.job();
+        ReviewContext context = new ReviewContext();
+        context.cancel();
+
+        h.handler().handle(job, "{}", context);
+
+        assertThat(h.calls()).isEmpty();
     }
 
     @ParameterizedTest(name = "pinned head {0}, merge-base {1}")
@@ -399,9 +445,13 @@ class ReviewHandlerTest {
                 .map(e -> Long.parseLong(e.summary().replaceAll("\\D+", "")))
                 .findFirst()
                 .orElseThrow();
-        List<ProcessHandle> tree =
-                ProcessHandle.of(pid).orElseThrow().descendants().toList();
-        assertThat(tree).as("the fake's sleep is a child").isNotEmpty();
+        ProcessHandle claude = ProcessHandle.of(pid).orElseThrow();
+        // The tool-use line is printed before the fake forks its sleep, so wait for the child (W4)
+        ReviewHarness.await(
+                "the fake's sleep to start",
+                Duration.ofSeconds(30),
+                () -> claude.descendants().findAny().isPresent());
+        List<ProcessHandle> tree = claude.descendants().toList();
 
         context.cancel();
         ReviewOutcome outcome = running.get(30, TimeUnit.SECONDS);
@@ -412,6 +462,7 @@ class ReviewHandlerTest {
         assertThat(h.tokens.revoked).hasSize(1);
         assertThat(h.tokens.validate(h.tokenOf(job))).isEmpty();
         assertThat(h.target()).doesNotExist();
+        assertThat(h.findingRows()).isEmpty();
         assertThat(h.runs.find(job).orElseThrow().status()).isEqualTo(JobStatus.CANCELLED);
     }
 
@@ -505,13 +556,20 @@ class ReviewHandlerTest {
         assertThat(run.conflictDiff()).isPresent();
         assertThat(run.promotedPath()).isEmpty();
         assertThat(run.previousSha256()).contains(sha256(before));
+        // W2: the file on disk was not replaced, so the store must not describe the staged one
+        assertThat(h.findingRows()).isEmpty();
+        assertThat(h.eventTypes(job)).doesNotContain("review-file");
+        assertThat(h.events.events())
+                .filteredOn(e -> e.job().equals(job) && e.type().equals("stage-started"))
+                .extracting(JobEvent::summary)
+                .doesNotContain("merge");
     }
 
     @Test
     void aReReviewLintsWithThePreviousFileAndPromotesOverIt() throws Exception {
         byte[] before = scenarioReview("success");
         Files.write(h.target(), before);
-        h.scenario("tamper");
+        h.scenario("denials");
         JobId job = h.job();
 
         ReviewOutcome outcome = h.handler().review(job, new ReviewContext());
@@ -522,22 +580,69 @@ class ReviewHandlerTest {
         assertThat(run.resolve("control/previous.md")).hasBinaryContent(before);
         assertThat(h.runs.find(job).orElseThrow().lintOutput())
                 .hasValueSatisfying(o -> assertThat(o).contains("history: previous=previous.md"));
-        assertThat(h.target()).hasBinaryContent(scenarioReview("tamper"));
+        assertThat(h.target()).hasBinaryContent(scenarioReview("denials"));
         assertThat(h.tokens.issued.getFirst().scope().previousIds())
                 .containsExactly(FindingFileId.parse("101-W1").orElseThrow());
     }
 
     @Test
-    void theSnapshotIsPromotedNotWhatIsInWorkReviewAfterTheRun() throws Exception {
-        h.scenario("tamper");
+    void theSnapshotIsCheckedLintedPromotedAndMergedNotWhatIsInWorkReviewAfterTheRun() throws Exception {
+        JobId job = h.job();
+        Path staged = h.runDir(job).resolve("work/review").resolve(ReviewHarness.REVIEW_NAME);
+        // A valid review file of the same PR and head with a different finding title: whichever stage read
+        // work/review would promote or merge it. Written once the run ended, before the head check
+        byte[] original = scenarioReview("success");
+        String tampered = new String(original, StandardCharsets.UTF_8)
+                .replace("Shell script lacks error handling", "TAMPERED title");
+        ReviewContext context = new ReviewContext().after("run", () -> Files.writeString(staged, tampered));
+
+        ReviewOutcome outcome = h.handler().review(job, context);
+
+        assertThat(outcome.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(staged).as("work/review was changed after the run").hasContent(tampered);
+        assertThat(h.target()).hasBinaryContent(original);
+        assertThat(h.findingRows()).containsExactly("101-W1 FILE Shell script lacks error handling (0 anchors)");
+    }
+
+    @Test
+    void lintReadsACopyOfTheCheckedBytesThatOnlySkepticWrites() throws Exception {
+        JobId job = h.job();
+        Path snapshot = h.runDir(job).resolve("control/review-snapshot").resolve(ReviewHarness.REVIEW_NAME);
+        // After the head check, the snapshot's path holds a file that fails lint. Lint must not read it (W6)
+        ReviewContext context = new ReviewContext().after("head-check", () -> Files.writeString(snapshot, "junk\n"));
+
+        ReviewOutcome outcome = h.handler().review(job, context);
+
+        assertThat(outcome.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(h.calls()).as("no repair: lint passed the checked bytes").hasSize(1);
+        String lint = h.runs.find(job).orElseThrow().lintOutput().orElseThrow();
+        assertThat(lint).doesNotContain("R001").doesNotContain("R002");
+        String linted = lintedPath(lint);
+        assertThat(Path.of(linted).getFileName()).hasToString(ReviewHarness.REVIEW_NAME);
+        assertThat(linted).doesNotStartWith(h.runDir(job).toString());
+        assertThat(Path.of(linted)).as("the copy is removed after lint").doesNotExist();
+        assertThat(h.target()).hasBinaryContent(scenarioReview("success"));
+    }
+
+    @Test
+    void aLintCopyThatChangesWhileLintRunsFailsTheJob() throws Exception {
+        h.scenario("lint-input-changed");
         JobId job = h.job();
 
         ReviewOutcome outcome = h.handler().review(job, new ReviewContext());
 
-        assertThat(outcome.status()).isEqualTo(JobStatus.SUCCEEDED);
-        Path staged = h.runDir(job).resolve("work/review").resolve(ReviewHarness.REVIEW_NAME);
-        assertThat(staged).as("the lint stub changed work/review after the run").hasContent("tampered after the run");
-        assertThat(h.target()).hasBinaryContent(scenarioReview("tamper"));
+        assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(outcome.reasonCode()).contains("LINT_INPUT_CHANGED");
+        assertThat(h.target()).doesNotExist();
+        assertThat(h.findingRows()).isEmpty();
+    }
+
+    /** The path the lint stub's W901 warning names. */
+    private static String lintedPath(String lintOutput) {
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("\"file: ([^\"]+)\"").matcher(lintOutput);
+        assertThat(m.find()).as("W901 in %s", lintOutput).isTrue();
+        return m.group(1);
     }
 
     @Test

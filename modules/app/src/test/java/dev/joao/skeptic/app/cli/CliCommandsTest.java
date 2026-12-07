@@ -225,9 +225,23 @@ class CliCommandsTest {
         assertThat(result.exit()).as("%s", result).isEqualTo(1);
         assertThat(result.out()).contains("sync job " + SYNC);
         assertThat(result.err())
-                .contains("this app can't run reviews yet")
-                .contains("no handler for REVIEW jobs (the review workflow, WF-2")
+                .contains("this app can't run reviews: it has no handler for REVIEW jobs")
+                .contains("found no claude when it started")
                 .contains("The app said: No handler for REVIEW jobs yet");
+    }
+
+    @Test
+    void aRefusalWithoutTheNoHandlerCodeIsNotReadAsAMissingHandler() {
+        scriptSync(app, "SUCCEEDED");
+        app.pr(PR, StubSkeptic.pr(PR, HEAD, null))
+                .onEnqueue("REVIEW", Answer.problem(400, "No handler for REVIEW jobs yet, says the detail"));
+
+        Result result = shell.skeptic("review", Integer.toString(PR));
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.err())
+                .contains("the app refused the review job (400)")
+                .doesNotContain("found no claude");
     }
 
     @Test
@@ -280,6 +294,61 @@ class CliCommandsTest {
         assertThat(result.exit()).as("%s", result).isZero();
         assertThat(result.out()).isEqualTo("No jobs\n");
         assertThat(app.requests()).extracting(Request::uri).containsExactly("/api/jobs?limit=50");
+    }
+
+    private static final String PREFLIGHT_CHECKS =
+            "[{\"name\":\"network\",\"passed\":true,\"detail\":\"0 connections\"},"
+                    + "{\"name\":\"ssh-read-denied\",\"passed\":%s,\"detail\":\"%s\"}]";
+
+    @Test
+    void preflightRunsTheCanaryAndExitsZeroWhenItPasses() {
+        app.preflight(Answer.json(
+                200,
+                "{\"passed\":true,\"cliVersion\":\"2.1.322\",\"runStatus\":\"SUCCEEDED\",\"checks\":"
+                        + PREFLIGHT_CHECKS.formatted("true", "denied") + "}"));
+
+        Result result = shell.skeptic("preflight");
+
+        assertThat(result.exit()).as("%s", result).isZero();
+        assertThat(result.out())
+                .contains("  ok    network  0 connections\n")
+                .contains("  ok    ssh-read-denied  denied\n")
+                .endsWith("Pre-flight canary passed for claude 2.1.322: reviews can run\n");
+        assertThat(app.requests("POST", "/api/preflight"))
+                .singleElement()
+                .satisfies(r -> assertThat(r.session()).contains(app.token));
+    }
+
+    @Test
+    void aFailedPreflightNamesTheFailedChecksAndExitsOne() {
+        app.preflight(Answer.json(
+                200,
+                "{\"passed\":false,\"cliVersion\":\"2.1.322\",\"runStatus\":\"SUCCEEDED\",\"checks\":"
+                        + PREFLIGHT_CHECKS.formatted("false", "no matching permission denial") + "}"));
+
+        Result result = shell.skeptic("preflight");
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.out()).contains("  FAIL  ssh-read-denied  no matching permission denial\n");
+        assertThat(result.err()).contains("the pre-flight canary failed for claude 2.1.322");
+    }
+
+    @Test
+    void preflightOnAnAppThatDoesNotServeItSaysHowToTurnItOn() {
+        Result result = shell.skeptic("preflight");
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.err()).contains("doesn't serve POST /api/preflight").contains("preflight-api=true");
+    }
+
+    @Test
+    void preflightWithoutClaudeShowsTheAppsReason() {
+        app.preflight(Answer.problem(503, "claude not found (skeptic.review.claude-path or PATH)"));
+
+        Result result = shell.skeptic("preflight");
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.err()).contains("the pre-flight canary can't run: claude not found");
     }
 
     @Test

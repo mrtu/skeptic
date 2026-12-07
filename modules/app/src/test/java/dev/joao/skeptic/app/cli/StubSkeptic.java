@@ -50,7 +50,15 @@ final class StubSkeptic implements AutoCloseable {
         }
 
         static Answer problem(int status, String detail) {
+            return problem(status, detail, null);
+        }
+
+        /** A problem detail with the contract's stable {@code code}, when not null. */
+        static Answer problem(int status, String detail, @Nullable String code) {
             Map<String, Object> problem = new LinkedHashMap<>();
+            if (code != null) {
+                problem.put("code", code);
+            }
             problem.put("type", "about:blank");
             problem.put("title", status == 400 ? "Bad Request" : "Error");
             problem.put("status", status);
@@ -69,6 +77,8 @@ final class StubSkeptic implements AutoCloseable {
     private final Map<Integer, String> prs = new ConcurrentHashMap<>();
     private final Map<String, Answer> cancels = new ConcurrentHashMap<>();
     private final Map<String, String> redirects = new ConcurrentHashMap<>();
+    private final Map<String, Deque<Answer>> refusedStreams = new ConcurrentHashMap<>();
+    private volatile Answer preflight = Answer.problem(404, "Not found");
     private volatile Answer session;
     private volatile Answer meta = Answer.json(200, """
             {"name":"skeptic","version":"1.2.3","features":{"review":true,"overlay":false}}""");
@@ -80,7 +90,7 @@ final class StubSkeptic implements AutoCloseable {
         server.createContext("/", this::handle);
         server.start();
         session = Answer.json(200, "{\"token\":\"" + token + "\",\"expiresAt\":\"2026-12-08T00:00:00Z\"}");
-        enqueue.put("REVIEW", Answer.problem(400, "No handler for REVIEW jobs yet"));
+        enqueue.put("REVIEW", Answer.problem(400, "No handler for REVIEW jobs yet", "NO_HANDLER"));
     }
 
     int port() {
@@ -122,6 +132,18 @@ final class StubSkeptic implements AutoCloseable {
     /** The next connection to {@code /api/jobs/{id}/events} gets these frames, then the stream closes. */
     StubSkeptic stream(String id, String... frames) {
         streams.computeIfAbsent(id, k -> new ArrayDeque<>()).add(List.of(frames));
+        return this;
+    }
+
+    /** The next connection to {@code /api/jobs/{id}/events} gets this answer in place of a stream. */
+    StubSkeptic refuseStream(String id, Answer answer) {
+        refusedStreams.computeIfAbsent(id, k -> new ArrayDeque<>()).add(answer);
+        return this;
+    }
+
+    /** The answer to {@code POST /api/preflight}: 404 by default, as on an app that doesn't serve it. */
+    StubSkeptic preflight(Answer answer) {
+        preflight = answer;
         return this;
     }
 
@@ -251,13 +273,16 @@ final class StubSkeptic implements AutoCloseable {
         if (path.equals("/api/meta") && method.equals("GET")) {
             return meta;
         }
+        if (path.equals("/api/preflight") && method.equals("POST")) {
+            return preflight;
+        }
         if (path.equals("/api/jobs")) {
             if (method.equals("GET")) {
                 return Answer.json(200, jobList);
             }
             String type = JSON.readTree(body).path("type").asString("");
             Answer answer = enqueue.get(type);
-            return answer != null ? answer : Answer.problem(400, "No handler for " + type + " jobs yet");
+            return answer != null ? answer : Answer.problem(400, "No handler for " + type + " jobs yet", "NO_HANDLER");
         }
         Matcher job = JOB.matcher(path);
         if (job.matches()) {
@@ -285,6 +310,15 @@ final class StubSkeptic implements AutoCloseable {
     }
 
     private void stream(HttpExchange exchange, String id) throws IOException {
+        Deque<Answer> refusals = refusedStreams.get(id);
+        @Nullable Answer refusal;
+        synchronized (this) {
+            refusal = refusals == null ? null : refusals.poll();
+        }
+        if (refusal != null) {
+            send(exchange, refusal);
+            return;
+        }
         Deque<List<String>> connections = streams.get(id);
         @Nullable List<String> frames;
         synchronized (this) {

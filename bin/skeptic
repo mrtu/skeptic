@@ -5,10 +5,15 @@
   skeptic sync <N> [--wait]
   skeptic jobs [--pr N] [--limit N]
   skeptic cancel <job>
+  skeptic preflight
   skeptic status
 
 Talks only to 127.0.0.1. The port comes from SKEPTIC_PORT, else `port=` in ~/.skeptic/config, else 7779.
-Strings from the app (titles, event summaries, errors) are printed with control characters removed.
+Strings from the app (titles, event summaries, errors) are printed with control, format (zero-width,
+bidirectional, tag) and surrogate characters removed.
+
+`review` without --wait still waits for the sync, because the review runs on the head the sync fetched. It then
+enqueues the review, prints its id and returns.
 
 Exit codes: 0 done (or the job succeeded), 1 failure, 2 the job needs attention, 64 usage error,
 130 interrupted. Python 3.9+ standard library only.
@@ -46,15 +51,18 @@ TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{32,1024}$")
 INSTANT = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z$")
 
 REQUEST_TIMEOUT = 15.0
+# The pre-flight canary is a short claude run: the app answers when it has ended
+PREFLIGHT_TIMEOUT = 900.0
 # The app sends nothing while a job is quiet. After this long the job is checked and the stream reopened.
-STREAM_IDLE = float(os.environ.get("SKEPTIC_STREAM_IDLE", "300"))
+# SKEPTIC_STREAM_IDLE (seconds) overrides it, read by stream_idle() so a bad value is a clean error.
+STREAM_IDLE = 300.0
 MAX_BODY = 32 * 1024 * 1024
 MAX_LINE = 4 * 1024 * 1024
 RECONNECTS = 5
 REOPEN_PAUSE = 0.5
 
-# Bidirectional overrides and isolates, which can make a terminal line read differently from its bytes
-_BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200E, 0x200F, 0x061C}
+# Answers to the event stream that mean the app is starting or restarting: retried like a dropped connection
+RETRYABLE_STREAM = (502, 503, 504)
 
 
 class CliError(Exception):
@@ -63,12 +71,31 @@ class CliError(Exception):
         self.code = code
 
 
+class StreamUnavailable(http.client.HTTPException):
+    """The event stream answered 502, 503 or 504: retried with the reconnect back-off."""
+
+
+def stream_idle() -> float:
+    """SKEPTIC_STREAM_IDLE in seconds, else 300."""
+    text = os.environ.get("SKEPTIC_STREAM_IDLE")
+    if text is None or text == "":
+        return STREAM_IDLE
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not 0 < value <= 86400:
+        raise CliError("SKEPTIC_STREAM_IDLE must be a number of seconds between 0 and 86400, not " + clean(text))
+    return value
+
+
 # ------------------------------------------------------------------ output
 
 
 def clean(value: Any) -> str:
-    """Untrusted text as one printable line: control, format-direction and surrogate characters removed,
-    line breaks and tabs turned into spaces."""
+    """Untrusted text as one printable line: control (Cc), format (Cf: zero-width, bidirectional overrides and
+    isolates, byte order marks, tag characters) and surrogate characters removed, line breaks and tabs turned into
+    spaces. Format characters can make two strings look alike or a line read differently from its bytes."""
     if value is None:
         return ""
     text = value if isinstance(value, str) else str(value)
@@ -77,8 +104,7 @@ def clean(value: Any) -> str:
         if ch in "\n\r\t  \x85":
             out.append(" ")
             continue
-        category = unicodedata.category(ch)
-        if category in ("Cc", "Cs") or ord(ch) in _BIDI:
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs"):
             continue
         out.append(ch)
     return "".join(out)
@@ -183,6 +209,12 @@ class Response:
         self.status = status
         self.body = body
 
+    def code(self) -> str:
+        """The problem's stable `code` (contract: NO_HANDLER...), or empty."""
+        if isinstance(self.body, dict) and isinstance(self.body.get("code"), str):
+            return self.body["code"]
+        return ""
+
     def detail(self) -> str:
         if isinstance(self.body, dict):
             for key in ("detail", "title"):
@@ -216,7 +248,12 @@ class Api:
         )
 
     def request(
-        self, method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None
+        self,
+        method: str,
+        path: str,
+        body: Optional[Dict[str, Any]] = None,
+        token: Optional[str] = None,
+        timeout: float = REQUEST_TIMEOUT,
     ) -> Response:
         headers = {"Accept": "application/json", "User-Agent": "skeptic-cli"}
         payload = None
@@ -225,7 +262,7 @@ class Api:
             headers["Content-Type"] = "application/json"
             if token is not None:
                 headers["X-Skeptic-Session"] = token
-        conn = self.connect(REQUEST_TIMEOUT)
+        conn = self.connect(timeout)
         try:
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
@@ -299,11 +336,11 @@ def enqueue(api: Api, token: str, kind: str, pr: int, extra: Optional[Dict[str, 
         say(label + " job " + job["id"] + " for PR " + str(pr) + " " + state + " (" + OUT.status(job["status"]) + ")")
         return job
     detail = resp.detail()
-    if resp.status == 400 and detail.startswith("No handler for " + kind):
+    if resp.status == 400 and resp.code() == "NO_HANDLER":
         if kind == "REVIEW":
             raise CliError(
-                "this app can't run reviews yet: it has no handler for REVIEW jobs (the review workflow, WF-2, "
-                "hasn't been installed). The app said: " + detail
+                "this app can't run reviews: it has no handler for REVIEW jobs, because it found no claude when it"
+                " started (skeptic.review.claude-path or PATH, see its log). The app said: " + detail
             )
         raise CliError("this app can't run " + label + " jobs: it has no handler for them. The app said: " + detail)
     if resp.status == 403:
@@ -370,7 +407,7 @@ class Follower:
 
     def stream_once(self) -> Optional[Dict[str, Any]]:
         """Reads one connection. Returns the job on `end`, None when the stream closed or went quiet before it."""
-        conn = self.api.connect(STREAM_IDLE)
+        conn = self.api.connect(stream_idle())
         try:
             headers = {"Accept": "text/event-stream", "User-Agent": "skeptic-cli"}
             if self.last_sequence:
@@ -381,6 +418,8 @@ class Follower:
                 raise CliError("no job " + self.job_id)
             if 300 <= resp.status < 400:
                 raise CliError("the app answered the event stream with a redirect (" + str(resp.status) + ")")
+            if resp.status in RETRYABLE_STREAM:
+                raise StreamUnavailable("the event stream answered " + str(resp.status))
             if resp.status != 200:
                 raise CliError("the app refused the event stream (" + str(resp.status) + ")")
             name, data, event_id = "message", [], None  # type: Tuple[str, List[str], Optional[str]]
@@ -590,8 +629,36 @@ def cmd_review(api: Api, args: argparse.Namespace) -> int:
         if isinstance(path, str) and path:
             say("Review file: " + clean(path))
         else:
-            warn("the review succeeded but the app reports no review file for PR " + str(args.pr))
+            warn("the review succeeded but GET /api/prs/" + str(args.pr) + " has no reviewFilePath")
     return outcome_code(final["status"])
+
+
+def cmd_preflight(api: Api, args: argparse.Namespace) -> int:
+    token = session_token(api)
+    say("Running the pre-flight canary: a short claude run that checks the review sandbox")
+    resp = api.request("POST", "/api/preflight", None, token, timeout=PREFLIGHT_TIMEOUT)
+    if resp.status == 404:
+        raise CliError(
+            "this app doesn't serve POST /api/preflight. Start it with --skeptic.review.preflight-api=true, as"
+            " ops/install.sh does"
+        )
+    if resp.status == 409:
+        raise CliError("a pre-flight canary is already running: " + resp.detail())
+    if resp.status == 503:
+        raise CliError("the pre-flight canary can't run: " + resp.detail())
+    result = resp.body
+    if resp.status != 200 or not isinstance(result, dict) or not isinstance(result.get("passed"), bool):
+        raise CliError("the app refused the pre-flight canary (" + str(resp.status) + "): " + resp.detail())
+    version = clean(result.get("cliVersion"))
+    checks = [c for c in result.get("checks") or [] if isinstance(c, dict)]
+    for check in checks:
+        mark = "ok  " if check.get("passed") is True else "FAIL"
+        say("  " + mark + "  " + clean(check.get("name")) + "  " + clean(check.get("detail")))
+    if result["passed"]:
+        say("Pre-flight canary passed for claude " + version + ": reviews can run")
+        return EXIT_OK
+    warn("the pre-flight canary failed for claude " + version + ": reviews stay refused until it passes")
+    return EXIT_FAILED
 
 
 def pr_detail(api: Api, pr: int) -> Dict[str, Any]:
@@ -650,6 +717,9 @@ def parser() -> Parser:
     cancel.add_argument("job", metavar="JOB")
     cancel.set_defaults(run=cmd_cancel)
 
+    preflight = sub.add_parser("preflight", help="run the pre-flight canary that reviews need to have passed")
+    preflight.set_defaults(run=cmd_preflight)
+
     status = sub.add_parser("status", help="is the app running, and which version")
     status.set_defaults(run=cmd_status)
     return p
@@ -664,6 +734,7 @@ def main(argv: List[str]) -> int:
     args = parser().parse_args(argv)
     run: Callable[[Api, argparse.Namespace], int] = args.run
     try:
+        stream_idle()
         host, port = settings()
         return run(Api(host, port), args)
     except CliError as e:

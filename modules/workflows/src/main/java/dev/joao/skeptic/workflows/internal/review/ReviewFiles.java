@@ -125,6 +125,18 @@ public final class ReviewFiles {
         }
     }
 
+    /** Deletes {@code dir} and everything under it, without following links. Missing is fine. */
+    public static void deleteTree(Path dir) throws IOException {
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(dir)) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
+    }
+
     /**
      * Writes {@code control/mcp.json} for a resumed run, which needs a fresh token (the first one was revoked when the
      * job stopped). Same shape as the run directory builder's: {@code mcpServers.skeptic} with the bearer header,

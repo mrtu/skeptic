@@ -9,8 +9,9 @@
 #
 # Layout: ~/.skeptic/app/skeptic.jar (what launchd runs), ~/.skeptic/app/recorder (the jar unpacked, the plain
 # classpath of the gh and linear recorder wrappers), ~/.skeptic/logs, ~/.skeptic/config (port=, read by
-# bin/skeptic). The database and run directories stay in ~/.skeptic.
-# SKEPTIC_GRADLEW and SKEPTIC_START_TIMEOUT (seconds, default 120) exist for tests.
+# bin/skeptic). The database and run directories stay in ~/.skeptic, which is made owner-only (0700).
+# SKEPTIC_GRADLEW, SKEPTIC_START_TIMEOUT (seconds, default 120), SKEPTIC_STOP_TIMEOUT (seconds the old agent gets to
+# exit, default 40) and SKEPTIC_BOOTSTRAP_PAUSE (seconds between bootstrap attempts, default 2) exist for tests.
 set -eu
 
 label=dev.joao.skeptic
@@ -18,6 +19,10 @@ ops_dir=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$ops_dir")
 gradlew=${SKEPTIC_GRADLEW:-$repo/gradlew}
 start_timeout=${SKEPTIC_START_TIMEOUT:-120}
+# Longer than launchd's 20 s exit timeout and the app's own up-to-20 s wait for running jobs
+stop_timeout=${SKEPTIC_STOP_TIMEOUT:-40}
+bootstrap_pause=${SKEPTIC_BOOTSTRAP_PAUSE:-2}
+bootstrap_attempts=5
 
 die() {
     echo "install.sh: $*" >&2
@@ -171,14 +176,41 @@ check_recorder() {
 
 stop_agent() {
     if agent_loaded; then
-        launchctl bootout "$domain/$label" || true
+        # A failed bootout is retried by waiting: the agent may already be on its way out
+        launchctl bootout "$domain/$label" || echo "launchctl bootout failed, waiting for the agent to exit" >&2
         # bootout returns before the process is gone, and bootstrap fails while it's still there
-        i=0
-        while agent_loaded && [ $i -lt 100 ]; do
+        deadline=$(($(date +%s) + stop_timeout))
+        while agent_loaded; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "install.sh: the old agent is still loaded after $stop_timeout s, trying to load the new one anyway" >&2
+                break
+            fi
             sleep 0.2
-            i=$((i + 1))
         done
     fi
+}
+
+# launchctl bootstrap fails while the old agent is still exiting: try a few times before giving up
+bootstrap_agent() {
+    attempt=1
+    while :; do
+        if launchctl bootstrap "$domain" "$plist"; then
+            return 0
+        fi
+        if [ "$attempt" -ge "$bootstrap_attempts" ]; then
+            die "launchctl bootstrap $domain $plist failed $bootstrap_attempts times. The new app is installed but not running. Check 'launchctl print $domain/$label', run 'launchctl bootout $domain/$label' if it is still loaded, then run ops/install.sh again"
+        fi
+        echo "launchctl bootstrap failed (attempt $attempt of $bootstrap_attempts), retrying in $bootstrap_pause s" >&2
+        sleep "$bootstrap_pause"
+        attempt=$((attempt + 1))
+    done
+}
+
+# ~/.skeptic holds the database, logs and run directories (review files, traces): owner-only
+make_dirs() {
+    mkdir -p "$home_dir"
+    chmod 700 "$home_dir"
+    mkdir -p "$app_dir" "$log_dir" "$agents_dir"
 }
 
 swap() {
@@ -269,13 +301,13 @@ else
         say "built $jar"
     fi
 fi
-step "create $app_dir, $log_dir and $agents_dir" mkdir -p "$home_dir" "$app_dir" "$log_dir" "$agents_dir"
+step "create $home_dir (owner-only), $app_dir, $log_dir and $agents_dir" make_dirs
 step "unpack the jar into $app_dir.new and check that the recorder class starts from it" stage
-step "stop the running agent ($domain/$label), if loaded" stop_agent
+step "stop the running agent ($domain/$label), if loaded, waiting up to $stop_timeout s for it to exit" stop_agent
 step "move $app_dir.new to $app_dir" swap
 step "write port=$port to $config" write_config
 step "write $plist (recorder classpath $recorder_classpath, PATH $agent_path)" write_plist
-step "load the agent: launchctl bootstrap $domain $plist" launchctl bootstrap "$domain" "$plist"
+step "load the agent: launchctl bootstrap $domain $plist" bootstrap_agent
 if $wait_for_app; then
     step "wait up to $start_timeout s for the app to answer on port $port" wait_until_ready
 fi

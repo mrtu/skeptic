@@ -1,6 +1,7 @@
 package dev.joao.skeptic.workflows.review;
 
 import dev.joao.skeptic.ai.runner.RunOutcome;
+import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
@@ -19,9 +20,12 @@ import javax.sql.DataSource;
  */
 public interface ReviewRuns {
 
-    /** The SQLite store in {@code skeptic.db} (tables of {@code V003__review.sql}). */
-    static ReviewRuns sqlite(DataSource dataSource) {
-        return new ReviewRunRepository(dataSource);
+    /**
+     * The SQLite store in {@code skeptic.db} (tables of {@code V003__review.sql} and {@code V006}). Submissions are
+     * read from the findings store, which records them by job.
+     */
+    static ReviewRuns sqlite(DataSource dataSource, FindingQuery findings) {
+        return new ReviewRunRepository(dataSource, findings);
     }
 
     Optional<ReviewRun> find(JobId job);
@@ -33,7 +37,10 @@ public interface ReviewRuns {
 
     List<CanaryHit> canaryHits(JobId job);
 
-    /** Findings the agent submitted during the job, in submission order. A resubmitted id keeps its latest form. */
+    /**
+     * Findings the agent submitted during the job, in submission order. A resubmitted id keeps its latest form. The
+     * findings store's {@link FindingQuery#submissions}.
+     */
     List<FindingSubmission> submissions(JobId job);
 
     /**
@@ -41,6 +48,9 @@ public interface ReviewRuns {
      *
      * @param reviewName the review file's name when one existed at job start
      * @param previousSha256 SHA-256 of {@code previous.md}, empty when there was no review file
+     * @param model the model the run used, empty on runs recorded before FIX-6
+     * @param effort the effort the run used, empty on runs recorded before FIX-6
+     * @param sessionId the claude session, stored as soon as {@code system/init} reports it
      * @param costUsd the sum of the job's call costs
      * @param lintOutput the last lint output
      * @param conflictDiff the three-way diff of a promotion conflict
@@ -54,6 +64,8 @@ public interface ReviewRuns {
             Optional<String> skillSha256,
             Optional<String> reviewName,
             Optional<String> previousSha256,
+            Optional<String> model,
+            Optional<String> effort,
             Optional<String> sessionId,
             double sessionCostUsd,
             double costUsd,
@@ -65,7 +77,55 @@ public interface ReviewRuns {
             Optional<Path> promotedPath,
             Optional<String> promotedSha256,
             Instant startedAt,
-            Optional<Instant> finishedAt) {}
+            Optional<Instant> finishedAt) {
+
+        /** A run recorded before the model and effort were (FIX-6): both empty. */
+        public ReviewRun(
+                JobId job,
+                PrNumber pr,
+                CommitSha head,
+                CommitSha mergeBase,
+                Path runDirectory,
+                Optional<String> skillSha256,
+                Optional<String> reviewName,
+                Optional<String> previousSha256,
+                Optional<String> sessionId,
+                double sessionCostUsd,
+                double costUsd,
+                JobStatus status,
+                Optional<String> reasonCode,
+                Optional<String> reason,
+                Optional<String> lintOutput,
+                Optional<String> conflictDiff,
+                Optional<Path> promotedPath,
+                Optional<String> promotedSha256,
+                Instant startedAt,
+                Optional<Instant> finishedAt) {
+            this(
+                    job,
+                    pr,
+                    head,
+                    mergeBase,
+                    runDirectory,
+                    skillSha256,
+                    reviewName,
+                    previousSha256,
+                    Optional.empty(),
+                    Optional.empty(),
+                    sessionId,
+                    sessionCostUsd,
+                    costUsd,
+                    status,
+                    reasonCode,
+                    reason,
+                    lintOutput,
+                    conflictDiff,
+                    promotedPath,
+                    promotedSha256,
+                    startedAt,
+                    finishedAt);
+        }
+    }
 
     /** One {@code claude} call: {@code review}, {@code repair} or {@code resume}. */
     record Call(

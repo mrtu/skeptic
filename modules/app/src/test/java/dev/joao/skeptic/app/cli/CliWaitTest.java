@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * {@code --wait}: progress streamed from {@code /api/jobs/{id}/events}, one line per event, the final status mapped
@@ -172,7 +173,49 @@ class CliWaitTest {
         Result result = shell.skeptic("review", Integer.toString(PR), "--wait");
 
         assertThat(result.exit()).as("%s", result).isZero();
-        assertThat(result.err()).contains("the app reports no review file for PR " + PR);
+        assertThat(result.err()).contains("the review succeeded but GET /api/prs/" + PR + " has no reviewFilePath");
+    }
+
+    @Test
+    void aStreamThatAnswers503WhileTheAppRestartsIsRetried() {
+        String done = job(SYNC, "SYNC", PR, "SUCCEEDED");
+        app
+                .onEnqueue("SYNC", Answer.json(202, job(SYNC, "SYNC", PR, "QUEUED")))
+                .job(SYNC, job(SYNC, "SYNC", PR, "RUNNING"))
+                .refuseStream(SYNC, Answer.problem(503, "starting"))
+                .refuseStream(SYNC, Answer.problem(503, "starting"))
+                .stream(SYNC, eventFrame(SYNC, 1, "stage", "after the restart"), endFrame(done));
+
+        Result result = shell.skeptic("sync", Integer.toString(PR), "--wait");
+
+        assertThat(result.exit()).as("%s", result).isZero();
+        assertThat(result.out()).contains("  sync  stage  after the restart");
+        assertThat(app.requests("GET", "/api/jobs/" + SYNC + "/events")).hasSize(3);
+    }
+
+    @Test
+    void aStreamRefusedOtherwiseIsNotRetried() {
+        app.onEnqueue("SYNC", Answer.json(202, job(SYNC, "SYNC", PR, "QUEUED")))
+                .job(SYNC, job(SYNC, "SYNC", PR, "RUNNING"))
+                .refuseStream(SYNC, Answer.problem(500, "broken"));
+
+        Result result = shell.skeptic("sync", Integer.toString(PR), "--wait");
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.err()).contains("the app refused the event stream (500)");
+        assertThat(app.requests("GET", "/api/jobs/" + SYNC + "/events")).hasSize(1);
+    }
+
+    @ParameterizedTest(name = "SKEPTIC_STREAM_IDLE={0}")
+    @ValueSource(strings = {"abc", "-5", "0", "nan", "1e9"})
+    void aBadStreamIdleIsACleanError(String value) {
+        Result result = shell.env("SKEPTIC_STREAM_IDLE", value).skeptic("status");
+
+        assertThat(result.exit()).as("%s", result).isEqualTo(1);
+        assertThat(result.err())
+                .startsWith("skeptic: SKEPTIC_STREAM_IDLE must be a number of seconds")
+                .doesNotContain("Traceback");
+        assertThat(app.requests()).isEmpty();
     }
 
     @Test

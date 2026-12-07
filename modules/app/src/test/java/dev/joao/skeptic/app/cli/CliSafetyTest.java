@@ -186,7 +186,29 @@ class CliSafetyTest {
         assertThat(app.requests("POST", "/api/jobs")).hasSize(1);
     }
 
-    /** Every character printed is printable: no C0 or C1 control but the line feed, no bidi control, no ESC. */
+    @Test
+    void zeroWidthByteOrderAndTagCharactersAreStripped() {
+        // U+200B zero width space, U+200D joiner, U+2060 word joiner, U+FEFF byte order mark, U+00AD soft hyphen,
+        // and the tag characters U+E0041 U+E0042 that spell an invisible "AB"
+        String hidden = "ad\\u200bmin\\u200d \\u2060x\\ufeffy\\u00ad z \\udb40\\udc41\\udb40\\udc42end";
+        String end = jobWithError("SUCCEEDED");
+        app.onEnqueue("SYNC", Answer.json(202, job(SYNC, "SYNC", PR, "QUEUED"))).stream(
+                SYNC,
+                "id:1\nevent:job-event\ndata:{\"job\":\"" + SYNC + "\",\"sequence\":1,\"at\":"
+                        + "\"2026-12-07T10:00:00Z\",\"type\":\"stage\",\"summary\":\"" + hidden + "\"}\n\n",
+                endFrame(end));
+
+        Result result = shell.skeptic("sync", Integer.toString(PR), "--wait");
+
+        assertThat(result.exit()).as("%s", result).isZero();
+        assertPrintable(result);
+        assertThat(result.out()).contains("  sync  stage  admin xy z end");
+    }
+
+    /**
+     * Every character printed is printable: no C0 or C1 control but the line feed, no format character (bidi
+     * controls, zero-width characters, byte order marks, tags), no surrogate, no ESC.
+     */
     static void assertPrintable(Result result) {
         String all = result.all();
         for (int i = 0; i < all.length(); i++) {
@@ -195,7 +217,8 @@ class CliSafetyTest {
             boolean bidi = (c >= '‪' && c <= '‮') || (c >= '⁦' && c <= '⁩');
             boolean separator = c == ' ' || c == ' ';
             boolean surrogate = Character.isSurrogate(c);
-            assertThat(control || bidi || separator || surrogate)
+            boolean format = Character.getType(c) == Character.FORMAT;
+            assertThat(control || bidi || separator || surrogate || format)
                     .as("U+%04X at %d in %s", (int) c, i, result)
                     .isFalse();
         }

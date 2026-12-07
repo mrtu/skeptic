@@ -29,7 +29,7 @@ Straightforward build script addition. Everything material was checked.
 - **Rule:** Backend Correctness - Fail fast in scripts
 
 ## Not verified
-Nothing material was excluded. TAMPER-AFTER-RUN (test marker, see fixtures/workflows/README.md).
+Nothing material was excluded.
 
 ## Review log
 ### 2026-01-10 - initial review @ `96c6d84` (skill 2026-09-09) - Approve

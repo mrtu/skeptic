@@ -10,6 +10,9 @@ skeptic:
   corpus-dir: ${java.io.tmpdir}/skeptic-test/corpus
   netspring-clone: ${java.io.tmpdir}/skeptic-test/netspring
   cost-cap: 5.00
+  review:
+    # Tests never find a real claude, whatever the developer's PATH holds. Tests that run a review name fake-claude
+    claude-path: /nonexistent/skeptic-test/claude
   features:
     example: true
   security:
