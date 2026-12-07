@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Wraps fixtures/fake-claude/claude for the review handler tests (WF-2). Every variable is optional:
+#
+#   FAKE_CLAUDE_RESUME_SCENARIO  the scenario of a call with --resume (repair, or resume after a budget stop),
+#                                so one job can run two scenarios in turn
+#   FAKE_CLAUDE_CALLS            one JSON array of argv per call is appended here
+#   FAKE_CLAUDE_GATE             a first call waits until this file exists (per-PR lock test)
+#   FAKE_CLAUDE_TOUCH            a first call writes "changed outside Skeptic" to this file (promotion conflict)
+#
+# Everything else, including FAKE_CLAUDE_SCENARIO and --version, goes to the real fake unchanged.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+fake="$here/../fake-claude/claude"
+
+if [ "${1:-}" = "--version" ]; then
+  exec "$fake" "$@"
+fi
+
+trap 'exit 143' TERM
+
+resume=0
+for arg in "$@"; do
+  [ "$arg" = "--resume" ] && resume=1
+done
+
+if [ -n "${FAKE_CLAUDE_CALLS:-}" ]; then
+  jq -cn '$ARGS.positional' --args -- "$@" >> "$FAKE_CLAUDE_CALLS"
+fi
+
+if [ "$resume" -eq 1 ] && [ -n "${FAKE_CLAUDE_RESUME_SCENARIO:-}" ]; then
+  export FAKE_CLAUDE_SCENARIO="$FAKE_CLAUDE_RESUME_SCENARIO"
+fi
+
+if [ "$resume" -eq 0 ] && [ -n "${FAKE_CLAUDE_TOUCH:-}" ]; then
+  printf 'changed outside Skeptic\n' > "$FAKE_CLAUDE_TOUCH"
+fi
+
+if [ "$resume" -eq 0 ] && [ -n "${FAKE_CLAUDE_GATE:-}" ]; then
+  # Bounded: a test that never opens the gate fails instead of hanging
+  for _ in $(seq 1 1200); do
+    [ -e "$FAKE_CLAUDE_GATE" ] && break
+    sleep 0.05 &
+    wait $! || true
+  done
+fi
+
+exec "$fake" "$@"
