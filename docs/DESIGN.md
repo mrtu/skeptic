@@ -629,7 +629,7 @@ Skeptic aborts the job, before most of the spend, if any of these fails:
 - `system/init` lists the `skeptic` MCP server as connected.
 - `system/init`'s `skills` array contains `code-review` (S5: this is where a loaded skill shows).
 - The expanded skill text is not in stream-json. It is in the session transcript, `config/projects/<slug>/<session>.jsonl`, starting "Base directory for this skill: <dir>", and that directory must be the run's copy (AI-4). `system/init` lists the bundled `code-review` even when the copy didn't load.
-- Only positions the skill controls are trusted, because the preamble output carries PR text: `Skill version: <version of the copy>` must appear before the preamble fence under `## Input`, and the first line inside that fence must not be exactly `not-a-pr` (the script's report starts `# PR #<n> Review`). No fence fails closed.
+- Only positions the skill controls are trusted, because the preamble output carries PR text: `Skill version: <version of the copy>` must appear before the preamble fence under `## Input`, and the first line inside that fence must not be `not-a-pr` or start with `not-a-pr: ` (SKL-1 prints the first line of the script's stderr after it. The script's report starts `# PR #<n> Review`). No fence fails closed.
 - The preamble output names `Reviewed at head` equal to the pinned head. Checked by WF-2 at reconcile (section 7.7, step 1), on the snapshot of the review file, not by the runner.
 
 While running:
@@ -684,7 +684,8 @@ These are approved by the user. Each one keeps manual runs behaving as today.
 
 1. **`SKILL.md:36`:** "save it to the path in the Review file section of the context output", in place of the hard-coded path. `pr_context.sh` already builds that path from `REVIEWS_DIR`, so the default is unchanged.
 2. **`review_lint.py`:** accept a third log-entry kind, `human pass`, with the same row rules as `re-review` (R022, R024, R025). The `SKILL.md` Review log section documents it.
-3. **`SKILL.md` preamble (optional):** print the reason before `not-a-pr` (for example, the first line of stderr), so a failure is diagnosable in any run.
+3. **`SKILL.md` preamble (optional):** print the reason with `not-a-pr` (for example, the first line of stderr), so a failure is diagnosable in any run. Done in SKL-1 as `not-a-pr: <reason>`.
+4. **`pr_context.sh` renderer:** `python3 -I` so a module planted in the checkout (for example `json.py` on a PR branch) is never imported (SKL-1, found by the wave 2a review).
 
 Recording and replaying CLI calls needs no skill edit. `--fixture` stays a test feature.
 
