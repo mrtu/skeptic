@@ -1,0 +1,24 @@
+{
+  "pr": 101,
+  "title": "Add widget cache",
+  "url": "https://github.com/example/minispring/pull/101",
+  "author": "alice",
+  "state": "OPEN",
+  "base_ref": "master",
+  "stack": {"down": [{"number": 100, "title": "Widget model", "head_ref": "widget-model"}], "up": []},
+  "review_threads": [
+    {"resolved": false, "author": "bob", "path": "src/main/java/demo/WidgetCache.java", "line": 12, "snippet": "Is this thread-safe?"},
+    {"resolved": true, "author": "carol", "path": "", "line": null, "snippet": "Please split this PR."}
+  ],
+  "ci": [
+    {"name": "build", "conclusion": "SUCCESS"},
+    {"name": "checkstyle", "conclusion": "NEUTRAL"},
+    {"name": "codecov/patch", "conclusion": "PENDING"},
+    {"name": "deploy-preview", "conclusion": "EXPECTED"},
+    {"name": "integration", "conclusion": "FAILURE"},
+    {"name": "lint", "conclusion": "SUCCESS"},
+    {"name": "security", "conclusion": "TIMED_OUT"},
+    {"name": "unit", "conclusion": "ERROR"}
+  ],
+  "linear_ids": ["OA-1234"]
+}

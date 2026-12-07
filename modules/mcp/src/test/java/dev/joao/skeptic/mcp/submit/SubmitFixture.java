@@ -201,7 +201,7 @@ final class SubmitFixture {
     }
 
     /** Records the name of every git port method called, and the path for {@code blob}. */
-    static final class RecordingGit implements GitObjects, DiffSource {
+    static class RecordingGit implements GitObjects, DiffSource {
         final InMemoryGit delegate;
         final List<String> calls = new ArrayList<>();
 

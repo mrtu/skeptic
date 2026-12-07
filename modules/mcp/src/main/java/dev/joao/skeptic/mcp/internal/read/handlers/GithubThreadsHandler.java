@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.pr.ReviewThread;
 import dev.joao.skeptic.core.pr.ThreadComment;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
+import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -27,13 +28,11 @@ public final class GithubThreadsHandler implements ToolHandler {
 
     @Override
     public ToolResult execute(ReviewScope scope, JsonNode args) {
-        PrSnapshot snapshot = snapshots
-                .at(scope.pr(), scope.head())
-                .orElseGet(() -> snapshots.latest(scope.pr()).orElse(null));
-
-        if (snapshot == null) {
-            return ToolResult.error("not_found", "No snapshot found for PR " + scope.pr());
+        Optional<PrSnapshot> pinned = Pinned.snapshot(snapshots, scope);
+        if (pinned.isEmpty()) {
+            return Pinned.noSnapshot(scope);
         }
+        PrSnapshot snapshot = pinned.get();
 
         ObjectNode result = mapper.createObjectNode();
         ArrayNode threads = result.putArray("threads");
@@ -41,8 +40,9 @@ public final class GithubThreadsHandler implements ToolHandler {
         for (ReviewThread thread : snapshot.context().threads()) {
             ObjectNode threadNode = threads.addObject();
             threadNode.put("id", thread.id());
+            // A thread on the whole PR has no path or line, and the output schema makes both optional
             thread.path().ifPresent(p -> threadNode.put("path", p.value()));
-            thread.line().ifPresent(line -> threadNode.put("line", line));
+            thread.line().filter(line -> line >= 1).ifPresent(line -> threadNode.put("line", line));
             threadNode.put("resolved", thread.resolved());
 
             ArrayNode comments = threadNode.putArray("comments");

@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
+import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -25,13 +26,11 @@ public final class GithubChecksHandler implements ToolHandler {
 
     @Override
     public ToolResult execute(ReviewScope scope, JsonNode args) {
-        PrSnapshot snapshot = snapshots
-                .at(scope.pr(), scope.head())
-                .orElseGet(() -> snapshots.latest(scope.pr()).orElse(null));
-
-        if (snapshot == null) {
-            return ToolResult.error("not_found", "No snapshot found for PR " + scope.pr());
+        Optional<PrSnapshot> pinned = Pinned.snapshot(snapshots, scope);
+        if (pinned.isEmpty()) {
+            return Pinned.noSnapshot(scope);
         }
+        PrSnapshot snapshot = pinned.get();
 
         ObjectNode result = mapper.createObjectNode();
         ArrayNode checks = result.putArray("checks");
@@ -39,9 +38,9 @@ public final class GithubChecksHandler implements ToolHandler {
         for (CiCheck check : snapshot.context().ciChecks()) {
             ObjectNode checkNode = checks.addObject();
             checkNode.put("name", check.name());
-            checkNode.put("conclusion", check.status());
-            checkNode.put("status", check.status());
-            // detailsUrl would come from GitHub API - omit for now
+            checkNode.put("conclusion", CiStatus.conclusion(check.status()));
+            checkNode.put("status", CiStatus.runStatus(check.status()));
+            // Sync records no details URL, so detailsUrl is omitted
         }
 
         return ToolResult.success(result);

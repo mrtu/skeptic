@@ -106,6 +106,6 @@ class GithubPrHandlerTest {
 
         assertFalse(result.isSuccess());
         assertEquals("not_found", result.error().get().code());
-        assertTrue(result.error().get().message().contains("No snapshot found"));
+        assertTrue(result.error().get().message().contains("No sync snapshot for PR 999"));
     }
 }

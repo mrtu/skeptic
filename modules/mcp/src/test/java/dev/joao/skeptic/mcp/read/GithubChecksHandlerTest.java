@@ -45,7 +45,9 @@ class GithubChecksHandlerTest {
         JsonNode checks = result.data().get().get("checks");
         assertEquals(2, checks.size());
         assertEquals("test", checks.get(0).get("name").asString());
-        assertEquals("success", checks.get(0).get("status").asString());
+        assertEquals("completed", checks.get(0).get("status").asString());
+        assertEquals("success", checks.get(0).get("conclusion").asString());
+        assertEquals("failure", checks.get(1).get("conclusion").asString());
     }
 
     @Test

@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.finding.AnchorInput;
 import dev.joao.skeptic.core.finding.HintKind;
 import dev.joao.skeptic.core.finding.HintSubmission;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.finding.SubmissionResult;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -17,19 +18,23 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * {@code submit_hint} (DESIGN §8.2): a kind of the five, an optional anchor resolved like a finding's, and
- * text the registry has already limited to 1,000 characters. The text is stored as given.
+ * text the registry has already limited to 1,000 characters. The text is stored as given. One job may store at
+ * most {@link HintQuota}'s number of hints.
  */
 public final class SubmitHintHandler implements ToolHandler {
     private final SubmissionSink sink;
     private final GitObjects git;
     private final DiffSource diffs;
     private final ObjectMapper mapper;
+    private final HintQuota quota;
 
-    public SubmitHintHandler(SubmissionSink sink, GitObjects git, DiffSource diffs, ObjectMapper mapper) {
+    public SubmitHintHandler(
+            SubmissionSink sink, GitObjects git, DiffSource diffs, ObjectMapper mapper, HintQuota quota) {
         this.sink = sink;
         this.git = git;
         this.diffs = diffs;
         this.mapper = mapper;
+        this.quota = quota;
     }
 
     @Override
@@ -49,7 +54,7 @@ public final class SubmitHintHandler implements ToolHandler {
         if (anchorNode.isObject()) {
             try {
                 anchor = new AnchorChecker(new ScopeFiles(git, diffs, scope)).anchor("anchor", anchorNode, errors);
-            } catch (IllegalArgumentException e) {
+            } catch (ScopeFiles.DiffUnavailable e) {
                 return Results.unavailable();
             }
         }
@@ -57,7 +62,17 @@ public final class SubmitHintHandler implements ToolHandler {
             return Results.rejected(mapper, errors);
         }
         Optional<String> unit = Args.string(args, "unit");
-        return Results.submission(mapper, sink.submitHint(scope, new HintSubmission(kind.get(), anchor, unit, text)));
+        if (!quota.take(scope.job())) {
+            return Results.rejected(
+                    mapper,
+                    List.of("this review already stored " + quota.max() + " hints, the most one review may. Keep"
+                            + " the hints that matter most in the findings instead"));
+        }
+        SubmissionResult result = sink.submitHint(scope, new HintSubmission(kind.get(), anchor, unit, text));
+        if (result instanceof SubmissionResult.Rejected) {
+            quota.giveBack(scope.job());
+        }
+        return Results.submission(mapper, result);
     }
 
     static Optional<HintKind> kind(String text) {

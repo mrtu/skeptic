@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.overlay.ProposalKind;
 import dev.joao.skeptic.core.overlay.ProposalSink;
+import dev.joao.skeptic.mcp.internal.submit.HintQuota;
 import dev.joao.skeptic.mcp.internal.submit.OverlayProposalHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitDispositionHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitFindingHandler;
@@ -139,7 +140,8 @@ final class SinkOnlyTest {
                 DiffSource.class,
                 ObjectMapper.class,
                 boolean.class,
-                ProposalKind.class);
+                ProposalKind.class,
+                HintQuota.class);
         Stream<Class<?>[]> parameters = Stream.concat(
                 Arrays.stream(SubmitTools.class.getMethods())
                         .filter(m -> Modifier.isStatic(m.getModifiers()))

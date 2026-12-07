@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Side;
+import dev.joao.skeptic.mcp.internal.read.Blobs;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -20,7 +21,7 @@ import java.util.Optional;
  */
 final class ScopeFiles {
     /** Largest blob an anchor may point into, as for the {@code source} tool. */
-    static final int MAX_BLOB_BYTES = 2 * 1024 * 1024;
+    static final int MAX_BLOB_BYTES = Blobs.MAX_BYTES;
 
     private final GitObjects git;
     private final DiffSource diffs;
@@ -37,13 +38,29 @@ final class ScopeFiles {
     /**
      * The PR diff.
      *
-     * @throws IllegalArgumentException when the scope's commits are unknown or share no history
+     * @throws DiffUnavailable when the scope's commits are unknown or share no history
      */
     PrDiff diff() {
         if (diff.isEmpty()) {
-            diff = Optional.of(diffs.diff(scope.base(), scope.head()));
+            try {
+                diff = Optional.of(diffs.diff(scope.base(), scope.head()));
+            } catch (IllegalArgumentException e) {
+                throw new DiffUnavailable(e);
+            }
         }
         return diff.orElseThrow();
+    }
+
+    /**
+     * The PR diff of the scope's commits cannot be computed. An infrastructure fault the handlers report as
+     * {@code unavailable}. Only {@link #diff()} throws it, so a bad argument never reads as "try again later".
+     */
+    static final class DiffUnavailable extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        DiffUnavailable(Throwable cause) {
+            super("PR diff unavailable", cause);
+        }
     }
 
     CommitSha commit(Side side) {
@@ -55,13 +72,15 @@ final class ScopeFiles {
     }
 
     private FileText read(Side side, RepoPath path) {
-        Optional<byte[]> blob = git.blob(commit(side), path);
-        if (blob.isEmpty()) {
-            return new FileText.Missing();
-        }
-        byte[] bytes = blob.get();
-        if (bytes.length > MAX_BLOB_BYTES) {
-            return new FileText.TooLarge(bytes.length);
+        byte[] bytes;
+        switch (Blobs.read(git, commit(side), path, MAX_BLOB_BYTES)) {
+            case Blobs.Blob.Missing m -> {
+                return new FileText.Missing();
+            }
+            case Blobs.Blob.TooLarge t -> {
+                return new FileText.TooLarge(t.bytes());
+            }
+            case Blobs.Blob.Content c -> bytes = c.bytes();
         }
         for (byte b : bytes) {
             if (b == 0) {
@@ -82,7 +101,7 @@ final class ScopeFiles {
     sealed interface FileText {
         record Missing() implements FileText {}
 
-        record TooLarge(int bytes) implements FileText {}
+        record TooLarge(long bytes) implements FileText {}
 
         record Binary() implements FileText {}
 

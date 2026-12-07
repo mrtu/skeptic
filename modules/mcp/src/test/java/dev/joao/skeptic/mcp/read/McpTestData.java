@@ -46,8 +46,9 @@ final class McpTestData {
             CommitSha head,
             CommitSha mergeBase,
             PrContext context) {
+        // PrSnapshot's order is head, merge-base, base tip
         return new PrSnapshot(
-                pr, title, author, url, baseRef, base, head, mergeBase, new MutableClock().instant(), context);
+                pr, title, author, url, baseRef, head, mergeBase, base, new MutableClock().instant(), context);
     }
 
     static CiCheck ciCheck(String name, String status) {

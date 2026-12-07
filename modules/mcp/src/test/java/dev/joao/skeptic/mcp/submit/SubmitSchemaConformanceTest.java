@@ -160,6 +160,11 @@ final class SubmitSchemaConformanceTest {
             target = (ObjectNode) child;
         }
         String field = segments[segments.length - 1];
+        if (field.endsWith("[]") && rule.equals("maxLength")) {
+            // A rule on each item of an array of strings, such as files[]
+            ((ArrayNode) target.get(field.substring(0, field.length() - 2))).set(0, "x".repeat(limit.asInt() + 1));
+            return;
+        }
         switch (rule) {
             case "allowedValues" -> target.put(field, "not-allowed");
             case "pattern" -> target.put(field, "!!");

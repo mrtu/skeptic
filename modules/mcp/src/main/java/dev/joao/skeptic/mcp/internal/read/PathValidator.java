@@ -48,12 +48,26 @@ public final class PathValidator {
             return Optional.of(ToolResult.error("invalid_path", "NUL bytes not allowed"));
         }
 
+        // Refuse control characters: git would need them quoted, and line-based git plumbing cannot carry them
+        Optional<Integer> control =
+                path.codePoints().filter(Character::isISOControl).boxed().findFirst();
+        if (control.isPresent()) {
+            return Optional.of(ToolResult.error(
+                    "invalid_path",
+                    String.format(
+                            "Control character U+%04X not allowed in paths. Give the path as git prints it with"
+                                    + " core.quotePath off, with no newline, tab or other control character",
+                            control.get())));
+        }
+
         // Try to construct a RepoPath - this will validate segment rules
         try {
             RepoPath.of(path);
             return Optional.empty();
         } catch (IllegalArgumentException e) {
-            return Optional.of(ToolResult.error("invalid_path", "Invalid path: " + e.getMessage()));
+            // RepoPath's message echoes the path, which is untrusted: say what is wrong without it
+            return Optional.of(ToolResult.error(
+                    "invalid_path", "Empty or \".\" path segment not allowed, e.g. a//b, a/./b or a trailing /"));
         }
     }
 

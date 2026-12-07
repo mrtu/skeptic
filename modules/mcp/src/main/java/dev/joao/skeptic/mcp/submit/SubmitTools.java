@@ -5,14 +5,15 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.overlay.ProposalKind;
 import dev.joao.skeptic.core.overlay.ProposalSink;
+import dev.joao.skeptic.mcp.internal.schema.ToolContract;
+import dev.joao.skeptic.mcp.internal.submit.DiffCache;
+import dev.joao.skeptic.mcp.internal.submit.HintQuota;
 import dev.joao.skeptic.mcp.internal.submit.OverlayProposalHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitDispositionHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitFindingHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitHintHandler;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -64,35 +65,26 @@ public final class SubmitTools {
             DiffSource diffs,
             ObjectMapper mapper,
             boolean overlayTools) {
-        JsonNode contract = loadContract(mapper);
-        for (JsonNode tool : contract.path("tools")) {
+        // One diff per (base, head) for every call of every tool registered here, and one hint quota
+        DiffSource cached = new DiffCache(diffs);
+        HintQuota quota = new HintQuota();
+        for (JsonNode tool : ToolContract.tools(mapper).values()) {
             String name = tool.path("name").stringValue();
             boolean wanted = SUBMIT_TOOLS.contains(name) || (overlayTools && OVERLAY_TOOLS.contains(name));
             if (!wanted) {
                 continue;
             }
             ToolHandler handler = switch (name) {
-                case "submit_finding" -> new SubmitFindingHandler(submissions, git, diffs, mapper);
+                case "submit_finding" -> new SubmitFindingHandler(submissions, git, cached, mapper);
                 case "submit_disposition" -> new SubmitDispositionHandler(submissions, mapper);
-                case "submit_hint" -> new SubmitHintHandler(submissions, git, diffs, mapper);
-                case "overlay_finding" -> overlay(ProposalKind.FINDING, proposals, git, diffs, mapper);
-                case "overlay_learn" -> overlay(ProposalKind.LEARN, proposals, git, diffs, mapper);
-                case "overlay_flow" -> overlay(ProposalKind.FLOW, proposals, git, diffs, mapper);
-                case "overlay_flag" -> overlay(ProposalKind.FLAG, proposals, git, diffs, mapper);
+                case "submit_hint" -> new SubmitHintHandler(submissions, git, cached, mapper, quota);
+                case "overlay_finding" -> overlay(ProposalKind.FINDING, proposals, git, cached, mapper);
+                case "overlay_learn" -> overlay(ProposalKind.LEARN, proposals, git, cached, mapper);
+                case "overlay_flow" -> overlay(ProposalKind.FLOW, proposals, git, cached, mapper);
+                case "overlay_flag" -> overlay(ProposalKind.FLAG, proposals, git, cached, mapper);
                 default -> throw new IllegalStateException("no handler for " + name);
             };
             registry.register(name, tool.path("inputSchema"), tool.path("outputSchema"), handler);
-        }
-    }
-
-    private static JsonNode loadContract(ObjectMapper mapper) {
-        try (InputStream in = SubmitTools.class.getClassLoader().getResourceAsStream("mcp/mcp-tools.json")) {
-            if (in == null) {
-                throw new IllegalStateException("mcp/mcp-tools.json not found on the classpath");
-            }
-            return mapper.readTree(in);
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to load mcp/mcp-tools.json", e);
         }
     }
 }

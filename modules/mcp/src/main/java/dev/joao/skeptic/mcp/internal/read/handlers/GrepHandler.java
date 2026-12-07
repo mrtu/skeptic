@@ -19,7 +19,9 @@ import tools.jackson.databind.node.ObjectNode;
  * Handler for the grep tool. Runs git grep at BASE or HEAD.
  */
 public final class GrepHandler implements ToolHandler {
-    private static final int MAX_MATCHES = 200;
+    /** Most matches returned. The registry's output budget may return fewer. */
+    public static final int MAX_MATCHES = 200;
+
     private final GitObjects git;
     private final ObjectMapper mapper;
 
@@ -40,6 +42,14 @@ public final class GrepHandler implements ToolHandler {
             return patternError.get();
         }
 
+        Optional<String> regexProblem = EreCheck.problem(pattern);
+        if (regexProblem.isPresent()) {
+            return ToolResult.error(
+                    "invalid_pattern",
+                    "The pattern is not a valid extended regular expression: " + regexProblem.get()
+                            + ". Escape literal characters with a backslash, e.g. \\(");
+        }
+
         // Validate glob
         Optional<ToolResult> globError = PathValidator.validateGlob(pathGlob);
         if (globError.isPresent()) {
@@ -56,7 +66,7 @@ public final class GrepHandler implements ToolHandler {
 
         CommitSha commit = side == Side.BASE ? scope.base() : scope.head();
 
-        // Run grep with limit
+        // Run grep with limit. One match over the limit tells whether there are more
         List<GrepMatch> matches = git.grep(commit, pattern, pathGlob, MAX_MATCHES + 1);
 
         boolean truncated = matches.size() > MAX_MATCHES;

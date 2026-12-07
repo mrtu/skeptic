@@ -80,6 +80,11 @@ final class Args {
         }
     }
 
+    /** A repository path as a JSON string literal, like {@link #quote(String)}. Paths come from the agent. */
+    static String quote(RepoPath path) {
+        return quote(path.value());
+    }
+
     /**
      * Untrusted text as a JSON string literal, cut to {@link #SNIPPET} code points. Quotes, newlines and
      * control characters are escaped, so the text cannot change the shape of the message around it.

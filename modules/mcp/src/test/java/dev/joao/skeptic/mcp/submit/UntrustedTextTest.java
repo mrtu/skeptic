@@ -91,7 +91,7 @@ final class UntrustedTextTest {
         String message = errors.getFirst();
         // The quoted text appears JSON-escaped: no raw newline or quote can end the message early
         assertThat(message).doesNotContain("\n").contains("\\n").contains("\\\"status\\\"");
-        assertThat(message).startsWith("anchor 1: line 3 of src/Svc.java at HEAD reads \"  long b;\", not \"");
+        assertThat(message).startsWith("anchor 1: line 3 of \"src/Svc.java\" at HEAD reads \"  long b;\", not \"");
 
         // Round trip through the wire form: still exactly status and one error
         JsonNode wire =

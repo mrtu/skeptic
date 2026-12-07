@@ -136,7 +136,7 @@ final class SubmitFindingToolTest {
     @Test
     void quotedTextThatDoesNotMatchIsRejectedWithTheActualText() {
         assertThat(errors(withAnchor(f.primary(3, "  int b;"))))
-                .containsExactly("anchor 1: line 3 of src/Svc.java at HEAD reads \"  long b;\", not \"  int b;\"."
+                .containsExactly("anchor 1: line 3 of \"src/Svc.java\" at HEAD reads \"  long b;\", not \"  int b;\"."
                         + " Quote the exact lines, joined with \\n, or fix start and end");
     }
 
@@ -147,7 +147,7 @@ final class SubmitFindingToolTest {
 
         ObjectNode bad = f.anchor("HEAD", "src/Svc.java", 2, 3, "  int a;  long b;", "primary");
         assertThat(errors(withAnchor(bad)))
-                .containsExactly("anchor 1: lines 2-3 of src/Svc.java at HEAD read \"  int a;\\n  long b;\", not"
+                .containsExactly("anchor 1: lines 2-3 of \"src/Svc.java\" at HEAD read \"  int a;\\n  long b;\", not"
                         + " \"  int a;  long b;\". Quote the exact lines, joined with \\n, or fix start and end");
     }
 
@@ -155,8 +155,9 @@ final class SubmitFindingToolTest {
     void quotedTextMissingCarriageReturnsGetsACrlfHint() {
         ObjectNode anchor = f.anchor("HEAD", "src/Crlf.txt", 1, 1, "one", "related");
         assertThat(errors(withAnchorPlusPrimary(anchor)))
-                .containsExactly("anchor 2: line 1 of src/Crlf.txt at HEAD reads \"one\\r\", not \"one\". The file has"
-                        + " CRLF line endings: keep the \\r at the end of each quoted line");
+                .containsExactly(
+                        "anchor 2: line 1 of \"src/Crlf.txt\" at HEAD reads \"one\\r\", not \"one\". The file has"
+                                + " CRLF line endings: keep the \\r at the end of each quoted line");
     }
 
     private ToolResult withAnchorPlusPrimary(ObjectNode related) {
@@ -169,7 +170,8 @@ final class SubmitFindingToolTest {
     void anchorOnAFileMissingAtItsSideSaysWhichSideHasIt() {
         ObjectNode anchor = f.anchor("HEAD", "src/Old.java", 1, 1, "class Old {}", "related");
         assertThat(errors(withAnchorPlusPrimary(anchor)))
-                .containsExactly("anchor 2: src/Old.java does not exist at HEAD. It exists at BASE: set side to BASE");
+                .containsExactly(
+                        "anchor 2: \"src/Old.java\" does not exist at HEAD. It exists at BASE: set side to BASE");
     }
 
     @Test
@@ -177,22 +179,22 @@ final class SubmitFindingToolTest {
         ObjectNode anchor = f.anchor("BASE", "src/Nope.java", 1, 1, "x", "related");
         assertThat(errors(withAnchorPlusPrimary(anchor)))
                 .containsExactly(
-                        "anchor 2: src/Nope.java does not exist at BASE. Check the path with the source or grep"
+                        "anchor 2: \"src/Nope.java\" does not exist at BASE. Check the path with the source or grep"
                                 + " tool");
     }
 
     @Test
     void anchorPastTheEndOfTheFileGivesTheLineCount() {
         assertThat(errors(withAnchor(f.anchor("HEAD", "src/Svc.java", 40, 41, "x", "primary"))))
-                .containsExactly("anchor 1: lines 40-41 of src/Svc.java at HEAD are past the end of the file, which"
+                .containsExactly("anchor 1: lines 40-41 of \"src/Svc.java\" at HEAD are past the end of the file, which"
                         + " has 7 lines");
     }
 
     @Test
     void theEmptyStringAfterTheFinalNewlineIsNotALine() {
         assertThat(errors(withAnchor(f.anchor("HEAD", "src/Svc.java", 8, 8, "", "primary"))))
-                .containsExactly(
-                        "anchor 1: line 8 of src/Svc.java at HEAD is past the end of the file, which has 7" + " lines");
+                .containsExactly("anchor 1: line 8 of \"src/Svc.java\" at HEAD is past the end of the file, which has 7"
+                        + " lines");
     }
 
     @Test
@@ -225,14 +227,14 @@ final class SubmitFindingToolTest {
     void anchorOnABinaryFileIsRejected() {
         ObjectNode anchor = f.anchor("HEAD", "bin/blob.bin", 1, 1, "a", "related");
         assertThat(errors(withAnchorPlusPrimary(anchor)))
-                .containsExactly("anchor 2: bin/blob.bin at HEAD is a binary file. Anchor lines of a text file");
+                .containsExactly("anchor 2: \"bin/blob.bin\" at HEAD is a binary file. Anchor lines of a text file");
     }
 
     @Test
     void anchorOnAnOversizedFileIsRejected() {
         ObjectNode anchor = f.anchor("HEAD", "gen/Huge.txt", 1, 1, "x", "related");
         assertThat(errors(withAnchorPlusPrimary(anchor)))
-                .containsExactly("anchor 2: gen/Huge.txt at HEAD is 2097153 bytes, over the 2097152 byte limit for"
+                .containsExactly("anchor 2: \"gen/Huge.txt\" at HEAD is 2097153 bytes, over the 2097152 byte limit for"
                         + " anchors. Anchor a smaller file");
     }
 
@@ -273,8 +275,9 @@ final class SubmitFindingToolTest {
 
         array(args, "anchors").removeAll().add(f.anchor("BASE", "S.java", 3, 3, "  int z;", "primary"));
         assertThat(errors(r.call(scope, "submit_finding", args)))
-                .containsExactly("anchor 1: line 3 of S.java at BASE reads \"  int y;\", not \"  int z;\". Quote the"
-                        + " exact lines, joined with \\n, or fix start and end");
+                .containsExactly(
+                        "anchor 1: line 3 of \"S.java\" at BASE reads \"  int y;\", not \"  int z;\". Quote the"
+                                + " exact lines, joined with \\n, or fix start and end");
     }
 
     // The primary anchor is inside the diff unless introduced=pre-existing
@@ -295,9 +298,10 @@ final class SubmitFindingToolTest {
     @Test
     void primaryAnchorOutsideTheDiffListsTheChangedLines() {
         assertThat(errors(withAnchor(f.primary(1, "class Svc {"))))
-                .containsExactly("anchor 1 is the primary anchor, but line 1 of src/Svc.java at HEAD is not changed by"
-                        + " this PR. Changed lines at HEAD: 3. Anchor the primary on a changed line, or set introduced"
-                        + " to pre-existing");
+                .containsExactly(
+                        "anchor 1 is the primary anchor, but line 1 of \"src/Svc.java\" at HEAD is not changed by"
+                                + " this PR. Changed lines at HEAD: 3. Anchor the primary on a changed line, or set introduced"
+                                + " to pre-existing");
     }
 
     @Test
@@ -305,24 +309,26 @@ final class SubmitFindingToolTest {
         // Line 2 is shown as context around the change on line 3
         assertThat(errors(withAnchor(f.primary(2, "  int a;"))))
                 .singleElement()
-                .satisfies(e -> assertThat(e).contains("line 2 of src/Svc.java at HEAD is not changed by this PR"));
+                .satisfies(e -> assertThat(e).contains("line 2 of \"src/Svc.java\" at HEAD is not changed by this PR"));
     }
 
     @Test
     void primaryAnchorOnAnUnchangedFileIsRejected() {
         ObjectNode anchor = f.anchor("HEAD", "src/Crlf.txt", 1, 1, "one\r", "primary");
         assertThat(errors(withAnchor(anchor)))
-                .containsExactly("anchor 1 is the primary anchor, but src/Crlf.txt is not changed by this PR. Anchor"
-                        + " the primary on a changed line, or set introduced to pre-existing");
+                .containsExactly(
+                        "anchor 1 is the primary anchor, but \"src/Crlf.txt\" is not changed by this PR. Anchor"
+                                + " the primary on a changed line, or set introduced to pre-existing");
     }
 
     @Test
     void primaryAnchorAtBaseMustTouchARemovedLine() {
         ObjectNode anchor = f.anchor("BASE", "src/Svc.java", 1, 1, "class Svc {", "primary");
         assertThat(errors(withAnchor(anchor)))
-                .containsExactly("anchor 1 is the primary anchor, but line 1 of src/Svc.java at BASE is not changed by"
-                        + " this PR. Changed lines at BASE: 3. Anchor the primary on a changed line, or set introduced"
-                        + " to pre-existing");
+                .containsExactly(
+                        "anchor 1 is the primary anchor, but line 1 of \"src/Svc.java\" at BASE is not changed by"
+                                + " this PR. Changed lines at BASE: 3. Anchor the primary on a changed line, or set introduced"
+                                + " to pre-existing");
     }
 
     @Test
@@ -336,9 +342,10 @@ final class SubmitFindingToolTest {
     void fileWithOnlyAdditionsSuggestsTheHeadSide() {
         ObjectNode anchor = f.anchor("BASE", "src/Grow.java", 1, 1, "a", "primary");
         assertThat(errors(withAnchor(anchor)))
-                .containsExactly("anchor 1 is the primary anchor, but line 1 of src/Grow.java at BASE is not changed by"
-                        + " this PR. No line of src/Grow.java changes at BASE, try side HEAD. Anchor the primary on a"
-                        + " changed line, or set introduced to pre-existing");
+                .containsExactly(
+                        "anchor 1 is the primary anchor, but line 1 of \"src/Grow.java\" at BASE is not changed by"
+                                + " this PR. No line of \"src/Grow.java\" changes at BASE, try side HEAD. Anchor the primary on a"
+                                + " changed line, or set introduced to pre-existing");
     }
 
     @Test
@@ -362,8 +369,9 @@ final class SubmitFindingToolTest {
         ObjectNode step =
                 f.mapper.createObjectNode().put("path", "src/Nope.java").put("note", "x");
         assertThat(errors(withFlowStep(step)))
-                .containsExactly("flow step 1: src/Nope.java exists at neither HEAD nor BASE. Check the path with the"
-                        + " source or grep tool");
+                .containsExactly(
+                        "flow step 1: \"src/Nope.java\" exists at neither HEAD nor BASE. Check the path with the"
+                                + " source or grep tool");
     }
 
     @Test
@@ -374,7 +382,7 @@ final class SubmitFindingToolTest {
                 .put("line", 70)
                 .put("note", "x");
         assertThat(errors(withFlowStep(step)))
-                .containsExactly("flow step 1: line 70 is past the end of src/Svc.java at HEAD, which has 7 lines");
+                .containsExactly("flow step 1: line 70 is past the end of \"src/Svc.java\" at HEAD, which has 7 lines");
     }
 
     @Test
@@ -391,7 +399,7 @@ final class SubmitFindingToolTest {
                 .put("line", 2)
                 .put("note", "was");
         assertThat(errors(withFlowStep(far)))
-                .containsExactly("flow step 1: line 2 is past the end of src/Old.java at BASE, which has 1 line");
+                .containsExactly("flow step 1: line 2 is past the end of \"src/Old.java\" at BASE, which has 1 line");
     }
 
     @Test

@@ -30,8 +30,8 @@ class FactsHandlerTest {
         return new ReviewScope(
                 JobId.of("01JDTEST00000000000000000A"),
                 PrNumber.of(pr),
-                CommitSha.of(head),
                 CommitSha.of("0000000000000000000000000000000000000001"),
+                CommitSha.of(head),
                 Set.of());
     }
 
@@ -59,7 +59,7 @@ class FactsHandlerTest {
         JsonNode facts = data.get("facts");
         assertEquals(2, facts.size());
         assertEquals("F1", facts.get(0).get("id").asString());
-        assertEquals("SIZE", facts.get(0).get("kind").asString());
+        assertEquals("size", facts.get(0).get("kind").asString());
         assertEquals("GIT", facts.get(0).get("source").asString());
         assertEquals("10 files changed", facts.get(0).get("title").asString());
     }
@@ -78,14 +78,14 @@ class FactsHandlerTest {
         factsStore.save(pack);
 
         FactsHandler handler = new FactsHandler(factsStore, mapper);
-        JsonNode args = mapper.createObjectNode().put("kind", "CI_CHECK");
+        JsonNode args = mapper.createObjectNode().put("kind", "ci-check");
         ToolResult result = handler.execute(scope(200, head.hex()), args);
 
         assertTrue(result.isSuccess());
         JsonNode facts = result.data().get().get("facts");
         assertEquals(1, facts.size());
         assertEquals("F2", facts.get(0).get("id").asString());
-        assertEquals("CI_CHECK", facts.get(0).get("kind").asString());
+        assertEquals("ci-check", facts.get(0).get("kind").asString());
     }
 
     @Test
@@ -96,7 +96,7 @@ class FactsHandlerTest {
 
         assertFalse(result.isSuccess());
         assertEquals("not_found", result.error().get().code());
-        assertTrue(result.error().get().message().contains("No facts pack found"));
+        assertTrue(result.error().get().message().contains("No facts pack for PR 999"));
     }
 
     @Test

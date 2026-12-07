@@ -49,11 +49,11 @@ public final class OverlayProposalHandler implements ToolHandler {
         try {
             switch (kind) {
                 case FINDING -> checkFinding(scope, args, reasons);
-                case LEARN -> checkLearn(args, reasons);
-                case FLOW -> checkFlow(args, reasons);
+                case LEARN -> checkLearn(new ScopeFiles(git, diffs, scope), args, reasons);
+                case FLOW -> checkFlow(new ScopeFiles(git, diffs, scope), args, reasons);
                 case FLAG -> checkFlag(args, reasons);
             }
-        } catch (IllegalArgumentException e) {
+        } catch (ScopeFiles.DiffUnavailable e) {
             return Results.unavailable();
         }
         if (!reasons.isEmpty()) {
@@ -106,21 +106,32 @@ public final class OverlayProposalHandler implements ToolHandler {
         FileText file = files.file(side, path);
         switch (file) {
             case FileText.Missing m ->
-                reasons.add(label + ": " + path + " does not exist at " + side + ". Evidence must cite code that"
-                        + " exists at the PR base, which the overlay describes");
+                reasons.add(label + ": " + Args.quote(path) + " does not exist at " + side
+                        + ". Evidence must cite code that" + " exists at the PR base, which the overlay describes");
             case FileText.Text text -> {
                 if (line > text.lines().size()) {
-                    reasons.add(label + ": line " + line + " is past the end of " + path + " at " + side
+                    reasons.add(label + ": line " + line + " is past the end of " + Args.quote(path) + " at " + side
                             + ", which has " + AnchorChecker.count(text.lines().size()));
                 }
             }
-            case FileText.Binary b -> reasons.add(label + ": " + path + " at " + side + " is a binary file");
+            case FileText.Binary b ->
+                reasons.add(label + ": " + Args.quote(path) + " at " + side + " is a binary file");
             case FileText.TooLarge t ->
-                reasons.add(label + ": " + path + " at " + side + " is too large to cite (" + t.bytes() + " bytes)");
+                reasons.add(label + ": " + Args.quote(path) + " at " + side + " is too large to cite (" + t.bytes()
+                        + " bytes)");
         }
     }
 
-    private static void checkLearn(JsonNode args, List<String> reasons) {
+    /** Adds a reason when the path exists at neither HEAD nor BASE of the review. */
+    private static void requireExists(String label, ScopeFiles files, RepoPath path, List<String> reasons) {
+        if (files.file(Side.HEAD, path) instanceof FileText.Missing
+                && files.file(Side.BASE, path) instanceof FileText.Missing) {
+            reasons.add(label + ": " + Args.quote(path) + " exists at neither HEAD nor BASE. Check the path with the"
+                    + " source or grep tool");
+        }
+    }
+
+    private static void checkLearn(ScopeFiles files, JsonNode args, List<String> reasons) {
         if (Args.required(args, "question").isBlank()) {
             reasons.add("question is blank. Give the question the files answer");
         }
@@ -129,17 +140,23 @@ public final class OverlayProposalHandler implements ToolHandler {
         for (JsonNode file : args.path("files")) {
             index++;
             String text = file.isString() ? file.stringValue() : "";
-            Args.path(text)
-                    .error()
+            Args.PathOrError path = Args.path(text);
+            path.error()
                     .ifPresent(problem ->
                             reasons.add("files: " + Args.quote(text) + " is not a repository path (" + problem + ")"));
             if (!seen.add(text)) {
                 reasons.add("files: entry " + index + " repeats " + Args.quote(text) + ". List each file once");
+            } else if (path.path().isPresent()) {
+                requireExists("files: entry " + index, files, path.path().get(), reasons);
             }
         }
     }
 
-    private static void checkFlow(JsonNode args, List<String> reasons) {
+    /**
+     * Steps naming a file are checked against the review's commits. A step naming only a symbol is checked for
+     * form, not resolved: there is no symbol port yet (wave 2b review, MCP-2 M3).
+     */
+    private static void checkFlow(ScopeFiles files, JsonNode args, List<String> reasons) {
         if (Args.required(args, "question").isBlank()) {
             reasons.add("question is blank. Give the question the flow answers");
         }
@@ -152,10 +169,13 @@ public final class OverlayProposalHandler implements ToolHandler {
             if (file.isEmpty() && symbol.isEmpty()) {
                 reasons.add(label + " names neither a file nor a symbol. Give the file, the symbol id or both");
             }
-            file.ifPresent(f -> Args.path(f)
-                    .error()
-                    .ifPresent(problem -> reasons.add(
-                            label + ": file " + Args.quote(f) + " is not a repository path (" + problem + ")")));
+            if (file.isPresent()) {
+                Args.PathOrError path = Args.path(file.get());
+                path.error()
+                        .ifPresent(problem -> reasons.add(label + ": file " + Args.quote(file.get())
+                                + " is not a repository path (" + problem + ")"));
+                path.path().ifPresent(p -> requireExists(label, files, p, reasons));
+            }
             symbol.ifPresent(s -> {
                 if (Args.symbol(s).isEmpty()) {
                     reasons.add(label + ": symbol " + Args.quote(s) + " is not a symbol id. Use fqn or"

@@ -12,15 +12,25 @@ import java.util.concurrent.ConcurrentMap;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Tool registry implementation with schema validation.
+ * Tool registry implementation with schema validation. {@link #call} never throws: a handler failure becomes an
+ * {@code internal_error} whose text says nothing of the exception, and every successful output is fitted to the
+ * {@link OutputBudget}.
  */
 public final class ToolRegistryImpl implements ToolRegistry {
+    private static final System.Logger LOG = System.getLogger(ToolRegistryImpl.class.getName());
+
     private final SchemaValidator validator;
     private final ConcurrentMap<String, ToolEntry> tools;
+    private final OutputBudget budget;
 
     public ToolRegistryImpl() {
+        this(OutputBudget.DEFAULT);
+    }
+
+    public ToolRegistryImpl(OutputBudget budget) {
         this.validator = new SchemaValidator();
         this.tools = new ConcurrentHashMap<>();
+        this.budget = budget;
     }
 
     @Override
@@ -35,6 +45,20 @@ public final class ToolRegistryImpl implements ToolRegistry {
 
     @Override
     public ToolResult call(ReviewScope scope, String toolName, JsonNode args) {
+        try {
+            ToolResult result = invoke(scope, toolName, args);
+            return result instanceof ToolResult.Success s ? ToolResult.success(budget.fit(s.result())) : result;
+        } catch (RuntimeException | StackOverflowError e) {
+            // The exception text can carry paths, file content or git output: log it, never return it
+            LOG.log(System.Logger.Level.WARNING, "tool " + toolName + " failed", e);
+            return ToolResult.error(
+                    "internal_error",
+                    "The tool failed on Skeptic's side. The same call will likely fail again: try other arguments"
+                            + " or another tool");
+        }
+    }
+
+    private ToolResult invoke(ReviewScope scope, String toolName, JsonNode args) {
         ToolEntry entry = tools.get(toolName);
         if (entry == null) {
             return ToolResult.error("tool_not_found", "Tool not found: " + toolName);

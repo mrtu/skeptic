@@ -160,7 +160,10 @@
             "description": "CI check name as it appears in github_checks"
           }
         },
-        "required": ["check"]
+        "required": ["check"],
+        "validation": {
+          "check": {"maxLength": 500}
+        }
       },
       "outputSchema": {
         "type": "object",
@@ -193,6 +196,7 @@
         },
         "required": ["path", "side"],
         "validation": {
+          "path": {"maxLength": 1024},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
       },
@@ -361,7 +365,7 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "path", "line", "resolved"],
+              "required": ["id", "resolved"],
               "properties": {
                 "id": {"type": "string"},
                 "path": {"type": "string"},
@@ -475,6 +479,7 @@
         },
         "required": ["path", "side"],
         "validation": {
+          "path": {"maxLength": 1024},
           "side": {"allowedValues": ["BASE", "HEAD"]},
           "from": {"minimum": 1},
           "to": {"minimum": 1}
@@ -916,7 +921,8 @@
         },
         "required": ["pattern"],
         "validation": {
-          "pattern": {"minLength": 1},
+          "pattern": {"minLength": 1, "maxLength": 1000},
+          "pathGlob": {"maxLength": 1024},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
       },
@@ -1012,6 +1018,10 @@
         },
         "required": ["id", "severity", "title", "introduced", "anchors"],
         "validation": {
+          "anchors[].path": {"maxLength": 1024},
+          "anchors[].quoted": {"maxLength": 20000},
+          "flow[].path": {"maxLength": 1024},
+          "flow[].symbol": {"maxLength": 1000},
           "id": {"pattern": "^[0-9]+-[BWSN][1-9][0-9]*$"},
           "severity": {"allowedValues": ["blocker", "warning", "suggestion", "nit"]},
           "title": {"minLength": 1, "maxLength": 200},
@@ -1122,6 +1132,9 @@
         },
         "required": ["kind", "text"],
         "validation": {
+          "anchor.path": {"maxLength": 1024},
+          "anchor.quoted": {"maxLength": 20000},
+          "unit": {"maxLength": 200},
           "kind": {"allowedValues": ["intent", "risk", "question", "use-case", "test-gap"]},
           "text": {"minLength": 1, "maxLength": 1000},
           "anchor.side": {"allowedValues": ["BASE", "HEAD"]},
@@ -1188,6 +1201,8 @@
         },
         "required": ["module", "kind", "severity", "summary", "evidence"],
         "validation": {
+          "module": {"maxLength": 200},
+          "evidence[].path": {"maxLength": 1024},
           "kind": {"allowedValues": ["bug", "security", "performance", "maintainability", "docs"]},
           "severity": {"allowedValues": ["high", "medium", "low"]},
           "summary": {"minLength": 1, "maxLength": 300},
@@ -1232,6 +1247,9 @@
         },
         "required": ["module", "question", "files"],
         "validation": {
+          "module": {"maxLength": 200},
+          "question": {"maxLength": 500},
+          "files[]": {"maxLength": 1024},
           "files": {"minItems": 1, "maxItems": 10}
         }
       },
@@ -1282,6 +1300,10 @@
         },
         "required": ["module", "question", "steps"],
         "validation": {
+          "module": {"maxLength": 200},
+          "question": {"maxLength": 500},
+          "steps[].file": {"maxLength": 1024},
+          "steps[].symbol": {"maxLength": 1000},
           "steps": {"minItems": 2, "maxItems": 30},
           "steps[].note": {"maxLength": 200}
         }
@@ -1318,7 +1340,12 @@
             "description": "What the code actually does, with file:line evidence"
           }
         },
-        "required": ["module", "symbol", "note"]
+        "required": ["module", "symbol", "note"],
+        "validation": {
+          "module": {"maxLength": 200},
+          "symbol": {"maxLength": 1000},
+          "note": {"maxLength": 2000}
+        }
       },
       "outputSchema": {
         "type": "object",

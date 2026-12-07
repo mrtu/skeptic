@@ -8,6 +8,7 @@ import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Side;
+import dev.joao.skeptic.mcp.internal.read.Blobs;
 import dev.joao.skeptic.mcp.internal.read.PathValidator;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
@@ -56,8 +57,9 @@ public final class HistoryHandler implements ToolHandler {
         CommitSha commit = side == Side.BASE ? scope.base() : scope.head();
         RepoPath path = RepoPath.of(pathStr);
 
-        // Check file exists
-        if (git.blob(commit, path).isEmpty()) {
+        // One read, refused before loading when the blob is over the limit
+        Blobs.Blob blob = Blobs.read(git, commit, path, SourceHandler.MAX_BLOB_BYTES);
+        if (blob instanceof Blobs.Blob.Missing) {
             return ToolResult.error("not_found", "File not found: " + path + " at " + sideStr);
         }
 
@@ -77,16 +79,11 @@ public final class HistoryHandler implements ToolHandler {
             commitNode.put("subject", entry.summary());
         }
 
-        // Get blame for the whole file (we need to know the file length first)
-        // For now, blame first 1000 lines
+        // Blame the first 1000 lines. Blame is optional in the output, so a file over the limit has none
         try {
-            byte[] content = git.blob(commit, path).orElse(new byte[0]);
-            if (content.length > SourceHandler.MAX_BLOB_BYTES) {
-                // Blame is optional in the output, so a huge file just has none
-                content = new byte[0];
-            }
+            byte[] content = blob instanceof Blobs.Blob.Content c ? c.bytes() : new byte[0];
             String text = new String(content, StandardCharsets.UTF_8);
-            int lineCount = Math.min(1000, text.split("\n", -1).length);
+            int lineCount = Math.min(1000, SourceHandler.lines(text).size());
 
             if (lineCount > 0) {
                 List<BlameLine> blame = git.blame(commit, path, new LineRange(1, lineCount));

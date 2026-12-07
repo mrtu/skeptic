@@ -56,7 +56,7 @@ class SourceHandlerTest {
         assertEquals(git.sha("head").hex(), data.get("commit").asString());
 
         JsonNode lines = data.get("lines");
-        assertEquals(5, lines.size()); // 4 lines of code + empty line from split
+        assertEquals(4, lines.size()); // the final newline ends line 4, it does not start a line 5
         assertEquals(1, lines.get(0).get("n").asInt());
         assertEquals("public class Foo {", lines.get(0).get("text").asString());
         assertEquals(2, lines.get(1).get("n").asInt());

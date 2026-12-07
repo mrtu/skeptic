@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
+import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -24,13 +25,11 @@ public final class GithubPrHandler implements ToolHandler {
 
     @Override
     public ToolResult execute(ReviewScope scope, JsonNode args) {
-        PrSnapshot snapshot = snapshots
-                .at(scope.pr(), scope.head())
-                .orElseGet(() -> snapshots.latest(scope.pr()).orElse(null));
-
-        if (snapshot == null) {
-            return ToolResult.error("not_found", "No snapshot found for PR " + scope.pr());
+        Optional<PrSnapshot> pinned = Pinned.snapshot(snapshots, scope);
+        if (pinned.isEmpty()) {
+            return Pinned.noSnapshot(scope);
         }
+        PrSnapshot snapshot = pinned.get();
 
         PrContext ctx = snapshot.context();
         ObjectNode result = mapper.createObjectNode();
@@ -50,13 +49,13 @@ public final class GithubPrHandler implements ToolHandler {
 
         // CI summary
         long passing = ctx.ciChecks().stream()
-                .filter(c -> "success".equals(c.status()))
+                .filter(c -> CiStatus.of(c.status()) == CiStatus.PASSING)
                 .count();
         long failing = ctx.ciChecks().stream()
-                .filter(c -> "failure".equals(c.status()))
+                .filter(c -> CiStatus.of(c.status()) == CiStatus.FAILING)
                 .count();
         long pending = ctx.ciChecks().stream()
-                .filter(c -> "pending".equals(c.status()))
+                .filter(c -> CiStatus.of(c.status()) == CiStatus.PENDING)
                 .count();
 
         ObjectNode ci = result.putObject("ci");

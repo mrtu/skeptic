@@ -43,7 +43,7 @@ public final class SubmitFindingHandler implements ToolHandler {
         Optional<FindingSubmission> submission;
         try {
             submission = check(scope, args, errors);
-        } catch (IllegalArgumentException e) {
+        } catch (ScopeFiles.DiffUnavailable e) {
             return Results.unavailable();
         }
         if (submission.isEmpty()) {

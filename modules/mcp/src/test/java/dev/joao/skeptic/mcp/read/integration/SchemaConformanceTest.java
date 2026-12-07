@@ -10,9 +10,12 @@ import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.pr.CiCheck;
 import dev.joao.skeptic.core.pr.PrContext;
 import dev.joao.skeptic.core.pr.PrSnapshot;
+import dev.joao.skeptic.core.pr.ReviewThread;
+import dev.joao.skeptic.core.pr.ThreadComment;
 import dev.joao.skeptic.core.testing.InMemoryFactsStore;
 import dev.joao.skeptic.core.testing.InMemoryGit;
 import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
@@ -23,9 +26,11 @@ import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -143,35 +148,74 @@ class SchemaConformanceTest {
         assertEquals("invalid_input", result3.error().get().code());
     }
 
+    /** Tools that are stubs by design (README): they return {@code not_available} and nothing else. */
+    private static final Set<String> STUBS = Set.of("linear_issue");
+
     @Test
-    void handlerOutputsValidateAgainstSchemas() throws IOException {
+    void everyToolSucceedsOnTheFixtureAndItsOutputMeetsTheSchema() throws IOException {
         ToolRegistry registry = createRegistryWithData();
         ReviewScope scope = createScopeWithData();
-        JsonNode contracts = loadContracts();
-        JsonNode tools = contracts.get("tools");
+        Map<String, JsonNode> outputs = new HashMap<>();
 
-        // Find each MCP-1 tool and validate its output
-        for (JsonNode toolDef : tools) {
+        for (JsonNode toolDef : loadContracts().get("tools")) {
             String toolName = toolDef.get("name").asString();
             if (!MCP1_TOOLS.contains(toolName)) {
                 continue;
             }
-
-            JsonNode outputSchema = toolDef.get("outputSchema");
-            ObjectNode args = getSampleArgsForTool(toolName);
-
-            ToolResult result = registry.call(scope, toolName, args);
-
-            // If tool returned data, validate it
-            if (result.isSuccess() && result.data().isPresent()) {
-                JsonNode data = result.data().get();
-                var validationError = validator.validate(outputSchema, data);
-                assertTrue(
-                        validationError.isEmpty(),
-                        "Output for " + toolName + " should validate against schema. Error: "
-                                + validationError.orElse(""));
+            ToolResult result = registry.call(scope, toolName, getSampleArgsForTool(toolName));
+            if (STUBS.contains(toolName)) {
+                assertEquals("not_available", result.error().orElseThrow().code(), toolName);
+                continue;
             }
+            assertTrue(result.isSuccess(), toolName + " failed: " + result.error());
+            JsonNode data = result.data().orElseThrow();
+            var validationError = validator.validate(toolDef.get("outputSchema"), data);
+            assertTrue(
+                    validationError.isEmpty(),
+                    "Output for " + toolName + " should validate against schema. Error: " + validationError.orElse("")
+                            + " in " + data);
+            outputs.put(toolName, data);
         }
+
+        // The fixture exercises the shapes that broke the schema before
+        JsonNode threads = outputs.get("github_threads").get("threads");
+        assertEquals(2, threads.size());
+        assertTrue(threads.get(0).has("path"));
+        assertFalse(threads.get(1).has("path"), "PR-level thread");
+        assertEquals(7, outputs.get("github_pr").get("stack").get("parent").asInt());
+        assertEquals(1, outputs.get("github_pr").get("ci").get("failing").asInt());
+        JsonNode facts = outputs.get("facts").get("facts");
+        assertEquals(4, facts.size());
+        assertEquals(3, facts.get(1).get("payload").get("added").asInt());
+        assertEquals(1, facts.get(2).get("payload").get("value").get(0).asInt());
+        assertEquals("not json {", facts.get(3).get("payload").get("raw").asString());
+        assertEquals(2, outputs.get("ci_log").get("lines").asInt());
+    }
+
+    @Test
+    void factsFilterUsesTheContractKindNames() throws IOException {
+        ToolRegistry registry = createRegistryWithData();
+        JsonNode contractKinds = loadContracts()
+                .get("tools")
+                .valueStream()
+                .filter(t -> t.get("name").asString().equals("facts"))
+                .findFirst()
+                .orElseThrow()
+                .at("/inputSchema/validation/kind/allowedValues");
+        Set<String> wire = new HashSet<>();
+        for (FactKind kind : FactKind.values()) {
+            wire.add(dev.joao.skeptic.mcp.internal.read.handlers.FactsHandler.wireName(kind));
+        }
+        Set<String> allowed = new HashSet<>();
+        contractKinds.forEach(k -> allowed.add(k.asString()));
+        assertEquals(allowed, wire, "every FactKind has its contract name");
+
+        ToolResult result = registry.call(
+                createScopeWithData(), "facts", mapper.createObjectNode().put("kind", "ci-check"));
+
+        JsonNode facts = result.data().orElseThrow().get("facts");
+        assertEquals(1, facts.size());
+        assertEquals("ci-check", facts.get(0).get("kind").asString());
     }
 
     private ToolRegistry createRegistry() {
@@ -190,7 +234,7 @@ class SchemaConformanceTest {
                         "head", List.of(), Map.of("src/Foo.java", "public class Foo {}\n"), Map.of())),
                 Map.of()));
 
-        // Add sample data
+        // Sample data in the shapes sync and the fact providers produce
         CommitSha head = git.sha("head");
         PrContext ctx = new PrContext(
                 PrNumber.of(1),
@@ -200,10 +244,25 @@ class SchemaConformanceTest {
                 "open",
                 "main",
                 head,
+                List.of(PrNumber.of(7)),
                 List.of(),
-                List.of(),
-                List.of(new CiCheck("test", "success", List.of(), List.of())),
-                List.of());
+                List.of(
+                        new CiCheck("test", "SUCCESS", List.of(), List.of("all good", "done")),
+                        new CiCheck("lint", "FAILURE", List.of("lint"), List.of("error: x")),
+                        new CiCheck("deploy", "PENDING", List.of(), List.of())),
+                List.of(
+                        new ReviewThread(
+                                "thread-1",
+                                Optional.of(RepoPath.of("src/Foo.java")),
+                                Optional.of(1),
+                                false,
+                                List.of(new ThreadComment("bob", "why?", new MutableClock().instant()))),
+                        new ReviewThread(
+                                "thread-2",
+                                Optional.empty(),
+                                Optional.empty(),
+                                true,
+                                List.of(new ThreadComment("carol", "split this", new MutableClock().instant())))));
         snapshots.save(new PrSnapshot(
                 PrNumber.of(1),
                 "Test PR",
@@ -216,8 +275,12 @@ class SchemaConformanceTest {
                 new MutableClock().instant(),
                 ctx));
 
-        Fact fact = new Fact("F1", FactKind.SIZE, FactSource.GIT, head, "Size fact", null);
-        FactsPack pack = new FactsPack(PrNumber.of(1), head, head, new MutableClock().instant(), List.of(fact));
+        List<Fact> facts = List.of(
+                new Fact("F1", FactKind.SIZE, FactSource.GIT, head, "Size fact", ""),
+                new Fact("F2", FactKind.SIZE, FactSource.GIT, head, "Object payload", "{\"added\": 3}"),
+                new Fact("F3", FactKind.TEXT_SIGNAL, FactSource.GIT, head, "Array payload", "[1, 2]"),
+                new Fact("F4", FactKind.CI_CHECK, FactSource.SNAPSHOT, head, "Bad payload", "not json {"));
+        FactsPack pack = new FactsPack(PrNumber.of(1), head, head, new MutableClock().instant(), facts);
         factsStore.save(pack);
 
         return ReadTools.createRegistry(snapshots, factsStore, git, mapper);

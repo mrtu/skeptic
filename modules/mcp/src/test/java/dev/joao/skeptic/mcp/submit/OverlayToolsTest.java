@@ -136,8 +136,9 @@ final class OverlayToolsTest {
                 .put("path", "src/New.java")
                 .put("line", 1);
         assertThat(reasons(registry.call(f.scope, "overlay_finding", args)))
-                .containsExactly("evidence 1: src/New.java does not exist at BASE. Evidence must cite code that exists"
-                        + " at the PR base, which the overlay describes");
+                .containsExactly(
+                        "evidence 1: \"src/New.java\" does not exist at BASE. Evidence must cite code that exists"
+                                + " at the PR base, which the overlay describes");
 
         ((ArrayNode) args.get("evidence"))
                 .removeAll()
@@ -145,7 +146,7 @@ final class OverlayToolsTest {
                 .put("path", "src/Svc.java")
                 .put("line", 9);
         assertThat(reasons(registry.call(f.scope, "overlay_finding", args)))
-                .containsExactly("evidence 1: line 9 is past the end of src/Svc.java at BASE, which has 7 lines");
+                .containsExactly("evidence 1: line 9 is past the end of \"src/Svc.java\" at BASE, which has 7 lines");
 
         ((ArrayNode) args.get("evidence"))
                 .removeAll()

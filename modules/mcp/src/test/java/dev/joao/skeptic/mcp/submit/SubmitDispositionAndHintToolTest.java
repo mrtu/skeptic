@@ -159,7 +159,7 @@ final class SubmitDispositionAndHintToolTest {
         ObjectNode args = hint("question", "why long?");
         args.set("anchor", f.anchor("HEAD", "src/Svc.java", 3, 3, "  int b;", "related"));
         assertThat(errors(registry.call(f.scope, "submit_hint", args)))
-                .containsExactly("anchor: line 3 of src/Svc.java at HEAD reads \"  long b;\", not \"  int b;\"."
+                .containsExactly("anchor: line 3 of \"src/Svc.java\" at HEAD reads \"  long b;\", not \"  int b;\"."
                         + " Quote the exact lines, joined with \\n, or fix start and end");
         assertThat(f.submissions.calls).isEmpty();
     }
@@ -190,7 +190,8 @@ final class SubmitDispositionAndHintToolTest {
         ObjectNode args = hint("risk", "x");
         args.set("anchor", f.anchor("BASE", "src/New.java", 1, 1, "class New {}", "related"));
         assertThat(errors(registry.call(f.scope, "submit_hint", args)))
-                .containsExactly("anchor: src/New.java does not exist at BASE. It exists at HEAD: set side to HEAD");
+                .containsExactly(
+                        "anchor: \"src/New.java\" does not exist at BASE. It exists at HEAD: set side to HEAD");
     }
 
     @Test

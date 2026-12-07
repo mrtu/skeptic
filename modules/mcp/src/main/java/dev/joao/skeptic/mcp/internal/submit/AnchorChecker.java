@@ -83,24 +83,25 @@ final class AnchorChecker {
             case FileText.Missing m -> {
                 Side other = side == Side.HEAD ? Side.BASE : Side.HEAD;
                 boolean atOther = !(files.file(other, path) instanceof FileText.Missing);
-                errors.add(label + ": " + path + " does not exist at " + side + "."
+                errors.add(label + ": " + Args.quote(path) + " does not exist at " + side + "."
                         + (atOther
                                 ? " It exists at " + other + ": set side to " + other
                                 : " Check the path with the source or grep tool"));
                 return false;
             }
             case FileText.TooLarge t -> {
-                errors.add(label + ": " + path + " at " + side + " is " + t.bytes() + " bytes, over the "
+                errors.add(label + ": " + Args.quote(path) + " at " + side + " is " + t.bytes() + " bytes, over the "
                         + ScopeFiles.MAX_BLOB_BYTES + " byte limit for anchors. Anchor a smaller file");
                 return false;
             }
             case FileText.Binary b -> {
-                errors.add(label + ": " + path + " at " + side + " is a binary file. Anchor lines of a text file");
+                errors.add(label + ": " + Args.quote(path) + " at " + side
+                        + " is a binary file. Anchor lines of a text file");
                 return false;
             }
             case FileText.Text text -> {
                 if (lines.end() > text.lines().size()) {
-                    errors.add(label + ": " + describe(lines) + " of " + path + " at " + side + " "
+                    errors.add(label + ": " + describe(lines) + " of " + Args.quote(path) + " at " + side + " "
                             + (lines.length() == 1 ? "is" : "are") + " past the end of the file, which has "
                             + AnchorChecker.count(text.lines().size()));
                     return false;
@@ -110,7 +111,7 @@ final class AnchorChecker {
                     String hint = actual.replace("\r", "").equals(quoted)
                             ? ". The file has CRLF line endings: keep the \\r at the end of each quoted line"
                             : ". Quote the exact lines, joined with \\n, or fix start and end";
-                    errors.add(label + ": " + describe(lines) + " of " + path + " at " + side + " "
+                    errors.add(label + ": " + describe(lines) + " of " + Args.quote(path) + " at " + side + " "
                             + (lines.length() == 1 ? "reads " : "read ") + Args.quote(actual) + ", not "
                             + Args.quote(quoted) + hint);
                     return false;
@@ -128,7 +129,8 @@ final class AnchorChecker {
         Optional<FileDiff> fileDiff = files.diff().file(anchor.path());
         String fix = ". Anchor the primary on a changed line, or set introduced to pre-existing";
         if (fileDiff.isEmpty()) {
-            errors.add(label + " is the primary anchor, but " + anchor.path() + " is not changed by this PR" + fix);
+            errors.add(label + " is the primary anchor, but " + Args.quote(anchor.path()) + " is not changed by this PR"
+                    + fix);
             return;
         }
         NavigableSet<Integer> changed = new TreeSet<>();
@@ -145,9 +147,10 @@ final class AnchorChecker {
         }
         Side other = anchor.side() == Side.HEAD ? Side.BASE : Side.HEAD;
         String where = changed.isEmpty()
-                ? " No line of " + anchor.path() + " changes at " + anchor.side() + ", try side " + other
+                ? " No line of " + Args.quote(anchor.path()) + " changes at " + anchor.side() + ", try side " + other
                 : " Changed lines at " + anchor.side() + ": " + ranges(changed);
-        errors.add(label + " is the primary anchor, but " + describe(anchor.lines()) + " of " + anchor.path() + " at "
+        errors.add(label + " is the primary anchor, but " + describe(anchor.lines()) + " of "
+                + Args.quote(anchor.path()) + " at "
                 + anchor.side() + " " + (anchor.lines().length() == 1 ? "is" : "are")
                 + " not changed by this PR." + where + fix);
     }
@@ -204,8 +207,8 @@ final class AnchorChecker {
             file = files.file(Side.BASE, path);
         }
         if (file instanceof FileText.Missing) {
-            errors.add(label + ": " + path + " exists at neither HEAD nor BASE. Check the path with the source or"
-                    + " grep tool");
+            errors.add(label + ": " + Args.quote(path)
+                    + " exists at neither HEAD nor BASE. Check the path with the source or" + " grep tool");
             return;
         }
         if (line.isEmpty()) {
@@ -213,12 +216,13 @@ final class AnchorChecker {
         }
         if (file instanceof FileText.Text text) {
             if (line.getAsInt() > text.lines().size()) {
-                errors.add(label + ": line " + line.getAsInt() + " is past the end of " + path + " at " + side
-                        + ", which has " + AnchorChecker.count(text.lines().size()));
+                errors.add(label + ": line " + line.getAsInt() + " is past the end of " + Args.quote(path) + " at "
+                        + side + ", which has "
+                        + AnchorChecker.count(text.lines().size()));
             }
         } else {
-            errors.add(label + ": " + path + " at " + side + " is binary or too large to cite a line in. Drop"
-                    + " the line or cite a text file");
+            errors.add(label + ": " + Args.quote(path) + " at " + side
+                    + " is binary or too large to cite a line in. Drop" + " the line or cite a text file");
         }
     }
 
