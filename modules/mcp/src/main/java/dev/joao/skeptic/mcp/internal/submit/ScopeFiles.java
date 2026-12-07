@@ -1,5 +1,6 @@
 package dev.joao.skeptic.mcp.internal.submit;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -38,13 +39,14 @@ final class ScopeFiles {
     /**
      * The PR diff.
      *
-     * @throws DiffUnavailable when the scope's commits are unknown or share no history
+     * @throws DiffUnavailable when the scope's commits are unknown or share no history, or git could not diff them:
+     *     a timeout, or a diff over git's output cap (wave 3 review, F3-2)
      */
     PrDiff diff() {
         if (diff.isEmpty()) {
             try {
                 diff = Optional.of(diffs.diff(scope.base(), scope.head()));
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException | InfrastructureException e) {
                 throw new DiffUnavailable(e);
             }
         }

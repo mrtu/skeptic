@@ -5,6 +5,7 @@ import static dev.joao.skeptic.mcp.submit.SubmitFixture.out;
 import static dev.joao.skeptic.mcp.submit.SubmitFixture.reasons;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.DispositionSubmission;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.finding.HintSubmission;
@@ -15,10 +16,12 @@ import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.mcp.internal.read.ToolRegistryImpl;
+import dev.joao.skeptic.mcp.internal.submit.FindingQuota;
 import dev.joao.skeptic.mcp.internal.submit.HintQuota;
 import dev.joao.skeptic.mcp.internal.submit.SubmitHintHandler;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -116,6 +119,38 @@ class SubmitInputHardeningTest {
                     .as(tool)
                     .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("unavailable"));
         }
+    }
+
+    @Test
+    void aDiffThatTimedOutOrIsOverTheCapIsUnavailableAndIsNotRunAgainByEachCall() {
+        // RealDiffSource throws InfrastructureException for a timeout or a diff over its cap: before F3-2 that was
+        // internal_error ("the same call will likely fail again") and each anchored call re-ran the 30 s diff
+        int[] diffs = {0};
+        SubmitFixture.RecordingGit slow = new SubmitFixture.RecordingGit(f.inner) {
+            @Override
+            public PrDiff diff(CommitSha base, CommitSha head) {
+                diffs[0]++;
+                throw new InfrastructureException("git diff timed out after PT30S: /secret/clone");
+            }
+        };
+        ToolRegistry r = new ToolRegistryImpl();
+        SubmitTools.register(r, f.submissions, f.proposals, slow, slow, f.mapper, true);
+        ObjectNode hint = f.mapper.createObjectNode().put("kind", "risk").put("text", "x");
+        hint.set("anchor", f.anchor("BASE", "src/Svc.java", 3, 3, "  int b;", "related"));
+
+        for (String tool : new String[] {"submit_finding", "submit_hint", "overlay_learn", "submit_finding"}) {
+            ObjectNode args = switch (tool) {
+                case "submit_finding" -> f.finding();
+                case "submit_hint" -> hint;
+                default -> learn("src/Old.java");
+            };
+            assertThat(r.call(f.scope, tool, args).error()).as(tool).hasValueSatisfying(e -> {
+                assertThat(e.code()).isEqualTo("unavailable");
+                assertThat(e.message()).doesNotContain("secret").contains("60 seconds");
+            });
+        }
+        assertThat(diffs[0]).as("one diff for four calls").isEqualTo(1);
+        assertThat(f.submissions.calls).isEmpty();
     }
 
     @Test
@@ -223,6 +258,112 @@ class SubmitInputHardeningTest {
         assertThat(out(registry.call(otherJob, "submit_hint", extra))
                         .path("status")
                         .asString())
+                .isEqualTo("accepted");
+    }
+
+    @Test
+    void aRestartDoesNotGiveAJobAFreshHintAllowance() {
+        // F3-5: the counts were in memory only, so a restart and a resume gave the job another 100 hints
+        for (int i = 0; i < HintQuota.DEFAULT_MAX_PER_JOB; i++) {
+            registry.call(
+                    f.scope,
+                    "submit_hint",
+                    f.mapper.createObjectNode().put("kind", "risk").put("text", "h" + i));
+        }
+        assertThat(f.findings.hints()).hasSize(HintQuota.DEFAULT_MAX_PER_JOB);
+
+        // a new registry is a new process: its counts come from the store
+        ToolRegistry restarted = new ToolRegistryImpl();
+        SubmitTools.register(restarted, f.submissions, f.proposals, f.git, f.git, f.mapper, false, new StoredCounts() {
+            @Override
+            public int hints(dev.joao.skeptic.core.job.JobId job) {
+                return job.equals(f.scope.job()) ? f.findings.hints().size() : 0;
+            }
+
+            @Override
+            public int findings(dev.joao.skeptic.core.job.JobId job) {
+                return 0;
+            }
+        });
+
+        ObjectNode extra = f.mapper.createObjectNode().put("kind", "risk").put("text", "after the restart");
+        assertThat(errors(restarted.call(f.scope, "submit_hint", extra)))
+                .singleElement()
+                .satisfies(e -> assertThat(e).contains("already stored 100 hints"));
+        assertThat(f.findings.hints()).hasSize(HintQuota.DEFAULT_MAX_PER_JOB);
+    }
+
+    @Test
+    void findingsAreCappedPerJobInDistinctIdsStartingFromWhatIsStored() {
+        // F3-5: findings had no per-job cap at all
+        ToolRegistry r = new ToolRegistryImpl();
+        SubmitTools.register(r, f.submissions, f.proposals, f.git, f.git, f.mapper, false, new StoredCounts() {
+            @Override
+            public int hints(dev.joao.skeptic.core.job.JobId job) {
+                return 0;
+            }
+
+            @Override
+            public int findings(dev.joao.skeptic.core.job.JobId job) {
+                return FindingQuota.DEFAULT_MAX_PER_JOB - 1;
+            }
+        });
+
+        assertThat(out(r.call(f.scope, "submit_finding", f.finding()))
+                        .path("status")
+                        .asString())
+                .as("the last slot")
+                .isEqualTo("accepted");
+        assertThat(out(r.call(f.scope, "submit_finding", f.finding().put("title", "b overflows, reworded")))
+                        .path("status")
+                        .asString())
+                .as("a resubmitted id replaces and takes no slot")
+                .isEqualTo("accepted");
+        assertThat(errors(r.call(f.scope, "submit_finding", f.finding().put("id", "101-W7"))))
+                .singleElement()
+                .satisfies(e -> assertThat(e).contains("already stored 200 findings"));
+        assertThat(f.submissions.calls).hasSize(2);
+    }
+
+    @Test
+    void aFindingTheSinkRejectsDoesNotUseTheQuota() {
+        ToolRegistry r = new ToolRegistryImpl();
+        int[] calls = {0};
+        SubmissionSink rejectsFirst = new SubmissionSink() {
+            @Override
+            public SubmissionResult submitFinding(ReviewScope scope, FindingSubmission submission) {
+                return ++calls[0] == 1
+                        ? new SubmissionResult.Rejected(List.of("stored copy is newer"))
+                        : f.submissions.submitFinding(scope, submission);
+            }
+
+            @Override
+            public SubmissionResult submitDisposition(ReviewScope scope, DispositionSubmission submission) {
+                throw new AssertionError();
+            }
+
+            @Override
+            public SubmissionResult submitHint(ReviewScope scope, HintSubmission submission) {
+                throw new AssertionError();
+            }
+        };
+        SubmitTools.register(r, rejectsFirst, f.proposals, f.git, f.git, f.mapper, false, new StoredCounts() {
+            @Override
+            public int hints(dev.joao.skeptic.core.job.JobId job) {
+                return 0;
+            }
+
+            @Override
+            public int findings(dev.joao.skeptic.core.job.JobId job) {
+                return FindingQuota.DEFAULT_MAX_PER_JOB - 1;
+            }
+        });
+
+        assertThat(errors(r.call(f.scope, "submit_finding", f.finding()))).containsExactly("stored copy is newer");
+        assertThat(out(r.call(f.scope, "submit_finding", f.finding().put("id", "101-W7")))
+                        .path("status")
+                        .asString())
+                .as("the rejected id gave its slot back")
                 .isEqualTo("accepted");
     }
 

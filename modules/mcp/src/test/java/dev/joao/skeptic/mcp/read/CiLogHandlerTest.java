@@ -9,6 +9,8 @@ import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrContext;
 import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
 import dev.joao.skeptic.mcp.internal.read.handlers.CiLogHandler;
+import dev.joao.skeptic.mcp.internal.schema.SchemaValidator;
+import dev.joao.skeptic.mcp.internal.schema.ToolContract;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -47,6 +49,44 @@ class CiLogHandlerTest {
         assertEquals("test", data.get("check").asString());
         assertEquals("Error on line 1\nError on line 2", data.get("excerpt").asString());
         assertEquals(2, data.get("lines").asInt());
+        assertTrue(data.get("recorded").asBoolean());
+        assertFalse(data.has("note"));
+    }
+
+    @Test
+    void aCheckWithNoRecordedExcerptSaysSoExplicitlyNotAnEmptyLog() {
+        // F2-3: sync records no excerpts yet, and "excerpt": "" alone read as "the log is empty"
+        CommitSha head = CommitSha.of("0000000000000000000000000000000000000001");
+        CommitSha base = CommitSha.of("0000000000000000000000000000000000000002");
+        PrNumber pr = PrNumber.of(100);
+        PrContext ctx = prContext(
+                pr,
+                "Test PR",
+                "alice",
+                "Description",
+                "main",
+                head,
+                List.of(ciCheckWithLog("build", "failure", List.of())),
+                List.of());
+        snapshots.save(prSnapshot(
+                pr, "Test PR", "alice", "https://github.com/owner/repo/pull/100", "main", base, head, base, ctx));
+
+        ToolResult result = new CiLogHandler(snapshots, mapper)
+                .execute(scope(pr, base, head), mapper.createObjectNode().put("check", "build"));
+
+        JsonNode data = result.data().orElseThrow();
+        assertEquals("", data.get("excerpt").asString());
+        assertEquals(0, data.get("lines").asInt());
+        assertFalse(data.get("recorded").asBoolean());
+        assertEquals(CiLogHandler.NOT_RECORDED, data.get("note").asString());
+        assertTrue(data.get("note").asString().contains("not empty"));
+        JsonNode contract = ToolContract.tools(mapper).get("ci_log");
+        assertEquals(
+                java.util.Optional.empty(),
+                new SchemaValidator().validate(contract.path("outputSchema"), data),
+                "the output meets the contract");
+        assertTrue(contract.path("description").asString().contains("does not record log excerpts yet"));
+        assertTrue(contract.path("outputSchema").path("properties").has("note"));
     }
 
     @Test

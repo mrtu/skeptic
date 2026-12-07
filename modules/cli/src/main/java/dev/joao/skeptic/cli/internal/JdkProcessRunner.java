@@ -22,7 +22,14 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * ProcessRunner implementation using JDK ProcessBuilder. Runs processes with argument arrays only (no
- * shell), bounded timeouts, and kills whole process trees on termination.
+ * shell), bounded timeouts, and kills process trees on termination.
+ *
+ * <p>The tree is not a POSIX process group: it is the root and the descendants {@link ProcessHandle#descendants()}
+ * lists when termination starts, by parent pid. Each gets SIGTERM. After the grace, every one of them still alive
+ * gets SIGKILL, whether or not the root has exited, so a child that ignores SIGTERM dies even when its parent
+ * obeyed it (wave 3 review, F1-4). Descendants started during the grace by a root still alive are killed too. A
+ * process that left the tree before termination started (a double fork whose middle process has exited) is not
+ * found.
  */
 public final class JdkProcessRunner implements ProcessRunner {
 
@@ -66,7 +73,7 @@ public final class JdkProcessRunner implements ProcessRunner {
             }
             boolean killed = process.isAlive();
             if (killed) {
-                terminateTree(process, GRACE);
+                terminateTree(process.toHandle(), GRACE);
             }
             // After a kill, a reader can be stuck behind a grandchild that escaped the tree, so wait only so long
             Optional<Duration> readerWait = killed ? Optional.of(GRACE) : Optional.empty();
@@ -219,28 +226,45 @@ public final class JdkProcessRunner implements ProcessRunner {
         }
     }
 
-    private void terminateTree(Process process, Duration grace) throws InterruptedException {
-        // Get all descendant processes
-        List<ProcessHandle> descendants =
-                new ArrayList<>(process.toHandle().descendants().toList());
-        descendants.add(process.toHandle());
-
-        // Send SIGTERM to all
-        for (ProcessHandle handle : descendants) {
+    /**
+     * SIGTERM to the root and every descendant, then SIGKILL to each of them still alive once the grace has passed,
+     * then waits for the root.
+     */
+    static void terminateTree(ProcessHandle root, Duration grace) throws InterruptedException {
+        List<ProcessHandle> tree = new ArrayList<>(root.descendants().toList());
+        tree.add(root);
+        for (ProcessHandle handle : tree) {
             handle.destroy();
         }
 
-        // Wait for grace period
-        boolean exited = process.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS);
-
-        // Force kill if still alive
-        if (!exited) {
-            for (ProcessHandle handle : descendants) {
-                if (handle.isAlive()) {
-                    handle.destroyForcibly();
-                }
+        // Wait for each of them in turn, all against one deadline
+        long deadline = System.nanoTime() + grace.toNanos();
+        for (ProcessHandle handle : tree) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                break;
             }
-            process.waitFor();
+            try {
+                handle.onExit().get(left, TimeUnit.NANOSECONDS);
+            } catch (TimeoutException | ExecutionException e) {
+                // still alive at the deadline: killed below
+            }
+        }
+
+        // Every survivor, whether or not the root obeyed, and what a living root started meanwhile
+        List<ProcessHandle> survivors = new ArrayList<>(tree);
+        if (root.isAlive()) {
+            survivors.addAll(root.descendants().toList());
+        }
+        for (ProcessHandle handle : survivors) {
+            if (handle.isAlive()) {
+                handle.destroyForcibly();
+            }
+        }
+        try {
+            root.onExit().get();
+        } catch (ExecutionException e) {
+            // onExit never completes exceptionally
         }
     }
 
@@ -289,28 +313,8 @@ public final class JdkProcessRunner implements ProcessRunner {
 
         @Override
         public void terminate(Duration grace) throws InterruptedException {
-            // Get all descendant processes
-            List<ProcessHandle> descendants =
-                    new ArrayList<>(process.toHandle().descendants().toList());
-            descendants.add(process.toHandle());
-
-            // Send SIGTERM to all
-            for (ProcessHandle handle : descendants) {
-                handle.destroy();
-            }
-
-            // Wait for grace period
-            boolean exited = process.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS);
-
-            // Force kill if still alive
-            if (!exited) {
-                for (ProcessHandle handle : descendants) {
-                    if (handle.isAlive()) {
-                        handle.destroyForcibly();
-                    }
-                }
-                process.waitFor();
-            }
+            terminateTree(process.toHandle(), grace);
+            process.waitFor();
         }
     }
 }

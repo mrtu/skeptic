@@ -57,6 +57,9 @@ final class Results {
     /** The scope's commits could not be diffed. An infrastructure fault, not something the agent can fix. */
     static ToolResult unavailable() {
         return ToolResult.error(
-                "unavailable", "The PR diff for this review's commits is not available. Try again later");
+                "unavailable",
+                "The PR diff for this review's commits is not available on Skeptic's side, for example because it is"
+                        + " too large or took too long, so anchors cannot be checked. Calling again within "
+                        + DiffCache.FAILURE_TTL.toSeconds() + " seconds gives the same answer");
     }
 }

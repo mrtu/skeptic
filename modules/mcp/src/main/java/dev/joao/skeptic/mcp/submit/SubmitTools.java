@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.overlay.ProposalKind;
 import dev.joao.skeptic.core.overlay.ProposalSink;
 import dev.joao.skeptic.mcp.internal.schema.ToolContract;
 import dev.joao.skeptic.mcp.internal.submit.DiffCache;
+import dev.joao.skeptic.mcp.internal.submit.FindingQuota;
 import dev.joao.skeptic.mcp.internal.submit.HintQuota;
 import dev.joao.skeptic.mcp.internal.submit.OverlayProposalHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitDispositionHandler;
@@ -65,9 +66,28 @@ public final class SubmitTools {
             DiffSource diffs,
             ObjectMapper mapper,
             boolean overlayTools) {
-        // One diff per (base, head) for every call of every tool registered here, and one hint quota
+        register(registry, submissions, proposals, git, diffs, mapper, overlayTools, StoredCounts.NONE);
+    }
+
+    /**
+     * Registers the tools as above, with each job's hint and finding counts starting from {@code stored}, so the
+     * per-job caps survive a restart (F3-5).
+     *
+     * @param stored what each job has already stored, {@link StoredCounts#NONE} to count in this process only
+     */
+    public static void register(
+            ToolRegistry registry,
+            SubmissionSink submissions,
+            ProposalSink proposals,
+            GitObjects git,
+            DiffSource diffs,
+            ObjectMapper mapper,
+            boolean overlayTools,
+            StoredCounts stored) {
+        // One diff per (base, head) for every call of every tool registered here, and one quota of each kind
         DiffSource cached = new DiffCache(diffs);
-        HintQuota quota = new HintQuota();
+        HintQuota quota = new HintQuota(HintQuota.DEFAULT_MAX_PER_JOB, stored::hints);
+        FindingQuota findingQuota = new FindingQuota(FindingQuota.DEFAULT_MAX_PER_JOB, stored::findings);
         for (JsonNode tool : ToolContract.tools(mapper).values()) {
             String name = tool.path("name").stringValue();
             boolean wanted = SUBMIT_TOOLS.contains(name) || (overlayTools && OVERLAY_TOOLS.contains(name));
@@ -75,7 +95,7 @@ public final class SubmitTools {
                 continue;
             }
             ToolHandler handler = switch (name) {
-                case "submit_finding" -> new SubmitFindingHandler(submissions, git, cached, mapper);
+                case "submit_finding" -> new SubmitFindingHandler(submissions, git, cached, mapper, findingQuota);
                 case "submit_disposition" -> new SubmitDispositionHandler(submissions, mapper);
                 case "submit_hint" -> new SubmitHintHandler(submissions, git, cached, mapper, quota);
                 case "overlay_finding" -> overlay(ProposalKind.FINDING, proposals, git, cached, mapper);

@@ -53,10 +53,8 @@ class InjectionAttacksTest {
             "../../etc/shadow",
             "src/../../../etc/passwd",
             "./../etc/passwd",
-            "..\\windows\\system32",
             "/etc/passwd",
-            "/usr/bin/ls",
-            "\\etc\\passwd"
+            "/usr/bin/ls"
         };
 
         for (String path : maliciousPaths) {
@@ -65,6 +63,16 @@ class InjectionAttacksTest {
 
             assertFalse(result.isSuccess(), "Should reject path: " + path);
             assertEquals("invalid_path", result.error().get().code());
+        }
+
+        // A backslash is an ordinary character (F1-1): these are single names looked up in git objects, never on the
+        // file system, so they are simply not in the commit
+        for (String path : new String[] {"..\\windows\\system32", "\\etc\\passwd"}) {
+            ObjectNode args = mapper.createObjectNode().put("path", path).put("side", "HEAD");
+            ToolResult result = registry.call(scope, "source", args);
+
+            assertFalse(result.isSuccess(), "Should not read: " + path);
+            assertEquals("not_found", result.error().get().code());
         }
     }
 

@@ -14,6 +14,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -27,6 +29,8 @@ import org.jspecify.annotations.Nullable;
 final class CatFileBatch implements AutoCloseable {
     private static final Duration GRACE = Duration.ofSeconds(2);
     private static final int MAX_HEADER = 512;
+    /** An object's header: its full sha (SHA-1 or SHA-256), type and size. */
+    private static final Pattern FOUND = Pattern.compile("[0-9a-f]{40}(?:[0-9a-f]{24})? ([a-z]+) ([0-9]{1,18})");
 
     private final ProcessRunner runner;
     private final Path repo;
@@ -101,23 +105,15 @@ final class CatFileBatch implements AutoCloseable {
         stdin.flush();
 
         String header = readLine(in);
-        // "<rev> missing", "<rev> ambiguous", or "<sha> <type> <size>"
-        int s1 = header.indexOf(' ');
-        int s2 = s1 < 0 ? -1 : header.indexOf(' ', s1 + 1);
-        if (s2 < 0 || header.indexOf(' ', s2 + 1) >= 0) {
+        // "<sha> <type> <size>" for an object. Every other answer ("<rev> missing", "<rev> ambiguous") carries
+        // no body and names the request, whose path may hold spaces, so it is matched by pattern, never by
+        // counting spaces (wave 3 review, F1-2)
+        Matcher found = FOUND.matcher(header);
+        if (!found.matches()) {
             return Optional.empty();
         }
-        String type = header.substring(s1 + 1, s2);
-        String sizeText = header.substring(s2 + 1);
-        long size;
-        try {
-            size = Long.parseLong(sizeText);
-        } catch (NumberFormatException e) {
-            throw new IOException("bad cat-file header: " + header, e);
-        }
-        if (size < 0) {
-            throw new IOException("bad cat-file size: " + header);
-        }
+        String type = found.group(1);
+        long size = Long.parseLong(found.group(2));
         if (!contents) {
             return Optional.of(new Answer(type, size, Optional.empty()));
         }
@@ -131,6 +127,11 @@ final class CatFileBatch implements AutoCloseable {
         return Optional.of(new Answer(type, size, Optional.of(body)));
     }
 
+    /**
+     * One answer line. Only its first {@link #MAX_HEADER} bytes are kept: an object header is far shorter, and a
+     * longer line is a {@code missing} answer echoing a long request, which is read to its end so the next answer
+     * starts in the right place.
+     */
     private static String readLine(InputStream in) throws IOException {
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         int b;
@@ -138,10 +139,9 @@ final class CatFileBatch implements AutoCloseable {
             if (b < 0) {
                 throw new IOException("cat-file closed its output");
             }
-            if (line.size() >= MAX_HEADER) {
-                throw new IOException("cat-file header too long");
+            if (line.size() < MAX_HEADER) {
+                line.write(b);
             }
-            line.write(b);
         }
         return line.toString(StandardCharsets.UTF_8);
     }

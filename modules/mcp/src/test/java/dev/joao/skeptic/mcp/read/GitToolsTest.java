@@ -2,9 +2,11 @@ package dev.joao.skeptic.mcp.read;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.BlameLine;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.GrepFailedException;
 import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.git.LogEntry;
 import dev.joao.skeptic.core.job.JobId;
@@ -21,7 +23,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -152,27 +153,78 @@ class GitToolsTest {
         assertThat(lines.get(0).path("n").asInt()).isEqualTo(3);
     }
 
-    // --- M7: invalid regex
+    // --- M7, F3-1: git is the judge of a pattern
 
-    @ParameterizedTest
-    @ValueSource(strings = {"foo(", "(a|b", "a)", "[abc", "[[:alpha:]", "x{3,1}", "[^]"})
-    void anInvalidRegexIsAnErrorNotAnEmptyResult(String pattern) {
-        ToolResult result = call("grep", mapper.createObjectNode().put("pattern", pattern));
+    @Test
+    void aPatternGitRefusesIsInvalidPatternWithGitsReasonNotAnEmptyResult() {
+        git.failure = Optional.of(new GrepFailedException(
+                GrepFailedException.Reason.INVALID_PATTERN, "repetition-operator operand invalid", "log text"));
+
+        ToolResult result = call("grep", mapper.createObjectNode().put("pattern", "*foo"));
 
         assertThat(result.error()).hasValueSatisfying(e -> {
             assertThat(e.code()).isEqualTo("invalid_pattern");
-            assertThat(e.message()).contains("not a valid extended regular expression");
+            assertThat(e.message())
+                    .contains("repetition-operator operand invalid")
+                    .doesNotContain("log text");
         });
-        assertThat(git.grepLimits).isEmpty();
+        assertThat(git.grepLimits).containsExactly(201);
+    }
+
+    @Test
+    void aGlobGitRefusesIsInvalidGlob() {
+        git.failure = Optional.of(
+                new GrepFailedException(GrepFailedException.Reason.INVALID_GLOB, "invalid pathspec magic", "log text"));
+
+        ToolResult result =
+                call("grep", mapper.createObjectNode().put("pattern", "x").put("pathGlob", ":(bad)x"));
+
+        assertThat(result.error()).hasValueSatisfying(e -> {
+            assertThat(e.code()).isEqualTo("invalid_glob");
+            assertThat(e.message()).contains("invalid pathspec magic");
+        });
+    }
+
+    @Test
+    void aSearchThatCouldNotRunIsUnavailableAndSaysItIsNotAnEmptyResult() {
+        git.failure = Optional.of(
+                new GrepFailedException(GrepFailedException.Reason.FAILED, "", "git grep exited 128: /secret/repo"));
+
+        ToolResult result = call("grep", mapper.createObjectNode().put("pattern", "x"));
+
+        assertThat(result.error()).hasValueSatisfying(e -> {
+            assertThat(e.code()).isEqualTo("unavailable");
+            assertThat(e.message()).contains("not an empty result").doesNotContain("secret");
+        });
+    }
+
+    @Test
+    void aSearchPastItsTimeoutIsUnavailable() {
+        git.failure = Optional.of(new InfrastructureException("git grep timed out after PT30S in /secret/repo"));
+
+        ToolResult result = call("grep", mapper.createObjectNode().put("pattern", "x"));
+
+        assertThat(result.error()).hasValueSatisfying(e -> {
+            assertThat(e.code()).isEqualTo("unavailable");
+            assertThat(e.message()).contains("not an empty result").doesNotContain("secret");
+        });
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"t(w|h)o", "[]a]", "[^]a]", "\\(", "x{1,3}", "[[:alpha:]]+", "a\\)", "[(]"})
-    void aValidRegexReachesGit(String pattern) {
+    @ValueSource(strings = {"*foo", "foo\\", "(", "[a", "+x"})
+    void theFakesOwnRegexErrorsAreInvalidPatternToo(String pattern) {
+        // InMemoryGit types its regex errors as git does, so tests over the fake see the same contract
         ToolResult result = call("grep", mapper.createObjectNode().put("pattern", pattern));
 
-        assertThat(result.error()).isEmpty();
-        assertThat(git.grepLimits).containsExactly(201);
+        assertThat(result.error()).hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("invalid_pattern"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"foo(", "x{3,1}", "t(w|h)o", "[[:alpha:]]+", "a\\)"})
+    void everyPatternGoesToGitAsGiven(String pattern) {
+        call("grep", mapper.createObjectNode().put("pattern", pattern));
+
+        assertThat(git.grepPatterns).containsExactly(pattern);
     }
 
     /** InMemoryGit that reports {@link #HUGE} bytes for {@code gen/Big.bin} and records reads. */
@@ -180,6 +232,8 @@ class GitToolsTest {
         final InMemoryGit delegate;
         final List<String> blobReads = new ArrayList<>();
         final List<Integer> grepLimits = new ArrayList<>();
+        final List<String> grepPatterns = new ArrayList<>();
+        Optional<RuntimeException> failure = Optional.empty();
 
         SizedGit(InMemoryGit delegate) {
             this.delegate = delegate;
@@ -222,11 +276,11 @@ class GitToolsTest {
         @Override
         public List<GrepMatch> grep(CommitSha commit, String pattern, String pathGlob, int limit) {
             grepLimits.add(limit);
-            try {
-                return delegate.grep(commit, pattern, pathGlob, limit);
-            } catch (PatternSyntaxException e) {
-                return List.of(); // The fake uses Java regex, whose syntax differs from ERE in places
+            grepPatterns.add(pattern);
+            if (failure.isPresent()) {
+                throw failure.get();
             }
+            return delegate.grep(commit, pattern, pathGlob, limit);
         }
 
         @Override

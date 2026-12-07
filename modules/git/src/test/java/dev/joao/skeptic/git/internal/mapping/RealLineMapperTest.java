@@ -158,6 +158,67 @@ class RealLineMapperTest {
     }
 
     @Test
+    void gitDiffIsCappedAt16MiBNotTheGeneralCap() {
+        ScriptedProcessRunner runner = new ScriptedProcessRunner().on(DIFF, ProcessResult.ok(INSERT_AT_TOP));
+        scripted(runner).map(p("f.txt"), LineRange.line(1), a, b);
+        assertThat(runner.calls())
+                .filteredOn(DIFF)
+                .singleElement()
+                .satisfies(spec -> assertThat(spec.maxOutputBytes())
+                        .isEqualTo(16L * 1024 * 1024)
+                        .isLessThan(ProcessSpec.DEFAULT_MAX_OUTPUT_BYTES));
+        assertThat(RealDiffSource.MAX_DIFF_BYTES).isEqualTo(16L * 1024 * 1024);
+    }
+
+    @Test
+    void aDiffBiggerThanTheWholeCacheBudgetIsNotKept() {
+        ScriptedProcessRunner runner = new ScriptedProcessRunner().on(DIFF, ProcessResult.ok(INSERT_AT_TOP));
+        long one = RealLineMapper.weight(new RealDiffSource(runner, tempDir, memory).between(a, b));
+        int before = runner.calls().size();
+        RealLineMapper mapper = new RealLineMapper(new RealDiffSource(runner, tempDir, memory), memory, one - 1);
+
+        mapper.map(p("f.txt"), LineRange.line(1), a, b);
+        mapper.map(p("f.txt"), LineRange.line(1), a, b);
+
+        assertThat(runner.calls().subList(before, runner.calls().size()))
+                .filteredOn(DIFF)
+                .hasSize(2);
+        assertThat(mapper.cachedBytes()).isZero();
+    }
+
+    @Test
+    void theCacheEvictsByBytesBeforeItIsFullByCount() {
+        ScriptedProcessRunner runner = new ScriptedProcessRunner().on(DIFF, ProcessResult.ok(INSERT_AT_TOP));
+        long one = RealLineMapper.weight(new RealDiffSource(runner, tempDir, memory).between(a, b));
+        RealLineMapper mapper = new RealLineMapper(new RealDiffSource(runner, tempDir, memory), memory, 3 * one);
+
+        mapper.map(p("f.txt"), LineRange.line(1), a, b);
+        mapper.map(p("f.txt"), LineRange.line(1), a, b);
+        assertThat(mapper.cachedBytes()).as("a diff within the budget is kept").isEqualTo(one);
+        // three more pairs: four diffs do not fit three diffs' budget, so the eldest goes, well before 8 entries
+        for (int i = 1; i <= 3; i++) {
+            mapper.map(p("f.txt"), LineRange.line(1), a, CommitSha.of(String.format("%040x", i)));
+        }
+        assertThat(mapper.cachedBytes()).isEqualTo(3 * one);
+        int before = runner.calls().size();
+        mapper.map(p("f.txt"), LineRange.line(1), a, b);
+        assertThat(runner.calls().subList(before, runner.calls().size()))
+                .filteredOn(DIFF)
+                .hasSize(1);
+        assertThat(mapper.cachedBytes()).isLessThanOrEqualTo(3 * one);
+    }
+
+    @Test
+    void theWeightGrowsWithTheTextOfTheDiff() {
+        ScriptedProcessRunner small = new ScriptedProcessRunner().on(DIFF, ProcessResult.ok(INSERT_AT_TOP));
+        ScriptedProcessRunner big = new ScriptedProcessRunner()
+                .on(DIFF, ProcessResult.ok(INSERT_AT_TOP.replace("+zero", "+" + "z".repeat(10_000))));
+        long smallWeight = RealLineMapper.weight(new RealDiffSource(small, tempDir, memory).between(a, b));
+        long bigWeight = RealLineMapper.weight(new RealDiffSource(big, tempDir, memory).between(a, b));
+        assertThat(bigWeight - smallWeight).isGreaterThanOrEqualTo(2L * (10_000 - 4));
+    }
+
+    @Test
     void anUnknownTargetCommitMapsNothing() {
         ScriptedProcessRunner runner = new ScriptedProcessRunner()
                 .on(DIFF, ProcessResult.failed(128, "fatal: bad object"))

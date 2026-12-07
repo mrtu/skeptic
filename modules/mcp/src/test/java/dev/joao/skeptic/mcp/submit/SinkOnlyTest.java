@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.overlay.ProposalKind;
 import dev.joao.skeptic.core.overlay.ProposalSink;
+import dev.joao.skeptic.mcp.internal.submit.FindingQuota;
 import dev.joao.skeptic.mcp.internal.submit.HintQuota;
 import dev.joao.skeptic.mcp.internal.submit.OverlayProposalHandler;
 import dev.joao.skeptic.mcp.internal.submit.SubmitDispositionHandler;
@@ -141,7 +142,10 @@ final class SinkOnlyTest {
                 ObjectMapper.class,
                 boolean.class,
                 ProposalKind.class,
-                HintQuota.class);
+                // per-job caps and the read-only counts they start from (F3-5): no capability
+                HintQuota.class,
+                FindingQuota.class,
+                StoredCounts.class);
         Stream<Class<?>[]> parameters = Stream.concat(
                 Arrays.stream(SubmitTools.class.getMethods())
                         .filter(m -> Modifier.isStatic(m.getModifiers()))

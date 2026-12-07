@@ -16,9 +16,20 @@ class ValueTypesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/etc/passwd", "a/../b", "../x", "a//b", "a\\b", "./a", "a/", ""})
+    @ValueSource(strings = {"/etc/passwd", "a/../b", "../x", "a//b", "./a", "a/./b", "a\0b", "a/", ""})
     void repoPathRejectsEscapes(String bad) {
         assertThatThrownBy(() -> RepoPath.of(bad)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Git and GitHub accept a backslash in a file name, and on the POSIX systems Skeptic runs on it is an ordinary
+     * byte, never a separator, so {@code ..\x} is one segment and cannot escape (wave 3 review, F1-1).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"a\\b.txt", "dir\\sub/file", "..\\x", "x\\..\\y", "\\"})
+    void repoPathHoldsABackslashAsAnOrdinaryCharacter(String path) {
+        assertThat(RepoPath.of(path).value()).isEqualTo(path);
+        assertThat(RepoPath.of(path).fileName()).isEqualTo(path.substring(path.lastIndexOf('/') + 1));
     }
 
     @Test

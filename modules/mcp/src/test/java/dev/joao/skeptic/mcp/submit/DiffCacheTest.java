@@ -4,6 +4,7 @@ import static dev.joao.skeptic.mcp.submit.SubmitFixture.out;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.PrDiff;
@@ -11,11 +12,13 @@ import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.mcp.internal.read.ToolRegistryImpl;
 import dev.joao.skeptic.mcp.internal.submit.DiffCache;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -66,22 +69,62 @@ class DiffCacheTest {
     }
 
     @Test
-    void aFailedDiffIsNotCached() {
+    void aFailedDiffIsRememberedForTheTtlThenComputedAgain() {
         AtomicInteger calls = new AtomicInteger();
+        AtomicLong now = new AtomicLong(1_000);
         PrDiff good = f.inner.diff(f.scope.base(), f.scope.head());
+        InfrastructureException timeout = new InfrastructureException("git diff timed out after PT30S");
         DiffSource flaky = (b, h) -> {
             if (calls.incrementAndGet() == 1) {
-                throw new IllegalArgumentException("not yet fetched");
+                throw timeout;
             }
             return good;
         };
-        DiffCache cache = new DiffCache(flaky);
+        DiffCache cache = new DiffCache(flaky, 8, now::get, Duration.ofSeconds(60));
 
-        assertThatThrownBy(() -> cache.diff(f.scope.base(), f.scope.head()))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> cache.diff(f.scope.base(), f.scope.head())).isSameAs(timeout);
+        // within the TTL: the same failure, without running the 30 s diff again (F3-2)
+        now.addAndGet(Duration.ofSeconds(59).toNanos());
+        assertThatThrownBy(() -> cache.diff(f.scope.base(), f.scope.head())).isSameAs(timeout);
+        assertThat(calls).hasValue(1);
+        // past it: computed again, and a success is kept
+        now.addAndGet(Duration.ofSeconds(1).toNanos());
         assertThat(cache.diff(f.scope.base(), f.scope.head())).isSameAs(good);
         assertThat(cache.diff(f.scope.base(), f.scope.head())).isSameAs(good);
         assertThat(calls).hasValue(2);
+    }
+
+    @Test
+    void aFailureIsRememberedPerKey() {
+        AtomicInteger calls = new AtomicInteger();
+        PrDiff good = f.inner.diff(f.scope.base(), f.scope.head());
+        CommitSha other = f.inner.sha("base");
+        DiffSource source = (b, h) -> {
+            calls.incrementAndGet();
+            if (h.equals(other)) {
+                throw new IllegalArgumentException("commits share no history");
+            }
+            return good;
+        };
+        DiffCache cache = new DiffCache(source, 8, () -> 0L, Duration.ofSeconds(60));
+
+        assertThatThrownBy(() -> cache.diff(f.scope.base(), other)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(cache.diff(f.scope.base(), f.scope.head())).isSameAs(good);
+        assertThatThrownBy(() -> cache.diff(f.scope.base(), other)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test
+    void theDefaultTtlIsAMinute() {
+        assertThat(DiffCache.FAILURE_TTL).isEqualTo(Duration.ofSeconds(60));
+        assertThatThrownBy(() -> new DiffCache(
+                        (b, h) -> {
+                            throw new IllegalStateException();
+                        },
+                        1,
+                        () -> 0L,
+                        Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

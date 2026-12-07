@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.joao.skeptic.core.InfrastructureException;
+import dev.joao.skeptic.core.git.GrepFailedException;
 import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -138,12 +139,72 @@ class RealGitObjectsGrepTest {
     }
 
     @Test
-    void aPathRepoPathCannotHoldIsSkipped() {
-        String text = COMMIT.hex() + ":back\\slash.txt\u00001\u0000hit\n" + COMMIT.hex() + ":ok.txt\u00002\u0000hit\n";
+    void aBackslashPathIsKeptAndOnlyAPathRepoPathCannotHoldIsSkipped() {
+        // a backslash is an ordinary character (F1-1). A "." segment is a name git fsck refuses
+        String text = COMMIT.hex() + ":back\\slash.txt\u00001\u0000hit\n" + COMMIT.hex() + ":a/./b\u00003\u0000hit\n"
+                + COMMIT.hex() + ":ok.txt\u00002\u0000hit\n";
         FinishedGrep git = new FinishedGrep(text);
         try (RealGitObjects objects = new RealGitObjects(new OneProcess(git), dir)) {
             assertThat(objects.grep(COMMIT, "hit", "**", 10))
-                    .containsExactly(new GrepMatch(RepoPath.of("ok.txt"), 2, "hit"));
+                    .containsExactly(
+                            new GrepMatch(RepoPath.of("back\\slash.txt"), 1, "hit"),
+                            new GrepMatch(RepoPath.of("ok.txt"), 2, "hit"));
+        }
+    }
+
+    @Test
+    void exitOneIsNoMatchAndEveryHigherExitIsATypedFailure() {
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 1, "")), dir)) {
+            assertThat(objects.grep(COMMIT, "hit", "**", 10)).isEmpty();
+        }
+        String corrupt = "fatal: unable to read tree " + COMMIT.hex() + "\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, corrupt)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, "hit", "**", 10))
+                    .isInstanceOfSatisfying(GrepFailedException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.FAILED);
+                        assertThat(e.detail()).isEmpty();
+                    });
+        }
+        // a match printed before git failed is not returned as if the search were complete
+        String partial = COMMIT.hex() + ":ok.txt\u00002\u0000hit\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep(partial, 2, corrupt)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, "hit", "**", 10)).isInstanceOf(GrepFailedException.class);
+        }
+    }
+
+    @Test
+    void gitsOwnPatternAndPathspecErrorsAreTypedWithTheirReasonOnly() {
+        String pattern = "a{2,1}";
+        String regex = "fatal: -e option, 'a{2,1}': invalid repetition count(s)\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, regex)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, pattern, "**", 10))
+                    .isInstanceOfSatisfying(GrepFailedException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.INVALID_PATTERN);
+                        assertThat(e.detail()).isEqualTo("invalid repetition count(s)");
+                    });
+        }
+        String older = "fatal: command line, 'a{2,1}': invalid repetition count(s)\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, older)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, pattern, "**", 10))
+                    .isInstanceOfSatisfying(
+                            GrepFailedException.class,
+                            e -> assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.INVALID_PATTERN));
+        }
+        // a message about another pattern is not taken for this one's
+        String other = "fatal: -e option, 'zzz': invalid repetition count(s)\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, other)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, pattern, "**", 10))
+                    .isInstanceOfSatisfying(
+                            GrepFailedException.class,
+                            e -> assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.FAILED));
+        }
+        String magic = "fatal: Invalid pathspec magic 'bad' in ':(bad)x'\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, magic)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, "hit", ":(bad)x", 10))
+                    .isInstanceOfSatisfying(GrepFailedException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.INVALID_GLOB);
+                        assertThat(e.detail()).isEqualTo("invalid pathspec magic");
+                    });
         }
     }
 
@@ -155,12 +216,20 @@ class RealGitObjectsGrepTest {
         }
     }
 
-    /** A git grep that printed {@code stdout} and exited 0. */
+    /** A git grep that printed {@code stdout} and {@code stderr} and exited with {@code exit}, 0 by default. */
     private static final class FinishedGrep implements RunningProcess {
         private final byte[] stdout;
+        private final int exit;
+        private final byte[] stderr;
 
         FinishedGrep(String stdout) {
+            this(stdout, 0, "");
+        }
+
+        FinishedGrep(String stdout, int exit, String stderr) {
             this.stdout = stdout.getBytes(StandardCharsets.UTF_8);
+            this.exit = exit;
+            this.stderr = stderr.getBytes(StandardCharsets.UTF_8);
         }
 
         @Override
@@ -180,17 +249,17 @@ class RealGitObjectsGrepTest {
 
         @Override
         public InputStream stderr() {
-            return new ByteArrayInputStream(new byte[0]);
+            return new ByteArrayInputStream(stderr);
         }
 
         @Override
         public int waitFor() {
-            return 0;
+            return exit;
         }
 
         @Override
         public Optional<Integer> waitFor(Duration timeout) {
-            return Optional.of(0);
+            return Optional.of(exit);
         }
 
         @Override

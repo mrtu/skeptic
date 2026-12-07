@@ -33,14 +33,13 @@ public final class PathValidator {
             return Optional.of(ToolResult.error("invalid_path", "Option-like paths not allowed"));
         }
 
-        // Refuse backslashes
-        if (path.contains("\\")) {
-            return Optional.of(ToolResult.error("invalid_path", "Backslashes not allowed in paths"));
-        }
-
-        // Refuse parent directory references
-        if (path.contains("..")) {
-            return Optional.of(ToolResult.error("invalid_path", "Parent directory references (..) not allowed"));
+        // A backslash is an ordinary character, as in RepoPath (F1-1): a\b.txt is one name git can store, and
+        // paths are read from git objects, never the file system. Only a ".." segment is a parent reference, so
+        // a..b.txt is a name too
+        for (String segment : path.split("/", -1)) {
+            if (segment.equals("..")) {
+                return Optional.of(ToolResult.error("invalid_path", "Parent directory references (..) not allowed"));
+            }
         }
 
         // Refuse NUL bytes
@@ -48,19 +47,21 @@ public final class PathValidator {
             return Optional.of(ToolResult.error("invalid_path", "NUL bytes not allowed"));
         }
 
-        // Refuse control characters: git would need them quoted, and line-based git plumbing cannot carry them
-        Optional<Integer> control =
-                path.codePoints().filter(Character::isISOControl).boxed().findFirst();
-        if (control.isPresent()) {
+        // Refuse control characters: git would need them quoted, and line-based git plumbing cannot carry them.
+        // Refuse Unicode line and paragraph separators, bidi controls and zero-width characters too (F3-6): they
+        // break lines or reorder or hide text where a path is shown, in messages, the review and the UI
+        Optional<Integer> refused =
+                path.codePoints().filter(PathValidator::refused).boxed().findFirst();
+        if (refused.isPresent()) {
             return Optional.of(ToolResult.error(
                     "invalid_path",
                     String.format(
-                            "Control character U+%04X not allowed in paths. Give the path as git prints it with"
-                                    + " core.quotePath off, with no newline, tab or other control character",
-                            control.get())));
+                            "%s U+%04X not allowed in paths. Give the path as git prints it with core.quotePath off,"
+                                    + " with no newline, tab, line separator, bidi control or invisible character",
+                            describe(refused.get()), refused.get())));
         }
 
-        // Try to construct a RepoPath - this will validate segment rules
+        // Try to construct a RepoPath - this will validate the remaining segment rules
         try {
             RepoPath.of(path);
             return Optional.empty();
@@ -123,5 +124,32 @@ public final class PathValidator {
         }
 
         return Optional.empty();
+    }
+
+    /**
+     * Whether a code point may not appear in a path: ISO controls, line and paragraph separators (U+2028, U+2029),
+     * format characters (bidi controls such as U+202E and U+2066, zero-width characters such as U+200B and U+FEFF,
+     * the soft hyphen) and lone surrogates.
+     */
+    static boolean refused(int codePoint) {
+        return Character.isISOControl(codePoint)
+                || switch (Character.getType(codePoint)) {
+                    case Character.LINE_SEPARATOR,
+                            Character.PARAGRAPH_SEPARATOR,
+                            Character.FORMAT,
+                            Character.SURROGATE -> true;
+                    default -> false;
+                };
+    }
+
+    private static String describe(int codePoint) {
+        if (Character.isISOControl(codePoint)) {
+            return "Control character";
+        }
+        return switch (Character.getType(codePoint)) {
+            case Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> "Line separator";
+            case Character.SURROGATE -> "Unpaired surrogate";
+            default -> "Invisible or bidi formatting character";
+        };
     }
 }

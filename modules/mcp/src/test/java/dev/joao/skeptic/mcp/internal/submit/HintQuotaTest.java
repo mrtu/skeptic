@@ -46,6 +46,32 @@ class HintQuotaTest {
     }
 
     @Test
+    void aJobsCountStartsFromWhatIsStoredSoARestartDoesNotResetIt() {
+        // F3-5: a new process (a restart) used to start every job at zero
+        assertThat(new HintQuota(3, j -> 3).take(job(1))).isFalse();
+
+        HintQuota quota = new HintQuota(3, j -> 2);
+        assertThat(quota.take(job(1))).isTrue();
+        assertThat(quota.take(job(1))).isFalse();
+    }
+
+    @Test
+    void theStoredCountIsReadOncePerJobAndAFullJobStaysFull() {
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        HintQuota quota = new HintQuota(2, j -> {
+            reads.incrementAndGet();
+            return 2;
+        });
+
+        assertThat(quota.take(job(1))).isFalse();
+        assertThat(quota.take(job(1))).isFalse();
+        assertThat(reads).hasValue(1);
+        quota.giveBack(job(1));
+        assertThat(quota.take(job(1))).isTrue();
+        assertThat(quota.take(job(1))).isFalse();
+    }
+
+    @Test
     void aCapBelowOneIsRefused() {
         assertThatThrownBy(() -> new HintQuota(0)).isInstanceOf(IllegalArgumentException.class);
     }

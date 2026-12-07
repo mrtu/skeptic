@@ -121,6 +121,136 @@ class OutputBudgetTest {
         assertThat(fitted.path("threads").get(0).path("body").asString()).startsWith("b0\nb1\n");
     }
 
+    /** An object of {@code n} small fields, too many to fit and none long enough to cut. */
+    private ObjectNode manySmallFields(int n) {
+        ObjectNode object = mapper.createObjectNode();
+        for (int i = 0; i < n; i++) {
+            object.put("k" + i, i);
+        }
+        return object;
+    }
+
+    @Test
+    void aLoneOversizedItemBecomesAStubWithItsIdAndTitleNotAnEmptyArray() {
+        // before F3-3 the only item was dropped: facts: [] and "narrow the request", so the agent never saw it
+        OutputBudget budget = new OutputBudget(OutputBudget.MIN_BYTES, 2000);
+        ObjectNode out = mapper.createObjectNode();
+        ObjectNode fact = out.putArray("facts").addObject();
+        fact.put("id", "F1")
+                .put("kind", "risk")
+                .put("source", "git")
+                .put("commit", "c")
+                .put("title", "the one");
+        fact.set("payload", manySmallFields(20_000));
+
+        JsonNode fitted = budget.fit(out);
+
+        assertThat(size(fitted)).isLessThanOrEqualTo(OutputBudget.MIN_BYTES);
+        assertThat(fitted.path("facts")).hasSize(1);
+        JsonNode kept = fitted.path("facts").get(0);
+        assertThat(kept.path("id").asString()).isEqualTo("F1");
+        assertThat(kept.path("title").asString()).isEqualTo("the one");
+        assertThat(kept.path("payload").isObject()).isTrue();
+        assertThat(kept.path("payload").path(OutputBudget.STUB_MARKER).asString())
+                .contains("Narrow the request");
+        assertThat(fitted.path("_trimmed").asString()).contains("1 object too large shown as a stub");
+    }
+
+    @Test
+    void aLargeObjectOutsideAnyArrayIsMadeAStubAndItsSiblingsStay() {
+        // before F3-4 an object outside an array was never trimmed
+        OutputBudget budget = new OutputBudget(OutputBudget.MIN_BYTES, 2000);
+        ObjectNode out = mapper.createObjectNode().put("pr", 7).put("truncated", false);
+        out.set("big", manySmallFields(20_000));
+        out.putObject("small").put("a", 1);
+
+        JsonNode fitted = budget.fit(out);
+
+        assertThat(size(fitted)).isLessThanOrEqualTo(OutputBudget.MIN_BYTES);
+        assertThat(fitted.path("pr").asInt()).isEqualTo(7);
+        assertThat(fitted.path("small")).isEqualTo(mapper.createObjectNode().put("a", 1));
+        assertThat(fitted.path("big").path(OutputBudget.STUB_MARKER).asString()).contains("bytes");
+        assertThat(fitted.path("truncated").asBoolean()).isTrue();
+    }
+
+    @Test
+    void aStubKeepsShortScalarsAndEmptiesItsContainers() {
+        OutputBudget budget = new OutputBudget(OutputBudget.MIN_BYTES, 2000);
+        ObjectNode out = mapper.createObjectNode();
+        ObjectNode item =
+                out.putArray("items").addObject().put("id", "x").put("n", 3).put("ok", true);
+        item.putArray("list").add(manySmallFields(10_000));
+        item.putObject("nested").set("deep", manySmallFields(10_000));
+
+        JsonNode kept = budget.fit(out).path("items").get(0);
+
+        assertThat(kept.path("id").asString()).isEqualTo("x");
+        assertThat(kept.path("n").asInt()).isEqualTo(3);
+        assertThat(kept.path("ok").asBoolean()).isTrue();
+        assertThat(kept.path("list").isArray()).isTrue();
+        assertThat(kept.path("nested").isObject()).isTrue();
+    }
+
+    @Test
+    void anErrorsMessageAndDetailsAreCutToTheBudgetDetailsFirst() {
+        OutputBudget budget = new OutputBudget(OutputBudget.MIN_BYTES, 2000);
+        ToolResult.ToolError small = new ToolResult.ToolError("invalid_input", "short", "also short");
+        assertThat(budget.fit(small)).isSameAs(small);
+
+        ToolResult.ToolError big = new ToolResult.ToolError("invalid_input", "m".repeat(100_000), "d".repeat(100_000));
+        ToolResult.ToolError fitted = budget.fit(big);
+
+        assertThat(fitted.code()).isEqualTo("invalid_input");
+        int bytes = fitted.message().length() + fitted.details().orElseThrow().length();
+        assertThat(bytes).isLessThanOrEqualTo(OutputBudget.MIN_BYTES);
+        assertThat(fitted.message()).startsWith("mmm").contains("more characters]");
+        assertThat(fitted.details().orElseThrow()).startsWith("ddd").contains("more characters]");
+
+        ToolResult.ToolError longDetails = new ToolResult.ToolError("x", "keep me", "d".repeat(100_000));
+        assertThat(budget.fit(longDetails).message()).isEqualTo("keep me");
+    }
+
+    @Test
+    void anErrorEchoingTheAgentsInputFitsTheBudgetThroughTheRegistry() {
+        Fixture f = new Fixture(Map.of(), 8192);
+        String name = "t".repeat(500_000);
+
+        ToolResult result = f.registry.call(f.scope, name, mapper.createObjectNode());
+
+        assertThat(result.error()).hasValueSatisfying(e -> {
+            assertThat(e.code()).isEqualTo("tool_not_found");
+            assertThat(e.message().length()).isLessThanOrEqualTo(8192);
+        });
+    }
+
+    @Test
+    void factsWithOneHugeObjectPayloadKeepTheFactThroughTheTool() {
+        Fixture f = new Fixture(Map.of());
+        StringBuilder payload = new StringBuilder("{");
+        for (int i = 0; i < 40_000; i++) {
+            payload.append(i == 0 ? "" : ",")
+                    .append("\"k")
+                    .append(i)
+                    .append("\":")
+                    .append(i);
+        }
+        payload.append('}');
+        f.facts.save(new FactsPack(
+                PR,
+                f.head,
+                f.head,
+                PrContextFixture.SYNCED,
+                List.of(new Fact("F1", FactKind.TEXT_SIGNAL, FactSource.GIT, f.head, "huge", payload.toString()))));
+
+        JsonNode out = f.ok("facts", mapper.createObjectNode());
+
+        assertThat(size(out)).isLessThanOrEqualTo(BUDGET);
+        assertThat(out.path("facts")).hasSize(1);
+        assertThat(out.path("facts").get(0).path("id").asString()).isEqualTo("F1");
+        assertThat(out.path("facts").get(0).path("title").asString()).isEqualTo("huge");
+        assertValid("facts", out);
+    }
+
     @Test
     void controlCharactersCountAsTheirEscapes() {
         OutputBudget budget = new OutputBudget(OutputBudget.MIN_BYTES, 100_000);

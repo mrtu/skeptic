@@ -16,11 +16,19 @@ import java.util.List;
 
 /**
  * {@link DiffSource} implementation using git diff. Unknown commits and commits without a merge base are an
- * {@link UnknownCommitException}. A diff that times out, fails otherwise or exceeds the output cap is an
+ * {@link UnknownCommitException}. A diff that times out, fails otherwise or exceeds {@link #MAX_DIFF_BYTES} is an
  * {@link InfrastructureException}, and output git should never print is an {@link IllegalStateException}.
  */
 public final class RealDiffSource implements DiffSource {
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+    /**
+     * The most {@code git diff} output read, 16 MiB, below the 64 MiB default for other processes (wave 3 review,
+     * F1-5). The text is held as bytes, then as a string, then parsed into lines, so a diff near the cap takes
+     * several times its size in the JVM that serves the UI. A PR diff that large is no longer reviewable line by
+     * line anyway, and is reported as unavailable.
+     */
+    public static final long MAX_DIFF_BYTES = 16L * 1024 * 1024;
 
     private final ProcessRunner runner;
     private final Path repoPath;
@@ -70,6 +78,7 @@ public final class RealDiffSource implements DiffSource {
                 .env(GitEnv.secure())
                 .cleanEnvironment()
                 .timeout(TIMEOUT)
+                .maxOutputBytes(MAX_DIFF_BYTES)
                 .build());
 
         if (result.timedOut()) {

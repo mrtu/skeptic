@@ -9,6 +9,7 @@ import dev.joao.skeptic.core.git.DiffLine;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.FileDiff;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.GrepFailedException;
 import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.git.Hunk;
 import dev.joao.skeptic.core.git.LineMapper;
@@ -422,6 +423,30 @@ public abstract class GitContract {
     }
 
     @Test
+    void grepReportsAPatternGitRefusesAsATypedFailureNotAsNoMatches() {
+        // git exits 128 for these: before F1-3 and F3-1 that read as "no matches"
+        for (String pattern : List.of("*foo", "foo\\", "(", "[a", "+x")) {
+            assertThatThrownBy(() -> repo.objects().grep(repo.sha("p1"), pattern, "**", 10))
+                    .as(pattern)
+                    .isInstanceOfSatisfying(GrepFailedException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.INVALID_PATTERN);
+                        assertThat(e.detail()).isNotBlank();
+                    });
+        }
+    }
+
+    @Test
+    void grepAtAnUnknownCommitIsAFailureNotAnEmptyResult() {
+        assertThatThrownBy(() -> repo.objects().grep(CommitSha.of("f".repeat(40)), "new", "**", 10))
+                .isInstanceOfSatisfying(
+                        GrepFailedException.class,
+                        e -> assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.FAILED));
+        assertThat(repo.objects().grep(repo.sha("p1"), "no such text anywhere", "**", 10))
+                .as("a clean miss is still an empty list")
+                .isEmpty();
+    }
+
+    @Test
     void grepRejectsALimitBelowOne() {
         assertThatThrownBy(() -> repo.objects().grep(repo.sha("p1"), "new", "**", 0))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -453,6 +478,46 @@ public abstract class GitContract {
         assertThat(odd.objects().blobSize(c1, p("x b"))).as("a directory").isEmpty();
         assertThat(odd.objects().blobSize(CommitSha.of("f".repeat(40)), p("café.txt")))
                 .isEmpty();
+    }
+
+    @Test
+    void aBackslashInAFileNameIsAnOrdinaryPath() {
+        // git stores a\\b.txt as one name: it must neither fail the whole diff nor vanish from it (F1-1)
+        assumeTrue(supportsDiffs(), "no DiffSource or LineMapper yet");
+        Built r = build(RepoSpec.builder()
+                .commit("base", List.of(), Map.of("ok.txt", "ok\n", "dir\\old.txt", "gone\n"))
+                .commit("head", List.of("base"), Map.of("ok.txt", "ok\n", "a\\b.txt", "needle\n"))
+                .build());
+        CommitSha head = r.sha("head");
+        assertThat(r.objects().files(head, "**")).containsExactly(p("a\\b.txt"), p("ok.txt"));
+        assertThat(r.objects().grep(head, "needle", "**", 5))
+                .containsExactly(new GrepMatch(p("a\\b.txt"), 1, "needle"));
+        assertThat(r.objects().blobSize(head, p("a\\b.txt"))).hasValue(7);
+        PrDiff diff = r.diffs().diff(r.sha("base"), head);
+        assertThat(diff.files())
+                .extracting(FileDiff::change, FileDiff::path)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(ChangeType.ADDED, p("a\\b.txt")),
+                        org.assertj.core.groups.Tuple.tuple(ChangeType.DELETED, p("dir\\old.txt")));
+        assertThat(r.lines().map(p("ok.txt"), LineRange.of(1, 1), r.sha("base"), head))
+                .contains(new LineMapper.MappedRange(p("ok.txt"), LineRange.of(1, 1)));
+    }
+
+    @Test
+    void aMissingPathWithSpacesIsAbsentNotAnError() {
+        // git answers "<sha>:no file.txt missing", which has as many spaces as "<sha> <type> <size>" (F1-2)
+        Built odd = oddNames();
+        CommitSha c1 = odd.sha("c1");
+        for (String absent :
+                List.of("no file.txt", "no such file.txt", "x b/no.txt", "x b/1 2", "d /".repeat(300) + "f")) {
+            assertThat(odd.objects().blobSize(c1, p(absent))).as(absent).isEmpty();
+            assertThat(odd.objects().blob(c1, p(absent))).as(absent).isEmpty();
+        }
+        // and the readers still work afterwards
+        assertThat(odd.objects().blob(c1, p("x b/c.txt")))
+                .map(b -> new String(b, StandardCharsets.UTF_8))
+                .contains("needle\n");
+        assertThat(odd.objects().blobSize(c1, p("x b/c.txt"))).hasValue(7);
     }
 
     @Test

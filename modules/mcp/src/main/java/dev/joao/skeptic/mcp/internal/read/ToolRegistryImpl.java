@@ -13,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Tool registry implementation with schema validation. {@link #call} never throws: a handler failure becomes an
- * {@code internal_error} whose text says nothing of the exception, and every successful output is fitted to the
+ * {@code internal_error} whose text says nothing of the exception, and every output, error or not, is fitted to the
  * {@link OutputBudget}.
  */
 public final class ToolRegistryImpl implements ToolRegistry {
@@ -47,7 +47,11 @@ public final class ToolRegistryImpl implements ToolRegistry {
     public ToolResult call(ReviewScope scope, String toolName, JsonNode args) {
         try {
             ToolResult result = invoke(scope, toolName, args);
-            return result instanceof ToolResult.Success s ? ToolResult.success(budget.fit(s.result())) : result;
+            return switch (result) {
+                case ToolResult.Success s -> ToolResult.success(budget.fit(s.result()));
+                // an error can echo the agent's input, such as a tool name or a schema failure (F3-4)
+                case ToolResult.ToolError e -> budget.fit(e);
+            };
         } catch (RuntimeException | StackOverflowError e) {
             // The exception text can carry paths, file content or git output: log it, never return it
             LOG.log(System.Logger.Level.WARNING, "tool " + toolName + " failed", e);

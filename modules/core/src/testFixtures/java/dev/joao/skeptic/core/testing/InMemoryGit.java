@@ -171,9 +171,22 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         if (limit < 1) {
             throw new IllegalArgumentException("limit must be at least 1: " + limit);
         }
-        Pattern p = Pattern.compile(pattern);
+        Pattern p;
+        try {
+            p = Pattern.compile(pattern);
+        } catch (java.util.regex.PatternSyntaxException e) {
+            throw new dev.joao.skeptic.core.git.GrepFailedException(
+                    dev.joao.skeptic.core.git.GrepFailedException.Reason.INVALID_PATTERN,
+                    e.getDescription(),
+                    "bad pattern");
+        }
         Pattern pg = globToRegex(pathGlob);
-        return commit(commit).tree().entrySet().stream()
+        Commit c = commits.get(commit);
+        if (c == null) {
+            throw new dev.joao.skeptic.core.git.GrepFailedException(
+                    dev.joao.skeptic.core.git.GrepFailedException.Reason.FAILED, "", "unknown commit " + commit);
+        }
+        return c.tree().entrySet().stream()
                 .filter(e -> pg.matcher(e.getKey()).matches())
                 // git grep -I skips binary files
                 .filter(e -> !isBinary(e.getValue()))

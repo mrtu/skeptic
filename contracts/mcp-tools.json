@@ -150,7 +150,7 @@
       "name": "ci_log",
       "kind": "read",
       "feature": "core",
-      "description": "Log excerpt of a failing CI check, recorded at sync. The excerpt is the last 500 lines or the first occurrence of the check name, whichever gives more context.",
+      "description": "Log excerpt of a failing CI check, when one was recorded at sync. Sync does not record log excerpts yet: then recorded is false, excerpt is empty and note says so. An empty excerpt never means the log was empty. Use github_checks for the failing jobs meanwhile.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -172,7 +172,9 @@
           "check": {"type": "string"},
           "excerpt": {"type": "string"},
           "lines": {"type": "integer", "minimum": 0},
-          "truncated": {"type": "boolean"}
+          "truncated": {"type": "boolean"},
+          "recorded": {"type": "boolean", "description": "Whether sync recorded any log excerpt for this check. False means the log is unknown, not empty"},
+          "note": {"type": "string", "description": "Present when recorded is false: says the excerpt was not recorded"}
         }
       }
     },

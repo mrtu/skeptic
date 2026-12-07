@@ -14,8 +14,15 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Handler for the ci_log tool. Returns log excerpts from failing CI checks.
  * Untrusted log text is returned as a data field.
+ *
+ * <p>Sync does not record log excerpts yet. A check without any says so explicitly, with {@code recorded: false} and
+ * a {@code note}, so an empty excerpt never reads as an empty log (wave 3 review, F2-3).
  */
 public final class CiLogHandler implements ToolHandler {
+    /** What the agent is told when no excerpt was recorded for a check. */
+    public static final String NOT_RECORDED = "No log excerpt was recorded for this check at sync, so the log is"
+            + " unknown, not empty. Skeptic does not record CI logs yet. Use github_checks for the failing jobs";
+
     private final PrSnapshots snapshots;
     private final ObjectMapper mapper;
 
@@ -53,6 +60,10 @@ public final class CiLogHandler implements ToolHandler {
         result.put("excerpt", excerpt); // Untrusted text as data field
         result.put("lines", lines);
         result.put("truncated", false);
+        result.put("recorded", !check.logExcerpts().isEmpty());
+        if (check.logExcerpts().isEmpty()) {
+            result.put("note", NOT_RECORDED);
+        }
 
         return ToolResult.success(result);
     }

@@ -3,6 +3,7 @@ package dev.joao.skeptic.git.internal;
 import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.git.BlameLine;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.GrepFailedException;
 import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.git.LogEntry;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -16,7 +17,6 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -128,7 +128,7 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         return Arrays.stream(result.stdoutText().split("\0"))
                 .filter(line -> !line.isEmpty())
                 .filter(line -> pattern.matcher(line).matches())
-                .map(RepoPath::of)
+                .flatMap(line -> toRepoPath(line).stream())
                 .sorted()
                 .toList();
     }
@@ -173,9 +173,11 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
     /**
      * Streams {@code git grep -z} and stops reading, and kills git, once it has {@code limit} matches. Records are
      * {@code <commit>:<path>\0<line>\0<text>\n}, with the path unquoted, so a colon or any other byte in it is
-     * safe. {@code --max-count} stops git early within each file too. Exit 1 (no match) is an empty list, as is any
-     * other failure of git, such as a bad pattern. A search that runs past its timeout is an
-     * {@link InfrastructureException}, since what it found so far may not be the first matches.
+     * safe. {@code --max-count} stops git early within each file too. Exit 1 (no match) is an empty list. Any other
+     * exit is a {@link GrepFailedException}, read from git's first stderr line: a pattern or pathspec git refuses
+     * is {@code INVALID_PATTERN} or {@code INVALID_GLOB}, anything else {@code FAILED} (wave 3 review, F1-3). A
+     * search that runs past its timeout is an {@link InfrastructureException}, since what it found so far may not
+     * be the first matches.
      */
     @Override
     public List<GrepMatch> grep(CommitSha commit, String pattern, String pathGlob, int limit) {
@@ -203,7 +205,7 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
                 .env(GitEnv.secure())
                 .cleanEnvironment()
                 .build());
-        drain(process.stderr());
+        StderrHead stderr = StderrHead.start(process.stderr());
         AtomicBoolean timedOut = new AtomicBoolean();
         Thread watchdog = Thread.ofVirtual().start(() -> {
             try {
@@ -244,7 +246,11 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
             if (timedOut.get()) {
                 throw new InfrastructureException("git grep timed out after " + GREP_TIMEOUT + " in " + repoPath);
             }
-            return exit == 0 ? List.copyOf(matches) : List.of();
+            if (exit == 0 || exit == 1) {
+                // 1 is "no match", with nothing printed
+                return List.copyOf(matches);
+            }
+            throw grepFailure(exit, pattern, stderr.text());
         } catch (IOException | NumberFormatException e) {
             if (timedOut.get()) {
                 throw new InfrastructureException("git grep timed out after " + GREP_TIMEOUT + " in " + repoPath);
@@ -265,7 +271,7 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         }
     }
 
-    /** A path git printed, or empty for one {@link RepoPath} cannot hold, such as a name with a backslash. */
+    /** A path git printed, or empty for one {@link RepoPath} cannot hold (a name git fsck would refuse). */
     private static Optional<RepoPath> toRepoPath(String path) {
         try {
             return Optional.of(RepoPath.of(path));
@@ -318,14 +324,67 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         return new String(bytes, 0, end, StandardCharsets.UTF_8);
     }
 
-    private static void drain(InputStream stream) {
-        Thread.ofVirtual().start(() -> {
-            try (stream) {
-                stream.transferTo(OutputStream.nullOutputStream());
-            } catch (IOException ignored) {
-                // the process ended
+    /** git's regex error: {@code fatal: -e option, '<pattern>': <reason>} (older gits say "command line"). */
+    private static GrepFailedException grepFailure(int exit, String pattern, String stderr) {
+        String first = stderr.lines().findFirst().orElse("");
+        for (String where : List.of("-e option, ", "command line, ")) {
+            String prefix = "fatal: " + where + "'" + pattern + "': ";
+            if (stderr.startsWith(prefix)) {
+                String reason = stderr.substring(prefix.length())
+                        .lines()
+                        .findFirst()
+                        .orElse("")
+                        .strip();
+                return new GrepFailedException(
+                        GrepFailedException.Reason.INVALID_PATTERN,
+                        reason.isEmpty() ? "invalid regular expression" : reason,
+                        "git grep refused the pattern: " + reason);
             }
-        });
+        }
+        if (first.startsWith("fatal: Invalid pathspec") || first.startsWith("fatal: pathspec ")) {
+            return new GrepFailedException(
+                    GrepFailedException.Reason.INVALID_GLOB,
+                    first.startsWith("fatal: Invalid pathspec magic") ? "invalid pathspec magic" : "invalid pathspec",
+                    "git grep refused the path glob: " + first);
+        }
+        return new GrepFailedException(GrepFailedException.Reason.FAILED, "", "git grep exited " + exit + ": " + first);
+    }
+
+    /** The first {@value #MAX_STDERR} bytes of a stream, read on its own thread to its end. */
+    private static final class StderrHead {
+        private static final int MAX_STDERR = 16 * 1024;
+        private final ByteArrayOutputStream head = new ByteArrayOutputStream();
+        private final Thread reader;
+
+        private StderrHead(InputStream stream) {
+            this.reader = Thread.ofVirtual().unstarted(() -> {
+                byte[] buffer = new byte[1024];
+                try (stream) {
+                    int n;
+                    while ((n = stream.read(buffer)) >= 0) {
+                        synchronized (head) {
+                            head.write(buffer, 0, Math.max(0, Math.min(n, MAX_STDERR - head.size())));
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // the process ended
+                }
+            });
+        }
+
+        static StderrHead start(InputStream stream) {
+            StderrHead h = new StderrHead(stream);
+            h.reader.start();
+            return h;
+        }
+
+        /** What was read once the process has exited. Waits a little for the reader to see the end. */
+        String text() throws InterruptedException {
+            reader.join(Duration.ofSeconds(5));
+            synchronized (head) {
+                return head.toString(StandardCharsets.UTF_8);
+            }
+        }
     }
 
     @Override

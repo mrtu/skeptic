@@ -13,34 +13,43 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.git.internal.diff.RealDiffSource;
 import dev.joao.skeptic.git.internal.diff.UnknownCommitException;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 
 /**
  * {@link LineMapper} implementation using diff hunks. The direct diff between two commits is computed once and kept
  * for the last {@value #CACHED_DIFFS} pairs, since remapping a review's anchors asks about the same pair many times.
- * An unknown commit maps nothing. Every other failure (a timeout, output over the cap, a parse error) propagates,
- * so it is never mistaken for "this line changed".
+ * The cache is also bounded by size: parsed diffs are kept while their estimated heap use stays within
+ * {@link #DEFAULT_CACHE_BYTES}, least recently used evicted first, and a diff bigger than the whole budget is not
+ * kept at all (wave 3 review, F1-5). An unknown commit maps nothing. Every other failure (a timeout, output over the
+ * cap, a parse error) propagates, so it is never mistaken for "this line changed".
  */
 public final class RealLineMapper implements LineMapper {
     static final int CACHED_DIFFS = 8;
 
+    /** Estimated heap the cached diffs may take together: 32 MiB. */
+    static final long DEFAULT_CACHE_BYTES = 32L * 1024 * 1024;
+
     private final RealDiffSource diffs;
     private final GitObjects objects;
-    private final Map<Pair, PrDiff> cache = new LinkedHashMap<>(16, 0.75f, true) {
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Pair, PrDiff> eldest) {
-            return size() > CACHED_DIFFS;
-        }
-    };
+    private final long cacheBytes;
+    private final LinkedHashMap<Pair, Cached> cache = new LinkedHashMap<>(16, 0.75f, true);
+    private long cachedBytes;
 
     private record Pair(CommitSha from, CommitSha to) {}
 
+    private record Cached(PrDiff diff, long bytes) {}
+
     public RealLineMapper(RealDiffSource diffs, GitObjects objects) {
+        this(diffs, objects, DEFAULT_CACHE_BYTES);
+    }
+
+    RealLineMapper(RealDiffSource diffs, GitObjects objects, long cacheBytes) {
+        if (cacheBytes < 0) {
+            throw new IllegalArgumentException("cacheBytes must not be negative");
+        }
         this.diffs = diffs;
         this.objects = objects;
+        this.cacheBytes = cacheBytes;
     }
 
     @Override
@@ -87,16 +96,52 @@ public final class RealLineMapper implements LineMapper {
     private PrDiff diff(CommitSha from, CommitSha to) {
         Pair key = new Pair(from, to);
         synchronized (cache) {
-            PrDiff cached = cache.get(key);
+            Cached cached = cache.get(key);
             if (cached != null) {
-                return cached;
+                return cached.diff();
             }
         }
         PrDiff diff = diffs.between(from, to);
+        long bytes = weight(diff);
+        if (bytes > cacheBytes) {
+            return diff;
+        }
         synchronized (cache) {
-            cache.put(key, diff);
+            Cached previous = cache.put(key, new Cached(diff, bytes));
+            cachedBytes += bytes - (previous == null ? 0 : previous.bytes());
+            var eldest = cache.entrySet().iterator();
+            while (cache.size() > CACHED_DIFFS || cachedBytes > cacheBytes) {
+                cachedBytes -= eldest.next().getValue().bytes();
+                eldest.remove();
+            }
         }
         return diff;
+    }
+
+    /** The estimated bytes of the diffs cached now, for tests. */
+    long cachedBytes() {
+        synchronized (cache) {
+            return cachedBytes;
+        }
+    }
+
+    /**
+     * A rough estimate of a parsed diff's heap use: each line's text as Latin-1 or UTF-16 plus its objects, and a
+     * fixed cost per file and hunk. It errs high, so the budget is never exceeded by much.
+     */
+    static long weight(PrDiff diff) {
+        long bytes = 64;
+        for (FileDiff file : diff.files()) {
+            bytes += 256;
+            bytes += 2L * file.path().value().length();
+            for (Hunk hunk : file.hunks()) {
+                bytes += 64;
+                for (DiffLine line : hunk.lines()) {
+                    bytes += 96 + 2L * line.text().length();
+                }
+            }
+        }
+        return bytes;
     }
 
     private static int lineCount(byte[] content) {

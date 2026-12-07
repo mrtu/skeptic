@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.finding.AnchorInput;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.finding.FlowStep;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.finding.SubmissionResult;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -22,19 +23,23 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * {@code submit_finding} (DESIGN §8.2): checks the id, that every anchor exists at its side with the quoted
  * text, that the one primary anchor touches the diff unless the finding is pre-existing, and that flow steps
- * resolve. Only a submission that passes reaches the {@link SubmissionSink}.
+ * resolve. Only a submission that passes reaches the {@link SubmissionSink}. One job may store at most
+ * {@link FindingQuota}'s number of distinct findings (F3-5).
  */
 public final class SubmitFindingHandler implements ToolHandler {
     private final SubmissionSink sink;
     private final GitObjects git;
     private final DiffSource diffs;
     private final ObjectMapper mapper;
+    private final FindingQuota quota;
 
-    public SubmitFindingHandler(SubmissionSink sink, GitObjects git, DiffSource diffs, ObjectMapper mapper) {
+    public SubmitFindingHandler(
+            SubmissionSink sink, GitObjects git, DiffSource diffs, ObjectMapper mapper, FindingQuota quota) {
         this.sink = sink;
         this.git = git;
         this.diffs = diffs;
         this.mapper = mapper;
+        this.quota = quota;
     }
 
     @Override
@@ -49,7 +54,19 @@ public final class SubmitFindingHandler implements ToolHandler {
         if (submission.isEmpty()) {
             return Results.rejected(mapper, errors);
         }
-        return Results.submission(mapper, sink.submitFinding(scope, submission.get()));
+        FindingFileId id = submission.get().id();
+        FindingQuota.Admission admission = quota.admit(scope.job(), id);
+        if (admission == FindingQuota.Admission.FULL) {
+            return Results.rejected(
+                    mapper,
+                    List.of("this review already stored " + quota.max() + " findings, the most one review may."
+                            + " Resubmit an existing id to change it, or merge related findings"));
+        }
+        SubmissionResult result = sink.submitFinding(scope, submission.get());
+        if (result instanceof SubmissionResult.Rejected && admission == FindingQuota.Admission.NEW) {
+            quota.forget(scope.job(), id);
+        }
+        return Results.submission(mapper, result);
     }
 
     private Optional<FindingSubmission> check(ReviewScope scope, JsonNode args, List<String> errors) {

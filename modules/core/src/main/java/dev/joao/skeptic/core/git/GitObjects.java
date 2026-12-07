@@ -56,7 +56,9 @@ public interface GitObjects {
      * @param pattern regex pattern for {@code git grep -E}
      * @param pathGlob path glob to restrict the search, or {@code **} for all files
      * @param limit maximum number of matches to return, at least 1
+     * @return the matches, empty only when the search ran and found none
      * @throws IllegalArgumentException if {@code limit} is less than 1
+     * @throws GrepFailedException when the search could not run: a pattern or glob git refuses, an unknown commit
      */
     List<GrepMatch> grep(CommitSha commit, String pattern, String pathGlob, int limit);
 

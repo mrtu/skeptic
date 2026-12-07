@@ -19,7 +19,13 @@ class PathValidationTest {
     void parentDirectoryTraversalIsRejected() {
         assertInvalid("../etc/passwd");
         assertInvalid("src/../../etc/passwd");
-        assertInvalid("..\\windows\\system32");
+        assertInvalid("a/..");
+    }
+
+    @Test
+    void twoDotsInsideANameAreNotAParentReference() {
+        assertValid("a..b.txt");
+        assertValid("src/v1..v2/notes.md");
     }
 
     @Test
@@ -36,9 +42,49 @@ class PathValidationTest {
     }
 
     @Test
-    void backslashesAreRejected() {
-        assertInvalid("src\\main\\Foo.java");
-        assertInvalid("C:\\Windows\\System32");
+    void aBackslashIsAnOrdinaryCharacterAsInRepoPath() {
+        // one policy with RepoPath (F1-1): git stores a\b.txt as one name, and paths are read from git objects, so
+        // a backslash never separates anything. "..\x" is one segment of that name, not a parent reference
+        assertValid("src\\main\\Foo.java");
+        assertValid("a\\b.txt");
+        assertValid("..\\windows\\system32");
+    }
+
+    @Test
+    void unicodeLineSeparatorsBidiControlsAndZeroWidthCharactersAreRejected() {
+        // F3-6: before, only ISO control characters were refused
+        for (String bad : java.util.List.of(
+                "a\u2028b.java", // line separator
+                "a\u2029b.java", // paragraph separator
+                "src/\u202Egnp.exe", // right-to-left override
+                "a\u2066b\u2069.java", // left-to-right isolate
+                "a\u200Eb", // left-to-right mark
+                "a\u061Cb", // Arabic letter mark
+                "a\u200Bb.java", // zero-width space
+                "a\u200Db.java", // zero-width joiner
+                "\uFEFFa.java", // byte order mark
+                "a\u2060b", // word joiner
+                "a\u00ADb", // soft hyphen
+                "a\uD800b", // unpaired surrogate
+                "a\u0085b")) { // next line, an ISO control
+            Optional<ToolResult> result = PathValidator.validatePath(bad);
+            assertTrue(
+                    result.isPresent(),
+                    "Path should be invalid: " + bad.codePoints().boxed().toList());
+            ToolResult.ToolError error = (ToolResult.ToolError) result.get();
+            assertEquals("invalid_path", error.code());
+            assertFalse(error.message().contains(bad), "the path is not echoed");
+        }
+        Optional<ToolResult> rlo = PathValidator.validatePath("src/\u202Egnp.exe");
+        assertTrue(((ToolResult.ToolError) rlo.orElseThrow()).message().contains("U+202E"));
+    }
+
+    @Test
+    void visibleNonAsciiCharactersStayValid() {
+        assertValid("café/naïve.txt");
+        assertValid("docs/日本語.md");
+        assertValid("emoji/\uD83D\uDE00.txt");
+        assertValid("a b/c d.txt");
     }
 
     @Test
