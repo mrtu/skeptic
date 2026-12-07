@@ -2,7 +2,7 @@
 
 Every live `claude` or Vertex call made while building Skeptic. Cost comes from the `result` event of `--output-format stream-json` (`total_cost_usd`), or the equivalent field. No cap for now (user, 2026-12-04). Keep the running total up to date.
 
-**Running total: $2.4281**
+**Running total: $2.4317**
 
 | Date | WP | Purpose | Model | Effort | Cost (USD) | Input tokens | Output tokens | Duration | Notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -43,3 +43,4 @@ Every live `claude` or Vertex call made while building Skeptic. Cost comes from 
 | 2026-12-05 | AI-4 | S4 escape ports and pre-flight canary (`liveTest`, 12 calls) | claude-haiku-5-5 | - | 0.0383 | - | - | - | 11 pass, negative control with the sandbox off fails the canary as intended |
 | 2026-12-05 | AI-4 | Three probe calls (argv parsing, transcript location) | claude-haiku-5-5 | - | 0.0034 | - | - | - | Skill expansion is in the session transcript, not in stream-json |
 | 2026-12-05 | AI-4 | Negative control killed before reporting (estimate) | claude-haiku-5-5 | - | 0.0030 | - | - | - | Upper estimate |
+| 2026-12-07 | FIX-4 | Live `skeptic`-connected capture through `/mcp` (`fixtures/stream-json/mcp-connected.jsonl`) | claude-haiku-5-5 | - | 0.0036 | - | - | - | MCP connected, one tool call |
