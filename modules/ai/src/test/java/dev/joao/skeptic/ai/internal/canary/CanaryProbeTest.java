@@ -69,6 +69,7 @@ class CanaryProbeTest {
                 List.of(),
                 trace,
                 List.of(),
+                List.of(),
                 List.of());
     }
 

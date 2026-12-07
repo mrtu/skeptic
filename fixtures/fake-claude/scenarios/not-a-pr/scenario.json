@@ -1,4 +1,4 @@
 {
   "exit_code": 1,
-  "expansion": "**Skill version: 2026-09-09.**\n\n## Input\n\n```\nnot-a-pr\n```"
+  "expansion": "**Skill version: 2026-09-09.**\n\n## Input\n\n```\nnot-a-pr: pr_context.sh: PR #101 not found in the replay records\n```"
 }

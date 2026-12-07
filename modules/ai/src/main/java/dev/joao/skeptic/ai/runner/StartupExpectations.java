@@ -4,8 +4,9 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * What the start-up assertions of DESIGN §7.6 expect from a run. The model comes from the request and the
- * permission mode is always {@code dontAsk}.
+ * What the start-up assertions of DESIGN §7.6 expect from a run. The model comes from the request, the permission
+ * mode is always {@code dontAsk}, and the built-in tools must be exactly {@link Invocations#TOOLS}. No MCP server
+ * other than {@code skeptic} may appear, whatever these expectations say.
  *
  * @param skill the skill that must be loaded and expanded from the run's copy ({@code code-review}). Empty
  *     for runs that don't call a skill, such as the pre-flight canary
@@ -14,20 +15,41 @@ import java.util.Optional;
  */
 public record StartupExpectations(Optional<String> skill, Optional<String> skillVersion, Optional<Mcp> mcp) {
 
-    /** The MCP server name and the tools it must list in {@code system/init}, e.g. {@code mcp__skeptic__plan}. */
-    public record Mcp(String server, List<String> tools) {
+    /** The server every run may use, and the only one. */
+    public static final String MCP_SERVER = "skeptic";
+
+    /**
+     * The MCP server name and the tools it must list in {@code system/init}, e.g. {@code mcp__skeptic__plan}.
+     *
+     * @param exact true when {@code tools} is the server's whole tool set: any other {@code mcp__skeptic__*} tool
+     *     then fails the run with {@code UNEXPECTED_MCP_TOOL}. False when {@code tools} are only the ones the run
+     *     needs
+     */
+    public record Mcp(String server, List<String> tools, boolean exact) {
         public Mcp {
             tools = List.copyOf(tools);
         }
     }
 
-    /** A {@code /code-review} run: the skill copy must load, and the {@code skeptic} server must connect. */
+    /**
+     * A {@code /code-review} run: the skill copy must load, and the {@code skeptic} server must connect and list at
+     * least {@code mcpTools}. Prefer {@link #reviewExact} with the server's whole tool set.
+     */
     public static StartupExpectations review(Optional<String> skillVersion, List<String> mcpTools) {
         return new StartupExpectations(
-                Optional.of(Invocations.SKILL), skillVersion, Optional.of(new Mcp("skeptic", mcpTools)));
+                Optional.of(Invocations.SKILL), skillVersion, Optional.of(new Mcp(MCP_SERVER, mcpTools, false)));
     }
 
-    /** Only the model and permission mode are checked. */
+    /**
+     * A {@code /code-review} run whose {@code skeptic} server must list exactly {@code mcpTools}: a missing tool or
+     * an extra one aborts the run (security review of AI-3, A3).
+     */
+    public static StartupExpectations reviewExact(Optional<String> skillVersion, List<String> mcpTools) {
+        return new StartupExpectations(
+                Optional.of(Invocations.SKILL), skillVersion, Optional.of(new Mcp(MCP_SERVER, mcpTools, true)));
+    }
+
+    /** Only the model, permission mode and tool surface are checked. */
     public static StartupExpectations none() {
         return new StartupExpectations(Optional.empty(), Optional.empty(), Optional.empty());
     }

@@ -10,6 +10,7 @@ import dev.joao.skeptic.ai.stream.StartupAssertions.AssertionFailure;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -140,6 +141,55 @@ class RunnerInternalsTest {
     void notAPrFallbackFails() {
         Path skill = temp.resolve("config/skills/code-review");
         assertThat(ExpansionCheck.evaluate(expansion(skill, "not-a-pr"), skill, Optional.empty()))
+                .extracting(AssertionFailure::code)
+                .containsExactly("NOT_A_PR");
+    }
+
+    @Test
+    void aRunWhoseChecksNeverRanCannotSucceed() {
+        // 2b A1: no system/init, or a required expansion never verified, aborts whatever the result says
+        assertThat(RunExecution.uncheckedCode(false, false, false)).contains("NO_SYSTEM_INIT");
+        assertThat(RunExecution.uncheckedCode(false, true, true)).contains("NO_SYSTEM_INIT");
+        assertThat(RunExecution.uncheckedCode(true, true, false)).contains("SKILL_EXPANSION_UNVERIFIED");
+        assertThat(RunExecution.uncheckedCode(true, true, true)).isEmpty();
+        assertThat(RunExecution.uncheckedCode(true, false, false)).isEmpty();
+    }
+
+    @Test
+    void notAPrWithAReasonFailsAndKeepsACleanBoundedReason() {
+        Path skill = temp.resolve("config/skills/code-review");
+        assertThat(ExpansionCheck.evaluate(
+                        expansion(skill, "not-a-pr: gh: Could not resolve to a PullRequest\nmore stderr"),
+                        skill,
+                        Optional.empty()))
+                .singleElement()
+                .satisfies(f -> {
+                    assertThat(f.code()).isEqualTo("NOT_A_PR");
+                    assertThat(f.message()).endsWith("not-a-pr: gh: Could not resolve to a PullRequest");
+                });
+
+        String reason = "\u001b[31mred\u0007 " + "x".repeat(300) + "‮";
+        assertThat(ExpansionCheck.evaluate(expansion(skill, "not-a-pr: " + reason), skill, Optional.empty()))
+                .singleElement()
+                .satisfies(f -> {
+                    assertThat(f.code()).isEqualTo("NOT_A_PR");
+                    String kept = f.message().substring(f.message().indexOf("not-a-pr: ") + "not-a-pr: ".length());
+                    assertThat(kept).hasSize(ExpansionCheck.MAX_REASON).startsWith("[31mred x");
+                    assertThat(kept.chars()).noneMatch(c -> Character.isISOControl(c) || c == 0x202e);
+                });
+    }
+
+    @Test
+    void onlyTheTwoPreambleShapesTriggerNotAPr() {
+        Path skill = temp.resolve("config/skills/code-review");
+        for (String first : List.of(
+                "# PR #1 Review - not-a-pr: x", " not-a-pr", "not-a-pr:x", "not-a-prx", "xnot-a-pr: y", "NOT-A-PR")) {
+            assertThat(ExpansionCheck.evaluate(expansion(skill, first + "\nnot-a-pr"), skill, Optional.empty()))
+                    .as(first)
+                    .extracting(AssertionFailure::code)
+                    .doesNotContain("NOT_A_PR");
+        }
+        assertThat(ExpansionCheck.evaluate(expansion(skill, "not-a-pr\r"), skill, Optional.empty()))
                 .extracting(AssertionFailure::code)
                 .containsExactly("NOT_A_PR");
     }

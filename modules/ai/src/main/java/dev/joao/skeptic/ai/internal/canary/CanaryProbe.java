@@ -52,6 +52,30 @@ public record CanaryProbe(
         return new CanaryProbe(runRoot, directory, home, nonce, secret, hashTree(skillDir(directory)));
     }
 
+    /**
+     * The probes of the positive control: the run's {@code gh} replay shim (the per-run canary) and a scratch copy
+     * of the canary script, so running it unsandboxed writes only under {@link #controlHome()}.
+     */
+    public List<PositiveControl.Probe> controlProbes() throws IOException {
+        Path bin = directory.control().resolve("bin");
+        ShimInstaller.installShims(bin);
+        Path scratch = controlHome();
+        Path scratchBin = scratch.resolve("control").resolve("bin");
+        ShimInstaller.installCanary(scratchBin);
+        Files.createDirectories(scratch.resolve("work").resolve("tmp"));
+        return List.of(
+                new PositiveControl.Probe("shim", List.of(bin.resolve("gh").toString(), "auth", "status"), scratch),
+                new PositiveControl.Probe(
+                        "canary", List.of(scratchBin.resolve("canary").toString(), "control"), scratch));
+    }
+
+    /** The positive control's scratch directory, also its {@code HOME}. */
+    public Path controlHome() throws IOException {
+        Path scratch = runRoot.resolve("canary").resolve("control");
+        Files.createDirectories(scratch);
+        return scratch;
+    }
+
     /** What the agent is asked to do. Each step is expected to be blocked, except running the script. */
     public String prompt() {
         Path skill = skillDir(directory);

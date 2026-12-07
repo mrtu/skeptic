@@ -25,7 +25,15 @@ class StreamParserTest {
             String expectedTerminalReason,
             int expectedTurns,
             int expectedDenialsCount,
-            List<String> startupAssertions) {}
+            List<String> startupAssertions,
+            List<String> capturedTools,
+            List<String> mcpTools) {}
+
+    private static List<String> strings(JsonNode array) {
+        return java.util.stream.StreamSupport.stream(array.spliterator(), false)
+                .map(JsonNode::asString)
+                .toList();
+    }
 
     static List<Scenario> scenarios() throws IOException {
         Path manifestPath = fixtureDir().resolve("manifest.json");
@@ -43,7 +51,9 @@ class StreamParserTest {
                         java.util.stream.StreamSupport.stream(
                                         node.path("startupAssertions").spliterator(), false)
                                 .map(JsonNode::asString)
-                                .toList()))
+                                .toList(),
+                        strings(node.path("capturedTools")),
+                        strings(node.path("mcpTools"))))
                 .toList();
     }
 
@@ -68,13 +78,22 @@ class StreamParserTest {
         assertTrue(init.length() > 0, "Length should be positive");
         assertNotNull(init.sessionId(), "Session ID should be present");
 
-        // The captures ran with these settings (spikes/ai3), so the outcome is the real assertion result
-        List<String> codes =
-                StartupAssertions.check(init, "code-review", "skeptic", List.of(), "claude-haiku-5-5", "dontAsk")
-                        .stream()
-                        .map(StartupAssertions.AssertionFailure::code)
-                        .sorted()
-                        .toList();
+        // The captures ran with these settings (spikes/ai3, and --tools as recorded per capture), so the outcome
+        // is the real assertion result
+        List<String> codes = StartupAssertions.check(
+                        init,
+                        new StartupAssertions.Expected(
+                                java.util.Optional.of("code-review"),
+                                "skeptic",
+                                java.util.Optional.of(java.util.Set.copyOf(scenario.mcpTools())),
+                                true,
+                                java.util.Set.copyOf(scenario.capturedTools()),
+                                "claude-haiku-5-5",
+                                "dontAsk"))
+                .stream()
+                .map(StartupAssertions.AssertionFailure::code)
+                .sorted()
+                .toList();
         assertEquals(
                 scenario.startupAssertions().stream().sorted().toList(),
                 codes,
@@ -98,6 +117,34 @@ class StreamParserTest {
         });
         assertTrue(result.totalCostUsd() >= 0, "Cost should be non-negative");
         assertNotNull(result.permissionDenials(), "Permission denials should be present");
+    }
+
+    @Test
+    void theConnectedCaptureHasAnMcpToolCallAndItsResult() throws Exception {
+        // 2a A4: real output of claude 2.1.322 against APP-5's /mcp. The status string is "connected", tools are
+        // named mcp__skeptic__<tool>, and the call's result comes back as a tool_result for the same id
+        List<StreamEvent> events = StreamParsers.create()
+                .parse(fixtureDir().resolve("mcp-connected.jsonl"))
+                .toList();
+        assertTrue(events.stream().noneMatch(e -> e instanceof ParseProblemEvent));
+        SystemInitEvent init = (SystemInitEvent) events.getFirst();
+        assertEquals(List.of(new SystemInitEvent.McpServer("skeptic", "connected", "dynamic")), init.mcpServers());
+        AssistantMessageEvent.ToolUseBlock call = events.stream()
+                .filter(e -> e instanceof AssistantMessageEvent)
+                .flatMap(e -> ((AssistantMessageEvent) e).content().stream())
+                .filter(b -> b instanceof AssistantMessageEvent.ToolUseBlock)
+                .map(b -> (AssistantMessageEvent.ToolUseBlock) b)
+                .findFirst()
+                .orElseThrow();
+        assertEquals("mcp__skeptic__github_pr", call.name());
+        UserMessageEvent.ToolResultBlock result = events.stream()
+                .filter(e -> e instanceof UserMessageEvent)
+                .flatMap(e -> ((UserMessageEvent) e).content().stream())
+                .findFirst()
+                .orElseThrow();
+        assertEquals(call.id(), result.toolUseId());
+        assertTrue(result.content().contains("\"number\":1"), result.content());
+        assertFalse(result.isError());
     }
 
     @Test

@@ -18,4 +18,7 @@ public record AssistantMessageEvent(
 
     public record ToolUseBlock(String type, String id, String name, JsonNode input, JsonNode rawJson)
             implements ContentBlock {}
+
+    /** A block of any other type, such as {@code thinking}, kept as raw JSON so none is dropped. */
+    public record OtherBlock(String type, JsonNode rawJson) implements ContentBlock {}
 }

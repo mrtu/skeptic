@@ -2,7 +2,6 @@ package dev.joao.skeptic.ai.internal.stream;
 
 import dev.joao.skeptic.ai.stream.*;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +12,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.stream.Stream;
@@ -28,9 +28,16 @@ import tools.jackson.databind.ObjectMapper;
  */
 public final class StreamParserImpl implements StreamParser {
     private final ObjectMapper objectMapper;
+    private final int maxLineBytes;
 
     public StreamParserImpl() {
+        this(LineReader.DEFAULT_MAX_LINE_BYTES);
+    }
+
+    /** A parser that reports lines longer than {@code maxLineBytes} as problems instead of holding them. */
+    public StreamParserImpl(int maxLineBytes) {
         this.objectMapper = new ObjectMapper();
+        this.maxLineBytes = maxLineBytes;
     }
 
     @Override
@@ -42,7 +49,7 @@ public final class StreamParserImpl implements StreamParser {
     public Stream<StreamEvent> parse(InputStream inputStream) throws IOException {
         // Buffer the stream for efficient reading
         BufferedInputStream buffered = new BufferedInputStream(inputStream);
-        Iterator<StreamEvent> iterator = new LineIterator(buffered, objectMapper);
+        Iterator<StreamEvent> iterator = new LineIterator(buffered, objectMapper, maxLineBytes);
         return StreamSupport.stream(
                         Spliterators.spliteratorUnknownSize(iterator, Spliterator.ORDERED | Spliterator.NONNULL), false)
                 .onClose(() -> {
@@ -57,19 +64,22 @@ public final class StreamParserImpl implements StreamParser {
     /**
      * Iterator that reads lines from an InputStream, tracking byte offsets.
      *
-     * <p>Emits ParseProblemEvent for bad JSON, truncated lines, etc. Never throws.
+     * <p>Emits ParseProblemEvent for bad JSON, truncated lines, overlong lines etc. Never throws. Blank lines are
+     * skipped in a loop, never by recursion (security review of AI-3, A1).
      */
-    private static class LineIterator implements Iterator<StreamEvent> {
-        private final BufferedInputStream input;
+    private static final class LineIterator implements Iterator<StreamEvent> {
+        private final LineReader input;
         private final ObjectMapper objectMapper;
+        private final int maxLineBytes;
         private long offset = 0;
         private int lineNumber = 0;
         private @org.jspecify.annotations.Nullable StreamEvent next = null;
         private boolean eof = false;
 
-        LineIterator(BufferedInputStream input, ObjectMapper objectMapper) {
-            this.input = input;
+        LineIterator(InputStream input, ObjectMapper objectMapper, int maxLineBytes) {
+            this.input = new LineReader(input, maxLineBytes);
             this.objectMapper = objectMapper;
+            this.maxLineBytes = maxLineBytes;
         }
 
         @Override
@@ -98,74 +108,74 @@ public final class StreamParserImpl implements StreamParser {
         }
 
         private @org.jspecify.annotations.Nullable StreamEvent readNext() {
-            try {
-                // Read one line into a byte array
-                ByteArrayOutputStream lineBytes = new ByteArrayOutputStream();
-                int b;
-                boolean foundNewline = false;
-
-                while ((b = input.read()) != -1) {
-                    if (b == '\n') {
-                        lineBytes.write(b);
-                        foundNewline = true;
-                        break;
-                    } else if (b == '\r') {
-                        lineBytes.write(b);
-                        // Peek for LF
-                        input.mark(1);
-                        int next = input.read();
-                        if (next == '\n') {
-                            lineBytes.write(next);
-                        } else if (next != -1) {
-                            input.reset();
-                        }
-                        foundNewline = true;
-                        break;
-                    } else {
-                        lineBytes.write(b);
+            while (true) {
+                LineReader.Line read;
+                try {
+                    Optional<LineReader.Line> maybe = input.next();
+                    if (maybe.isEmpty()) {
+                        eof = true;
+                        return null;
                     }
-                }
-
-                byte[] bytes = lineBytes.toByteArray();
-                if (bytes.length == 0 && b == -1) {
+                    read = maybe.get();
+                } catch (IOException e) {
+                    // IO error reading - emit problem and stop
                     eof = true;
-                    return null;
+                    return new ParseProblemEvent(offset, 0, "IO error reading stream: " + e.getMessage());
                 }
 
                 lineNumber++;
                 long lineOffset = offset;
-                int lineLength = bytes.length;
-                offset += lineLength;
+                int lineLength = (int) Math.min(read.length(), Integer.MAX_VALUE);
+                offset += read.length();
 
-                // Check for truncated last line (no newline at EOF)
-                if (!foundNewline && b == -1 && bytes.length > 0) {
-                    String partial = new String(bytes, StandardCharsets.UTF_8).trim();
+                if (read.truncated()) {
                     return new ParseProblemEvent(
-                            lineOffset, lineLength, "Truncated last line (no newline at EOF)", partial);
+                            lineOffset,
+                            lineLength,
+                            "Line " + lineNumber + " is " + read.length() + " bytes, over the limit of " + maxLineBytes,
+                            excerpt(read.bytes()));
+                }
+                if (!read.terminated()) {
+                    return new ParseProblemEvent(
+                            lineOffset, lineLength, "Truncated last line (no newline at EOF)", excerpt(read.bytes()));
                 }
 
-                // Strip the newline for parsing
-                String line = new String(bytes, StandardCharsets.UTF_8).trim();
+                String line = new String(read.bytes(), StandardCharsets.UTF_8).trim();
                 if (line.isEmpty()) {
-                    // Skip empty lines - read next
-                    return readNext();
+                    continue;
                 }
 
-                // Parse JSON
+                JsonNode json;
                 try {
-                    JsonNode json = objectMapper.readTree(line);
-                    return parseEvent(json, lineOffset, lineLength);
+                    json = objectMapper.readTree(line);
                 } catch (tools.jackson.core.JacksonException e) {
-                    return new ParseProblemEvent(lineOffset, lineLength, "Invalid JSON at line " + lineNumber, line, e);
+                    return new ParseProblemEvent(
+                            lineOffset, lineLength, "Invalid JSON at line " + lineNumber, excerpt(read.bytes()), e);
                 }
-
-            } catch (IOException e) {
-                // IO error reading - emit problem and stop
-                eof = true;
-                return new ParseProblemEvent(offset, 0, "IO error reading stream: " + e.getMessage());
+                // Mapping a valid line to a typed event must not turn into "Invalid JSON" (A6). The mapping only
+                // uses lenient accessors, so this is a guard against a future change, not an expected path
+                try {
+                    return parseEvent(json, lineOffset, lineLength);
+                } catch (RuntimeException e) {
+                    return new ParseProblemEvent(
+                            lineOffset,
+                            lineLength,
+                            "Unexpected shape at line " + lineNumber + ": " + e.getMessage(),
+                            excerpt(read.bytes()),
+                            e);
+                }
             }
         }
     }
+
+    /** The first {@link #EXCERPT_BYTES} bytes of a line, for a problem report. */
+    static String excerpt(byte[] bytes) {
+        int n = Math.min(bytes.length, EXCERPT_BYTES);
+        return new String(bytes, 0, n, StandardCharsets.UTF_8).trim();
+    }
+
+    /** How much of a bad line a {@link ParseProblemEvent} keeps. */
+    public static final int EXCERPT_BYTES = 4096;
 
     private static StreamEvent parseEvent(JsonNode json, long offset, int length) {
         String type = json.path("type").asString("");
@@ -212,7 +222,10 @@ public final class StreamParserImpl implements StreamParser {
         List<String> result = new ArrayList<>();
         if (node.isArray()) {
             for (JsonNode elem : node) {
-                result.add(elem.asString());
+                // A non-string element (an object in "skills", say) is skipped, not fatal (A6)
+                if (elem.isString()) {
+                    result.add(elem.asString());
+                }
             }
         }
         return result;
@@ -248,6 +261,9 @@ public final class StreamParserImpl implements StreamParser {
                             block.path("name").asString(""),
                             block.path("input"),
                             block));
+                } else {
+                    // thinking, redacted_thinking and any later block type: kept raw, not dropped (A5)
+                    content.add(new AssistantMessageEvent.OtherBlock(blockType, block));
                 }
             }
         }
@@ -263,13 +279,34 @@ public final class StreamParserImpl implements StreamParser {
                     content.add(new UserMessageEvent.ToolResultBlock(
                             block.path("type").asString(""),
                             block.path("tool_use_id").asString(""),
-                            block.path("content").asString(""),
+                            toolResultText(block.path("content")),
                             block.path("is_error").asBoolean(false),
                             block));
                 }
             }
         }
         return new UserMessageEvent(offset, length, json, content);
+    }
+
+    /**
+     * A {@code tool_result}'s content as text: a string as it is, or the {@code text} blocks of an array joined
+     * with newlines (A5). Other blocks, such as images, stay in the raw JSON.
+     */
+    static String toolResultText(JsonNode content) {
+        if (content.isString()) {
+            return content.asString();
+        }
+        if (!content.isArray()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        for (JsonNode part : content) {
+            if ("text".equals(part.path("type").asString(""))
+                    && part.path("text").isString()) {
+                parts.add(part.path("text").asString());
+            }
+        }
+        return String.join("\n", parts);
     }
 
     private static ResultEvent parseResult(JsonNode json, long offset, int length) {

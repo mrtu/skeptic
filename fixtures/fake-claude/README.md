@@ -47,7 +47,7 @@ Real `claude` does not stream the expanded skill text. It writes it to the sessi
 - `expansion`: the text after the base directory line. Default `Skill version: 2026-09-09` plus a head line. An empty string writes nothing.
 - `expansion_base`: the reported base directory. Default `$CLAUDE_CONFIG_DIR/skills/<skill>`, the run's copy.
 
-`not-a-pr` and `not-a-pr-failure` put `not-a-pr` in the expansion. `wrong-skill` reports the bundled skill's directory.
+`not-a-pr` and `not-a-pr-failure` put `not-a-pr: <reason>` as the first line of the preamble fence, the shape the SKL-1 preamble prints when `pr_context.sh` fails (a bare `not-a-pr` is printed when the argument is not a PR number). `wrong-skill` reports the bundled skill's directory.
 
 ## Sandbox and canary
 

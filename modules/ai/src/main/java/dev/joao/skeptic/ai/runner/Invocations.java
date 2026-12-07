@@ -24,6 +24,12 @@ public final class Invocations {
     /** The permission mode every run uses. */
     public static final String PERMISSION_MODE = "dontAsk";
 
+    /**
+     * The built-in tools of {@code --tools} (DESIGN §7.3). {@code system/init} must list exactly these, plus the
+     * {@code skeptic} server's tools.
+     */
+    public static final List<String> TOOLS = List.of("Bash", "Read", "Grep", "Glob", "Edit", "Write", "Skill");
+
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:@\\-]*");
 
     private Invocations() {}
@@ -101,7 +107,7 @@ public final class Invocations {
         argv.addAll(List.of("--settings", directory.settingsFile().toString(), "--setting-sources", "user"));
         argv.addAll(List.of("--mcp-config", directory.mcpConfigFile().toString(), "--strict-mcp-config"));
         argv.addAll(List.of("--permission-mode", PERMISSION_MODE));
-        argv.addAll(List.of("--tools", "Bash,Read,Grep,Glob,Edit,Write,Skill"));
+        argv.addAll(List.of("--tools", String.join(",", TOOLS)));
         argv.add("--allowedTools");
         argv.add("Bash");
         argv.add(rule("Read", repo));

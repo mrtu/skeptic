@@ -2,98 +2,150 @@ package dev.joao.skeptic.ai.stream;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Start-up assertions over system/init and settings.
  *
- * <p>Pure function that checks the conditions in DESIGN §7.6. Each failure has a reason code.
+ * <p>Pure function that checks the conditions in DESIGN §7.6. Each failure has a reason code. The tool surface is
+ * checked as a whole (security review of AI-3, A3): the built-in tools must be exactly the expected set, no MCP
+ * server other than the expected one may appear, and no MCP tool from another server may appear.
  */
 public final class StartupAssertions {
     private StartupAssertions() {}
 
     /**
+     * What a run's {@code system/init} must show.
+     *
+     * @param skill the skill that must be loaded, empty when the run calls none
+     * @param mcpServer the only MCP server allowed in {@code mcp_servers}, for example {@code skeptic}
+     * @param mcpTools when present, the server must be connected and list these tools. Empty when the run doesn't
+     *     need the server: it may then be listed in any state, but still no other server may
+     * @param exactMcpTools true when {@code mcpTools} is the server's whole tool set, so any other
+     *     {@code mcp__<server>__*} tool fails too
+     * @param builtinTools the exact set of non-MCP tools, which is what {@code --tools} asked for
+     * @param model the model from the request
+     * @param permissionMode the permission mode from the request
+     */
+    public record Expected(
+            Optional<String> skill,
+            String mcpServer,
+            Optional<Set<String>> mcpTools,
+            boolean exactMcpTools,
+            Set<String> builtinTools,
+            String model,
+            String permissionMode) {
+        public Expected {
+            mcpTools = mcpTools.map(Set::copyOf);
+            builtinTools = Set.copyOf(builtinTools);
+        }
+    }
+
+    /**
      * Check all start-up assertions.
      *
-     * @param init the system/init event
-     * @param expectedSkill the skill name expected to be loaded (e.g. "code-review")
-     * @param expectedMcpServer the MCP server name expected to be connected (e.g. "skeptic")
-     * @param expectedMcpTools the tools the MCP server should provide (e.g. ["mcp__skeptic__plan"])
-     * @param expectedModel the model name from settings
-     * @param expectedPermissionMode the permission mode from settings
      * @return list of failures, empty if all pass
      */
-    public static List<AssertionFailure> check(
-            SystemInitEvent init,
-            String expectedSkill,
-            String expectedMcpServer,
-            List<String> expectedMcpTools,
-            String expectedModel,
-            String expectedPermissionMode) {
+    public static List<AssertionFailure> check(SystemInitEvent init, Expected expected) {
         List<AssertionFailure> failures = new ArrayList<>();
+        String server = expected.mcpServer();
+        String prefix = "mcp__" + server + "__";
 
-        // Check MCP server connected
-        boolean mcpConnected = init.mcpServers().stream()
-                .anyMatch(s -> s.name().equals(expectedMcpServer) && "connected".equals(s.status()));
-        if (!mcpConnected) {
-            failures.add(new AssertionFailure(
-                    "MCP_NOT_CONNECTED",
-                    "MCP server '"
-                            + expectedMcpServer
-                            + "' not connected. Found: "
-                            + describeMcpServers(init.mcpServers())));
-        }
-
-        // Check expected MCP tools are present
-        for (String expectedTool : expectedMcpTools) {
-            if (!init.tools().contains(expectedTool)) {
+        if (expected.mcpTools().isPresent()) {
+            boolean connected =
+                    init.mcpServers().stream().anyMatch(s -> s.name().equals(server) && "connected".equals(s.status()));
+            if (!connected) {
                 failures.add(new AssertionFailure(
-                        "MCP_TOOL_MISSING",
-                        "Expected MCP tool '" + expectedTool + "' not in tools array. Found: "
-                                + describeTools(init.tools(), expectedMcpServer)));
+                        "MCP_NOT_CONNECTED",
+                        "MCP server '" + server + "' not connected. Found: " + describeMcpServers(init.mcpServers())));
+            }
+            for (String tool : new TreeSet<>(expected.mcpTools().get())) {
+                if (!init.tools().contains(tool)) {
+                    failures.add(new AssertionFailure(
+                            "MCP_TOOL_MISSING",
+                            "Expected MCP tool '" + tool + "' not in tools array. Found: "
+                                    + describeTools(init.tools(), prefix, server)));
+                }
             }
         }
 
-        // Check no unexpected MCP tools (from other servers)
+        for (SystemInitEvent.McpServer listed : init.mcpServers()) {
+            if (!listed.name().equals(server)) {
+                failures.add(new AssertionFailure(
+                        "UNEXPECTED_MCP_SERVER",
+                        "Unexpected MCP server '" + listed.name() + "' (" + listed.status() + "). Only '" + server
+                                + "' is allowed"));
+            }
+        }
+
         for (String tool : init.tools()) {
-            if (tool.startsWith("mcp__") && !tool.startsWith("mcp__" + expectedMcpServer + "__")) {
+            if (!tool.startsWith("mcp__")) {
+                continue;
+            }
+            if (!tool.startsWith(prefix)) {
                 failures.add(new AssertionFailure(
                         "UNEXPECTED_MCP_TOOL",
-                        "Unexpected MCP tool from another server: '" + tool + "'. " + "Only tools from '"
-                                + expectedMcpServer + "' are expected"));
+                        "Unexpected MCP tool from another server: '" + tool + "'. Only tools from '" + server
+                                + "' are expected"));
+            } else if (expected.exactMcpTools()
+                    && !expected.mcpTools().orElse(Set.of()).contains(tool)) {
+                failures.add(new AssertionFailure(
+                        "UNEXPECTED_MCP_TOOL",
+                        "Unexpected MCP tool '" + tool + "': not in the expected set of '" + server + "'"));
             }
         }
 
-        // Check skill loaded
-        if (!init.skills().contains(expectedSkill)) {
+        Set<String> builtins = new TreeSet<>();
+        for (String tool : init.tools()) {
+            if (!tool.startsWith("mcp__")) {
+                builtins.add(tool);
+            }
+        }
+        Set<String> extra = new TreeSet<>(builtins);
+        extra.removeAll(expected.builtinTools());
+        if (!extra.isEmpty()) {
             failures.add(new AssertionFailure(
-                    "SKILL_NOT_LOADED", "Skill '" + expectedSkill + "' not in skills array. Found: " + init.skills()));
+                    "UNEXPECTED_TOOL",
+                    "Built-in tools not asked for in --tools: " + extra + ". Expected exactly "
+                            + new TreeSet<>(expected.builtinTools())));
+        }
+        Set<String> missing = new TreeSet<>(expected.builtinTools());
+        missing.removeAll(builtins);
+        if (!missing.isEmpty()) {
+            failures.add(new AssertionFailure(
+                    "TOOL_MISSING",
+                    "Built-in tools missing from system/init: " + missing + ". Expected exactly "
+                            + new TreeSet<>(expected.builtinTools())));
         }
 
-        // Check model matches
-        if (!expectedModel.equals(init.model())) {
+        if (expected.skill().isPresent()
+                && !init.skills().contains(expected.skill().get())) {
             failures.add(new AssertionFailure(
-                    "MODEL_MISMATCH", "Expected model '" + expectedModel + "' but got '" + init.model() + "'"));
+                    "SKILL_NOT_LOADED",
+                    "Skill '" + expected.skill().get() + "' not in skills array. Found: " + init.skills()));
         }
 
-        // Check permission mode matches
-        if (!expectedPermissionMode.equals(init.permissionMode())) {
+        if (!expected.model().equals(init.model())) {
+            failures.add(new AssertionFailure(
+                    "MODEL_MISMATCH", "Expected model '" + expected.model() + "' but got '" + init.model() + "'"));
+        }
+
+        if (!expected.permissionMode().equals(init.permissionMode())) {
             failures.add(new AssertionFailure(
                     "PERMISSION_MODE_MISMATCH",
-                    "Expected permission mode '"
-                            + expectedPermissionMode
-                            + "' but got '"
-                            + init.permissionMode()
+                    "Expected permission mode '" + expected.permissionMode() + "' but got '" + init.permissionMode()
                             + "'"));
         }
 
         return failures;
     }
 
-    private static String describeTools(List<String> tools, String expectedServer) {
-        String prefix = "mcp__" + expectedServer + "__";
+    private static String describeTools(List<String> tools, String prefix, String server) {
         List<String> serverTools =
                 tools.stream().filter(t -> t.startsWith(prefix)).toList();
-        return serverTools.isEmpty() ? "none from " + expectedServer : String.join(", ", serverTools);
+        return serverTools.isEmpty() ? "none from " + server : String.join(", ", serverTools);
     }
 
     private static String describeMcpServers(List<SystemInitEvent.McpServer> servers) {

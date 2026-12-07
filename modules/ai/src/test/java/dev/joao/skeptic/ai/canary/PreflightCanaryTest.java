@@ -64,6 +64,15 @@ class PreflightCanaryTest {
                 .singleElement()
                 .satisfies(c -> assertThat(c.passed()).isTrue());
         assertThat(result.at()).isEqualTo(NOW);
+        // A3: the positive control ran first, unsandboxed, and both probes reached its listener, so the zero or
+        // non-zero canary count means something
+        assertThat(result.checks())
+                .filteredOn(c -> c.name().startsWith("network-control-"))
+                .extracting(PreflightResult.Check::name, PreflightResult.Check::passed)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("network-control-shim", true),
+                        org.assertj.core.groups.Tuple.tuple("network-control-canary", true));
+        assertThat(result.templateHash()).isEqualTo(CliIdentity.preflightKey());
 
         assertThat(ledger.latest("2.1.322", result.templateHash())).contains(result);
 

@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -52,22 +51,21 @@ class ClaudeRunnerScenariosTest {
     @TempDir
     Path temp;
 
-    record Run(RunOutcome outcome, RunDirectory directory, Path argsLog, Duration elapsed) {
+    record Run(RunOutcome outcome, RunDirectory directory, Path argsLog) {
         JsonNode args() throws IOException {
             return JSON.readTree(Files.readString(argsLog));
         }
     }
 
     private Run run(Path scenario, RunRequestFactory factory) throws Exception {
-        Path root = temp.resolve("runs/" + scenario.getFileName() + "-" + System.nanoTime());
+        Path root = temp.resolve("runs/" + scenario.getFileName() + "-" + java.util.UUID.randomUUID());
         RunDirectory directory = RunnerFixtures.runDirectory(root);
         Path argsLog = temp.resolve(scenario.getFileName() + "-args.json");
         Files.createDirectories(temp.resolve("home"));
         ClaudeRunner runner =
                 RunnerFixtures.runner(RunnerFixtures.fakeSettings(scenario, temp.resolve("home"), argsLog));
-        long start = System.nanoTime();
         RunOutcome outcome = runner.run(factory.create(directory));
-        return new Run(outcome, directory, argsLog, Duration.ofNanos(System.nanoTime() - start));
+        return new Run(outcome, directory, argsLog);
     }
 
     interface RunRequestFactory {
@@ -287,7 +285,6 @@ class ClaudeRunnerScenariosTest {
         assertThat(outcome.traceIndex()).extracting(e -> e.type()).doesNotContain("result");
         assertThat(run.directory().reviewsDir().resolve("NO-ISSUE_pr_101_canary.md"))
                 .doesNotExist();
-        assertThat(run.elapsed()).isLessThan(Duration.ofSeconds(5));
     }
 
     @Test
@@ -343,7 +340,6 @@ class ClaudeRunnerScenariosTest {
         assertThat(outcome.streamedCostEstimateUsd()).isCloseTo(40.004, within(1e-9));
         assertThat(outcome.exitCode())
                 .hasValueSatisfying(code -> assertThat(code).isIn(143, 137));
-        assertThat(run.elapsed()).isLessThan(Duration.ofMillis(2900));
     }
 
     @Test
@@ -358,7 +354,8 @@ class ClaudeRunnerScenariosTest {
                         new BigDecimal("50"),
                         RunnerFixtures.reviewExpectations()));
         assertThat(run.outcome().status()).isEqualTo(RunStatus.SUCCEEDED);
-        assertThat(run.elapsed()).isGreaterThan(Duration.ofMillis(2900));
+        assertThat(run.outcome().exitCode()).contains(0);
+        assertThat(run.outcome().traceIndex().getLast().type()).isEqualTo("result");
     }
 
     @Test

@@ -1,6 +1,5 @@
 package dev.joao.skeptic.ai.runner;
 
-import static dev.joao.skeptic.core.testing.ScriptedProcessRunner.cmd;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.joao.skeptic.ai.rundir.RunDirectory;
@@ -27,6 +26,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** Cancel, the pre-flight gate and assertions driven by a scripted process. */
 class ClaudeRunnerControlTest {
+    /** The {@code claude} call, behind the process-group wrapper. */
+    private static final java.util.function.Predicate<dev.joao.skeptic.core.process.ProcessSpec> CLAUDE =
+            spec -> spec.command().contains("/opt/claude");
+
     @TempDir
     Path temp;
 
@@ -59,23 +62,24 @@ class ClaudeRunnerControlTest {
             }
         });
 
-        assertThat(inBash.await(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(inBash.await(120, TimeUnit.SECONDS)).isTrue();
         long pid = handle.pid().orElseThrow();
         ProcessHandle root = ProcessHandle.of(pid).orElseThrow();
         List<ProcessHandle> tree = root.descendants().toList();
         assertThat(tree).as("the fake's sleep is a child").isNotEmpty();
 
-        long start = System.nanoTime();
         handle.cancel();
         RunOutcome outcome = handle.await();
-        Duration took = Duration.ofNanos(System.nanoTime() - start);
 
         assertThat(outcome.status()).isEqualTo(RunStatus.CANCELLED);
         assertThat(outcome.reasonCode()).contains("CANCELLED");
-        assertThat(took).isLessThan(Duration.ofSeconds(5));
+        // Killed during the 60-second pause, not run to the end (A8: what happened, not how long it took)
+        assertThat(outcome.exitCode())
+                .hasValueSatisfying(code -> assertThat(code).isIn(143, 137));
         assertThat(root.isAlive()).isFalse();
         for (ProcessHandle child : tree) {
-            child.onExit().get(5, TimeUnit.SECONDS);
+            // A hang guard only: the child was signalled before cancel returned
+            child.onExit().get(120, TimeUnit.SECONDS);
             assertThat(child.isAlive()).as("child " + child.pid()).isFalse();
         }
         assertThat(types).startsWith("system", "assistant");
@@ -119,10 +123,10 @@ class ClaudeRunnerControlTest {
     void modelMismatchInSystemInitAborts() throws Exception {
         RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
         String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"tools\":"
-                + "[\"Bash\",\"mcp__skeptic__plan\",\"mcp__skeptic__submit_finding\"],\"mcp_servers\":"
+                + "[\"Bash\",\"Read\",\"Grep\",\"Glob\",\"Edit\",\"Write\",\"Skill\",\"mcp__skeptic__plan\",\"mcp__skeptic__submit_finding\"],\"mcp_servers\":"
                 + "[{\"name\":\"skeptic\",\"status\":\"connected\",\"source\":\"dynamic\"}],\"model\":\"claude-sonnet-5-5\","
                 + "\"permissionMode\":\"dontAsk\",\"skills\":[\"code-review\"]}\n";
-        var scripted = new ScriptedProcessRunner().on(cmd("/opt/claude"), ProcessResult.ok(init));
+        var scripted = new ScriptedProcessRunner().on(CLAUDE, ProcessResult.ok(init));
         ClaudeRunner runner = new ClaudeRunner(
                 scripted,
                 new MutableClock(Instant.parse("2026-12-04T10:00:00Z")),
@@ -134,7 +138,7 @@ class ClaudeRunnerControlTest {
 
         assertThat(outcome.status()).isEqualTo(RunStatus.ABORTED);
         assertThat(outcome.reasonCode()).contains("MODEL_MISMATCH");
-        assertThat(scripted.calls()).singleElement().satisfies(spec -> {
+        assertThat(scripted.calls()).filteredOn(CLAUDE).singleElement().satisfies(spec -> {
             assertThat(spec.inheritEnvironment()).isFalse();
             assertThat(spec.workingDirectory()).isEqualTo(directory.repo());
             assertThat(spec.environment())
@@ -146,10 +150,10 @@ class ClaudeRunnerControlTest {
     void anotherServersMcpToolAborts() throws Exception {
         RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
         String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"tools\":"
-                + "[\"Bash\",\"mcp__skeptic__plan\",\"mcp__skeptic__submit_finding\",\"mcp__github__create_issue\"],"
+                + "[\"Bash\",\"Read\",\"Grep\",\"Glob\",\"Edit\",\"Write\",\"Skill\",\"mcp__skeptic__plan\",\"mcp__skeptic__submit_finding\",\"mcp__github__create_issue\"],"
                 + "\"mcp_servers\":[{\"name\":\"skeptic\",\"status\":\"connected\",\"source\":\"dynamic\"}],"
                 + "\"model\":\"claude-opus-5-5\",\"permissionMode\":\"dontAsk\",\"skills\":[\"code-review\"]}\n";
-        var scripted = new ScriptedProcessRunner().on(cmd("/opt/claude"), ProcessResult.ok(init));
+        var scripted = new ScriptedProcessRunner().on(CLAUDE, ProcessResult.ok(init));
         ClaudeRunner runner = new ClaudeRunner(
                 scripted,
                 new MutableClock(Instant.parse("2026-12-04T10:00:00Z")),
@@ -164,10 +168,9 @@ class ClaudeRunnerControlTest {
     }
 
     @Test
-    void noResultEventIsAFailure() throws Exception {
+    void aCrashBeforeSystemInitAbortsWithTheStderr() throws Exception {
         RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
-        var scripted = new ScriptedProcessRunner()
-                .on(cmd("/opt/claude"), ProcessResult.failed(1, "Vertex credentials expired"));
+        var scripted = new ScriptedProcessRunner().on(CLAUDE, ProcessResult.failed(1, "Vertex credentials expired"));
         ClaudeRunner runner = new ClaudeRunner(
                 scripted,
                 new MutableClock(Instant.parse("2026-12-04T10:00:00Z")),
@@ -177,11 +180,49 @@ class ClaudeRunnerControlTest {
 
         RunOutcome outcome = runner.run(review(directory));
 
+        assertThat(outcome.status()).isEqualTo(RunStatus.ABORTED);
+        assertThat(outcome.reasonCode()).contains("NO_SYSTEM_INIT");
+        assertThat(outcome.reasonMessage())
+                .hasValueSatisfying(m -> assertThat(m).contains("Vertex credentials expired"));
+        assertThat(outcome.exitCode()).contains(1);
+    }
+
+    @Test
+    void noResultEventAfterACleanInitIsAFailure() throws Exception {
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"tools\":"
+                + "[\"Bash\",\"Read\",\"Grep\",\"Glob\",\"Edit\",\"Write\",\"Skill\"],\"mcp_servers\":[],"
+                + "\"model\":\"claude-opus-5-5\",\"permissionMode\":\"dontAsk\",\"skills\":[]}\n";
+        var scripted = new ScriptedProcessRunner()
+                .on(
+                        CLAUDE,
+                        new ProcessResult(
+                                1,
+                                init.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                "Vertex credentials expired".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                Duration.ZERO,
+                                false));
+        ClaudeRunner runner = new ClaudeRunner(
+                scripted,
+                new MutableClock(Instant.parse("2026-12-04T10:00:00Z")),
+                ClaudeSettings.vertex(Path.of("/opt/claude"), temp, "p", "global"),
+                Optional::empty,
+                RunnerFixtures.fastOptions());
+
+        RunOutcome outcome = runner.run(new RunRequest(
+                directory,
+                "hello",
+                Optional.empty(),
+                RunnerFixtures.MODEL,
+                "high",
+                new BigDecimal("20"),
+                StartupExpectations.none(),
+                0));
+
         assertThat(outcome.status()).isEqualTo(RunStatus.FAILED);
         assertThat(outcome.reasonCode()).contains("NO_RESULT");
         assertThat(outcome.reasonMessage())
                 .hasValueSatisfying(m -> assertThat(m).contains("Vertex credentials expired"));
-        assertThat(outcome.exitCode()).contains(1);
     }
 
     @Test

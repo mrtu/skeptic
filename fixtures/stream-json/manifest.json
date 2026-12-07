@@ -8,7 +8,12 @@
     "expectedDenialsCount": 0,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
-    ]
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read"
+    ],
+    "mcpTools": []
   },
   {
     "file": "tool-use.jsonl",
@@ -19,7 +24,12 @@
     "expectedDenialsCount": 0,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
-    ]
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read"
+    ],
+    "mcpTools": []
   },
   {
     "file": "skill-loaded.jsonl",
@@ -30,7 +40,13 @@
     "expectedDenialsCount": 0,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
-    ]
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read",
+      "Skill"
+    ],
+    "mcpTools": []
   },
   {
     "file": "budget-exceeded.jsonl",
@@ -41,7 +57,12 @@
     "expectedDenialsCount": 0,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
-    ]
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read"
+    ],
+    "mcpTools": []
   },
   {
     "file": "mcp-missing.jsonl",
@@ -52,7 +73,12 @@
     "expectedDenialsCount": 0,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
-    ]
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read"
+    ],
+    "mcpTools": []
   },
   {
     "file": "denied-tool.jsonl",
@@ -63,6 +89,43 @@
     "expectedDenialsCount": 1,
     "startupAssertions": [
       "MCP_NOT_CONNECTED"
+    ],
+    "capturedTools": [
+      "Bash",
+      "Read"
+    ],
+    "mcpTools": []
+  },
+  {
+    "file": "mcp-connected.jsonl",
+    "scenario": "skeptic connected, one MCP tool call (APP-5 /mcp test app)",
+    "expectedSubtype": "success",
+    "expectedTerminalReason": "completed",
+    "expectedTurns": 2,
+    "expectedDenialsCount": 0,
+    "startupAssertions": [],
+    "capturedTools": [
+      "Bash",
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit",
+      "Write",
+      "Skill"
+    ],
+    "mcpTools": [
+      "mcp__skeptic__ci_log",
+      "mcp__skeptic__facts",
+      "mcp__skeptic__github_checks",
+      "mcp__skeptic__github_pr",
+      "mcp__skeptic__github_threads",
+      "mcp__skeptic__grep",
+      "mcp__skeptic__history",
+      "mcp__skeptic__linear_issue",
+      "mcp__skeptic__source",
+      "mcp__skeptic__submit_disposition",
+      "mcp__skeptic__submit_finding",
+      "mcp__skeptic__submit_hint"
     ]
   }
 ]

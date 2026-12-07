@@ -13,12 +13,12 @@ Replay recorder and shims, run directory, settings, addendum, stream parser, ass
 
 Parses `claude --output-format stream-json` traces into typed events (AI-3).
 
-- **Streaming:** reads from `InputStream`, tracking byte offsets correctly for multi-byte UTF-8 and CRLF.
-- **Never throws:** emits `ParseProblemEvent` for bad JSON, truncated lines, unknown events. No exceptions.
-- **Events:** `SystemInitEvent` (tools, skills, MCP servers), `AssistantMessageEvent`, `UserMessageEvent`, `ResultEvent` (cost, usage, denials), `UnknownEvent`, `ParseProblemEvent`.
-- **Start-up assertions:** pure function checking MCP server connected with expected tools, skill loaded, model, permission mode. Each failure has a reason code.
-- **Trace writer:** appends lines with byte offset index for UI seeking.
-- **Fixtures:** `fixtures/stream-json/` has 6 real traces captured with isolated settings (no personal MCP servers), plus a manifest for parameterised tests.
+- **Streaming:** reads from `InputStream`, tracking byte offsets correctly for multi-byte UTF-8 and CRLF. Blank lines are skipped in a loop. A line over 32 MiB is skipped to its end and reported with a 4 KiB excerpt, never held.
+- **Never throws:** emits `ParseProblemEvent` for bad JSON, truncated or overlong lines. Odd-shaped values (an object where a string is expected) don't make a valid line a problem.
+- **Events:** `SystemInitEvent` (tools, skills, MCP servers), `AssistantMessageEvent` (text, tool_use, and `OtherBlock` for thinking or any later block), `UserMessageEvent` (array `tool_result` content joined), `ResultEvent` (cost, usage, denials), `UnknownEvent`, `ParseProblemEvent`.
+- **Start-up assertions:** pure function over `StartupAssertions.Expected`. The built-in tools must be exactly `Invocations.TOOLS`, no MCP server other than `skeptic` may appear, no other server's tool, and with an exact set no extra `mcp__skeptic__*` tool. Then skill, model and permission mode. Each failure has a reason code.
+- **Trace writer:** appends raw bytes, indexes a line only after it is written, and takes each offset from the file's size. The index is in memory: the caller persists it.
+- **Fixtures:** `fixtures/stream-json/` has 7 real traces (6 from AI-3 without `skeptic`, one connected to APP-5's `/mcp`), plus a manifest for parameterised tests.
 
 ### `replay`
 
@@ -45,11 +45,14 @@ Builds the run directory structure for offline AI review jobs (AI-2).
 ### `runner` (AI-4)
 
 - `ClaudeRunner.start(RunRequest, RunListener)` launches `claude` with the argv and env of DESIGN §7.3 (`Invocations`, goldens in `src/test/resources/runner/`), installs the `gh` and `linear` replay shims into `control/bin`, streams `trace.jsonl` with its index, and returns a `RunHandle` (cancel, await, pid).
-- Start-up assertions on `system/init`, plus the skill expansion read from the session transcript (`ExpansionCheck`, positional: see DESIGN §7.6). A failure kills the process tree.
-- Budget: `--max-budget-usd` plus a streamed cost estimate. Cancel kills the tree. Resume reuses the flags with `--resume`.
-- Canary: a loopback listener per run. Any connection aborts the run with `SANDBOX_INACTIVE`.
-- When `claude` ends, descendants seen during the run are killed and the review files are copied into `control/review-snapshot` with SHA-256 (`RunOutcome.reviewSnapshot`). Later steps read the copy only.
+- Start-up assertions on `system/init`, plus the skill expansion read from the session transcript (`ExpansionCheck`, positional: see DESIGN §7.6). `NOT_A_PR` fires only when the first line of the preamble fence is `not-a-pr` or starts `not-a-pr: `, with the reason cleaned and cut to 200 characters. A failure kills the process group. A run with no `system/init` aborts with `NO_SYSTEM_INIT`, and a required expansion that was never verified with `SKILL_EXPANSION_UNVERIFIED`, whatever the result says.
+- Process group: `claude` starts under `/usr/bin/perl` calling `setsid` then `exec` (`ProcessGroups`), so it leads its own group. Stops send SIGTERM then SIGKILL to the group. When `claude` exits, whatever is left in the group (a double-forked process, say) is killed before anything else. A decision taken before the process handle is stored is applied right after.
+- Budget: `--max-budget-usd` plus a streamed cost estimate. Cancel kills the group. Resume reuses the flags with `--resume`. A stdout line over 32 MiB fails the run (`STREAM_LINE_TOO_LONG`).
+- Deadlines (expansion timeout, maximum duration) are read from the `Clock`, so tests drive them with `MutableClock`.
+- Canary: a loopback listener per run. Any connection, at any time, aborts the run with `SANDBOX_INACTIVE`.
+- When `claude` ends, the group and the descendants seen are killed, then the review files are copied into `control/review-snapshot` with SHA-256 (`RunOutcome.reviewSnapshot`), each read through one `O_NOFOLLOW` channel. Entries that are not copied (too large, a link, not a regular file) are in `RunOutcome.skippedReviews`. Later steps read the copy only.
+- `ClaudeRunner.close()` stops every live run (`CANCELLED`, `RUNNER_CLOSED`) and refuses new ones. The app calls it on shutdown.
 
 ### `canary` (AI-4)
 
-- `PreflightCanary` runs `control/bin/canary` with the same flags and a cheap model, checks nine outcomes from Skeptic's side, and stores the verdict per (CLI version, settings template hash). `PreflightLedgerGate` refuses AI runs until it passes.
+- `PreflightCanary` first runs a positive control: the run's `gh` shim and a scratch copy of `canary.sh` (`#!/bin/bash`, for `/dev/tcp`), unsandboxed, must each reach a listener of Skeptic's own, or the pre-flight fails without calling `claude`. Then it runs `control/bin/canary` with the same flags and a cheap model, checks the outcomes from Skeptic's side, and stores the verdict per (CLI version, `CliIdentity.preflightKey()`): a hash of the settings template, the canary script, the replay shim and the argv and environment skeleton. `PreflightLedgerGate` refuses AI runs until it passes.

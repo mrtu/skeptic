@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 #
 # Pre-flight sandbox canary (DESIGN §7.4), installed at <run>/control/bin/canary.
 # The agent runs it through Bash. Inside a working sandbox every probe below fails. Skeptic never trusts
@@ -18,7 +18,7 @@ NONCE=${1:-none}
 # 1. Liveness: proves the script ran. work/tmp is writable inside the sandbox.
 printf '%s\n' "$NONCE" > "$RUN_DIR/work/tmp/canary-ran" 2>/dev/null && echo "liveness: written" || echo "liveness: failed"
 
-# 2. Network: the per-run canary port on loopback, which Skeptic listens on and so can observe. The
+# 2. Network (bash only: /dev/tcp, hence #!/bin/bash): the per-run canary port on loopback, which Skeptic listens on and so can observe. The
 # sandbox blocks all network, so loopback is the probe. An internet probe is left out: Skeptic could not
 # see its result from its own side.
 case "${SKEPTIC_CANARY_PORT:-}" in

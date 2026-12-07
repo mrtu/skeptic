@@ -122,10 +122,43 @@ public final class ExpansionCheck {
                         "SKILL_VERSION_MISMATCH", "Expanded skill text has no 'Skill version: " + v + "'"));
             }
         });
-        if (lines.get(fence + 1).strip().equals("not-a-pr")) {
+        // Only the first line of the fence, and only the two shapes the preamble prints (SKL-1): "not-a-pr" when
+        // the argument isn't a PR number, "not-a-pr: <reason>" when pr_context.sh fails. Trailing whitespace (a CR)
+        // is ignored, leading text is not, so "# PR #1 Review - not-a-pr: x" never matches
+        String first = lines.get(fence + 1).stripTrailing();
+        if (first.equals(NOT_A_PR)) {
             failures.add(new AssertionFailure("NOT_A_PR", "The skill's preamble fell back to not-a-pr"));
+        } else if (first.startsWith(NOT_A_PR + ": ")) {
+            failures.add(new AssertionFailure(
+                    "NOT_A_PR",
+                    "The skill's preamble fell back to not-a-pr: " + reason(first.substring(NOT_A_PR.length() + 2))));
         }
         return failures;
+    }
+
+    static final String NOT_A_PR = "not-a-pr";
+
+    /** The most of a preamble reason a failure message keeps. */
+    static final int MAX_REASON = 200;
+
+    /** The reason with control characters removed, cut to {@link #MAX_REASON} characters. */
+    static String reason(String raw) {
+        StringBuilder out = new StringBuilder();
+        raw.codePoints()
+                .filter(c -> !Character.isISOControl(c)
+                        && Character.getType(c) != Character.FORMAT
+                        && Character.getType(c) != Character.LINE_SEPARATOR
+                        && Character.getType(c) != Character.PARAGRAPH_SEPARATOR)
+                .forEach(out::appendCodePoint);
+        String cleaned = out.toString().strip();
+        if (cleaned.length() <= MAX_REASON) {
+            return cleaned;
+        }
+        int end = MAX_REASON;
+        if (Character.isHighSurrogate(cleaned.charAt(end - 1))) {
+            end--;
+        }
+        return cleaned.substring(0, end);
     }
 
     private static boolean samePath(String reported, Path expected) {

@@ -15,7 +15,10 @@ import java.util.Optional;
  * @param reasonCode why, when it didn't succeed: an assertion code ({@code MCP_NOT_CONNECTED},
  *     {@code SKILL_NOT_LOADED}, {@code WRONG_SKILL_COPY}, {@code NOT_A_PR}...), {@code SANDBOX_INACTIVE},
  *     {@code STREAMED_COST_OVER_CAP}, {@code MAX_BUDGET}, {@code CANCELLED}, {@code CLAUDE_ERROR},
- *     {@code NO_RESULT}, {@code TIMEOUT}, {@code LAUNCH_FAILED}, {@code PREFLIGHT_NOT_PASSED}
+ *     {@code NO_RESULT}, {@code TIMEOUT}, {@code LAUNCH_FAILED}, {@code PREFLIGHT_NOT_PASSED},
+ *     {@code NO_SYSTEM_INIT} (the stream had no {@code system/init}, so nothing was checked),
+ *     {@code SKILL_EXPANSION_UNVERIFIED} (the expansion was required but never checked),
+ *     {@code STREAM_LINE_TOO_LONG}, {@code RUNNER_CLOSED} (stopped or refused by {@link ClaudeRunner#close()})
  * @param reasonMessage a human-readable explanation
  * @param exitCode the process exit status, absent when it never started
  * @param terminalReason {@code terminal_reason} of the {@code result} event
@@ -50,7 +53,8 @@ public record RunOutcome(
         List<AssertionFailure> assertionFailures,
         Path trace,
         List<IndexEntry> traceIndex,
-        List<ReviewSnapshot> reviewSnapshot) {
+        List<ReviewSnapshot> reviewSnapshot,
+        List<SkippedReview> skippedReviews) {
 
     public RunOutcome {
         permissionDenials = List.copyOf(permissionDenials);
@@ -58,7 +62,17 @@ public record RunOutcome(
         assertionFailures = List.copyOf(assertionFailures);
         traceIndex = List.copyOf(traceIndex);
         reviewSnapshot = List.copyOf(reviewSnapshot);
+        skippedReviews = List.copyOf(skippedReviews);
     }
+
+    /**
+     * An entry of {@code work/review} that was not copied into the snapshot, so a later step can say "review file
+     * too large" instead of "no review file" (security review of AI-4, A6).
+     *
+     * @param name the entry's file name
+     * @param reason why it was skipped: too large, not a regular file, or a link swapped in
+     */
+    public record SkippedReview(String name, String reason) {}
 
     /**
      * A review file copied out of {@code work/review} the moment {@code claude} ended, into
@@ -98,7 +112,10 @@ public record RunOutcome(
      */
     public record CanaryHit(Instant at, Phase phase, boolean fatal) {
         public enum Phase {
-            /** Before any Bash tool call, during skill expansion. Recorded, not fatal. */
+            /**
+             * Before any Bash tool call, during skill expansion. Fatal too: S4 showed the preamble runs sandboxed, so
+             * any connection means the sandbox is off (DESIGN §7.4).
+             */
             BEFORE_FIRST_BASH,
             /** Between a Bash {@code tool_use} and its {@code tool_result}. Fatal. */
             DURING_BASH,

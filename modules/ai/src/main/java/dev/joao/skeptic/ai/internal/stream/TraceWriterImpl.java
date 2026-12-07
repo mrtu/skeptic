@@ -1,59 +1,55 @@
 package dev.joao.skeptic.ai.internal.stream;
 
 import dev.joao.skeptic.ai.stream.TraceWriter;
-import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Writes trace lines and builds an index. */
+/** Writes trace lines as raw bytes, then indexes them (security review of AI-3, A7). */
 public final class TraceWriterImpl implements TraceWriter {
-    private final BufferedWriter writer;
-    private final List<IndexEntry> indexEntries;
-    private final ObjectMapper objectMapper;
-    private long currentOffset;
+    private final FileChannel channel;
+    private final List<IndexEntry> indexEntries = new ArrayList<>();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public TraceWriterImpl(Path traceFile) throws IOException {
-        this.writer = Files.newBufferedWriter(traceFile, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        this.indexEntries = new ArrayList<>();
-        this.objectMapper = new ObjectMapper();
-        this.currentOffset = Files.exists(traceFile) ? Files.size(traceFile) : 0;
+        this(FileChannel.open(
+                traceFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND));
+    }
+
+    /** A writer over an open channel in append mode, for tests that make writes fail. */
+    public TraceWriterImpl(FileChannel channel) {
+        this.channel = channel;
     }
 
     @Override
-    public void append(String line) throws IOException {
-        // Parse to get type/subtype for index
+    public IndexEntry append(byte[] line) throws IOException {
+        // The real size, not a running count, so a line after a failed partial write still gets the right offset
+        long offset = channel.size();
+        ByteBuffer buffer = ByteBuffer.allocate(line.length + 1);
+        buffer.put(line).put((byte) '\n').flip();
+        while (buffer.hasRemaining()) {
+            channel.write(buffer);
+        }
         String type = "";
         String subtype = "";
         try {
             JsonNode json = objectMapper.readTree(line);
             type = json.path("type").asString("");
-            if (json.has("subtype")) {
-                subtype = json.path("subtype").asString("");
-            }
-        } catch (tools.jackson.core.JacksonException e) {
-            // If we can't parse, still write the line but use empty type
+            subtype = json.path("subtype").asString("");
+        } catch (RuntimeException e) {
+            // Not JSON, or an odd shape: still written, indexed with an empty type
         }
-
-        byte[] lineBytes = (line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        int length = lineBytes.length;
-
-        indexEntries.add(new IndexEntry(
-                currentOffset,
-                length,
-                type,
-                subtype.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(subtype)));
-
-        writer.write(line);
-        writer.newLine();
-        writer.flush();
-
-        currentOffset += length;
+        IndexEntry entry = new IndexEntry(
+                offset, line.length + 1, type, subtype.isEmpty() ? Optional.empty() : Optional.of(subtype));
+        indexEntries.add(entry);
+        return entry;
     }
 
     @Override
@@ -63,6 +59,6 @@ public final class TraceWriterImpl implements TraceWriter {
 
     @Override
     public void close() throws IOException {
-        writer.close();
+        channel.close();
     }
 }
