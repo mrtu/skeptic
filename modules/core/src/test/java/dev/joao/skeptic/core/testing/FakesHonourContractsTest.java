@@ -54,6 +54,15 @@ class FakesHonourContractsTest {
             var store = new InMemoryFindings(git, diffs, new UlidGenerator(new MutableClock(), new Random(7)));
             return new Findings(store, store);
         }
+
+        @Override
+        protected void merge(Findings store, dev.joao.skeptic.core.model.FindingKey key) {
+            ((InMemoryFindings) store.sink())
+                    .merged(
+                            key,
+                            dev.joao.skeptic.core.finding.FindingOrigin.FILE,
+                            dev.joao.skeptic.core.finding.FindingStatus.OPEN);
+        }
     }
 
     @Nested
