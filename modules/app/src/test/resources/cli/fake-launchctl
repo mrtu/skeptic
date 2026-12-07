@@ -1,0 +1,25 @@
+#!/bin/sh
+# Stands in for launchctl in the ops/ tests: logs each call to $FAKE_LAUNCHCTL_LOG and keeps one agent's state.
+# print answers with a pid once the agent is bootstrapped, and fails (113, as launchctl does) otherwise.
+echo "launchctl $*" >>"$FAKE_LAUNCHCTL_LOG"
+state=$FAKE_LAUNCHCTL_LOG.loaded
+case $1 in
+    print)
+        if [ -f "$state" ]; then
+            printf '%s = {\n\tstate = running\n\tpid = 4242\n}\n' "$2"
+            exit 0
+        fi
+        echo "Could not find service in domain" >&2
+        exit 113
+        ;;
+    bootstrap)
+        [ -f "$3" ] || exit 5
+        cp "$3" "$state"
+        ;;
+    bootout)
+        rm -f "$state"
+        ;;
+    *)
+        exit 64
+        ;;
+esac

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: ops/install.sh replaces each upper-case placeholder between at signs, XML-escaped -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.joao.skeptic</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@JAVA@</string>
+        <string>--enable-native-access=ALL-UNNAMED</string>
+        <string>-jar</string>
+        <string>@APP_DIR@/skeptic.jar</string>
+        <string>--server.port=@PORT@</string>
+        <!-- The gh and linear recorder wrappers can't load classes from inside the boot jar: they use the
+             unpacked copy next to it -->
+        <string>--skeptic.sync.recorder-classpath=@RECORDER_CLASSPATH@</string>
+        <!-- Rolling log file. Console output is dropped -->
+        <string>--logging.file.name=@LOG_DIR@/skeptic.log</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@HOME_DIR@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- launchd starts agents with a minimal PATH. install.sh adds where gh, git, claude and python3 were found -->
+        <key>PATH</key>
+        <string>@PATH@</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <!-- Unthrottled, like splash: the app runs git, gh and claude for the user -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>StandardOutPath</key>
+    <string>/dev/null</string>
+    <!-- Anything printed before logging starts, such as start-up failures -->
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/stderr.log</string>
+</dict>
+</plist>

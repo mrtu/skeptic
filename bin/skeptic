@@ -1,0 +1,683 @@
+#!/usr/bin/env python3
+"""skeptic - the command line for the running Skeptic app (DESIGN §5.4).
+
+  skeptic review <N> [--effort low|medium|high|xhigh] [--wait]
+  skeptic sync <N> [--wait]
+  skeptic jobs [--pr N] [--limit N]
+  skeptic cancel <job>
+  skeptic status
+
+Talks only to 127.0.0.1. The port comes from SKEPTIC_PORT, else `port=` in ~/.skeptic/config, else 7779.
+Strings from the app (titles, event summaries, errors) are printed with control characters removed.
+
+Exit codes: 0 done (or the job succeeded), 1 failure, 2 the job needs attention, 64 usage error,
+130 interrupted. Python 3.9+ standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import http.client
+import json
+import os
+import re
+import socket
+import sys
+import time
+import unicodedata
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 7779
+CONFIG = os.path.join("~", ".skeptic", "config")
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_ATTENTION = 2
+EXIT_USAGE = 64
+EXIT_INTERRUPTED = 130
+
+TERMINAL = {"SUCCEEDED", "FAILED", "NEEDS_ATTENTION", "ABORTED", "CANCELLED", "INTERRUPTED", "BUDGET_EXCEEDED"}
+EFFORTS = ("low", "medium", "high", "xhigh")
+ULID = re.compile(r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{32,1024}$")
+INSTANT = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z$")
+
+REQUEST_TIMEOUT = 15.0
+# The app sends nothing while a job is quiet. After this long the job is checked and the stream reopened.
+STREAM_IDLE = float(os.environ.get("SKEPTIC_STREAM_IDLE", "300"))
+MAX_BODY = 32 * 1024 * 1024
+MAX_LINE = 4 * 1024 * 1024
+RECONNECTS = 5
+REOPEN_PAUSE = 0.5
+
+# Bidirectional overrides and isolates, which can make a terminal line read differently from its bytes
+_BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200E, 0x200F, 0x061C}
+
+
+class CliError(Exception):
+    def __init__(self, message: str, code: int = EXIT_FAILED) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# ------------------------------------------------------------------ output
+
+
+def clean(value: Any) -> str:
+    """Untrusted text as one printable line: control, format-direction and surrogate characters removed,
+    line breaks and tabs turned into spaces."""
+    if value is None:
+        return ""
+    text = value if isinstance(value, str) else str(value)
+    out = []
+    for ch in text:
+        if ch in "\n\r\t  \x85":
+            out.append(" ")
+            continue
+        category = unicodedata.category(ch)
+        if category in ("Cc", "Cs") or ord(ch) in _BIDI:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+class Style:
+    """ANSI colours only on a terminal, and never with NO_COLOR or TERM=dumb."""
+
+    def __init__(self, stream: Any) -> None:
+        self.on = (
+            hasattr(stream, "isatty")
+            and stream.isatty()
+            and "NO_COLOR" not in os.environ
+            and os.environ.get("TERM", "") != "dumb"
+        )
+
+    def status(self, status: str) -> str:
+        text = clean(status)
+        if not self.on:
+            return text
+        colour = {
+            "SUCCEEDED": "32",
+            "NEEDS_ATTENTION": "33",
+            "RUNNING": "36",
+            "QUEUED": "2",
+        }.get(status, "31" if status in TERMINAL else "0")
+        return "\x1b[" + colour + "m" + text + "\x1b[0m"
+
+    def dim(self, text: str) -> str:
+        return "\x1b[2m" + text + "\x1b[0m" if self.on else text
+
+
+OUT = Style(sys.stdout)
+
+
+def say(line: str = "") -> None:
+    print(line, flush=True)
+
+
+def warn(line: str) -> None:
+    print("skeptic: " + line, file=sys.stderr, flush=True)
+
+
+def local_time(at: Any) -> str:
+    match = INSTANT.match(at) if isinstance(at, str) else None
+    if not match:
+        return "--:--:--"
+    try:
+        utc = datetime.datetime(*(int(g) for g in match.groups()), tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return "--:--:--"
+    return utc.astimezone().strftime("%H:%M:%S")
+
+
+# ------------------------------------------------------------------ settings
+
+
+def read_config(path: str) -> Dict[str, str]:
+    """`key=value` lines, `#` comments. A missing file is an empty configuration."""
+    values: Dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise CliError("can't read " + path + ": " + str(e.strerror))
+    except UnicodeDecodeError:
+        raise CliError(path + " is not UTF-8 text")
+    return values
+
+
+def settings() -> Tuple[str, int]:
+    path = os.path.expanduser(CONFIG)
+    config = read_config(path)
+
+    host = os.environ.get("SKEPTIC_HOST") or config.get("host") or HOST
+    if host != HOST:
+        raise CliError("refusing to talk to " + clean(host) + ": bin/skeptic only talks to " + HOST)
+
+    if os.environ.get("SKEPTIC_PORT"):
+        port_text, source = os.environ["SKEPTIC_PORT"], "SKEPTIC_PORT"
+    elif config.get("port"):
+        port_text, source = config["port"], path
+    else:
+        port_text, source = str(DEFAULT_PORT), "default"
+    if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
+        raise CliError("bad port " + clean(port_text) + " from " + clean(source))
+    return host, int(port_text)
+
+
+# ------------------------------------------------------------------ HTTP
+
+
+class Response:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status = status
+        self.body = body
+
+    def detail(self) -> str:
+        if isinstance(self.body, dict):
+            for key in ("detail", "title"):
+                if isinstance(self.body.get(key), str):
+                    return clean(self.body[key])
+        return "HTTP " + str(self.status)
+
+
+class Api:
+    """JSON over plain http.client: no proxies (HTTP_PROXY is ignored) and no redirects are followed."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = port
+
+    @property
+    def base(self) -> str:
+        return "http://" + self.host + ":" + str(self.port)
+
+    def connect(self, timeout: Optional[float]) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+
+    def unreachable(self, e: BaseException) -> CliError:
+        reason = clean(getattr(e, "strerror", None) or e.__class__.__name__)
+        return CliError(
+            "Skeptic is not reachable at "
+            + self.base
+            + " ("
+            + reason
+            + "). Start it with ops/install.sh, or ./gradlew :app:bootRun for development."
+        )
+
+    def request(
+        self, method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None
+    ) -> Response:
+        headers = {"Accept": "application/json", "User-Agent": "skeptic-cli"}
+        payload = None
+        if method != "GET":
+            payload = b"" if body is None else json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            if token is not None:
+                headers["X-Skeptic-Session"] = token
+        conn = self.connect(REQUEST_TIMEOUT)
+        try:
+            conn.request(method, path, body=payload, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read(MAX_BODY + 1)
+        except (OSError, http.client.HTTPException) as e:
+            raise self.unreachable(e)
+        finally:
+            conn.close()
+        if 300 <= resp.status < 400:
+            raise CliError("the app answered " + path + " with a redirect (" + str(resp.status) + "), not followed")
+        if len(raw) > MAX_BODY:
+            raise CliError("the app's answer to " + path + " is too large")
+        parsed: Any = None
+        if raw:
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                if 200 <= resp.status < 300:
+                    raise CliError("the app's answer to " + path + " is not JSON")
+        return Response(resp.status, parsed)
+
+    def get(self, path: str) -> Response:
+        return self.request("GET", path)
+
+    def post(self, path: str, body: Optional[Dict[str, Any]], token: str) -> Response:
+        return self.request("POST", path, body, token)
+
+
+def session_token(api: Api) -> str:
+    """The token every POST carries (X-Skeptic-Session), from POST /api/session.
+
+    SKEPTIC_SESSION_TOKEN overrides it, for tests and for app builds that don't serve /api/session."""
+    override = os.environ.get("SKEPTIC_SESSION_TOKEN")
+    if override:
+        if not TOKEN.match(override):
+            raise CliError("SKEPTIC_SESSION_TOKEN is not a session token")
+        return override
+    resp = api.request("POST", "/api/session")
+    token = resp.body.get("token") if resp.status == 200 and isinstance(resp.body, dict) else None
+    if isinstance(token, str) and TOKEN.match(token):
+        return token
+    if resp.status == 200:
+        raise CliError("the app's session token is malformed")
+    raise CliError(
+        "the app did not issue a session token (POST /api/session answered "
+        + str(resp.status)
+        + "). This app build doesn't serve /api/session, so bin/skeptic can't enqueue or cancel jobs."
+    )
+
+
+def checked_job(resp: Response, what: str) -> Dict[str, Any]:
+    job = resp.body
+    if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not ULID.match(job["id"]):
+        raise CliError("the app's answer for " + what + " has no valid job id")
+    if not isinstance(job.get("status"), str):
+        job["status"] = "UNKNOWN"
+    return job
+
+
+# ------------------------------------------------------------------ jobs
+
+
+def enqueue(api: Api, token: str, kind: str, pr: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"type": kind, "pr": pr}
+    body.update(extra or {})
+    resp = api.post("/api/jobs", body, token)
+    label = kind.lower()
+    if resp.status in (200, 202):
+        job = checked_job(resp, label)
+        state = "already queued" if resp.status == 200 else "queued"
+        say(label + " job " + job["id"] + " for PR " + str(pr) + " " + state + " (" + OUT.status(job["status"]) + ")")
+        return job
+    detail = resp.detail()
+    if resp.status == 400 and detail.startswith("No handler for " + kind):
+        if kind == "REVIEW":
+            raise CliError(
+                "this app can't run reviews yet: it has no handler for REVIEW jobs (the review workflow, WF-2, "
+                "hasn't been installed). The app said: " + detail
+            )
+        raise CliError("this app can't run " + label + " jobs: it has no handler for them. The app said: " + detail)
+    if resp.status == 403:
+        raise CliError("the app refused the " + label + " job (403): the session token or the host was not accepted")
+    raise CliError("the app refused the " + label + " job (" + str(resp.status) + "): " + detail)
+
+
+def job_detail(api: Api, job_id: str) -> Dict[str, Any]:
+    resp = api.get("/api/jobs/" + job_id)
+    if resp.status == 404:
+        raise CliError("no job " + job_id)
+    if resp.status != 200:
+        raise CliError("can't read job " + job_id + " (" + str(resp.status) + "): " + resp.detail())
+    return checked_job(resp, "job " + job_id)
+
+
+class Follower:
+    """Follows /api/jobs/{id}/events until the job ends, reopening the stream with Last-Event-ID when it closes
+    early (the app closes streams after 30 minutes)."""
+
+    def __init__(self, api: Api, job_id: str, label: str, verbose: bool) -> None:
+        self.api = api
+        self.job_id = job_id
+        self.label = label
+        self.verbose = verbose
+        self.last_sequence = 0
+        self.last_status: Optional[str] = None
+
+    def run(self) -> Dict[str, Any]:
+        failures = 0
+        while True:
+            try:
+                final = self.stream_once()
+                if final is not None:
+                    self.show_status(final)
+                    return final
+                failures = 0
+            except CliError:
+                raise
+            except (OSError, http.client.HTTPException) as e:
+                failures += 1
+                if failures > RECONNECTS:
+                    raise self.api.unreachable(e)
+                time.sleep(min(5.0, 0.2 * 2**failures))
+            # The stream closed or went quiet without an end event: ask for the job before reopening it
+            try:
+                job = job_detail(self.api, self.job_id)
+            except CliError:
+                failures += 1
+                if failures > RECONNECTS:
+                    raise
+                time.sleep(min(5.0, 0.2 * 2**failures))
+                continue
+            if job["status"] in TERMINAL:
+                # Events still unseen are replayed by one more pass, which ends at once for a finished job
+                try:
+                    final = self.stream_once()
+                except (OSError, http.client.HTTPException):
+                    final = None
+                result = final if final is not None else job
+                self.show_status(result)
+                return result
+            time.sleep(REOPEN_PAUSE)
+
+    def stream_once(self) -> Optional[Dict[str, Any]]:
+        """Reads one connection. Returns the job on `end`, None when the stream closed or went quiet before it."""
+        conn = self.api.connect(STREAM_IDLE)
+        try:
+            headers = {"Accept": "text/event-stream", "User-Agent": "skeptic-cli"}
+            if self.last_sequence:
+                headers["Last-Event-ID"] = str(self.last_sequence)
+            conn.request("GET", "/api/jobs/" + self.job_id + "/events", headers=headers)
+            resp = conn.getresponse()
+            if resp.status == 404:
+                raise CliError("no job " + self.job_id)
+            if 300 <= resp.status < 400:
+                raise CliError("the app answered the event stream with a redirect (" + str(resp.status) + ")")
+            if resp.status != 200:
+                raise CliError("the app refused the event stream (" + str(resp.status) + ")")
+            name, data, event_id = "message", [], None  # type: Tuple[str, List[str], Optional[str]]
+            while True:
+                try:
+                    raw = resp.readline(MAX_LINE)
+                except socket.timeout:
+                    return None
+                if not raw:
+                    return None
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if line == "":
+                    if data:
+                        final = self.dispatch(name, "\n".join(data), event_id)
+                        if final is not None:
+                            return final
+                    name, data, event_id = "message", [], None
+                    continue
+                if line.startswith(":"):
+                    continue
+                field, _, value = line.partition(":")
+                if value.startswith(" "):
+                    value = value[1:]
+                if field == "event":
+                    name = value
+                elif field == "data":
+                    data.append(value)
+                elif field == "id":
+                    event_id = value
+        finally:
+            conn.close()
+
+    def dispatch(self, name: str, data: str, event_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        try:
+            payload = json.loads(data)
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if name == "job-event":
+            sequence = payload.get("sequence")
+            if isinstance(sequence, int) and not isinstance(sequence, bool):
+                if sequence <= self.last_sequence:
+                    return None
+                self.last_sequence = sequence
+            elif event_id is not None and event_id.isdigit():
+                self.last_sequence = max(self.last_sequence, int(event_id))
+            if self.verbose:
+                say(
+                    OUT.dim(local_time(payload.get("at")))
+                    + "  "
+                    + self.label
+                    + "  "
+                    + clean(payload.get("type"))
+                    + "  "
+                    + clean(payload.get("summary"))
+                )
+        elif name == "job":
+            self.show_status(payload)
+        elif name == "end":
+            if not isinstance(payload.get("status"), str):
+                payload["status"] = "UNKNOWN"
+            return payload
+        return None
+
+    def show_status(self, job: Dict[str, Any]) -> None:
+        status = job.get("status")
+        if not isinstance(status, str) or status == self.last_status:
+            return
+        self.last_status = status
+        if self.verbose:
+            say(OUT.dim(time.strftime("%H:%M:%S")) + "  " + self.label + "  " + OUT.status(status))
+
+
+def outcome_code(status: str) -> int:
+    if status == "SUCCEEDED":
+        return EXIT_OK
+    if status == "NEEDS_ATTENTION":
+        return EXIT_ATTENTION
+    return EXIT_FAILED
+
+
+def follow(api: Api, job: Dict[str, Any], label: str, verbose: bool) -> Dict[str, Any]:
+    final = Follower(api, job["id"], label, verbose).run()
+    status = clean(final.get("status"))
+    line = label + " job " + job["id"] + " " + OUT.status(status)
+    if final.get("error"):
+        line += ": " + clean(final.get("error"))
+    if verbose or status != "SUCCEEDED":
+        say(line)
+    return final
+
+
+def interrupted(job_id: str) -> NoReturn:
+    warn("stopped waiting. Job " + job_id + " carries on, cancel it with: skeptic cancel " + job_id)
+    raise SystemExit(EXIT_INTERRUPTED)
+
+
+# ------------------------------------------------------------------ commands
+
+
+def cmd_status(api: Api, args: argparse.Namespace) -> int:
+    resp = api.get("/api/meta")
+    meta = resp.body
+    if resp.status != 200 or not isinstance(meta, dict) or meta.get("name") != "skeptic":
+        raise CliError("something other than Skeptic answers at " + api.base + " (" + str(resp.status) + ")")
+    say("Skeptic " + clean(meta.get("version")) + " is running at " + api.base)
+    features = meta.get("features")
+    if isinstance(features, dict):
+        on = sorted(clean(k) for k, v in features.items() if v is True)
+        say("Features: " + (", ".join(on) if on else "none"))
+    return EXIT_OK
+
+
+def cmd_jobs(api: Api, args: argparse.Namespace) -> int:
+    path = "/api/jobs?limit=" + str(args.limit)
+    if args.pr is not None:
+        path += "&pr=" + str(args.pr)
+    resp = api.get(path)
+    if resp.status != 200 or not isinstance(resp.body, list):
+        raise CliError("can't list jobs (" + str(resp.status) + "): " + resp.detail())
+    jobs = [j for j in resp.body if isinstance(j, dict)]
+    if not jobs:
+        say("No jobs")
+        return EXIT_OK
+    rows = [("ID", "TYPE", "PR", "STATUS", "CREATED", "ERROR")]
+    for j in jobs:
+        rows.append(
+            (
+                clean(j.get("id")),
+                clean(j.get("type")),
+                clean(j.get("pr")),
+                clean(j.get("status")),
+                clean(j.get("createdAt")),
+                clean(j.get("error")),
+            )
+        )
+    widths = [max(len(r[i]) for r in rows) for i in range(5)]
+    for n, r in enumerate(rows):
+        cells = [r[i].ljust(widths[i]) for i in range(5)]
+        if n > 0:
+            cells[3] = OUT.status(r[3]) + " " * (widths[3] - len(r[3]))
+        say("  ".join(cells + [r[5]]).rstrip())
+    return EXIT_OK
+
+
+def cmd_cancel(api: Api, args: argparse.Namespace) -> int:
+    job_id = args.job.upper()
+    if not ULID.match(job_id):
+        raise CliError("not a job id: " + clean(args.job), EXIT_USAGE)
+    token = session_token(api)
+    resp = api.post("/api/jobs/" + job_id + "/cancel", None, token)
+    if resp.status == 202:
+        job = checked_job(resp, "the cancelled job")
+        say("Cancelling job " + job_id + " (" + OUT.status(job["status"]) + ")")
+        return EXIT_OK
+    if resp.status == 404:
+        raise CliError("no job " + job_id)
+    if resp.status == 409:
+        raise CliError("job " + job_id + " can't be cancelled: " + resp.detail())
+    raise CliError("the app refused to cancel job " + job_id + " (" + str(resp.status) + "): " + resp.detail())
+
+
+def sync_and_wait(api: Api, token: str, pr: int, verbose: bool) -> Dict[str, Any]:
+    job = enqueue(api, token, "SYNC", pr)
+    try:
+        return follow(api, job, "sync", verbose)
+    except KeyboardInterrupt:
+        interrupted(job["id"])
+
+
+def cmd_sync(api: Api, args: argparse.Namespace) -> int:
+    token = session_token(api)
+    if not args.wait:
+        enqueue(api, token, "SYNC", args.pr)
+        return EXIT_OK
+    final = sync_and_wait(api, token, args.pr, True)
+    return outcome_code(final["status"])
+
+
+def cmd_review(api: Api, args: argparse.Namespace) -> int:
+    token = session_token(api)
+    # The review runs on the head the sync fetched, so it is enqueued once the sync has finished
+    if not args.wait:
+        say("Waiting for the sync to finish before the review is enqueued")
+    synced = sync_and_wait(api, token, args.pr, args.wait)
+    if synced["status"] != "SUCCEEDED":
+        warn("the sync didn't succeed, so no review was enqueued")
+        return outcome_code(synced["status"])
+
+    head = pr_detail(api, args.pr).get("head")
+    if not isinstance(head, str) or not SHA.match(head):
+        raise CliError("PR " + str(args.pr) + " has no synced head after the sync")
+    extra: Dict[str, Any] = {"head": head}
+    if args.effort:
+        extra["params"] = {"effort": args.effort}
+    review = enqueue(api, token, "REVIEW", args.pr, extra)
+    if not args.wait:
+        return EXIT_OK
+
+    try:
+        final = follow(api, review, "review", True)
+    except KeyboardInterrupt:
+        interrupted(review["id"])
+    if final["status"] == "SUCCEEDED":
+        path = pr_detail(api, args.pr).get("reviewFilePath")
+        if isinstance(path, str) and path:
+            say("Review file: " + clean(path))
+        else:
+            warn("the review succeeded but the app reports no review file for PR " + str(args.pr))
+    return outcome_code(final["status"])
+
+
+def pr_detail(api: Api, pr: int) -> Dict[str, Any]:
+    resp = api.get("/api/prs/" + str(pr))
+    if resp.status != 200 or not isinstance(resp.body, dict):
+        raise CliError("can't read PR " + str(pr) + " (" + str(resp.status) + "): " + resp.detail())
+    return resp.body
+
+
+# ------------------------------------------------------------------ arguments
+
+
+class Parser(argparse.ArgumentParser):
+    """Usage errors exit 64: 2 means a job needs attention."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        print(self.prog + ": error: " + message, file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+
+
+def pr_number(text: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,9}", text) or int(text) < 1:
+        raise argparse.ArgumentTypeError("not a PR number: " + clean(text))
+    return int(text)
+
+
+def limit(text: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,3}", text) or not 1 <= int(text) <= 500:
+        raise argparse.ArgumentTypeError("limit must be between 1 and 500")
+    return int(text)
+
+
+def parser() -> Parser:
+    p = Parser(prog="skeptic", description="Command line for the running Skeptic app.")
+    sub = p.add_subparsers(dest="command", metavar="command", parser_class=Parser)
+    sub.required = True
+
+    review = sub.add_parser("review", help="sync a PR, then review it")
+    review.add_argument("pr", type=pr_number, metavar="N")
+    review.add_argument("--effort", choices=EFFORTS)
+    review.add_argument("--wait", action="store_true", help="stream progress and print the review file path")
+    review.set_defaults(run=cmd_review)
+
+    sync = sub.add_parser("sync", help="fetch a PR and record its context")
+    sync.add_argument("pr", type=pr_number, metavar="N")
+    sync.add_argument("--wait", action="store_true", help="stream progress until the sync ends")
+    sync.set_defaults(run=cmd_sync)
+
+    jobs = sub.add_parser("jobs", help="list jobs, newest first")
+    jobs.add_argument("--pr", type=pr_number, metavar="N")
+    jobs.add_argument("--limit", type=limit, default=50)
+    jobs.set_defaults(run=cmd_jobs)
+
+    cancel = sub.add_parser("cancel", help="cancel a queued or running job")
+    cancel.add_argument("job", metavar="JOB")
+    cancel.set_defaults(run=cmd_cancel)
+
+    status = sub.add_parser("status", help="is the app running, and which version")
+    status.set_defaults(run=cmd_status)
+    return p
+
+
+def main(argv: List[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+    args = parser().parse_args(argv)
+    run: Callable[[Api, argparse.Namespace], int] = args.run
+    try:
+        host, port = settings()
+        return run(Api(host, port), args)
+    except CliError as e:
+        warn(str(e))
+        return e.code
+    except KeyboardInterrupt:
+        return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        try:
+            sys.stdout = open(os.devnull, "w")
+        except OSError:
+            pass
+        return EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
