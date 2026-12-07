@@ -90,7 +90,7 @@ final class ShimHostileArgsTest {
         // No record for this key
         Path shimScript = createShim(tempDir, List.of());
 
-        ProcessResult result = processRunner.run(ProcessSpec.of("/bin/sh", shimScript.toString(), "pr", "view", "999")
+        ProcessResult result = processRunner.run(ProcessSpec.of(shimScript.toString(), "pr", "view", "999")
                 .env(Map.of("SKEPTIC_RUN_DIR", tempDir.toString()))
                 .build());
 
@@ -124,10 +124,9 @@ final class ShimHostileArgsTest {
         Path shimScript = createShim(tempDir, List.of(record));
 
         // Execute the shim with the hostile argument
-        ProcessResult result =
-                processRunner.run(ProcessSpec.of("/bin/sh", shimScript.toString(), "pr", "view", hostileArg)
-                        .env(Map.of("SKEPTIC_RUN_DIR", tempDir.toString()))
-                        .build());
+        ProcessResult result = processRunner.run(ProcessSpec.of(shimScript.toString(), "pr", "view", hostileArg)
+                .env(Map.of("SKEPTIC_RUN_DIR", tempDir.toString()))
+                .build());
 
         // The shim should reproduce the recorded output exactly
         assertThat(result.exitCode()).as("exit code for arg: " + hostileArg).isEqualTo(0);

@@ -55,6 +55,62 @@ final class SyncRecordingTest {
         assertThat(snapshots.latest(SyncFixture.pr(101)).orElseThrow().head()).isEqualTo(fixture.sha("pr101.rereview"));
         assertThat(SyncParams.parse(context.resumeData("refs").orElseThrow()).previousReview())
                 .contains(new PreviousReview(oldBase, oldHead));
+        // The previous head was fetched into the main clone, on its own
+        assertThat(fixture.exec(fixture.main, "git", "rev-parse", "refs/heads/previous-101")
+                        .strip())
+                .isEqualTo(oldHead.hex());
+    }
+
+    @Test
+    void aPreviousHeadGitHubNoLongerServesIsRecordedAsUnreachableAndTheSyncGoesOn() throws Exception {
+        // F2-1: the review file names a commit origin does not have (force-pushed away, or a wrong SHA)
+        SyncFixture fixture = SyncFixture.create(tempDir);
+        CommitSha oldBase = fixture.sha("pr101.merge_base");
+        CommitSha gone = CommitSha.of("0123456789abcdef0123456789abcdef01234567");
+        Path reviews = tempDir.resolve("pr-analysis");
+        SyncFixture.write(reviews.resolve("NO-ISSUE_pr_101_review.md"), reviewFile(gone, oldBase));
+        Path calls = tempDir.resolve("rebase-calls");
+        // Like the real script: it asks gh for the base branch, then finds the old head unreachable
+        fixture.script("rebase_check.sh", """
+                #!/bin/sh
+                printf '%%s\\n' "$*" >> %s
+                gh pr view "$1" --json baseRefName -q .baseRefName > /dev/null || exit 3
+                git rev-parse -q --verify "$5^{commit}" >/dev/null || { echo "old head unreachable" >&2; exit 2; }
+                echo REBASE_ONLY
+                """.formatted(shellQuote(calls.toString())));
+        fixture.script("pr_context.sh", jsonScript(101, "master"));
+        InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
+        TestJobContext context = new TestJobContext();
+        SyncHandler handler = handler(fixture, Optional.empty(), Optional.of(reviews), snapshots);
+
+        handler.handle(JOB, params(), context);
+
+        assertThat(context.stages()).containsKeys(handler.stages().toArray(String[]::new));
+        assertThat(Files.readAllLines(calls))
+                .containsExactly("101 --old-base " + oldBase.hex() + " --old-head " + gone.hex());
+        assertThat(snapshots.latest(SyncFixture.pr(101))).isPresent();
+        // The script's gh call is recorded, so the agent's own run replays with no miss
+        List<ReplayRecord> records = ReplayRecords.read(fixture.runDir(JOB).resolve("control/replay/gh.jsonl"));
+        assertThat(records)
+                .extracting(ReplayRecord::argv)
+                .contains(List.of("pr", "view", "101", "--json", "baseRefName", "-q", ".baseRefName"));
+    }
+
+    @Test
+    void aRebaseCheckThatFailsOtherwiseStillFailsTheSync() throws Exception {
+        SyncFixture fixture = SyncFixture.create(tempDir);
+        Path reviews = tempDir.resolve("pr-analysis");
+        SyncFixture.write(
+                reviews.resolve("NO-ISSUE_pr_101_review.md"),
+                reviewFile(fixture.sha("pr101.head"), fixture.sha("pr101.merge_base")));
+        fixture.script("rebase_check.sh", "#!/bin/sh\necho 'Could not read the base branch' >&2\nexit 3\n");
+        fixture.script("pr_context.sh", jsonScript(101, "master"));
+        SyncHandler handler = handler(fixture, Optional.empty(), Optional.of(reviews), new InMemoryPrSnapshots());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> handler.handle(JOB, params(), new TestJobContext()))
+                .isInstanceOf(dev.joao.skeptic.core.InfrastructureException.class)
+                .hasMessageContaining("exit 3")
+                .hasMessageContaining("Could not read the base branch");
     }
 
     @Test

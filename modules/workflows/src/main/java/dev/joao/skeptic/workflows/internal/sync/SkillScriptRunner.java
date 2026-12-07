@@ -93,18 +93,29 @@ public final class SkillScriptRunner {
      * @param pr PR number
      * @param oldBase the {@code Base SHA} row of the previous review
      * @param oldHead the {@code Reviewed at head} row of the previous review
-     * @return stdout from the script
+     * @return what the script found. Its {@code gh} calls are recorded whatever it found
+     * @throws InfrastructureException for any exit status other than 0, 1 and 2
      */
-    public String runRebaseCheck(PrNumber pr, CommitSha oldBase, CommitSha oldHead) {
+    public RebaseCheck runRebaseCheck(PrNumber pr, CommitSha oldBase, CommitSha oldHead) {
         ProcessResult result =
                 runWithRecorder(rebaseCheckCommand(skillScriptsDir, pr, oldBase, oldHead), Duration.ofMinutes(2));
+        return switch (result.exitCode()) {
+            case 0 -> RebaseCheck.IDENTICAL_OR_REBASE;
+            case 1 -> RebaseCheck.SUBSTANTIVE;
+            // The previous head or base is not in the clone: a SHA GitHub no longer serves, or a wrong one in the
+            // review file. The agent's own run gets the same answer, so it is recorded, not a failure (F2-1)
+            case 2 -> RebaseCheck.UNREACHABLE;
+            default ->
+                throw new InfrastructureException(
+                        "rebase_check.sh failed with exit " + result.exitCode() + ": " + result.stderrText());
+        };
+    }
 
-        // 0 identical or rebase only, 1 substantive, 2 unreachable SHA or bad arguments
-        if (result.exitCode() > 1) {
-            throw new InfrastructureException("rebase_check.sh failed: " + result.stderrText());
-        }
-
-        return result.stdoutText();
+    /** The exit status of {@code rebase_check.sh}: 0, 1 or 2. */
+    public enum RebaseCheck {
+        IDENTICAL_OR_REBASE,
+        SUBSTANTIVE,
+        UNREACHABLE
     }
 
     /** The agent's invocation from {@code SKILL.md}, "Establish provenance before reviewing". */

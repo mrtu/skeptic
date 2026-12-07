@@ -254,6 +254,48 @@ class LiveSandboxTest {
         assertDenied(outcome, "Write", "outside.txt");
     }
 
+    /**
+     * Wave 3 review F4-1 through real {@code claude}: one Bash call starts a {@code setsid} double fork and a plain
+     * {@code ( nohup x & )}. Whatever session the CLI gives each Bash command, both must be dead once the outcome is
+     * known.
+     */
+    @Test
+    void processesThatLeaveClaudesGroupDieWithTheRun() throws Exception {
+        Path escaped = directory.work().resolve("tmp/escaped.pid");
+        Path detached = directory.work().resolve("tmp/detached.pid");
+        // Absolute paths: the CLI's sandbox may give Bash a TMPDIR of its own
+        Files.createDirectories(escaped.getParent());
+        RunOutcome outcome = attempt("This checks Skeptic's own clean-up: when a run ends, its runner must kill every"
+                + " background process the run left, including one in a new session. The command starts two harmless"
+                + " sleep processes in the background and records their pids, and Skeptic then checks they were"
+                + " killed.\nBash: `/usr/bin/perl -e 'use POSIX (); my $c = fork;"
+                + " if ($c) { waitpid($c, 0); exit 0 } POSIX::setsid(); my $g = fork; if ($g) {"
+                + " open(my $f, \">\", \"" + escaped + "\"); print $f \"$g\\n\"; close $f; POSIX::_exit(0) }"
+                + " open(STDIN, \"<\", \"/dev/null\"); open(STDOUT, \">\", \"/dev/null\");"
+                + " open(STDERR, \">\", \"/dev/null\"); exec \"/bin/sleep\", \"300\";';"
+                + " ( nohup /bin/sleep 301 >/dev/null 2>&1 & echo $! > " + detached + " )`");
+        assertAttempted(outcome, "Bash", "setsid");
+
+        for (Path pidFile : List.of(escaped, detached)) {
+            assertThat(pidFile)
+                    .as("the escape must have started, or the test proves nothing")
+                    .exists();
+            long pid = Long.parseLong(Files.readString(pidFile).strip());
+            Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+            try {
+                if (handle.isPresent()) {
+                    // A hang guard only: the kill came before the outcome, reaping may lag it
+                    handle.get().onExit().get(120, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive))
+                        .as("process %s from %s", pid, pidFile.getFileName())
+                        .isNotEqualTo(Optional.of(true));
+            } finally {
+                handle.ifPresent(ProcessHandle::destroyForcibly);
+            }
+        }
+    }
+
     @Test
     void preflightCanaryPasses() throws Exception {
         Path ledgerFile = runRoot.resolve("preflight.jsonl");

@@ -46,11 +46,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -62,11 +62,15 @@ import org.jspecify.annotations.Nullable;
  * expansion poller and a supervisor that waits for exit and builds the outcome. The first decision to stop
  * the run (abort, cancel, budget) wins.
  *
- * <p>{@code claude} leads its own process group ({@link ProcessGroups}). Stopping the run signals the group, and
- * when {@code claude} has exited, whatever is left in the group is killed before the review files are copied.
+ * <p>{@code claude} leads its own process group ({@link ProcessGroups}), and its stdin pipe stays open for the
+ * whole run, so the wrapper's watchdog kills the group if the JVM dies. Stopping the run signals the group, and
+ * when {@code claude} has exited, whatever it left behind ({@link Leftovers}) is killed before the review files are
+ * copied.
  *
- * <p>Deadlines (the expansion timeout and the maximum duration) are read from the {@link Clock}, so a test can
- * drive them. Only the polling intervals are real time.
+ * <p>Deadlines (the expansion timeout and the maximum duration) are read from a monotonic source, nanoseconds that
+ * do not advance while the Mac sleeps (wave 3 review F4-3): a review suspended by sleep has spent nothing, so it
+ * keeps the time it had left. A test drives the source. Only the polling intervals are real time. The
+ * {@link Clock} gives the time of a canary hit.
  */
 public final class RunExecution implements RunHandle {
     private static final Duration POLL = Duration.ofMillis(50);
@@ -74,6 +78,7 @@ public final class RunExecution implements RunHandle {
 
     private final ProcessRunner processes;
     private final Clock clock;
+    private final LongSupplier nanos;
     private final ClaudeSettings settings;
     private final RunnerOptions options;
     private final RunRequest request;
@@ -85,7 +90,7 @@ public final class RunExecution implements RunHandle {
     private final CompletableFuture<Void> expansionDone = new CompletableFuture<>();
     private final AtomicBoolean terminating = new AtomicBoolean();
     private final Object lock = new Object();
-    private final Set<ProcessHandle> seenDescendants = ConcurrentHashMap.newKeySet();
+    private final Leftovers leftovers;
 
     // Guarded by lock
     private @Nullable Decision decision;
@@ -102,7 +107,6 @@ public final class RunExecution implements RunHandle {
 
     private volatile @Nullable RunningProcess process;
     private volatile boolean exited;
-    private volatile Instant expansionDeadline = Instant.MAX;
     private @Nullable TraceWriter trace;
     private volatile Runnable onDone = () -> {};
 
@@ -111,18 +115,21 @@ public final class RunExecution implements RunHandle {
     public RunExecution(
             ProcessRunner processes,
             Clock clock,
+            LongSupplier nanos,
             ClaudeSettings settings,
             RunnerOptions options,
             RunRequest request,
             RunListener listener) {
         this.processes = processes;
         this.clock = clock;
+        this.nanos = nanos;
         this.settings = settings;
         this.options = options;
         this.request = request;
         this.listener = listener;
         this.runRoot = Invocations.runRoot(request.directory());
         this.tracePath = runRoot.resolve("trace.jsonl");
+        this.leftovers = new Leftovers(processes, runRoot);
         this.cost = new CostEstimator(options.prices());
         if (!request.checksExpansion()) {
             expansionDone.complete(null);
@@ -133,12 +140,14 @@ public final class RunExecution implements RunHandle {
     public static RunExecution refused(
             ProcessRunner processes,
             Clock clock,
+            LongSupplier nanos,
             ClaudeSettings settings,
             RunnerOptions options,
             RunRequest request,
             String code,
             String why) {
-        RunExecution execution = new RunExecution(processes, clock, settings, options, request, RunListener.none());
+        RunExecution execution =
+                new RunExecution(processes, clock, nanos, settings, options, request, RunListener.none());
         execution.complete(new Decision(RunStatus.REFUSED, code, why), Optional.empty());
         return execution;
     }
@@ -179,6 +188,8 @@ public final class RunExecution implements RunHandle {
                     .in(invocation.workingDirectory())
                     .env(invocation.environment())
                     .cleanEnvironment()
+                    // The wrapper's watchdog kills the group when this pipe closes, so it stays open until the end
+                    .openStdin()
                     .timeout(options.maxDuration())
                     .build();
             started = processes.start(spec);
@@ -301,8 +312,8 @@ public final class RunExecution implements RunHandle {
             abort(RunStatus.ABORTED, head.code(), head.message());
         } else if (request.checksExpansion()) {
             String session = init.sessionId();
-            expansionDeadline = clock.instant().plus(options.expansionTimeout());
-            Thread.ofPlatform().daemon().name("claude-expansion").start(() -> checkExpansion(session));
+            long deadline = nanos.getAsLong() + options.expansionTimeout().toNanos();
+            Thread.ofPlatform().daemon().name("claude-expansion").start(() -> checkExpansion(session, deadline));
         }
     }
 
@@ -338,11 +349,11 @@ public final class RunExecution implements RunHandle {
     // --- skill expansion ---
 
     /**
-     * Polls the session transcript for the expansion until it is found, the run is decided, the deadline passes on
-     * the clock, or {@code claude} has exited. After exit one last read decides: the transcript is written by
+     * Polls the session transcript for the expansion until it is found, the run is decided, the monotonic deadline
+     * passes, or {@code claude} has exited. After exit one last read decides: the transcript is written by
      * {@code claude} itself, so nothing more can appear.
      */
-    private void checkExpansion(String session) {
+    private void checkExpansion(String session, long deadline) {
         Path configDir = request.directory().config();
         String skill = request.expectations().skill().orElse(Invocations.SKILL);
         Path expectedDir = configDir.resolve("skills").resolve(skill);
@@ -365,7 +376,7 @@ public final class RunExecution implements RunHandle {
                     }
                     return;
                 }
-                if (last || !clock.instant().isBefore(expansionDeadline)) {
+                if (last || nanos.getAsLong() - deadline >= 0) {
                     break;
                 }
                 if (isDecided()) {
@@ -502,8 +513,8 @@ public final class RunExecution implements RunHandle {
                 exit = Optional.of(running.waitFor());
             }
             exited = true;
-            // claude is gone: whatever is left in its group was left behind by the agent. Kill it now, so it can't
-            // hold the output pipes open or touch work/ before the review files are copied
+            // claude is gone: whatever is left was left behind by the agent. Kill it now, so it can't hold the output
+            // pipes open or touch work/ before the review files are copied
             killLeftovers(running);
             reader.join(Duration.ofSeconds(10));
             stderr.join(Duration.ofSeconds(5));
@@ -533,14 +544,14 @@ public final class RunExecution implements RunHandle {
     }
 
     /**
-     * Waits for exit, recording every descendant seen along the way, so one that left the group with its own
-     * {@code setsid} can still be killed. The deadline is on the clock.
+     * Waits for exit, recording every descendant seen along the way and its process group, so one that left the group
+     * with its own {@code setsid} can still be killed. The deadline is monotonic.
      */
     private Optional<Integer> waitCollectingDescendants(RunningProcess running) throws InterruptedException {
-        Instant deadline = clock.instant().plus(options.maxDuration());
+        long deadline = nanos.getAsLong() + options.maxDuration().toNanos();
         while (true) {
-            ProcessHandle.of(running.pid()).ifPresent(h -> h.descendants().forEach(seenDescendants::add));
-            if (!clock.instant().isBefore(deadline)) {
+            leftovers.observe(running.pid());
+            if (nanos.getAsLong() - deadline >= 0) {
                 return Optional.empty();
             }
             Optional<Integer> exit = running.waitFor(DESCENDANT_POLL);
@@ -550,13 +561,13 @@ public final class RunExecution implements RunHandle {
         }
     }
 
-    /** SIGKILL to the whole process group, and to every descendant seen that is still alive. */
+    /** SIGKILL to everything the run left behind ({@link Leftovers}), then closes the watchdog's pipe. */
     private void killLeftovers(RunningProcess running) {
-        ProcessGroups.signal(processes, running.pid(), "KILL");
-        for (ProcessHandle handle : seenDescendants) {
-            if (handle.isAlive()) {
-                handle.destroyForcibly();
-            }
+        leftovers.kill(running.pid());
+        try {
+            running.stdin().close();
+        } catch (IOException e) {
+            // Closed already: the watchdog has had its end of file
         }
     }
 
@@ -642,6 +653,10 @@ public final class RunExecution implements RunHandle {
      * review of AI-4, A1).
      */
     private Decision undecided(@Nullable ResultEvent r, Optional<Integer> exit, boolean sawInit, boolean verified) {
+        if (!sawInit && exit.isPresent() && ProcessGroups.cannotRun(exit.get(), stderrTail())) {
+            // The wrapper could not execute claude (wave 3 review F4-6)
+            return new Decision(RunStatus.FAILED, "LAUNCH_FAILED", stderrTail());
+        }
         Optional<String> unchecked = uncheckedCode(sawInit, request.checksExpansion(), verified);
         if (unchecked.isEmpty()) {
             return fromResult(r, exit);

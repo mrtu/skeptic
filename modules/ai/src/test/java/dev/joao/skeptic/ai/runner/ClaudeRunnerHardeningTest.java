@@ -25,9 +25,14 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -69,11 +74,52 @@ class ClaudeRunnerHardeningTest {
                 0);
     }
 
+    /**
+     * A monotonic source a test advances by hand. It counts the reads made on each thread, so a test can wait until
+     * the runner has looked at it again.
+     */
+    static final class Ticker implements LongSupplier {
+        private final AtomicLong now = new AtomicLong(1_000_000_000L);
+        private final Map<String, AtomicLong> reads = new ConcurrentHashMap<>();
+
+        @Override
+        public long getAsLong() {
+            reads.computeIfAbsent(Thread.currentThread().getName(), k -> new AtomicLong())
+                    .incrementAndGet();
+            return now.get();
+        }
+
+        void advance(Duration duration) {
+            now.addAndGet(duration.toNanos());
+        }
+
+        long reads(String thread) {
+            AtomicLong count = reads.get(thread);
+            return count == null ? 0 : count.get();
+        }
+
+        /** Waits until {@code thread} has read the source {@code more} more times than now. */
+        void awaitReads(String thread, int more) throws InterruptedException {
+            long target = reads(thread) + more;
+            long guard = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS);
+            while (reads(thread) < target) {
+                assertThat(System.nanoTime() - guard).as("hang guard").isNegative();
+                Thread.sleep(10);
+            }
+        }
+    }
+
     private ClaudeRunner fake(String runnerScenario, ProcessRunner processes, MutableClock clock) throws IOException {
+        return fake(runnerScenario, processes, clock, new Ticker());
+    }
+
+    private ClaudeRunner fake(String runnerScenario, ProcessRunner processes, MutableClock clock, Ticker ticker)
+            throws IOException {
         Files.createDirectories(temp.resolve("home"));
         return new ClaudeRunner(
                 processes,
                 clock,
+                ticker,
                 RunnerFixtures.fakeSettings(
                         RunnerFixtures.runnerScenario(runnerScenario), temp.resolve("home"), temp.resolve("args.json")),
                 Optional::empty,
@@ -285,11 +331,129 @@ class ClaudeRunnerHardeningTest {
         assertThat(spec.command().get(2)).contains("setsid");
         assertThat(spec.command().get(3)).isEqualTo("--");
         assertThat(spec.command().get(4)).isEqualTo("/opt/claude");
+        // The wrapper's watchdog holds this pipe: it must stay open while the run lives (F4-2)
+        assertThat(spec.openStdin()).isTrue();
         // ... and the whole group is killed when it ends, whatever the outcome
         assertThat(scripted.calls())
                 .filteredOn(s -> s.command().getFirst().equals("/bin/kill"))
                 .extracting(ProcessSpec::command)
                 .contains(java.util.List.of("/bin/kill", "-KILL", "--", "-4242"));
+    }
+
+    // --- wave 3 F4-1: a process that leaves claude's group ---
+
+    /** Waits for {@code pid} to exit, then asserts it is gone. The bound is a hang guard only. */
+    private static void assertDies(long pid) throws Exception {
+        Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        try {
+            if (handle.isPresent()) {
+                handle.get().onExit().get(HANG_GUARD_SECONDS, TimeUnit.SECONDS);
+            }
+            assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive)).isNotEqualTo(Optional.of(true));
+        } finally {
+            handle.ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    private long escapedPid(RunDirectory directory) throws IOException {
+        Path pidFile = directory.work().resolve("tmp/escaped.pid");
+        assertThat(pidFile).exists();
+        return Long.parseLong(Files.readString(pidFile).strip());
+    }
+
+    @Test
+    void aProcessThatCallsSetsidAndDoubleForksDiesWithTheRun() throws Exception {
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        ClaudeRunner runner = fake("escape-setsid", ProcessRunners.jdk(), new MutableClock(NOW));
+
+        RunOutcome outcome = runner.run(review(directory));
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertDies(escapedPid(directory));
+    }
+
+    @Test
+    void anEscapeeWhoseOnlyTraceIsItsWorkingDirectoryDies() throws Exception {
+        // It cleared its environment and runs /bin/sleep: only lsof's cwd names the run root
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        ClaudeRunner runner = fake("escape-cwd", ProcessRunners.jdk(), new MutableClock(NOW));
+
+        runner.run(review(directory));
+
+        assertDies(escapedPid(directory));
+    }
+
+    @Test
+    void anEscapeeWhoseOnlyTraceIsItsArgumentsDies() throws Exception {
+        // It moved to /, cleared its environment and tails a file in work/tmp: only its arguments name the run root
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        ClaudeRunner runner = fake("escape-args", ProcessRunners.jdk(), new MutableClock(NOW));
+
+        runner.run(review(directory));
+
+        assertDies(escapedPid(directory));
+    }
+
+    @Test
+    void anEscapeeInAGroupWhoseLeaderWasSeenAsADescendantDies() throws Exception {
+        // The intermediate calls setsid and waits, a descendant of claude, until the runner has sampled its group.
+        // Then it forks the escapee, which moves to /, clears its environment and outlives it: nothing names the run
+        // root, only the recorded group reaches it
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        Path intermediate = directory.work().resolve("tmp/intermediate.pid");
+        Path go = directory.work().resolve("tmp/go");
+        ProcessRunner jdk = ProcessRunners.jdk();
+        ProcessRunner watching = new ProcessRunner() {
+            @Override
+            public ProcessResult run(ProcessSpec spec) {
+                boolean afterSetsid = Files.exists(intermediate);
+                ProcessResult result = jdk.run(spec);
+                List<String> command = spec.command();
+                if (afterSetsid && command.getFirst().equals("/bin/ps") && command.contains("pid=,pgid=")) {
+                    try {
+                        String pid = Files.readString(intermediate).strip();
+                        if (Arrays.asList(command.getLast().split(",")).contains(pid)) {
+                            Files.writeString(go, "go");
+                        }
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return result;
+            }
+
+            @Override
+            public RunningProcess start(ProcessSpec spec) {
+                return jdk.start(spec);
+            }
+        };
+        ClaudeRunner runner = fake("escape-group", watching, new MutableClock(NOW));
+
+        RunOutcome outcome = runner.run(review(directory));
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertDies(escapedPid(directory));
+    }
+
+    // --- wave 3 F4-6: claude that can't be executed ---
+
+    @Test
+    void aClaudeThatCannotBeExecutedFailsToLaunch() throws Exception {
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        Files.createDirectories(temp.resolve("home"));
+        ClaudeRunner runner = new ClaudeRunner(
+                ProcessRunners.jdk(),
+                new MutableClock(NOW),
+                ClaudeSettings.vertex(temp.resolve("no-such-claude"), temp.resolve("home"), "p", "global"),
+                Optional::empty,
+                RunnerFixtures.fastOptions());
+
+        RunOutcome outcome = runner.run(review(directory));
+
+        assertThat(outcome.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(outcome.reasonCode()).contains("LAUNCH_FAILED");
+        assertThat(outcome.reasonMessage())
+                .hasValueSatisfying(m -> assertThat(m).contains("no-such-claude"));
     }
 
     // --- 2b A5: a decision before the handle is stored ---
@@ -333,18 +497,25 @@ class ClaudeRunnerHardeningTest {
         assertKilled(outcome);
     }
 
-    // --- 2b A8, X3: deadlines on the clock ---
+    // --- 2b A8, X3, wave 3 F4-3: deadlines on a monotonic source, not the wall clock ---
 
     @Test
-    void theMaximumDurationIsMeasuredOnTheClock() throws Exception {
+    void theMaximumDurationIsMeasuredOnTheMonotonicSourceNotTheWallClock() throws Exception {
         RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
         MutableClock clock = new MutableClock(NOW);
-        ClaudeRunner runner = fake("slow", ProcessRunners.jdk(), clock);
+        Ticker ticker = new Ticker();
+        ClaudeRunner runner = fake("slow", ProcessRunners.jdk(), clock, ticker);
         CountDownLatch inBash = new CountDownLatch(1);
 
         RunHandle handle = runner.start(review(directory), on(ClaudeRunnerHardeningTest::isToolUse, inBash));
         awaitLatch(inBash);
-        clock.advance(RunnerFixtures.fastOptions().maxDuration());
+        // The Mac slept for hours: the wall clock jumps, the monotonic source does not. The supervisor looks again
+        // and the run goes on
+        clock.advance(RunnerFixtures.fastOptions().maxDuration().multipliedBy(10));
+        ticker.awaitReads("claude-supervisor", 4);
+        assertThat(handle.await(Duration.ZERO)).isEmpty();
+
+        ticker.advance(RunnerFixtures.fastOptions().maxDuration());
         RunOutcome outcome = handle.await();
 
         assertThat(outcome.status()).isEqualTo(RunStatus.FAILED);
@@ -353,17 +524,20 @@ class ClaudeRunnerHardeningTest {
     }
 
     @Test
-    void theExpansionTimeoutIsMeasuredOnTheClock() throws Exception {
+    void theExpansionTimeoutIsMeasuredOnTheMonotonicSource() throws Exception {
         RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
         MutableClock clock = new MutableClock(NOW);
-        ClaudeRunner runner = fake("no-expansion-slow", ProcessRunners.jdk(), clock);
+        Ticker ticker = new Ticker();
+        ClaudeRunner runner = fake("no-expansion-slow", ProcessRunners.jdk(), clock, ticker);
         CountDownLatch inBash = new CountDownLatch(1);
 
         RunHandle handle = runner.start(review(directory), on(ClaudeRunnerHardeningTest::isToolUse, inBash));
         awaitLatch(inBash);
-        // The frozen clock keeps the poller waiting while claude runs: no outcome yet
-        assertThat(handle.await(Duration.ofMillis(300))).isEmpty();
-        clock.advance(RunnerFixtures.fastOptions().expansionTimeout());
+        // A wall clock jump and polls of the transcript, but no monotonic time: still no outcome
+        clock.advance(RunnerFixtures.fastOptions().expansionTimeout().multipliedBy(10));
+        ticker.awaitReads("claude-expansion", 4);
+        assertThat(handle.await(Duration.ZERO)).isEmpty();
+        ticker.advance(RunnerFixtures.fastOptions().expansionTimeout());
         RunOutcome outcome = handle.await();
 
         assertThat(outcome.status()).isEqualTo(RunStatus.ABORTED);

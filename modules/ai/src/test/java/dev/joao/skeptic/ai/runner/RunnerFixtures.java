@@ -96,11 +96,7 @@ public final class RunnerFixtures {
 
     public static RunnerOptions fastOptions() {
         return new RunnerOptions(
-                Duration.ofSeconds(5),
-                Duration.ofSeconds(5),
-                Duration.ofMillis(250),
-                Duration.ofMinutes(2),
-                PriceTable.defaults());
+                Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofMinutes(2), PriceTable.defaults());
     }
 
     public static ClaudeRunner runner(ClaudeSettings settings) {

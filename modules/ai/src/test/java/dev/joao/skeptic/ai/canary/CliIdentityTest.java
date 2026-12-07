@@ -53,6 +53,16 @@ class CliIdentityTest {
     }
 
     @Test
+    void theKeyCoversTheWrapperClaudeStartsUnder() {
+        // 2b A9 residual: the perl wrapper (setsid, watchdog, stdin) is part of what the canary run tested
+        String skeleton = CliIdentity.invocationSkeleton();
+        assertThat(skeleton)
+                .startsWith("arg\0/usr/bin/perl\n")
+                .contains("setsid")
+                .contains("sysread(STDIN");
+    }
+
+    @Test
     void theOldNameReturnsTheKeyNotTheTemplateHashAlone() throws Exception {
         String templateOnly = HexFormat.of()
                 .formatHex(MessageDigest.getInstance("SHA-256")

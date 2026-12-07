@@ -15,25 +15,6 @@ import java.time.Duration;
 public record RunnerOptions(
         Duration terminateGrace, Duration expansionTimeout, Duration maxDuration, PriceTable prices) {
 
-    /**
-     * The earlier form with a canary settle time, which was never read: every canary connection is fatal at once
-     * (DESIGN §7.4). The value is ignored. Kept only until {@code app} and {@code workflows} use the four-argument
-     * form (FIX-4 request), then removed.
-     */
-    public RunnerOptions(
-            Duration terminateGrace,
-            Duration expansionTimeout,
-            Duration ignoredCanarySettle,
-            Duration maxDuration,
-            PriceTable prices) {
-        this(terminateGrace, expansionTimeout, maxDuration, prices);
-    }
-
-    /** Always zero: see the five-argument constructor. Removed with it. */
-    public Duration canarySettle() {
-        return Duration.ZERO;
-    }
-
     public static RunnerOptions defaults() {
         return new RunnerOptions(
                 Duration.ofSeconds(10), Duration.ofSeconds(60), Duration.ofHours(3), PriceTable.defaults());

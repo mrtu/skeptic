@@ -1,5 +1,6 @@
 package dev.joao.skeptic.ai.canary;
 
+import dev.joao.skeptic.ai.internal.runner.ProcessGroups;
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.ai.runner.ClaudeSettings;
 import dev.joao.skeptic.ai.runner.Invocation;
@@ -56,7 +57,8 @@ public final class CliIdentity {
 
     /**
      * SHA-256 over the bundled settings template, the canary script, the replay shim and the argv and environment
-     * skeleton of {@link Invocations} (every flag, with fixed placeholder paths and values). A change to any of them,
+     * skeleton of {@link Invocations} inside its {@link ProcessGroups} wrapper (every flag, with fixed placeholder
+     * paths and values). A change to any of them,
      * such as a wider {@code --allowedTools}, closes the gate until the canary passes again.
      */
     public static String preflightKey() {
@@ -121,7 +123,8 @@ public final class CliIdentity {
         Invocation invocation = Invocations.build(
                 settings, directory, "PROMPT", Optional.of("SESSION"), "MODEL", "EFFORT", BigDecimal.ONE, 1);
         StringBuilder out = new StringBuilder();
-        for (String arg : invocation.argv()) {
+        // The wrapper claude starts under (setsid, watchdog, stdin) is part of what the canary run tested
+        for (String arg : ProcessGroups.wrap(invocation.argv())) {
             out.append("arg\0").append(arg).append('\n');
         }
         for (Map.Entry<String, String> var : new TreeMap<>(invocation.environment()).entrySet()) {

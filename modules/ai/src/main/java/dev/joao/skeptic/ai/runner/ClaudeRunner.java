@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 /**
  * Runs {@code claude -p} for a prepared run directory (DESIGN §7.3-7.6).
@@ -21,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClaudeRunner implements AutoCloseable {
     private final ProcessRunner processes;
     private final Clock clock;
+    private final LongSupplier nanos;
     private final ClaudeSettings settings;
     private final PreflightGate gate;
     private final RunnerOptions options;
@@ -28,10 +30,28 @@ public final class ClaudeRunner implements AutoCloseable {
     private final Object lock = new Object();
     private boolean closed;
 
+    /** A runner whose deadlines are measured on {@link System#nanoTime()}, which stops while the Mac sleeps. */
     public ClaudeRunner(
             ProcessRunner processes, Clock clock, ClaudeSettings settings, PreflightGate gate, RunnerOptions options) {
+        this(processes, clock, System::nanoTime, settings, gate, options);
+    }
+
+    /**
+     * A runner with its own monotonic source.
+     *
+     * @param nanos the source of the expansion timeout and the maximum duration, in nanoseconds (wave 3 review
+     *     F4-3). Only differences between its values matter. {@code clock} dates canary hits
+     */
+    public ClaudeRunner(
+            ProcessRunner processes,
+            Clock clock,
+            LongSupplier nanos,
+            ClaudeSettings settings,
+            PreflightGate gate,
+            RunnerOptions options) {
         this.processes = processes;
         this.clock = clock;
+        this.nanos = nanos;
         this.settings = settings;
         this.gate = gate;
         this.options = options;
@@ -42,13 +62,13 @@ public final class ClaudeRunner implements AutoCloseable {
         Optional<String> refusal = gate.refusal();
         if (refusal.isPresent()) {
             return RunExecution.refused(
-                    processes, clock, settings, options, request, "PREFLIGHT_NOT_PASSED", refusal.get());
+                    processes, clock, nanos, settings, options, request, "PREFLIGHT_NOT_PASSED", refusal.get());
         }
-        RunExecution execution = new RunExecution(processes, clock, settings, options, request, listener);
+        RunExecution execution = new RunExecution(processes, clock, nanos, settings, options, request, listener);
         synchronized (lock) {
             if (closed) {
                 return RunExecution.refused(
-                        processes, clock, settings, options, request, "RUNNER_CLOSED", "the runner is closed");
+                        processes, clock, nanos, settings, options, request, "RUNNER_CLOSED", "the runner is closed");
             }
             live.add(execution);
         }

@@ -37,8 +37,10 @@ class ReviewSnapshotsTest {
 
         // The swap lands exactly between the regular-file check and the open
         ReviewSnapshots.Result result = ReviewSnapshots.take(from, temp.resolve("control/review-snapshot"), file -> {
-            Files.delete(file);
-            Files.createSymbolicLink(file, secret);
+            if (!file.equals(from)) {
+                Files.delete(file);
+                Files.createSymbolicLink(file, secret);
+            }
         });
 
         assertThat(result.copies()).isEmpty();
@@ -90,6 +92,75 @@ class ReviewSnapshotsTest {
         assertThat(reason(result, "fifo.md")).contains("not a regular file");
         assertThat(new String(Files.readAllBytes(temp.resolve("snap/limit.md")), StandardCharsets.UTF_8))
                 .hasSize((int) ReviewSnapshots.MAX_REVIEW_BYTES);
+    }
+
+    // --- wave 3 F4-5: a swapped directory, not only a swapped file ---
+
+    /** A directory outside the run holding a file with a review's name. */
+    private Path elsewhere(String dir) throws Exception {
+        Path elsewhere = Files.createDirectories(temp.resolve(dir));
+        Files.writeString(elsewhere.resolve("NO-ISSUE_pr_1_stolen.md"), "PRIVATE KEY");
+        return elsewhere;
+    }
+
+    @Test
+    void aReviewDirectorySwappedForALinkAfterTheCheckIsNotFollowed() throws Exception {
+        Path from = reviews();
+        Files.writeString(from.resolve("NO-ISSUE_pr_1_review.md"), "# review");
+        Path elsewhere = elsewhere("outside/review");
+
+        // A survivor swaps work/review for a link just before it is opened
+        ReviewSnapshots.Result result = ReviewSnapshots.take(from, temp.resolve("control/review-snapshot"), path -> {
+            if (path.equals(from)) {
+                Files.move(from, temp.resolve("work/review-moved"));
+                Files.createSymbolicLink(from, elsewhere);
+            }
+        });
+
+        assertThat(result.copies()).isEmpty();
+        assertThat(result.skipped()).singleElement().satisfies(s -> {
+            assertThat(s.name()).isEqualTo("*");
+            assertThat(s.reason()).contains("not followed");
+        });
+        assertThat(temp.resolve("control/review-snapshot/NO-ISSUE_pr_1_stolen.md"))
+                .doesNotExist();
+    }
+
+    @Test
+    void aWorkDirectorySwappedForALinkAfterTheCheckIsNotFollowed() throws Exception {
+        Path from = reviews();
+        Files.writeString(from.resolve("NO-ISSUE_pr_1_review.md"), "# review");
+        Path elsewhere = elsewhere("outside/work/review").getParent();
+
+        ReviewSnapshots.Result result = ReviewSnapshots.take(from, temp.resolve("control/review-snapshot"), path -> {
+            if (path.equals(from)) {
+                Files.move(temp.resolve("work"), temp.resolve("work-moved"));
+                Files.createSymbolicLink(temp.resolve("work"), elsewhere);
+            }
+        });
+
+        assertThat(result.copies()).isEmpty();
+        assertThat(result.skipped()).singleElement().satisfies(s -> {
+            assertThat(s.name()).isEqualTo("*");
+            assertThat(s.reason()).contains("not followed");
+        });
+        assertThat(temp.resolve("control/review-snapshot/NO-ISSUE_pr_1_stolen.md"))
+                .doesNotExist();
+    }
+
+    @Test
+    void aReviewDirectoryThatIsALinkFromTheStartIsReportedNotFollowed() throws Exception {
+        Files.createDirectories(temp.resolve("work"));
+        Path elsewhere = elsewhere("outside/review");
+        Path from = Files.createSymbolicLink(temp.resolve("work/review"), elsewhere);
+
+        ReviewSnapshots.Result result =
+                ReviewSnapshots.take(from, temp.resolve("snap"), ReviewSnapshots.BeforeOpen.NONE);
+
+        assertThat(result.copies()).isEmpty();
+        assertThat(result.skipped())
+                .singleElement()
+                .satisfies(s -> assertThat(s.name()).isEqualTo("*"));
     }
 
     @Test

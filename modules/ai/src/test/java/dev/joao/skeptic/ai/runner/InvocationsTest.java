@@ -117,4 +117,12 @@ class InvocationsTest {
         assertThatThrownBy(() -> new ClaudeSettings(Path.of("claude"), Path.of("/h"), "p", "r", Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void runnerOptionsHaveNoCanarySettleAndOneConstructor() {
+        // 2b A7: the settle time was never read, so it is gone from the API
+        assertThat(RunnerOptions.class.getConstructors()).hasSize(1);
+        assertThat(java.util.Arrays.stream(RunnerOptions.class.getMethods()).map(java.lang.reflect.Method::getName))
+                .doesNotContain("canarySettle");
+    }
 }

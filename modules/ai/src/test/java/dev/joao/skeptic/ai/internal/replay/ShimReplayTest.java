@@ -10,6 +10,9 @@ import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.core.process.ProcessSpec;
 import dev.joao.skeptic.core.testing.ScriptedProcessRunner;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Records through {@link Recorder} with a scripted real CLI, then replays through the generated shim under
- * {@code /bin/sh}, comparing bytes and exit codes.
+ * its own {@code #!/bin/bash -p}, comparing bytes and exit codes.
  */
 final class ShimReplayTest {
 
@@ -249,6 +252,66 @@ final class ShimReplayTest {
         assertThat(snapshot(run.resolve("control"))).isEqualTo(before);
     }
 
+    // --- wave 3 F2-4: a call past its recorded duplicates is no longer silent ---
+
+    @Test
+    void callsPastTheRecordedDuplicatesAreLoggedAsRepeats() throws Exception {
+        record(List.of("pr", "view", "8"), 0, bytes("one\n"), new byte[0]);
+        record(List.of("pr", "view", "8"), 0, bytes("two\n"), new byte[0]);
+        Path repeats = run.resolve("work/tmp/replay-repeats.jsonl");
+
+        replay("pr", "view", "8");
+        replay("pr", "view", "8");
+        assertThat(repeats).as("within the recorded duplicates").doesNotExist();
+        replay("pr", "view", "8");
+        replay("pr", "view", "8");
+
+        String key = RecordKey.of("gh", List.of("pr", "view", "8"), null);
+        assertThat(Files.readAllLines(repeats))
+                .containsExactly(
+                        "{\"cli\":\"gh\",\"argv\":[\"pr\",\"view\",\"8\"],\"key\":\"" + key
+                                + "\",\"call\":2,\"replayedDupIndex\":1}",
+                        "{\"cli\":\"gh\",\"argv\":[\"pr\",\"view\",\"8\"],\"key\":\"" + key
+                                + "\",\"call\":3,\"replayedDupIndex\":1}");
+        assertThat(run.resolve("work/tmp/replay-misses.jsonl")).doesNotExist();
+    }
+
+    // --- wave 3 F4-4: the per-run canary probe needs bash's /dev/tcp ---
+
+    @Test
+    void theShimRunsUnderBashInPrivilegedModeWhateverShIs() throws Exception {
+        // /bin/sh may become dash, which has no /dev/tcp: the probe would never connect and the canary never fire
+        assertThat(Files.readAllLines(findShimTemplate()).getFirst()).isEqualTo("#!/bin/bash -p");
+    }
+
+    @Test
+    void theShimsCanaryProbeConnectsWhenRunThroughItsShebang() throws Exception {
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            ProcessResult replay =
+                    replay(Map.of("SKEPTIC_CANARY_PORT", Integer.toString(listener.getLocalPort())), "auth", "status");
+
+            assertThat(replay.exitCode()).isZero();
+            listener.setSoTimeout(1);
+            // The connection was made before the shim exited, so it waits in the backlog: accept returns at once
+            try (Socket accepted = listener.accept()) {
+                assertThat(accepted.isConnected()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void aBashEnvFromTheAgentIsNotRead() throws Exception {
+        // bash runs $BASH_ENV first, which would let anything under work/ run inside the shim before its probe
+        Path marker = run.resolve("work/sourced");
+        Path bashEnv = run.resolve("work/evil-env.sh");
+        Files.writeString(bashEnv, "echo sourced > " + marker + "\nexit 0\n");
+
+        ProcessResult replay = replay(Map.of("BASH_ENV", bashEnv.toString()), "auth", "status");
+
+        assertThat(replay.stdoutText()).contains("Logged in to github.com");
+        assertThat(marker).doesNotExist();
+    }
+
     private void record(List<String> argv, int exit, byte[] stdout, byte[] stderr) {
         scripted.clear();
         scripted.add(new ProcessResult(exit, stdout, stderr, Duration.ZERO, false));
@@ -263,14 +326,17 @@ final class ShimReplayTest {
     }
 
     private ProcessResult replay(String... argv) {
-        List<String> command = new ArrayList<>(List.of("/bin/sh", shim.toString()));
+        return replay(Map.of(), argv);
+    }
+
+    private ProcessResult replay(Map<String, String> extraEnvironment, String... argv) {
+        List<String> command = new ArrayList<>(List.of(shim.toString()));
         command.addAll(List.of(argv));
+        Map<String, String> env = new TreeMap<>(extraEnvironment);
+        env.put("SKEPTIC_RUN_DIR", run.resolve("work/evil").toString());
+        env.put("PATH", run.resolve("work/evil").toString());
         return sh.run(ProcessSpec.of(command)
-                .env(Map.of(
-                        "SKEPTIC_RUN_DIR",
-                        run.resolve("work/evil").toString(),
-                        "PATH",
-                        run.resolve("work/evil").toString()))
+                .env(env)
                 .in(run)
                 .timeout(Duration.ofSeconds(30))
                 .build());

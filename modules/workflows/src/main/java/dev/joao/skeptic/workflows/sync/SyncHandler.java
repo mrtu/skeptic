@@ -19,6 +19,7 @@ import dev.joao.skeptic.git.MainClone;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.workflows.internal.sync.BaseBranch;
+import dev.joao.skeptic.workflows.internal.sync.PreviousHead;
 import dev.joao.skeptic.workflows.internal.sync.PreviousReviews;
 import dev.joao.skeptic.workflows.internal.sync.RecorderGenerator;
 import dev.joao.skeptic.workflows.internal.sync.RecordingClone;
@@ -58,6 +59,8 @@ import java.util.stream.Stream;
  * out the head in its own clone, after recording, and runs it inside the sandbox.
  */
 public final class SyncHandler implements JobHandler {
+
+    private static final System.Logger LOG = System.getLogger(SyncHandler.class.getName());
 
     private final MainClone mainClone;
     private final GitObjects gitObjects;
@@ -109,7 +112,9 @@ public final class SyncHandler implements JobHandler {
                     .map(PreviousReview::head)
                     .or(() -> prSnapshots.latest(pr).map(PrSnapshot::head));
 
-            MainClone.FetchResult fetch = mainClone.fetch(pr, syncParams.stackParents(), previousHead);
+            MainClone.FetchResult fetch = mainClone.fetch(pr, syncParams.stackParents(), Optional.empty());
+            // On its own, and a failure is no failure of the sync: GitHub may no longer serve it (F2-1)
+            previousHead.ifPresent(sha -> PreviousHead.fetch(processRunner, mainClone.path(), gitEnvironment, pr, sha));
             CommitSha baseTip = BaseBranch.pin(
                     processRunner, mainClone.path(), gitEnvironment, syncParams.baseRef(), fetch.baseTip());
 
@@ -177,8 +182,15 @@ public final class SyncHandler implements JobHandler {
                 // rebase_check.sh as the agent runs it on a re-review (a review file exists)
                 Optional<PreviousReview> previous = pinned.previousReview();
                 if (previous.isPresent()) {
-                    scriptRunner.runRebaseCheck(
+                    // An unreachable previous SHA is an answer the agent gets too, not a failed sync (F2-1)
+                    SkillScriptRunner.RebaseCheck check = scriptRunner.runRebaseCheck(
                             pr, previous.get().baseSha(), previous.get().head());
+                    if (check == SkillScriptRunner.RebaseCheck.UNREACHABLE) {
+                        LOG.log(
+                                System.Logger.Level.WARNING,
+                                "rebase_check.sh found the previous review of PR " + pr.value()
+                                        + " unreachable, recorded as is");
+                    }
                 }
 
                 // pr_context.sh --json --linear, Skeptic's own snapshot

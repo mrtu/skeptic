@@ -4,37 +4,50 @@ import dev.joao.skeptic.ai.runner.RunOutcome;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Stream;
 
 /**
  * Copies the review files of {@code work/review} into {@code control/review-snapshot} when {@code claude} ends
- * (security review of AI-4, A4 and A6).
+ * (security review of AI-4, A4 and A6, wave 3 review F4-5).
  *
- * <p>Each file is opened once, with {@code O_NOFOLLOW}, and its size and bytes come from that one channel, so a
- * file swapped for a link after the check is refused rather than followed. The regular-file check before the open
- * keeps a FIFO from blocking the open. Every entry that is not copied is reported with its reason.
+ * <p>Nothing is reached through a path the agent could swap after a check. {@code work} is opened once and must be
+ * the directory that was there without following links (same file key), {@code review} is opened relative to it with
+ * {@code O_NOFOLLOW}, and each file is read and checked relative to {@code review}, also with {@code O_NOFOLLOW}, its
+ * size and bytes from that one channel. A directory or file swapped for a link is refused, never followed. The
+ * regular-file check before the open keeps a FIFO from blocking the open. Every entry that is not copied is reported
+ * with its reason, and a directory that can't be read safely is reported as {@code *}.
  */
 public final class ReviewSnapshots {
     /** The largest review file that is copied. */
     public static final long MAX_REVIEW_BYTES = 4L * 1024 * 1024;
 
-    /** Called between the regular-file check and the open, so a test can swap the file in that window. */
+    /** The name reported when the review directory itself is refused. */
+    static final String ALL = "*";
+
+    /**
+     * Called before each open, so a test can swap a path in that window: with the review directory before it and
+     * {@code work} are opened, then with each file after its regular-file check.
+     */
     @FunctionalInterface
     public interface BeforeOpen {
-        void accept(Path file) throws IOException;
+        void accept(Path path) throws IOException;
 
-        BeforeOpen NONE = file -> {};
+        BeforeOpen NONE = path -> {};
     }
 
     /** What was copied and what was skipped. */
@@ -48,26 +61,81 @@ public final class ReviewSnapshots {
     private ReviewSnapshots() {}
 
     public static Result take(Path from, Path to, BeforeOpen beforeOpen) throws IOException {
+        Path absolute = from.toAbsolutePath().normalize();
+        Path parent = absolute.getParent();
+        Path name = absolute.getFileName();
+        if (parent == null || name == null) {
+            throw new IOException("the review directory has no parent: " + from);
+        }
+        if (Files.isSymbolicLink(absolute)) {
+            return refused("the review directory is a symbolic link, not followed");
+        }
+        if (!Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) {
+            return new Result(List.of(), List.of());
+        }
+        BasicFileAttributes parentBefore;
+        try {
+            parentBefore = Files.readAttributes(parent, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException e) {
+            return refused("cannot read " + parent + ": " + e.getMessage());
+        }
+        if (!parentBefore.isDirectory()) {
+            return refused(parent + " is not a directory, not followed");
+        }
+        beforeOpen.accept(absolute);
+        try (DirectoryStream<Path> parentStream = Files.newDirectoryStream(parent)) {
+            if (!(parentStream instanceof SecureDirectoryStream<Path> secureParent)) {
+                throw new IOException("this platform has no secure directory streams");
+            }
+            Object parentKey = secureParent
+                    .getFileAttributeView(BasicFileAttributeView.class)
+                    .readAttributes()
+                    .fileKey();
+            if (parentKey == null || !Objects.equals(parentKey, parentBefore.fileKey())) {
+                return refused(parent + " changed while it was opened, not followed");
+            }
+            SecureDirectoryStream<Path> reviews;
+            try {
+                reviews = secureParent.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS);
+            } catch (IOException e) {
+                return refused("the review directory is a link or changed, not followed: " + e);
+            }
+            try (reviews) {
+                return copy(reviews, absolute, to, beforeOpen);
+            }
+        }
+    }
+
+    private static Result refused(String reason) {
+        return new Result(List.of(), List.of(new RunOutcome.SkippedReview(ALL, reason)));
+    }
+
+    private static Result copy(SecureDirectoryStream<Path> reviews, Path from, Path to, BeforeOpen beforeOpen)
+            throws IOException {
         List<RunOutcome.ReviewSnapshot> copies = new ArrayList<>();
         List<RunOutcome.SkippedReview> skipped = new ArrayList<>();
-        if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
-            return new Result(copies, skipped);
+        List<String> names = new ArrayList<>();
+        for (Path entry : reviews) {
+            Path fileName = entry.getFileName();
+            if (fileName != null) {
+                names.add(fileName.toString());
+            }
         }
-        List<Path> files;
-        try (Stream<Path> list = Files.list(from)) {
-            files = list.sorted().toList();
-        }
+        names.sort(null);
         Files.createDirectories(to);
-        for (Path file : files) {
-            String name = file.getFileName().toString();
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-                skipped.add(new RunOutcome.SkippedReview(name, kind(file)));
+        for (String name : names) {
+            Path relative = Path.of(name);
+            BasicFileAttributes attributes = reviews.getFileAttributeView(
+                            relative, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+                    .readAttributes();
+            if (!attributes.isRegularFile()) {
+                skipped.add(new RunOutcome.SkippedReview(name, kind(attributes)));
                 continue;
             }
-            beforeOpen.accept(file);
+            beforeOpen.accept(from.resolve(name));
             byte[] bytes;
-            try (SeekableByteChannel channel = Files.newByteChannel(
-                    file, Set.<OpenOption>of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+            try (SeekableByteChannel channel = reviews.newByteChannel(
+                    relative, Set.<OpenOption>of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
                 long size = channel.size();
                 if (size > MAX_REVIEW_BYTES) {
                     skipped.add(new RunOutcome.SkippedReview(
@@ -103,11 +171,11 @@ public final class ReviewSnapshots {
         return bytes;
     }
 
-    private static String kind(Path file) {
-        if (Files.isSymbolicLink(file)) {
+    private static String kind(BasicFileAttributes attributes) {
+        if (attributes.isSymbolicLink()) {
             return "a symbolic link, not a regular file";
         }
-        if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
+        if (attributes.isDirectory()) {
             return "a directory, not a regular file";
         }
         return "not a regular file";

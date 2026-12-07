@@ -1,9 +1,11 @@
-#!/bin/sh
+#!/bin/bash -p
 #
 # Replay shim for {{CLI}}, generated into <run>/control/bin/{{CLI}} (contracts/replay-format.md).
 # It must stay at that path: the run directory is two levels above it.
 #
-# Replays calls recorded at sync. It never reaches the network. POSIX sh, awk, shasum, base64.
+# Replays calls recorded at sync. It never reaches the network. awk, shasum, base64, and POSIX sh syntax
+# throughout, but bash for /dev/tcp in the canary probe: under a /bin/sh without it (dash) the probe could never
+# connect and the canary never fire. -p: bash reads no BASH_ENV, ENV or functions from the agent's environment.
 # Every argv element is data: it is hashed and printed, never evaluated.
 
 set -uf
@@ -23,10 +25,10 @@ REPLAY_FILE="$RUN_DIR/control/replay/$CLI.jsonl"
 BLOBS_DIR="$RUN_DIR/control/replay/blobs"
 TMP_DIR="$RUN_DIR/work/tmp"
 MISSES_FILE="$TMP_DIR/replay-misses.jsonl"
+REPEATS_FILE="$TMP_DIR/replay-repeats.jsonl"
 STATE_DIR="$TMP_DIR/replay-state"
 
-# 1. Canary (DESIGN §7.4). Inside a working sandbox the connection fails. Shells without
-# /dev/tcp fail too, which is the safe direction.
+# 1. Canary (DESIGN §7.4). Inside a working sandbox the connection fails.
 case "${SKEPTIC_CANARY_PORT:-}" in
   '' | *[!0-9]*) ;;
   *) ( exec 3<>"/dev/tcp/127.0.0.1/$SKEPTIC_CANARY_PORT" ) 2>/dev/null || true ;;
@@ -42,9 +44,8 @@ fi
 KEY=$( { printf '%s\0' "$CLI"; for arg in "$@"; do printf '%s\0' "$arg"; done; } \
   | shasum -a 256 | cut -d' ' -f1)
 
-miss() {
-  mkdir -p "$TMP_DIR" 2>/dev/null
-  # argv as a JSON array. Each argument is escaped by awk on its own, since not every awk splits on NUL.
+# argv as a JSON array, in ARGV_JSON. Each argument is escaped by awk on its own, since not every awk splits on NUL.
+argv_json() {
   ARGV_JSON=""
   for arg in "$@"; do
     ESCAPED=$(printf '%s' "$arg" | awk '
@@ -54,6 +55,11 @@ miss() {
       }')
     ARGV_JSON="$ARGV_JSON${ARGV_JSON:+,}\"$ESCAPED\""
   done
+}
+
+miss() {
+  mkdir -p "$TMP_DIR" 2>/dev/null
+  argv_json "$@"
   printf '{"cli":"%s","argv":[%s],"key":"%s"}\n' "$CLI" "$ARGV_JSON" "$KEY" >> "$MISSES_FILE" 2>/dev/null
   printf 'skeptic: offline run, this call was not recorded at sync: %s' "$CLI" >&2
   for arg in "$@"; do printf ' %s' "$arg" >&2; done
@@ -155,22 +161,31 @@ function jtext(raw,    s, p, c, cp) {
 }
 '
 
-# 5. Find the record: prints "<line> <exit> <version>", or nothing when there is no match. A counter past
-# the recorded duplicates replays the last one (the highest dupIndex): sync runs each script a fixed number
-# of times, the agent may run it more often.
+# 5. Find the record: prints "<line> <exit> <version> <exact|repeat> <dupIndex>", or nothing when there is no
+# match. A counter past the recorded duplicates replays the last one (the highest dupIndex): sync runs each script
+# a fixed number of times, the agent may run it more often. Such a repeat is logged (F2-4).
 MATCH=$(awk -v key="$KEY" -v dup="$DUP" "$AWK_LIB"'
   BEGIN { done = 0; last = -1 }
   index($0, key) {
     k = jfield($0, "key"); if (k != "\"" key "\"") next
     d = jfield($0, "dupIndex"); if (!FOUND) d = 0
     e = jfield($0, "exit"); v = jfield($0, "v")
-    if (d + 0 == dup + 0) { print NR, e + 0, v; done = 1; exit }
+    if (d + 0 == dup + 0) { print NR, e + 0, v, "exact", d + 0; done = 1; exit }
     if (d + 0 > last) { last = d + 0; lastLine = NR; lastExit = e + 0; lastV = v }
   }
-  END { if (!done && last >= 0 && dup + 0 > last) print lastLine, lastExit, lastV }
+  END { if (!done && last >= 0 && dup + 0 > last) print lastLine, lastExit, lastV, "repeat", last }
 ' "$REPLAY_FILE")
 
 [ -n "$MATCH" ] || miss "$@"
+case "$MATCH" in
+  *" repeat "*)
+    # Replayed again past what sync recorded: the answer may be stale, so the replay panel shows it
+    mkdir -p "$TMP_DIR" 2>/dev/null
+    argv_json "$@"
+    printf '{"cli":"%s","argv":[%s],"key":"%s","call":%s,"replayedDupIndex":%s}\n' \
+      "$CLI" "$ARGV_JSON" "$KEY" "$DUP" "${MATCH##* }" >> "$REPEATS_FILE" 2>/dev/null
+    ;;
+esac
 set -- $MATCH
 LINE=$1
 EXIT=$2
