@@ -48,13 +48,13 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-2 | M1 | yes | merged | dd6eb86 | Safe markdown, PR review page, findings list and panel, Playwright CSP tests. Security review found case and whitespace `javascript:` bypasses. Coordinator rewrote URL handling as a parsed allow list (http, https, mailto, raster data images, same-origin), fixed the image fallback that put raw `src` in an href, and made the e2e tests able to fail (Playwright has no securitypolicyviolation event, and the negative control passed with no violations). `yarn e2e` added to bin/check |
 | SKL-1 | M1 | yes | merged | skill | Approved by the user on 2026-12-07. Backup at `~/.claude-optz/skill-backups/code-review.2026-12-07.skl1.bak` (a backup inside `skills/` was loaded as a second skill, so moved out). `SKILL.md:36` saves new reviews to the `Review file` path from `pr_context.sh` (same `pr-analysis` default, `REVIEWS_DIR` unset). `SKILL.md:20` prints `not-a-pr: <first stderr line>` on failure, bare `not-a-pr` for a non-number. `pr_context.sh:336` runs the renderer with `python3 -I`. Checked: original and edited script give byte-identical markdown for PR 18300, the preamble line in all four cases against a stub, planted `json.py` and `sitecustomize.py` not imported. Skill version not bumped. Pending: the user's next manual review confirms the file lands in `pr-analysis`, and FIX-4 accepts the new `not-a-pr: ` line |
 | GIT-2 | M2 |  | merged | bec7bc3 | Three-dot `DiffSource` with a unified diff parser (renames, binary, modes, no newline, C-quoted paths), `LineMapper` from hunks. Coordinator found the mapper used the merge-base diff, so mapping after a force-push was wrong, and it crashed on files missing from the source commit: added GitContract cases, switched to the direct diff, added source-file and end-of-file checks, moved tests into owned packages |
-| RVF-3 | M2 |  | todo |  |  |
-| FIN-2 | M2 |  | todo |  |  |
+| RVF-3 | M2 |  | in-progress |  |  |
+| FIN-2 | M2 |  | in-progress |  |  |
 | FIN-3 | M2 |  | todo |  |  |
 | WF-3 | M2 |  | todo |  |  |
 | APP-3 | M2 |  | todo |  |  |
-| UI-3 | M2 |  | todo |  |  |
-| UI-6 | M2 |  | todo |  |  |
+| UI-3 | M2 | yes | in-progress |  |  |
+| UI-6 | M2 |  | in-progress |  |  |
 | SKL-2 | M2 |  | todo |  |  |
 | IDX-1 | M3 |  | todo |  |  |
 | GRF-1 | M3 |  | todo |  |  |
@@ -79,7 +79,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-8 | M1 | yes | merged | dff03df | Fable 3: after every run the runner kills claude's group, every recorded group and descendant, then any process naming the run root (cwd or arguments), a watchdog in claude's group kills it when the JVM's pipe closes (tested by SIGKILLing the parent), monotonic `maxDuration`, shim under `#!/bin/bash -p`, secure directory streams for the snapshot, `LAUNCH_FAILED`, `canarySettle` removed, pre-flight key covers the wrapper, previous head fetched separately with `rebase_check.sh` exit 2 recorded as unreachable, replays past the last duplicate logged. ai 258, workflows 159, one live test ($0.0094). Coordinator mutation (group kill and sweep off) caught |
 | FIX-9 | M1 | yes | merged | 033345a | Fable 3: live submissions never change a merged finding (recorded per job, applied by the merger after promotion), git read outside the store transaction with a diff cache, 200 findings and 100 hints per job counted in the store, an `Error` from a handler ends the job FAILED, a new request after a cancel makes a new job, recovery keeps AI jobs INTERRUPTED, `JobQueue.resume` accepts interrupted AI jobs, `JobContext.isShuttingDown()`, `MERGE_FAILED` with a re-merge at start, unknown review params refused, `costLedger(dataSource, cap)`, `RunDirectoryCleanup` (30 days, keeps anything still used), workflows README review section. jobs 98, findings 69, workflows 157. Coordinator mutation (live submission rewrites a merged row) caught. Not fixed: a cancel that lands after promotion leaves the job CANCELLED with the file promoted |
 | FIX-10 | M1 | yes | merged | 30c07e1 | Fable 3: re-reviews from the app record `rebase_check.sh` (reviews dir into `SyncSettings`, `oldBase`/`oldHead` params, replay test through the shim), sync to `/mcp` seam test over real git (space, backslash, failing check, thread without a path), contract text matches the filters, process owners close within 5 s of shutdown and `ExitTimeOut` 45, `skeptic.cost-cap` is the ledger cap, per-job MCP share freed, interrupted review resumed through the API after a real restart, one stoppable pre-flight with a 5-minute limit run at start-up only without any result, `--base` on `bin/skeptic`, daily run-directory cleanup, one findings bean, `ReviewExtras` in `SkepticProperties`. app 363. Coordinator mutation (no reviews dir) caught |
-| FIX-11 | M1 | yes | todo |  | Fable 4 findings: none blocks the exit check. F9-1, F9-4, F9-2, F7-2 before M2, X4-1 and F10-1 for availability, the rest low |
+| FIX-11 | M1 | yes | in-progress |  | Fable 4 findings: none blocks the exit check. F9-1, F9-4, F9-2, F7-2 before M2, X4-1 and F10-1 for availability, the rest low |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
