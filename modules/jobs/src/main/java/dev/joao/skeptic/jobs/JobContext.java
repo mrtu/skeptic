@@ -40,12 +40,16 @@ public interface JobContext {
     boolean isCancelled();
 
     /**
-     * Remaining budget for AI jobs, min of (type default, PR head cap remaining). Empty for deterministic jobs.
+     * Remaining budget for AI jobs, the PR head cap less what other jobs spent on that head, taken when the run
+     * started. This job's own spend, from an earlier attempt or earlier in this run, is not subtracted, so the
+     * handler subtracts it. Empty for deterministic jobs.
      */
     Optional<BigDecimal> remainingBudget();
 
     /**
-     * Record cost and usage for AI jobs. Called once per job, at completion.
+     * Record cost and usage for AI jobs: the job's totals so far, across attempts, not a delta. Each call replaces
+     * the previous totals and writes the cost to the PR's ledger at once, so the cost counts against the PR cap
+     * however the job ends.
      */
     void recordCost(BigDecimal cost, int tokensIn, int tokensOut, int turns, Duration duration);
 

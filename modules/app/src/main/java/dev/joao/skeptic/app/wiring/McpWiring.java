@@ -1,8 +1,8 @@
 package dev.joao.skeptic.app.wiring;
 
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.mcp.BearerAuthenticator;
 import dev.joao.skeptic.app.mcp.McpJson;
-import dev.joao.skeptic.app.mcp.McpProperties;
 import dev.joao.skeptic.app.mcp.McpProtocol;
 import dev.joao.skeptic.app.mcp.McpToolCatalog;
 import dev.joao.skeptic.app.mcp.RejectingProposalSink;
@@ -56,8 +56,9 @@ public class McpWiring {
     }
 
     @Bean
-    ToolCallRunner mcpToolCallRunner(McpProperties properties) {
-        return new ToolCallRunner(properties.callTimeout(), properties.maxConcurrentCalls());
+    ToolCallRunner mcpToolCallRunner(SkepticProperties properties) {
+        SkepticProperties.Mcp mcp = properties.mcp();
+        return new ToolCallRunner(mcp.callTimeout(), mcp.maxConcurrentCalls(), mcp.maxCallsPerToken());
     }
 
     /**

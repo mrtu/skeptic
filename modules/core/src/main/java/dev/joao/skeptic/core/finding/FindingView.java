@@ -14,6 +14,7 @@ import java.util.Optional;
  *
  * @param fileId absent until the finding is written to the review file
  * @param severity the current severity, which may differ from the letter in {@code fileId}
+ * @param introduced absent when nothing said whether the PR introduced it, as for a finding only in the review file
  */
 public record FindingView(
         FindingKey key,
@@ -21,7 +22,7 @@ public record FindingView(
         Optional<FindingFileId> fileId,
         Severity severity,
         String title,
-        Introduced introduced,
+        Optional<Introduced> introduced,
         FindingOrigin origin,
         FindingStatus status,
         List<Anchor> anchors,
@@ -29,5 +30,20 @@ public record FindingView(
     public FindingView {
         anchors = List.copyOf(anchors);
         flow = List.copyOf(flow);
+    }
+
+    /** A finding whose introduction is known. */
+    public FindingView(
+            FindingKey key,
+            PrNumber pr,
+            Optional<FindingFileId> fileId,
+            Severity severity,
+            String title,
+            Introduced introduced,
+            FindingOrigin origin,
+            FindingStatus status,
+            List<Anchor> anchors,
+            List<FlowStep> flow) {
+        this(key, pr, fileId, severity, title, Optional.of(introduced), origin, status, anchors, flow);
     }
 }

@@ -1,6 +1,7 @@
 package dev.joao.skeptic.jobs.internal;
 
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -8,10 +9,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Job context implementation. Thread-safe.
@@ -19,15 +23,23 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 final class JobContextImpl implements JobContext {
 
     private final JobId jobId;
+    private final OptionalInt prNumber;
+    private final String headSha;
+    private final String jobType;
     private final JdbcClient jdbc;
+    private final TransactionTemplate transactions;
     private final Clock clock;
     private final Optional<BigDecimal> remainingBudget;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Map<String, String> stageResults = new ConcurrentHashMap<>();
 
-    JobContextImpl(JobId jobId, DataSource dataSource, Clock clock, Optional<BigDecimal> remainingBudget) {
-        this.jobId = jobId;
+    JobContextImpl(Job job, DataSource dataSource, Clock clock, Optional<BigDecimal> remainingBudget) {
+        this.jobId = job.id();
+        this.prNumber = job.prNumber();
+        this.headSha = job.headSha().orElse("");
+        this.jobType = job.type().name();
         this.jdbc = JdbcClient.create(dataSource);
+        this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.clock = clock;
         this.remainingBudget = remainingBudget;
         loadStageResults();
@@ -97,17 +109,36 @@ final class JobContextImpl implements JobContext {
 
     @Override
     public void recordCost(BigDecimal cost, int tokensIn, int tokensOut, int turns, Duration duration) {
-        jdbc.sql("""
-                        UPDATE job
-                        SET cost_usd = ?, tokens_in = ?, tokens_out = ?, turns = ?
-                        WHERE id = ?
-                        """)
-                .param(cost)
-                .param(tokensIn)
-                .param(tokensOut)
-                .param(turns)
-                .param(jobId.value())
-                .update();
+        transactions.executeWithoutResult(status -> {
+            jdbc.sql("""
+                            UPDATE job
+                            SET cost_usd = ?, tokens_in = ?, tokens_out = ?, turns = ?
+                            WHERE id = ?
+                            """)
+                    .param(cost)
+                    .param(tokensIn)
+                    .param(tokensOut)
+                    .param(turns)
+                    .param(jobId.value())
+                    .update();
+            // The job's total so far: an attempt after a resume replaces the row, it doesn't add a second one
+            if (prNumber.isPresent()) {
+                jdbc.sql("""
+                                INSERT INTO cost_ledger (pr_number, head_sha, job_id, job_type, cost_usd, recorded_at)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                ON CONFLICT (pr_number, head_sha, job_id) DO UPDATE SET
+                                    cost_usd = excluded.cost_usd,
+                                    recorded_at = excluded.recorded_at
+                                """)
+                        .param(prNumber.getAsInt())
+                        .param(headSha)
+                        .param(jobId.value())
+                        .param(jobType)
+                        .param(cost)
+                        .param(clock.instant().toString())
+                        .update();
+            }
+        });
     }
 
     @Override

@@ -1,5 +1,6 @@
 package dev.joao.skeptic.core.finding;
 
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
@@ -18,6 +19,12 @@ public interface FindingQuery {
     List<FindingView> findings(PrNumber pr);
 
     Optional<FindingView> finding(FindingKey key);
+
+    /**
+     * The findings a job submitted through {@code submit_finding}, in the order of first submission. A resubmitted id
+     * keeps its position and its latest form. Reconcile merges the review file with exactly these (DESIGN §7.7).
+     */
+    List<FindingSubmission> submissions(JobId job);
 
     /**
      * Pending user decisions for a PR: OPEN findings from the latest review whose disposition the

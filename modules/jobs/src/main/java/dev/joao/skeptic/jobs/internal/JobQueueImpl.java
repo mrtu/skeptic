@@ -7,9 +7,12 @@ import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.jobs.CostLedger;
 import dev.joao.skeptic.jobs.EnqueueRequest;
+import dev.joao.skeptic.jobs.Enqueued;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobHandler;
+import dev.joao.skeptic.jobs.JobOutcome;
+import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.StageResult;
@@ -18,14 +21,18 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,30 +40,53 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Job queue implementation with deduplication, priorities, two executors, per-PR writer lock,
- * recovery and cost caps (DESIGN §5).
+ * Job queue implementation with deduplication, priorities, two executors, per-PR writer lock, recovery and cost
+ * caps (DESIGN §5).
+ *
+ * <p>Every status change is one conditional update together with its event, in one transaction: a job that ended
+ * keeps its status whatever arrives later, and a reader that sees a terminal status also sees the event that
+ * recorded it. {@code queueLock} is always taken before the database connection, never inside a transaction.
  */
 public final class JobQueueImpl implements JobQueue {
     private static final int DETERMINISTIC_WORKERS = 2;
+
+    /** How long {@link #close()} waits for each executor's cancelled handlers to return before interrupting them. */
+    public static final Duration DEFAULT_CLOSE_GRACE = Duration.ofSeconds(10);
+
+    /** How long {@link #close()} waits after interrupting the handlers. */
+    private static final Duration AFTER_INTERRUPT = Duration.ofSeconds(5);
+
+    private static final BigDecimal MIN_AI_BUDGET = BigDecimal.ONE;
+    private static final BigDecimal MAX_PER_CALL = BigDecimal.TEN;
+    private static final Set<JobStatus> LIVE = Set.of(JobStatus.QUEUED, JobStatus.RUNNING);
+    private static final Set<JobStatus> RUNNING_ONLY = Set.of(JobStatus.RUNNING);
 
     private static final Logger log = LoggerFactory.getLogger(JobQueueImpl.class);
 
     private final DataSource dataSource;
     private final JdbcClient jdbc;
+    private final TransactionTemplate transactions;
     private final Clock clock;
     private final UlidGenerator ulidGenerator;
     private final JobEvents events;
     private final CostLedger costLedger;
+    private final Duration closeGrace;
 
     private final Map<JobType, JobHandler> handlers = new HashMap<>();
+    /** Contexts of jobs whose handler is running or about to run, cancelled ones included. */
     private final Map<JobId, JobContextImpl> runningContexts = new ConcurrentHashMap<>();
-    private final Map<Integer, Lock> prLocks = new ConcurrentHashMap<>();
+    /** PRs whose writer lock is held. Guarded by {@code queueLock}. */
+    private final Set<Integer> lockedPrs = new HashSet<>();
+
     private final Lock queueLock = new ReentrantLock();
     private final Condition workAvailable = queueLock.newCondition();
 
@@ -67,20 +97,30 @@ public final class JobQueueImpl implements JobQueue {
 
     public JobQueueImpl(
             DataSource dataSource, Clock clock, UlidGenerator ulidGenerator, JobEvents events, CostLedger costLedger) {
+        this(dataSource, clock, ulidGenerator, events, costLedger, DEFAULT_CLOSE_GRACE);
+    }
+
+    public JobQueueImpl(
+            DataSource dataSource,
+            Clock clock,
+            UlidGenerator ulidGenerator,
+            JobEvents events,
+            CostLedger costLedger,
+            Duration closeGrace) {
         this.dataSource = dataSource;
         this.jdbc = JdbcClient.create(dataSource);
+        this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.clock = clock;
         this.ulidGenerator = ulidGenerator;
         this.events = events;
         this.costLedger = costLedger;
+        this.closeGrace = closeGrace;
 
-        // Create executors immediately (started in start())
         this.deterministicExecutor = Executors.newFixedThreadPool(DETERMINISTIC_WORKERS, r -> {
             Thread t = new Thread(r, "job-deterministic");
             t.setDaemon(true);
             return t;
         });
-
         this.aiExecutor = Executors.newFixedThreadPool(1, r -> {
             Thread t = new Thread(r, "job-ai");
             t.setDaemon(true);
@@ -98,45 +138,44 @@ public final class JobQueueImpl implements JobQueue {
 
     @Override
     public void start() {
-        if (running) {
+        if (running || closed) {
             return;
         }
         running = true;
-
-        // Perform recovery
         recover();
-
-        // Start polling
         // One poll loop per worker: DESIGN §5.3 runs two deterministic jobs at once
         for (int i = 0; i < DETERMINISTIC_WORKERS; i++) {
             @SuppressWarnings("unused")
-            var deterministicFuture = deterministicExecutor.submit(this::pollLoop);
+            var deterministicFuture = deterministicExecutor.submit(() -> pollLoop(false));
         }
         @SuppressWarnings("unused")
-        var aiFuture = aiExecutor.submit(this::pollLoop);
+        var aiFuture = aiExecutor.submit(() -> pollLoop(true));
     }
 
     @Override
-    public Job enqueue(EnqueueRequest request) {
+    public Enqueued submit(EnqueueRequest request) {
         queueLock.lock();
         try {
             String paramsHash = hashParams(request.params());
+            Integer pr = request.prNumber().isPresent() ? request.prNumber().getAsInt() : null;
 
-            // Check for existing job
-            Optional<Job> existing = jdbc.sql("""
+            // A cancelled job whose handler still runs is live too: a second run would race it (DESIGN §5.3)
+            Optional<Job> existing = jdbc
+                    .sql("""
                             SELECT * FROM job
                             WHERE type = ? AND pr_number IS ? AND head_sha = ? AND params_hash = ?
-                                AND status NOT IN ('SUCCEEDED', 'FAILED', 'ABORTED', 'CANCELLED')
-                            ORDER BY created_at DESC
-                            LIMIT 1
+                                AND status IN ('QUEUED', 'RUNNING', 'CANCELLED')
+                            ORDER BY created_at DESC, id DESC
                             """)
                     .param(request.type().name())
-                    .param(request.prNumber().isPresent() ? request.prNumber().getAsInt() : null)
+                    .param(pr)
                     .param(request.headSha())
                     .param(paramsHash)
                     .query(this::mapJob)
-                    .optional();
-
+                    .list()
+                    .stream()
+                    .filter(j -> LIVE.contains(j.status()) || runningContexts.containsKey(j.id()))
+                    .findFirst();
             if (existing.isPresent()) {
                 log.info(
                         "Job {} already exists for type={}, pr={}, head={}, returning existing",
@@ -144,42 +183,38 @@ public final class JobQueueImpl implements JobQueue {
                         request.type(),
                         request.prNumber(),
                         request.headSha());
-                return existing.get();
+                return new Enqueued(existing.get(), false);
             }
 
-            // Create new job
             JobId jobId = JobId.of(ulidGenerator.next());
             Instant now = clock.instant();
-
-            jdbc.sql("""
-                            INSERT INTO job (
-                                id, type, pr_number, head_sha, params_json, params_hash,
-                                status, priority, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """)
-                    .param(jobId.value())
-                    .param(request.type().name())
-                    .param(request.prNumber().isPresent() ? request.prNumber().getAsInt() : null)
-                    .param(request.headSha())
-                    .param(request.params())
-                    .param(paramsHash)
-                    .param(JobStatus.QUEUED.name())
-                    .param(request.priority().value())
-                    .param(now.toString())
-                    .update();
-
-            events.emit(jobId, "queued", "Job queued");
+            transactions.executeWithoutResult(status -> {
+                jdbc.sql("""
+                                INSERT INTO job (
+                                    id, type, pr_number, head_sha, params_json, params_hash,
+                                    status, priority, created_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """)
+                        .param(jobId.value())
+                        .param(request.type().name())
+                        .param(pr)
+                        .param(request.headSha())
+                        .param(request.params())
+                        .param(paramsHash)
+                        .param(JobStatus.QUEUED.name())
+                        .param(request.priority().value())
+                        .param(now.toString())
+                        .update();
+                events.emit(jobId, "queued", "Job queued");
+            });
             log.info(
                     "Enqueued job {} type={} pr={} head={}",
                     jobId,
                     request.type(),
                     request.prNumber(),
                     request.headSha());
-
-            // Signal that work is available
             workAvailable.signalAll();
-
-            return findById(jobId).orElseThrow();
+            return new Enqueued(findById(jobId).orElseThrow(), true);
         } finally {
             queueLock.unlock();
         }
@@ -196,8 +231,8 @@ public final class JobQueueImpl implements JobQueue {
                 .param(id.value())
                 .query((rs, row) -> {
                     long millis = rs.getLong("duration_ms");
-                    Optional<java.time.Duration> duration =
-                            rs.wasNull() ? Optional.empty() : Optional.of(java.time.Duration.ofMillis(millis));
+                    Optional<Duration> duration =
+                            rs.wasNull() ? Optional.empty() : Optional.of(Duration.ofMillis(millis));
                     return new StageResult(
                             id,
                             rs.getString("stage"),
@@ -219,26 +254,37 @@ public final class JobQueueImpl implements JobQueue {
 
     @Override
     public List<Job> list(JobFilter filter) {
+        return query(filter, " ORDER BY priority, created_at", OptionalInt.empty());
+    }
+
+    @Override
+    public List<Job> latest(JobFilter filter, int limit) {
+        if (limit < 1) {
+            return List.of();
+        }
+        return query(filter, " ORDER BY created_at DESC, id DESC", OptionalInt.of(limit));
+    }
+
+    private List<Job> query(JobFilter filter, String order, OptionalInt limit) {
         StringBuilder sql = new StringBuilder("SELECT * FROM job WHERE 1=1");
         List<Object> params = new ArrayList<>();
-
         if (filter.prNumber().isPresent()) {
             sql.append(" AND pr_number = ?");
             params.add(filter.prNumber().getAsInt());
         }
-
         if (filter.status().isPresent()) {
             sql.append(" AND status = ?");
             params.add(filter.status().get().name());
         }
-
-        sql.append(" ORDER BY priority, created_at");
-
+        sql.append(order);
+        if (limit.isPresent()) {
+            sql.append(" LIMIT ?");
+            params.add(limit.getAsInt());
+        }
         JdbcClient.StatementSpec spec = jdbc.sql(sql.toString());
         for (Object param : params) {
             spec = spec.param(param);
         }
-
         return spec.query(this::mapJob).list();
     }
 
@@ -246,26 +292,13 @@ public final class JobQueueImpl implements JobQueue {
     public boolean cancel(JobId id) {
         queueLock.lock();
         try {
-            Optional<Job> job = findById(id);
-            if (job.isEmpty() || job.get().status().isTerminal()) {
+            if (!transition(id, LIVE, JobStatus.CANCELLED, Optional.empty(), "Job cancelled")) {
                 return false;
             }
-
-            if (job.get().status() == JobStatus.RUNNING) {
-                // Signal cancellation to running handler
-                JobContextImpl context = runningContexts.get(id);
-                if (context != null) {
-                    context.cancel();
-                }
+            JobContextImpl context = runningContexts.get(id);
+            if (context != null) {
+                context.cancel();
             }
-
-            jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ?")
-                    .param(JobStatus.CANCELLED.name())
-                    .param(clock.instant().toString())
-                    .param(id.value())
-                    .update();
-
-            events.emit(id, "cancelled", "Job cancelled");
             log.info("Cancelled job {}", id);
             return true;
         } finally {
@@ -281,25 +314,27 @@ public final class JobQueueImpl implements JobQueue {
             if (job.isEmpty() || job.get().status() != JobStatus.BUDGET_EXCEEDED) {
                 return false;
             }
-
-            // Check if budget now permits
-            BigDecimal remaining = costLedger.remainingBudget(
-                    job.get().prNumber(), job.get().headSha().orElse(""), BigDecimal.TEN);
-            if (remaining.compareTo(BigDecimal.ONE) < 0) {
+            if (remainingForPr(job.get()).compareTo(MIN_AI_BUDGET) < 0) {
                 return false;
             }
-
-            jdbc.sql("UPDATE job SET status = ? WHERE id = ?")
-                    .param(JobStatus.QUEUED.name())
-                    .param(id.value())
-                    .update();
-
-            events.emit(id, "resumed", "Job resumed");
+            Boolean resumed = transactions.execute(status -> {
+                int updated = jdbc.sql("""
+                                UPDATE job
+                                SET status = 'QUEUED', attempt = attempt + 1, started_at = NULL, finished_at = NULL,
+                                    error = NULL
+                                WHERE id = ? AND status = 'BUDGET_EXCEEDED'
+                                """).param(id.value()).update();
+                if (updated == 0) {
+                    return false;
+                }
+                events.emit(id, "resumed", "Job resumed");
+                return true;
+            });
+            if (!Boolean.TRUE.equals(resumed)) {
+                return false;
+            }
             log.info("Resumed job {}", id);
-
-            // Signal that work is available
             workAvailable.signalAll();
-
             return true;
         } finally {
             queueLock.unlock();
@@ -313,42 +348,49 @@ public final class JobQueueImpl implements JobQueue {
         }
         closed = true;
         running = false;
-
         log.info("Shutting down job queue");
 
-        // Mark running jobs as interrupted
-        runningContexts.keySet().forEach(jobId -> {
-            jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ? AND status = 'RUNNING'")
-                    .param(JobStatus.INTERRUPTED.name())
-                    .param(clock.instant().toString())
-                    .param(jobId.value())
-                    .update();
-        });
-
-        // Shutdown executors
-        if (deterministicExecutor != null) {
-            deterministicExecutor.shutdown();
-        }
-        if (aiExecutor != null) {
-            aiExecutor.shutdown();
-        }
-
+        queueLock.lock();
         try {
-            if (deterministicExecutor != null) {
-                deterministicExecutor.awaitTermination(10, TimeUnit.SECONDS);
+            // INTERRUPTED first, so a handler that returns once cancelled doesn't end its job as SUCCEEDED
+            for (JobId id : List.copyOf(runningContexts.keySet())) {
+                transition(
+                        id,
+                        RUNNING_ONLY,
+                        JobStatus.INTERRUPTED,
+                        Optional.of("Skeptic stopped while the job ran"),
+                        "Job interrupted: Skeptic stopped");
             }
-            if (aiExecutor != null) {
-                aiExecutor.awaitTermination(10, TimeUnit.SECONDS);
+            runningContexts.values().forEach(JobContextImpl::cancel);
+            workAvailable.signalAll();
+        } finally {
+            queueLock.unlock();
+        }
+
+        deterministicExecutor.shutdown();
+        aiExecutor.shutdown();
+        try {
+            boolean stopped = deterministicExecutor.awaitTermination(closeGrace.toMillis(), TimeUnit.MILLISECONDS)
+                    && aiExecutor.awaitTermination(closeGrace.toMillis(), TimeUnit.MILLISECONDS);
+            if (!stopped) {
+                log.warn("Job handlers still running after {}, interrupting them", closeGrace);
+                deterministicExecutor.shutdownNow();
+                aiExecutor.shutdownNow();
+                stopped = deterministicExecutor.awaitTermination(AFTER_INTERRUPT.toMillis(), TimeUnit.MILLISECONDS)
+                        && aiExecutor.awaitTermination(AFTER_INTERRUPT.toMillis(), TimeUnit.MILLISECONDS);
+                if (!stopped) {
+                    log.error("Job handlers {} did not stop", runningContexts.keySet());
+                }
             }
         } catch (InterruptedException e) {
+            deterministicExecutor.shutdownNow();
+            aiExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }
     }
 
     private void recover() {
         log.info("Starting job recovery");
-
-        // Find all RUNNING and INTERRUPTED jobs
         List<Job> interruptedJobs = jdbc.sql("SELECT * FROM job WHERE status IN ('RUNNING', 'INTERRUPTED')")
                 .query(this::mapJob)
                 .list();
@@ -357,54 +399,48 @@ public final class JobQueueImpl implements JobQueue {
             JobHandler handler = handlers.get(job.type());
             if (handler == null) {
                 log.warn("No handler for job {} type {}, marking as ABORTED", job.id(), job.type());
-                jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ?")
-                        .param(JobStatus.ABORTED.name())
-                        .param(clock.instant().toString())
-                        .param("No handler registered")
-                        .param(job.id().value())
-                        .update();
+                transition(
+                        job.id(),
+                        Set.of(JobStatus.RUNNING, JobStatus.INTERRUPTED),
+                        JobStatus.ABORTED,
+                        Optional.of("No handler registered"),
+                        "Job aborted: no handler for " + job.type());
                 continue;
             }
 
-            // Mark as INTERRUPTED if still RUNNING
             if (job.status() == JobStatus.RUNNING) {
-                jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ?")
-                        .param(JobStatus.INTERRUPTED.name())
-                        .param(clock.instant().toString())
-                        .param(job.id().value())
-                        .update();
-
-                events.emit(job.id(), "interrupted", "Job interrupted by restart");
+                transition(
+                        job.id(), RUNNING_ONLY, JobStatus.INTERRUPTED, Optional.empty(), "Job interrupted by restart");
             }
 
-            // Re-queue deterministic jobs
             if (handler.isDeterministic()) {
-                jdbc.sql("UPDATE job SET status = ?, started_at = NULL, finished_at = NULL WHERE id = ?")
-                        .param(JobStatus.QUEUED.name())
-                        .param(job.id().value())
-                        .update();
-
-                events.emit(job.id(), "requeued", "Deterministic job requeued after restart");
+                transactions.executeWithoutResult(status -> {
+                    jdbc.sql("UPDATE job SET status = ?, started_at = NULL, finished_at = NULL WHERE id = ?")
+                            .param(JobStatus.QUEUED.name())
+                            .param(job.id().value())
+                            .update();
+                    events.emit(job.id(), "requeued", "Deterministic job requeued after restart");
+                });
                 log.info("Re-queued deterministic job {} after restart", job.id());
             } else {
                 log.info("AI job {} marked as INTERRUPTED, not requeued", job.id());
             }
         }
-
         log.info("Recovery complete, processed {} interrupted jobs", interruptedJobs.size());
     }
 
-    private void pollLoop() {
+    private void pollLoop(boolean ai) {
         while (running && !Thread.currentThread().isInterrupted()) {
             try {
-                Optional<Job> next = fetchNextJob();
+                Optional<Claimed> next = claimNext(ai);
                 if (next.isPresent()) {
-                    executeJob(next.get());
+                    execute(next.get());
                 } else {
-                    // Wait for work to become available
                     queueLock.lock();
                     try {
-                        workAvailable.await(1, TimeUnit.SECONDS);
+                        if (running) {
+                            workAvailable.await(1, TimeUnit.SECONDS);
+                        }
                     } finally {
                         queueLock.unlock();
                     }
@@ -412,178 +448,190 @@ public final class JobQueueImpl implements JobQueue {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 log.error("Error in poll loop", e);
             }
         }
     }
 
-    private Optional<Job> fetchNextJob() {
+    /** A job marked RUNNING by a worker, with its context registered and its PR lock held when it needs one. */
+    private record Claimed(Job job, JobContextImpl context, OptionalInt lockedPr) {}
+
+    /**
+     * The first queued job of the worker's kind that can run now. Jobs whose PR writer lock is held are skipped,
+     * not waited for, so they don't hold up jobs behind them. An AI job without budget left ends BUDGET_EXCEEDED.
+     */
+    private Optional<Claimed> claimNext(boolean ai) {
         queueLock.lock();
         try {
-            // Determine which types this executor can handle
-            boolean isAiExecutor = Thread.currentThread().getName().contains("ai");
-
-            String typeFilter = isAiExecutor
-                    ? "type IN ('REVIEW', 'VERIFY', 'ASK')" // AI types
-                    : "type IN ('SYNC', 'ANALYSE', 'EXPORT', 'OVERLAY_APPLY', 'INDEX')"; // Deterministic types
-
-            Optional<Job> job =
-                    jdbc.sql("""
-                            SELECT * FROM job
-                            WHERE status = 'QUEUED' AND %s
-                            ORDER BY priority, created_at
-                            LIMIT 1
-                            """.formatted(typeFilter)).query(this::mapJob).optional();
-
-            if (job.isEmpty()) {
+            if (!running) {
                 return Optional.empty();
             }
-
-            Job j = job.get();
-
-            // Check per-PR writer lock
-            if (j.type().writesReviewFile() && j.prNumber().isPresent()) {
-                Lock prLock = prLocks.computeIfAbsent(j.prNumber().getAsInt(), k -> new ReentrantLock());
-                if (!prLock.tryLock()) {
-                    // Another job for this PR is running
-                    return Optional.empty();
+            String types = Arrays.stream(JobType.values())
+                    .filter(t -> t.isAi() == ai)
+                    .map(t -> "'" + t.name() + "'")
+                    .collect(Collectors.joining(", "));
+            List<Job> queued =
+                    jdbc.sql("""
+                            SELECT * FROM job
+                            WHERE status = 'QUEUED' AND type IN (%s)
+                            ORDER BY priority, created_at, id
+                            """.formatted(types)).query(this::mapJob).list();
+            for (Job job : queued) {
+                OptionalInt pr = writerLockFor(job);
+                if (pr.isPresent() && lockedPrs.contains(pr.getAsInt())) {
+                    continue;
                 }
-                // We hold the lock now, will release after job completes
-            }
-
-            // Check budget for AI jobs
-            if (j.type().isAi() && j.prNumber().isPresent()) {
-                BigDecimal remaining =
-                        costLedger.remainingBudget(j.prNumber(), j.headSha().orElse(""), BigDecimal.TEN);
-                if (remaining.compareTo(BigDecimal.ONE) < 0) {
-                    jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ?")
-                            .param(JobStatus.BUDGET_EXCEEDED.name())
-                            .param(clock.instant().toString())
-                            .param("Budget exceeded for PR")
-                            .param(j.id().value())
-                            .update();
-                    events.emit(j.id(), "budget-exceeded", "Budget exceeded for PR");
-                    return Optional.empty();
+                Optional<BigDecimal> budget = Optional.empty();
+                if (job.type().isAi()) {
+                    if (job.prNumber().isPresent() && remainingForPr(job).compareTo(MIN_AI_BUDGET) < 0) {
+                        transition(
+                                job.id(),
+                                Set.of(JobStatus.QUEUED),
+                                JobStatus.BUDGET_EXCEEDED,
+                                Optional.of("Budget exceeded for PR"),
+                                "Budget exceeded for PR");
+                        continue;
+                    }
+                    budget = Optional.of(budgetFor(job));
                 }
+                return Optional.of(claim(job, pr, budget));
             }
-
-            // Mark as RUNNING
-            jdbc.sql("UPDATE job SET status = ?, started_at = ? WHERE id = ?")
-                    .param(JobStatus.RUNNING.name())
-                    .param(clock.instant().toString())
-                    .param(j.id().value())
-                    .update();
-
-            events.emit(j.id(), "started", "Job started");
-            return Optional.of(j);
+            return Optional.empty();
         } finally {
             queueLock.unlock();
         }
     }
 
-    private void executeJob(Job job) {
+    /** Takes the PR lock, marks the job RUNNING and registers its context. Called holding {@code queueLock}. */
+    private Claimed claim(Job job, OptionalInt pr, Optional<BigDecimal> budget) {
+        pr.ifPresent(lockedPrs::add);
+        try {
+            JobContextImpl context = new JobContextImpl(job, dataSource, clock, budget);
+            transactions.executeWithoutResult(status -> {
+                jdbc.sql("UPDATE job SET status = 'RUNNING', started_at = ? WHERE id = ? AND status = 'QUEUED'")
+                        .param(clock.instant().toString())
+                        .param(job.id().value())
+                        .update();
+                events.emit(job.id(), "started", "Job started");
+            });
+            runningContexts.put(job.id(), context);
+            return new Claimed(job, context, pr);
+        } catch (RuntimeException e) {
+            pr.ifPresent(lockedPrs::remove);
+            throw e;
+        }
+    }
+
+    private static OptionalInt writerLockFor(Job job) {
+        return job.type().writesReviewFile() ? job.prNumber() : OptionalInt.empty();
+    }
+
+    private void execute(Claimed claimed) {
+        Job job = claimed.job();
         JobEventsImpl.setMdc(job.id());
         try {
             JobHandler handler = handlers.get(job.type());
             if (handler == null) {
-                fail(job.id(), "No handler registered for type " + job.type(), JobStatus.ABORTED);
+                end(job.id(), JobStatus.ABORTED, Optional.of("No handler registered for type " + job.type()));
                 return;
             }
-
-            BigDecimal budget = job.type().isAi() && job.prNumber().isPresent()
-                    ? costLedger.remainingBudget(job.prNumber(), job.headSha().orElse(""), BigDecimal.TEN)
-                    : BigDecimal.ZERO;
-
-            JobContextImpl context = new JobContextImpl(
-                    job.id(), dataSource, clock, job.type().isAi() ? Optional.of(budget) : Optional.empty());
-            runningContexts.put(job.id(), context);
-
             try {
-                handler.handle(job.id(), job.params(), context);
-                succeed(job.id());
+                if (!claimed.context().isCancelled()) {
+                    handler.handle(job.id(), job.params(), claimed.context());
+                }
+                end(job.id(), JobStatus.SUCCEEDED, Optional.empty());
+            } catch (JobOutcomeException e) {
+                JobOutcome outcome = e.outcome();
+                end(job.id(), outcome.status(), Optional.of(outcome.reason()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                end(job.id(), JobStatus.INTERRUPTED, Optional.of("interrupted"));
             } catch (Exception e) {
                 log.error("Job {} failed", job.id(), e);
                 String error =
                         e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                fail(job.id(), error, JobStatus.FAILED);
-            } finally {
-                runningContexts.remove(job.id());
+                end(job.id(), JobStatus.FAILED, Optional.of(error));
             }
         } finally {
-            // Release PR lock if held
-            if (job.type().writesReviewFile() && job.prNumber().isPresent()) {
-                Lock prLock = prLocks.get(job.prNumber().getAsInt());
-                if (prLock != null) {
-                    prLock.unlock();
-                }
+            queueLock.lock();
+            try {
+                runningContexts.remove(job.id());
+                claimed.lockedPr().ifPresent(lockedPrs::remove);
+                workAvailable.signalAll();
+            } finally {
+                queueLock.unlock();
             }
             JobEventsImpl.clearMdc();
         }
     }
 
-    private void succeed(JobId jobId) {
-        // A job cancelled while its handler ran stays CANCELLED
-        int updated = jdbc.sql("UPDATE job SET status = ?, finished_at = ? WHERE id = ? AND status = 'RUNNING'")
-                .param(JobStatus.SUCCEEDED.name())
-                .param(clock.instant().toString())
-                .param(jobId.value())
-                .update();
-
-        if (updated > 0) {
-            events.emit(jobId, "succeeded", "Job completed successfully");
-            log.info("Job {} succeeded", jobId);
-        }
-
-        // Record cost in ledger if present
-        Optional<Job> job = findById(jobId);
-        if (job.isPresent()
-                && job.get().cost().isPresent()
-                && job.get().prNumber().isPresent()) {
-            jdbc.sql("""
-                            INSERT INTO cost_ledger (pr_number, head_sha, job_id, job_type, cost_usd, recorded_at)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            """)
-                    .param(job.get().prNumber().getAsInt())
-                    .param(job.get().headSha().orElse(""))
-                    .param(jobId.value())
-                    .param(job.get().type().name())
-                    .param(job.get().cost().get())
-                    .param(clock.instant().toString())
-                    .update();
-        }
-
-        // Signal that work may be available (lock released)
-        queueLock.lock();
-        try {
-            workAvailable.signalAll();
-        } finally {
-            queueLock.unlock();
+    /** Ends a RUNNING job. A job that was cancelled or interrupted meanwhile keeps that status. */
+    private void end(JobId id, JobStatus status, Optional<String> error) {
+        String summary = status == JobStatus.SUCCEEDED
+                ? "Job completed successfully"
+                : "Job " + JobOutcome.eventType(status) + ": " + error.orElse("");
+        if (transition(id, RUNNING_ONLY, status, error, summary)) {
+            if (status == JobStatus.SUCCEEDED) {
+                log.info("Job {} succeeded", id);
+            } else {
+                log.warn("Job {} ended {}: {}", id, status, error.orElse(""));
+            }
         }
     }
 
-    private void fail(JobId jobId, String error, JobStatus status) {
-        // A job cancelled while its handler ran stays CANCELLED
-        int updated = jdbc.sql(
-                        "UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = 'RUNNING'")
-                .param(status.name())
-                .param(clock.instant().toString())
-                .param(error)
-                .param(jobId.value())
-                .update();
+    /**
+     * Moves the job from one of {@code from} to the terminal status {@code to} and stores the event that records
+     * it, in one transaction.
+     *
+     * @return false, changing nothing, when the job was in none of {@code from}
+     */
+    private boolean transition(JobId id, Set<JobStatus> from, JobStatus to, Optional<String> error, String summary) {
+        String placeholders = from.stream().map(s -> "?").collect(Collectors.joining(", "));
+        Boolean changed = transactions.execute(status -> {
+            JdbcClient.StatementSpec spec = jdbc.sql(
+                            "UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status IN ("
+                                    + placeholders + ")")
+                    .param(to.name())
+                    .param(clock.instant().toString())
+                    .param(error.orElse(null))
+                    .param(id.value());
+            for (JobStatus s : from) {
+                spec = spec.param(s.name());
+            }
+            if (spec.update() == 0) {
+                return false;
+            }
+            events.emit(id, JobOutcome.eventType(to), summary);
+            return true;
+        });
+        return Boolean.TRUE.equals(changed);
+    }
 
-        if (updated > 0) {
-            events.emit(jobId, "failed", "Job failed: " + error);
-            log.error("Job {} failed with status {}: {}", jobId, status, error);
-        }
+    /** What remains under the PR head's cap after every job's spend, this one's included. */
+    private BigDecimal remainingForPr(Job job) {
+        return costLedger.remainingBudget(job.prNumber(), job.headSha().orElse(""), MAX_PER_CALL);
+    }
 
-        // Signal that work may be available (lock released)
-        queueLock.lock();
-        try {
-            workAvailable.signalAll();
-        } finally {
-            queueLock.unlock();
+    /**
+     * The budget the job's context reports: the cap less what other jobs spent on the PR head. The handler
+     * subtracts its own spend, which for a resumed job includes earlier attempts.
+     */
+    private BigDecimal budgetFor(Job job) {
+        if (job.prNumber().isEmpty()) {
+            return costLedger.remainingBudget(OptionalInt.empty(), job.headSha().orElse(""), MAX_PER_CALL);
         }
+        int pr = job.prNumber().getAsInt();
+        BigDecimal others = jdbc.sql("""
+                        SELECT COALESCE(SUM(cost_usd), 0) FROM cost_ledger
+                        WHERE pr_number = ? AND head_sha = ? AND job_id <> ?
+                        """)
+                .param(pr)
+                .param(job.headSha().orElse(""))
+                .param(job.id().value())
+                .query(BigDecimal.class)
+                .single();
+        return costLedger.capFor(pr).subtract(others).max(BigDecimal.ZERO);
     }
 
     private Job mapJob(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
@@ -622,7 +670,7 @@ public final class JobQueueImpl implements JobQueue {
             byte[] hash = md.digest(params.getBytes(StandardCharsets.UTF_8));
             return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            throw new IllegalStateException(e);
         }
     }
 }

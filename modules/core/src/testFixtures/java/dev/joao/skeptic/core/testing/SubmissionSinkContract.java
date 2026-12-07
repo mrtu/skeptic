@@ -104,6 +104,24 @@ public abstract class SubmissionSinkContract {
     }
 
     @Test
+    void submissionsAreListedPerJobInFirstSubmissionOrderWithTheirLatestForm() {
+        FindingSubmission w1 = finding(W1, Introduced.INTRODUCED, primary(3, "  long b;"));
+        FindingSubmission b1 = finding(B1, Introduced.PRE_EXISTING, primary(1, "class Svc {"));
+        FindingSubmission w1Again = new FindingSubmission(
+                W1, Severity.WARNING, "renamed", Introduced.INTRODUCED, List.of(primary(3, "  long b;")), List.of());
+        ReviewScope other =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of());
+        findings.sink().submitFinding(scope, w1);
+        findings.sink().submitFinding(scope, b1);
+        findings.sink().submitFinding(scope, w1Again);
+        findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(1, "wrong text")));
+
+        assertThat(findings.query().submissions(scope.job())).containsExactly(w1Again, b1);
+        assertThat(findings.query().submissions(other.job())).isEmpty();
+        assertThat(findings.query().findings(PR)).hasSize(2);
+    }
+
+    @Test
     void resubmittingTheSameIdReplacesIt() {
         findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
         findings.sink()

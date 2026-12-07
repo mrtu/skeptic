@@ -1,6 +1,7 @@
 package dev.joao.skeptic.findings.internal;
 
 import dev.joao.skeptic.core.finding.AnchorInput;
+import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.AnchorRole;
@@ -138,11 +139,25 @@ public final class FindingMergerImpl implements FindingMerger {
                 }
             }
 
-            // Persist keys
+            // Upsert by key: a submission's row keeps its anchors and flow (a REPLACE would delete it and cascade).
+            // In the file means OPEN unless the user already decided. Submitted only stays a DRAFT (DESIGN §7.7).
+            // The origin column keeps the merge origin, which SqliteFindings reads as FILE or SUBMISSION
             for (MergedFinding merged : results) {
-                jdbc.sql(
-                                "INSERT OR REPLACE INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced, origin, status) "
-                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                boolean inFile = merged.origin() != MergeOrigin.NOT_IN_FILE;
+                FindingStatus initial = inFile ? FindingStatus.OPEN : FindingStatus.DRAFT;
+                jdbc.sql("""
+                                INSERT INTO finding (
+                                    key, pr_number, file_id, letter, current_severity, title, introduced, origin, status
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT (key) DO UPDATE SET
+                                    file_id = excluded.file_id,
+                                    letter = excluded.letter,
+                                    current_severity = excluded.current_severity,
+                                    title = excluded.title,
+                                    introduced = COALESCE(excluded.introduced, finding.introduced),
+                                    origin = excluded.origin,
+                                    status = CASE WHEN finding.status = 'DRAFT' THEN excluded.status ELSE finding.status END
+                                """)
                         .param(merged.key().value())
                         .param(pr.value())
                         .param(merged.fileId().toString())
@@ -151,7 +166,7 @@ public final class FindingMergerImpl implements FindingMerger {
                         .param(merged.title())
                         .param(merged.introduced().map(Introduced::name).orElse(null))
                         .param(merged.origin().name())
-                        .param("OPEN") // Status will be updated by other logic
+                        .param(initial.name())
                         .update();
             }
 

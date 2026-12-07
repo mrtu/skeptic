@@ -8,3 +8,4 @@ GET /api/prs/{n}
 POST /api/jobs
 POST /api/jobs/{id}/cancel
 POST /api/jobs/{id}/resume
+POST /api/session

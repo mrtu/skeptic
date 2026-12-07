@@ -2,18 +2,23 @@ package dev.joao.skeptic.app.api.prs;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
+import dev.joao.skeptic.core.job.JobStatus;
+import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.workflows.review.ReviewRuns;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,12 +37,17 @@ public class PrsController {
     private static final Set<String> FILTERS = Set.of("review-requested", "all");
     private static final Set<String> STATES = Set.of("OPEN", "CLOSED", "MERGED");
 
+    /** How many of a PR's latest jobs are searched for its last promoted review. */
+    static final int REVIEW_SEARCH = 100;
+
     private final PrSnapshots snapshots;
     private final JobQueue queue;
+    private final ObjectProvider<ReviewRuns> reviewRuns;
 
-    public PrsController(PrSnapshots snapshots, JobQueue queue) {
+    public PrsController(PrSnapshots snapshots, JobQueue queue, ObjectProvider<ReviewRuns> reviewRuns) {
         this.snapshots = snapshots;
         this.queue = queue;
+        this.reviewRuns = reviewRuns;
     }
 
     /** The contract's {@code PrSummary}. */
@@ -72,6 +82,7 @@ public class PrsController {
             List<PrHead> heads,
             List<Integer> stackParents,
             List<String> linearIds,
+            Optional<String> reviewFilePath,
             String body) {}
 
     /**
@@ -114,12 +125,28 @@ public class PrsController {
                         .toList(),
                 latest.context().stackParents().stream().map(PrNumber::value).toList(),
                 latest.context().linearIds(),
+                reviewFilePath(pr),
                 latest.context().body());
     }
 
+    /** Where the PR's newest succeeded review promoted its file (DESIGN §5.4, the path {@code skeptic review} prints). */
+    Optional<String> reviewFilePath(PrNumber pr) {
+        ReviewRuns runs = reviewRuns.getIfAvailable();
+        if (runs == null) {
+            return Optional.empty();
+        }
+        return queue
+                .latest(new JobFilter(OptionalInt.of(pr.value()), Optional.of(JobStatus.SUCCEEDED)), REVIEW_SEARCH)
+                .stream()
+                .filter(job -> job.type() == JobType.REVIEW)
+                .flatMap(job -> runs.find(job.id()).flatMap(ReviewRuns.ReviewRun::promotedPath).stream())
+                .map(path -> path.toAbsolutePath().toString())
+                .findFirst();
+    }
+
     private PrSummary summary(PrSnapshot latest) {
-        Optional<Job> lastJob = queue.list(JobFilter.forPr(latest.pr().value())).stream()
-                .max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
+        Optional<Job> lastJob =
+                queue.latest(JobFilter.forPr(latest.pr().value()), 1).stream().findFirst();
         Instant updatedAt = lastJob.map(PrsController::lastActivity)
                 .filter(t -> t.isAfter(latest.syncedAt()))
                 .orElse(latest.syncedAt());

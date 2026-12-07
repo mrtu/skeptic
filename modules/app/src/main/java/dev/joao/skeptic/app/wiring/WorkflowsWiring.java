@@ -28,8 +28,6 @@ import java.util.function.Function;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -39,21 +37,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(WorkflowsWiring.SyncProperties.class)
 public class WorkflowsWiring {
-
-    /**
-     * {@code skeptic.sync.*}. Kept here until the coordinator moves it into {@code SkepticProperties}.
-     *
-     * @param ghPath the real {@code gh}. A bare name or absent means a search of {@code PATH} for {@code gh}
-     * @param linearPath the real {@code linear}, searched on {@code PATH} the same way. Optional
-     * @param recorderClasspath classpath for the recorder wrappers, this JVM's classpath by default
-     */
-    @ConfigurationProperties("skeptic.sync")
-    public record SyncProperties(
-            @Nullable String ghPath,
-            @Nullable String linearPath,
-            @Nullable String recorderClasspath) {}
 
     @Bean
     ModuleSchema workflowsSchema() {
@@ -71,8 +55,8 @@ public class WorkflowsWiring {
     }
 
     /** The sync settings, empty when {@code gh} can't be found. */
-    static Optional<SyncSettings> syncSettings(
-            SyncProperties sync, SkepticProperties skeptic, MainCloneLocation clone) {
+    static Optional<SyncSettings> syncSettings(SkepticProperties skeptic, MainCloneLocation clone) {
+        SkepticProperties.Sync sync = skeptic.sync();
         Function<String, Optional<Path>> onPath = name -> findExecutable(name, System.getenv("PATH"));
         Optional<Path> gh = resolve(sync.ghPath(), "gh", onPath);
         if (gh.isEmpty()) {
@@ -97,7 +81,6 @@ public class WorkflowsWiring {
     /** No bean ({@code null}) when {@code gh} can't be found. */
     @Bean
     JobHandlers.@Nullable Registration syncRegistration(
-            SyncProperties sync,
             SkepticProperties skeptic,
             MainCloneLocation clone,
             MainClone mainClone,
@@ -108,7 +91,7 @@ public class WorkflowsWiring {
             FactsStore factsStore,
             ProcessRunner processRunner,
             Clock clock) {
-        return syncSettings(sync, skeptic, clone)
+        return syncSettings(skeptic, clone)
                 .map(s -> new JobHandlers.Registration(
                         JobType.SYNC,
                         new SyncHandler(

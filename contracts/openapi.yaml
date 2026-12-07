@@ -951,6 +951,11 @@ components:
         status: { type: integer }
         detail: { type: string }
         instance: { type: string }
+        code:
+          type: string
+          description: >
+            A stable code for problems clients act on. NO_HANDLER - this app has no handler for the job's type, so
+            the job can't be enqueued (400) or resumed (409)
         errors:
           type: array
           items: { type: string }

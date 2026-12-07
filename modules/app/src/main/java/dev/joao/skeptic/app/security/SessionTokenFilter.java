@@ -34,6 +34,10 @@ public class SessionTokenFilter extends OncePerRequestFilter {
     }
 
     public static final String HEADER = "X-Skeptic-Session";
+
+    /** Where the token is issued ({@code POST}), the one state-changing request that needs no token. */
+    public static final String SESSION_PATH = "/api/session";
+
     private static final String SESSION_TOKEN = generateToken();
     private static final byte[] SESSION_TOKEN_BYTES = SESSION_TOKEN.getBytes(StandardCharsets.UTF_8);
 
@@ -64,6 +68,12 @@ public class SessionTokenFilter extends OncePerRequestFilter {
         // /mcp has its own bearer token check (APP-5). Every other state-changing request needs the session token,
         // whatever its path (DESIGN §13, §14.2)
         if (path.equals("/mcp")) {
+            chain.doFilter(request, response);
+            return;
+        }
+
+        // The token's own endpoint: a client asks for the token before it has one. Exactly this method and path
+        if ("POST".equals(method) && path.equals(SESSION_PATH)) {
             chain.doFilter(request, response);
             return;
         }

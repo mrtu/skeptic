@@ -12,9 +12,11 @@ import java.time.Clock;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.ContextClosedEvent;
 
 /**
  * The job queue (DESIGN §5): events, cost ledger and queue over {@code skeptic.db}. Every
@@ -62,6 +64,53 @@ public class JobsWiring {
     @Bean
     QueueLifecycle jobQueueLifecycle(JobQueue queue, JobHandlers handlers) {
         return new QueueLifecycle(queue, handlers);
+    }
+
+    @Bean
+    StopProcessesOnClose stopProcessesOnClose(JobQueue queue, ObjectProvider<ProcessOwner> owners) {
+        return new StopProcessesOnClose(queue, owners);
+    }
+
+    /**
+     * Something that starts child processes and stops them all on {@link #close()}, such as {@code ClaudeRunner}
+     * (DESIGN §5.5, review X1). Declare one as a bean and the app closes it when the context closes, after the
+     * queue.
+     *
+     * <p>Hook for FIX-6: {@code ReviewWiring} registers {@code ClaudeRunner::close} once FIX-4's
+     * {@code ClaudeRunner.close()} is merged.
+     */
+    @FunctionalInterface
+    public interface ProcessOwner extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * When the context closes, before any bean is destroyed: closes the queue, which marks running jobs INTERRUPTED,
+     * cancels their handlers and waits for them, then closes every {@link ProcessOwner}. A paused test context only
+     * stops, it doesn't close, so nothing happens then.
+     */
+    static final class StopProcessesOnClose implements ApplicationListener<ContextClosedEvent> {
+        private final JobQueue queue;
+        private final ObjectProvider<ProcessOwner> owners;
+
+        StopProcessesOnClose(JobQueue queue, ObjectProvider<ProcessOwner> owners) {
+            this.queue = queue;
+            this.owners = owners;
+        }
+
+        @Override
+        public void onApplicationEvent(ContextClosedEvent event) {
+            log.info("Stopping jobs and their processes");
+            queue.close();
+            owners.orderedStream().forEach(owner -> {
+                try {
+                    owner.close();
+                } catch (RuntimeException e) {
+                    log.error("Could not stop the processes of {}", owner, e);
+                }
+            });
+        }
     }
 
     /** Starts the workers once every bean exists, and stops them before the data source closes. */

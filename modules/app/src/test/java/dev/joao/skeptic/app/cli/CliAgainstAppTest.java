@@ -33,10 +33,9 @@ import org.springframework.test.context.ActiveProfiles;
  * {@code bin/skeptic} against the real app on a random port, with {@link GateHandler} as the SYNC handler and no
  * REVIEW handler, as on master until WF-2 lands: real filters, real problem details, real SSE frames.
  *
- * <p>The app doesn't serve {@code POST /api/session} yet (it is in {@code pending-operations.txt}, and the session
- * filter refuses it without a token), so these tests hand the CLI the token through {@code SKEPTIC_SESSION_TOKEN},
- * except {@link #withoutATokenTheCliSaysTheAppIssuesNone()}, which records today's behaviour. When WF-2 registers a
- * REVIEW handler or the app serves {@code /api/session}, the matching test here changes with it.
+ * <p>Most tests hand the CLI the token through {@code SKEPTIC_SESSION_TOKEN}.
+ * {@link #withoutATokenTheCliAsksTheAppForOne()} leaves it out, so the CLI asks {@code POST /api/session} as it does
+ * when installed. When WF-2 registers a REVIEW handler, the matching test here changes with it.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = GateHandlerConfig.NO_GH)
 @ActiveProfiles("test")
@@ -161,12 +160,14 @@ class CliAgainstAppTest {
     }
 
     @Test
-    void withoutATokenTheCliSaysTheAppIssuesNone() {
-        Result result = new Shell(shell.home()).port(port).skeptic("sync", "6106");
+    void withoutATokenTheCliAsksTheAppForOne() {
+        gates.open(6106);
 
-        assertThat(result.exit()).as("%s", result).isEqualTo(1);
-        assertThat(result.err()).contains("the app did not issue a session token (POST /api/session answered 403)");
-        assertThat(queue.list(JobFilter.forPr(6106))).isEmpty();
+        Result result = new Shell(shell.home()).port(port).skeptic("sync", "6106", "--wait");
+
+        assertThat(result.exit()).as("%s", result).isZero();
+        assertThat(result.out().lines().toList().getLast()).isEqualTo("sync job " + jobId(result) + " SUCCEEDED");
+        assertThat(queue.list(JobFilter.forPr(6106))).hasSize(1);
     }
 
     private static String jobId(Result result) {

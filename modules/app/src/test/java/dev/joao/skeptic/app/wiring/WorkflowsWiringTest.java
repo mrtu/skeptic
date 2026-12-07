@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.joao.skeptic.app.RecorderMain;
 import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.GitWiring.MainCloneLocation;
-import dev.joao.skeptic.app.wiring.WorkflowsWiring.SyncProperties;
 import dev.joao.skeptic.workflows.sync.SyncSettings;
 import java.io.File;
 import java.io.IOException;
@@ -69,11 +68,10 @@ class WorkflowsWiringTest {
     void settingsNameTheAppsRecorderTheSkillScriptsAndTheMainClone() throws IOException {
         Path gh = file(dir.resolve("bin/gh"), "rwxr-xr-x");
         Path linear = file(dir.resolve("bin/linear"), "rwxr-xr-x");
-        SkepticProperties skeptic = properties();
         MainCloneLocation clone = new MainCloneLocation(dir.resolve("repo"), "https://github.com/example/repo");
 
         SyncSettings settings = WorkflowsWiring.syncSettings(
-                        new SyncProperties(gh.toString(), linear.toString(), "custom.jar"), skeptic, clone)
+                        properties(new SkepticProperties.Sync(gh.toString(), linear.toString(), "custom.jar")), clone)
                 .orElseThrow();
 
         assertThat(settings.ghPath()).isEqualTo(gh);
@@ -89,7 +87,9 @@ class WorkflowsWiringTest {
         assertThat(settings.recorderMainClass()).isEqualTo(RecorderMain.class.getName());
 
         SyncSettings defaults = WorkflowsWiring.syncSettings(
-                        new SyncProperties(gh.toString(), dir.resolve("none").toString(), null), skeptic, clone)
+                        properties(new SkepticProperties.Sync(
+                                gh.toString(), dir.resolve("none").toString(), null)),
+                        clone)
                 .orElseThrow();
         assertThat(defaults.linearPath()).isEmpty();
         assertThat(defaults.recorderClasspath()).isEqualTo(System.getProperty("java.class.path"));
@@ -98,23 +98,31 @@ class WorkflowsWiringTest {
     @Test
     void withoutGhThereAreNoSyncSettings() {
         assertThat(WorkflowsWiring.syncSettings(
-                        new SyncProperties(dir.resolve("no-gh").toString(), null, null),
-                        properties(),
-                        new MainCloneLocation(dir.resolve("repo"), GitWiring.NETSPRING_URL)))
+                        properties(
+                                new SkepticProperties.Sync(dir.resolve("no-gh").toString(), null, null)),
+                        new MainCloneLocation(dir.resolve("repo"), SkepticProperties.NETSPRING_URL)))
                 .isEmpty();
     }
 
     @Test
     void theMainCloneDefaultsToTheDataDirectory() {
         GitWiring git = new GitWiring();
-        assertThat(git.mainCloneLocation(new GitWiring.GitProperties(null, null), properties()))
-                .isEqualTo(new MainCloneLocation(dir.resolve("data/repo"), GitWiring.NETSPRING_URL));
+        assertThat(git.mainCloneLocation(properties(new SkepticProperties.Git(null, null))))
+                .isEqualTo(new MainCloneLocation(dir.resolve("data/repo"), SkepticProperties.NETSPRING_URL));
         assertThat(git.mainCloneLocation(
-                        new GitWiring.GitProperties(dir.resolve("elsewhere"), "https://example.com/r"), properties()))
+                        properties(new SkepticProperties.Git(dir.resolve("elsewhere"), "https://example.com/r"))))
                 .isEqualTo(new MainCloneLocation(dir.resolve("elsewhere"), "https://example.com/r"));
     }
 
-    private SkepticProperties properties() {
+    private SkepticProperties properties(SkepticProperties.Sync sync) {
+        return properties(new SkepticProperties.Git(null, null), sync);
+    }
+
+    private SkepticProperties properties(SkepticProperties.Git git) {
+        return properties(git, new SkepticProperties.Sync(null, null, null));
+    }
+
+    private SkepticProperties properties(SkepticProperties.Git git, SkepticProperties.Sync sync) {
         return new SkepticProperties(
                 dir.resolve("data"),
                 dir.resolve("runs"),
@@ -123,7 +131,13 @@ class WorkflowsWiringTest {
                 dir.resolve("netspring"),
                 BigDecimal.TEN,
                 Map.of(),
-                new SkepticProperties.Security("default-src 'self'"));
+                new SkepticProperties.Security("default-src 'self'"),
+                git,
+                sync,
+                SkepticProperties.Mcp.defaults(),
+                new SkepticProperties.Review(
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                new SkepticProperties.Vertex(null, null));
     }
 
     private static Path file(Path path, String permissions) throws IOException {

@@ -18,7 +18,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Only answers requests from this machine (DESIGN §14.2).
  *
- * <p>Binding to 127.0.0.1 keeps other machines out, but not other web pages: any site open in the browser can send
+ * <p>Every request must come from a loopback peer address, whatever {@code server.address} says. Binding to
+ * 127.0.0.1 keeps other machines out, but not other web pages: any site open in the browser can send
  * requests to loopback. A DNS rebinding site makes its own name resolve to 127.0.0.1 and can then read the responses
  * too, so every request must name a loopback host.
  *
@@ -49,6 +50,12 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
 
     /** Why the request is refused, null when it may go on. */
     private static @org.jspecify.annotations.Nullable String rejection(HttpServletRequest request) {
+        // The peer first: the bind address can be overridden in the user's config, and then a LAN peer could name
+        // a loopback Host. Never a forwarding header
+        if (!isLoopbackPeer(request.getRemoteAddr())) {
+            return "peer " + request.getRemoteAddr() + " is not loopback";
+        }
+
         String host = request.getHeader("Host");
         // Browsers always send Host. Without one, the server name is the address the request came in on.
         String hostname = hostname(host != null ? host : request.getServerName());
@@ -70,6 +77,18 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
         }
 
         return null;
+    }
+
+    /** Whether the TCP peer is this machine: an IP literal in 127.0.0.0/8 or {@code ::1}, never a name. */
+    static boolean isLoopbackPeer(@org.jspecify.annotations.Nullable String remoteAddress) {
+        if (remoteAddress == null || remoteAddress.isBlank()) {
+            return false;
+        }
+        try {
+            return java.net.InetAddress.ofLiteral(remoteAddress).isLoopbackAddress();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** The host of a Host header without its port, lower case. IPv6 addresses keep their brackets. */

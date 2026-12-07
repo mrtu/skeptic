@@ -8,6 +8,7 @@ import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.jobs.EnqueueRequest;
+import dev.joao.skeptic.jobs.Enqueued;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobFilter;
@@ -16,14 +17,11 @@ import dev.joao.skeptic.jobs.StageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
-import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -75,47 +73,35 @@ public class JobsController {
         JobFilter filter = new JobFilter(
                 pr == null ? OptionalInt.empty() : OptionalInt.of(pr),
                 Optional.ofNullable(status).map(JobsController::status));
-        return queue.list(filter).stream()
-                .sorted(NEWEST_FIRST)
-                .limit(limit)
-                .map(JobJson::of)
-                .toList();
+        return queue.latest(filter, limit).stream().map(JobJson::of).toList();
     }
-
-    static final Comparator<Job> NEWEST_FIRST = Comparator.comparing(Job::created)
-            .thenComparing(j -> j.id().value())
-            .reversed();
 
     /**
      * Enqueues a job, 202. An identical job (type, PR, head and params) that is still queued or running is
-     * returned instead, 200. Types without a registered handler are refused.
+     * returned instead, 200, as the queue reports it. Types without a registered handler are refused with the
+     * problem code {@code NO_HANDLER}.
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<JobJson> create(@RequestBody NewJob body) {
         EnqueueRequest request = NewJobs.toRequest(body, snapshots);
         if (handlers.handler(request.type()).isEmpty()) {
-            throw ApiProblems.badRequest("No handler for " + request.type() + " jobs yet");
+            throw ApiProblems.noHandler(request.type());
         }
-        // The queue returns an existing job or a new one. Any job it returns that existed before is a duplicate.
-        JobFilter sameScope = request.prNumber().isPresent()
-                ? JobFilter.forPr(request.prNumber().getAsInt())
-                : JobFilter.all();
-        Set<JobId> before = queue.list(sameScope).stream().map(Job::id).collect(Collectors.toSet());
-        Job job = queue.enqueue(request);
-        HttpStatus status = before.contains(job.id()) ? HttpStatus.OK : HttpStatus.ACCEPTED;
-        return ResponseEntity.status(status).body(JobJson.of(job));
+        Enqueued enqueued = queue.submit(request);
+        HttpStatus status = enqueued.created() ? HttpStatus.ACCEPTED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(JobJson.of(enqueued.job()));
     }
 
     @GetMapping("/{id}")
     public JobDetail get(@PathVariable("id") String id) {
         Job job = find(id);
-        List<JobJson.Event> all =
-                events.after(job.id(), 0).stream().map(JobJson.Event::of).toList();
         return JobDetail.of(
                 job,
                 params(job.params()),
                 stages(job, handlers.stages(job.type()), queue.stages(job.id())),
-                all.subList(Math.max(0, all.size() - RECENT_EVENTS), all.size()));
+                events.latest(job.id(), RECENT_EVENTS).stream()
+                        .map(JobJson.Event::of)
+                        .toList());
     }
 
     /** Cancels a queued or running job, 202. A finished job can't be cancelled, 409. */
@@ -139,7 +125,7 @@ public class JobsController {
             throw ApiProblems.conflict(job.type() + " jobs are not resumed by hand, only AI jobs are");
         }
         if (handlers.handler(job.type()).isEmpty()) {
-            throw ApiProblems.conflict("No handler for " + job.type() + " jobs yet, so the job can't resume");
+            throw ApiProblems.noHandlerToResume(job.type());
         }
         if (!queue.resume(job.id())) {
             throw ApiProblems.conflict("Job " + id + " is " + current(job).status() + " and can't resume");

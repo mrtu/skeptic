@@ -260,6 +260,10 @@ class JobsApiTest {
         Api.Response ai = api.post("/api/jobs/{id}/resume", "/api/jobs/" + review.id() + "/resume", null);
         assertThat(ai.status()).isEqualTo(409);
         assertThat(ai.json().get("detail").asString()).contains("No handler for REVIEW");
+        assertThat(ai.json().get("code").asString()).isEqualTo("NO_HANDLER");
+        Api.Response enqueue = api.post("/api/jobs", "/api/jobs", "{\"type\":\"EXPORT\",\"pr\":1501}");
+        assertThat(enqueue.status()).isEqualTo(400);
+        assertThat(enqueue.json().get("code").asString()).isEqualTo("NO_HANDLER");
         queue.cancel(review.id());
     }
 

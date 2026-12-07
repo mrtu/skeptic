@@ -30,6 +30,37 @@ class LoopbackOnlyFilterTest {
     }
 
     @Test
+    void aPeerOnAnotherMachineIsForbiddenWhateverHostItNames() {
+        // server.address overridden to a LAN address: the peer, not the Host header, says where the request came from
+        for (String peer : java.util.List.of("192.168.1.20", "10.0.0.1", "::ffff:192.168.1.20", "fe80::1", "")) {
+            assertThat(mvc.get()
+                            .uri("/api/meta")
+                            .header("Host", "localhost:7779")
+                            .with(request -> {
+                                request.setRemoteAddr(peer);
+                                return request;
+                            }))
+                    .as(peer)
+                    .hasStatus(HttpStatus.FORBIDDEN);
+        }
+        for (String peer : java.util.List.of("127.0.0.1", "127.0.0.2", "::1", "0:0:0:0:0:0:0:1")) {
+            assertThat(mvc.get()
+                            .uri("/api/meta")
+                            .header("Host", "localhost:7779")
+                            .with(request -> {
+                                request.setRemoteAddr(peer);
+                                return request;
+                            }))
+                    .as(peer)
+                    .hasStatusOk();
+        }
+        assertThat(LoopbackOnlyFilter.isLoopbackPeer(null)).isFalse();
+        assertThat(LoopbackOnlyFilter.isLoopbackPeer("localhost"))
+                .as("a name, not an address")
+                .isFalse();
+    }
+
+    @Test
     void withoutAHostHeaderTheServerNameDecides() {
         // GET requests don't need the session token
         assertThat(mvc.get().uri("http://127.0.0.1/api/meta")).hasStatusOk();

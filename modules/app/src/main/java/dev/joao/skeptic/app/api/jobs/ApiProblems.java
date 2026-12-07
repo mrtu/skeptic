@@ -1,5 +1,6 @@
 package dev.joao.skeptic.app.api.jobs;
 
+import dev.joao.skeptic.core.job.JobType;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
@@ -32,6 +33,26 @@ public class ApiProblems extends ResponseEntityExceptionHandler {
 
     public static ErrorResponseException conflict(String detail) {
         return problem(HttpStatus.CONFLICT, detail);
+    }
+
+    /** The {@code code} of a problem that clients act on, in the contract's {@code Problem}. */
+    public static final String CODE = "code";
+
+    /** No handler runs this job type in this app, so it can't be enqueued: 400 {@code NO_HANDLER}. */
+    public static ErrorResponseException noHandler(JobType type) {
+        return coded(HttpStatus.BAD_REQUEST, "NO_HANDLER", "No handler for " + type + " jobs yet");
+    }
+
+    /** No handler runs this job type, so the job can't resume: 409 {@code NO_HANDLER}. */
+    public static ErrorResponseException noHandlerToResume(JobType type) {
+        return coded(
+                HttpStatus.CONFLICT, "NO_HANDLER", "No handler for " + type + " jobs yet, so the job can't resume");
+    }
+
+    private static ErrorResponseException coded(HttpStatus status, String code, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setProperty(CODE, code);
+        return new ErrorResponseException(status, problem, null);
     }
 
     private static ErrorResponseException problem(HttpStatus status, String detail) {

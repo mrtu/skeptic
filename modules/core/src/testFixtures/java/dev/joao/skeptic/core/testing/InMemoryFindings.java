@@ -16,6 +16,7 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -43,6 +44,8 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     private final Map<FindingKey, FindingView> findings = new LinkedHashMap<>();
     private final List<DispositionSubmission> dispositions = new ArrayList<>();
     private final List<HintSubmission> hints = new ArrayList<>();
+    private final Map<JobId, Map<dev.joao.skeptic.core.model.FindingFileId, FindingSubmission>> submissions =
+            new LinkedHashMap<>();
 
     public InMemoryFindings(GitObjects git, DiffSource diffs, UlidGenerator ids) {
         this.git = git;
@@ -75,10 +78,11 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         if (!errors.isEmpty()) {
             return new SubmissionResult.Rejected(errors);
         }
-        Optional<FindingKey> existing = findings.values().stream()
-                .filter(f -> f.fileId().equals(Optional.of(s.id())) && f.origin() == FindingOrigin.SUBMISSION)
-                .map(FindingView::key)
+        // One finding per file id per PR (DESIGN D8): a resubmission or a re-review keeps the key
+        Optional<FindingView> current = findings.values().stream()
+                .filter(f -> f.pr().equals(scope.pr()) && f.fileId().equals(Optional.of(s.id())))
                 .findFirst();
+        Optional<FindingKey> existing = current.map(FindingView::key);
         FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
         List<Anchor> anchors = s.anchors().stream()
                 .map(a -> {
@@ -105,10 +109,11 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
                         s.severity(),
                         s.title(),
                         s.introduced(),
-                        FindingOrigin.SUBMISSION,
-                        FindingStatus.DRAFT,
+                        current.map(FindingView::origin).orElse(FindingOrigin.SUBMISSION),
+                        current.map(FindingView::status).orElse(FindingStatus.DRAFT),
                         anchors,
                         s.flow()));
+        submissions.computeIfAbsent(scope.job(), j -> new LinkedHashMap<>()).put(s.id(), s);
         return new SubmissionResult.Accepted(key.value());
     }
 
@@ -214,6 +219,11 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         return dispositions.stream()
                 .filter(d -> d.id().pr().equals(pr))
                 .collect(LinkedHashMap::new, (map, d) -> map.put(d.id(), d.disposition()), LinkedHashMap::putAll);
+    }
+
+    @Override
+    public synchronized List<FindingSubmission> submissions(JobId job) {
+        return List.copyOf(submissions.getOrDefault(job, Map.of()).values());
     }
 
     public synchronized List<DispositionSubmission> dispositions() {

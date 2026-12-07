@@ -2,6 +2,7 @@ package dev.joao.skeptic.app.mcp;
 
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -15,11 +16,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 
 /**
- * Runs tool calls with a timeout and a cap on how many run at once. Whatever goes wrong becomes a tool error the
- * agent can read, never an exception or a stack trace.
+ * Runs tool calls with a timeout, a cap on how many run at once, and a share of that cap per token. Whatever goes
+ * wrong becomes a tool error the agent can read, never an exception or a stack trace.
  *
- * <p>A call that times out is interrupted. It keeps its slot until it actually returns, so handlers that ignore the
- * interrupt can't pile up beyond {@code maxConcurrentCalls}.
+ * <p>A call that times out is interrupted. It keeps its slots until it actually returns, so handlers that ignore the
+ * interrupt can't pile up beyond {@code maxConcurrentCalls}, and one token's slow calls can't take more than its
+ * share: other tokens keep the rest. The agent is told that a timed-out call may still complete.
  */
 @Slf4j
 public final class ToolCallRunner implements AutoCloseable {
@@ -30,22 +32,46 @@ public final class ToolCallRunner implements AutoCloseable {
 
     private final Duration timeout;
     private final Semaphore slots;
+    private final int perToken;
+    private final ConcurrentHashMap<String, Semaphore> tokenSlots = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public ToolCallRunner(Duration timeout, int maxConcurrentCalls) {
+        this(timeout, maxConcurrentCalls, maxConcurrentCalls);
+    }
+
+    /**
+     * @param maxConcurrentCalls calls running at once across all tokens
+     * @param maxCallsPerToken calls one token may have running at once, at most {@code maxConcurrentCalls}
+     */
+    public ToolCallRunner(Duration timeout, int maxConcurrentCalls, int maxCallsPerToken) {
+        if (maxCallsPerToken < 1 || maxCallsPerToken > maxConcurrentCalls) {
+            throw new IllegalArgumentException("maxCallsPerToken must be between 1 and maxConcurrentCalls");
+        }
         this.timeout = timeout;
         this.slots = new Semaphore(maxConcurrentCalls);
+        this.perToken = maxCallsPerToken;
     }
 
     /**
      * Runs {@code call} on its own thread and waits at most the timeout.
      *
+     * @param token whose share the call counts against, the job of the bearer token
      * @param tool the registered tool name, for the log
      */
-    public ToolResult run(String tool, Supplier<ToolResult> call) {
+    public ToolResult run(String token, String tool, Supplier<ToolResult> call) {
+        Semaphore mine = tokenSlots.computeIfAbsent(token, t -> new Semaphore(perToken));
+        if (!mine.tryAcquire()) {
+            return ToolResult.error(BUSY, "This job has too many tool calls running. Wait for one to return.");
+        }
         if (!slots.tryAcquire()) {
+            mine.release();
             return ToolResult.error(BUSY, "Too many tool calls are running. Try again shortly.");
         }
+        Runnable releaseSlots = () -> {
+            slots.release();
+            mine.release();
+        };
         var mdc = MDC.getCopyOfContextMap();
         // Claimed by whichever comes first: the task starting, or a cancel before it started. The claimant releases.
         AtomicBoolean claimed = new AtomicBoolean();
@@ -62,11 +88,11 @@ public final class ToolCallRunner implements AutoCloseable {
                     return call.get();
                 } finally {
                     MDC.clear();
-                    slots.release();
+                    releaseSlots.run();
                 }
             });
         } catch (RuntimeException e) {
-            release(claimed);
+            release(claimed, releaseSlots);
             log.warn("Tool {} could not start", tool, e);
             return internalError();
         }
@@ -74,24 +100,27 @@ public final class ToolCallRunner implements AutoCloseable {
             return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
-            release(claimed);
+            release(claimed, releaseSlots);
             log.warn("Tool {} timed out after {}", tool, timeout);
-            return ToolResult.error(TIMEOUT, "The tool did not finish within " + timeout.toMillis() + " ms.");
+            return ToolResult.error(
+                    TIMEOUT,
+                    "The tool did not finish within " + timeout.toMillis() + " ms. It may still complete: a submission"
+                            + " may have been stored, and submitting the same id again replaces it.");
         } catch (ExecutionException e) {
             log.warn("Tool {} failed", tool, e.getCause());
             return internalError();
         } catch (InterruptedException e) {
             future.cancel(true);
-            release(claimed);
+            release(claimed, releaseSlots);
             Thread.currentThread().interrupt();
             return internalError();
         }
     }
 
-    /** Releases the slot of a task that never started. A started task releases its own slot when it returns. */
-    private void release(AtomicBoolean claimed) {
+    /** Releases the slots of a task that never started. A started task releases its own slots when it returns. */
+    private static void release(AtomicBoolean claimed, Runnable releaseSlots) {
         if (claimed.compareAndSet(false, true)) {
-            slots.release();
+            releaseSlots.run();
         }
     }
 

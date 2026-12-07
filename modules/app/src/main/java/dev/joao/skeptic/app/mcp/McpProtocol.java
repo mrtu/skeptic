@@ -164,7 +164,7 @@ public final class McpProtocol {
         }
         JsonNode args = arguments;
         long started = System.nanoTime();
-        ToolResult outcome = runner.run(tool, () -> tools.call(scope, tool, args));
+        ToolResult outcome = runner.run(scope.job().value(), tool, () -> tools.call(scope, tool, args));
         log.info(
                 "MCP {} for job {}: {} in {} ms",
                 tool,

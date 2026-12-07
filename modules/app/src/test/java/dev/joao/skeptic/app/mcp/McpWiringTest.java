@@ -4,6 +4,7 @@ import static dev.joao.skeptic.app.mcp.McpTestBeans.GIT;
 import static dev.joao.skeptic.app.mcp.McpTestBeans.SCOPE_A;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.McpWiring;
 import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.SubmissionSink;
@@ -42,11 +43,19 @@ class McpWiringTest {
 
     private static final MutableClock CLOCK = new MutableClock();
 
-    private final ApplicationContextRunner context =
-            new ApplicationContextRunner().withUserConfiguration(Base.class, McpWiring.class);
+    private final ApplicationContextRunner context = new ApplicationContextRunner()
+            .withUserConfiguration(Base.class, McpWiring.class)
+            .withPropertyValues(
+                    "skeptic.data-dir=/tmp/skeptic-mcp",
+                    "skeptic.run-root=/tmp/skeptic-mcp/runs",
+                    "skeptic.skill-dir=/tmp/skeptic-mcp/skill",
+                    "skeptic.corpus-dir=/tmp/skeptic-mcp/corpus",
+                    "skeptic.netspring-clone=/tmp/skeptic-mcp/netspring",
+                    "skeptic.cost-cap=5",
+                    "skeptic.security.content-security-policy=default-src 'self'");
 
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(McpProperties.class)
+    @EnableConfigurationProperties(SkepticProperties.class)
     static class Base {
         @Bean
         Clock clock() {
@@ -141,14 +150,17 @@ class McpWiringTest {
     @Test
     void limitsHaveDefaultsAndCanBeSet() {
         context.run(ctx -> {
-            McpProperties properties = ctx.getBean(McpProperties.class);
+            SkepticProperties.Mcp properties =
+                    ctx.getBean(SkepticProperties.class).mcp();
             assertThat(properties.maxRequestSize()).isEqualTo(DataSize.ofMegabytes(1));
             assertThat(properties.callTimeout()).isEqualTo(Duration.ofSeconds(30));
             assertThat(properties.maxConcurrentCalls()).isEqualTo(8);
+            assertThat(properties.maxCallsPerToken()).isEqualTo(4);
         });
         context.withPropertyValues("skeptic.mcp.max-request-size=2KB", "skeptic.mcp.call-timeout=5s")
                 .run(ctx -> {
-                    McpProperties properties = ctx.getBean(McpProperties.class);
+                    SkepticProperties.Mcp properties =
+                            ctx.getBean(SkepticProperties.class).mcp();
                     assertThat(properties.maxRequestSize()).isEqualTo(DataSize.ofKilobytes(2));
                     assertThat(properties.callTimeout()).isEqualTo(Duration.ofSeconds(5));
                 });
@@ -161,6 +173,8 @@ class McpWiringTest {
         context.withPropertyValues("skeptic.mcp.call-timeout=0s")
                 .run(ctx -> assertThat(ctx).hasFailed());
         context.withPropertyValues("skeptic.mcp.max-request-size=0B")
+                .run(ctx -> assertThat(ctx).hasFailed());
+        context.withPropertyValues("skeptic.mcp.max-calls-per-token=9")
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 

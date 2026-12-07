@@ -1,5 +1,6 @@
 package dev.joao.skeptic.app.mcp;
 
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,11 +40,12 @@ public class McpController {
     private final McpJson json;
     private final long maxRequestBytes;
 
-    public McpController(BearerAuthenticator authenticator, McpProtocol protocol, McpJson json, McpProperties limits) {
+    public McpController(
+            BearerAuthenticator authenticator, McpProtocol protocol, McpJson json, SkepticProperties properties) {
         this.authenticator = authenticator;
         this.protocol = protocol;
         this.json = json;
-        this.maxRequestBytes = limits.maxRequestSize().toBytes();
+        this.maxRequestBytes = properties.mcp().maxRequestSize().toBytes();
     }
 
     @RequestMapping(PATH)

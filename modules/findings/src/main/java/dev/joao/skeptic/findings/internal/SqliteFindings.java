@@ -17,6 +17,7 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -95,9 +96,10 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                 return new SubmissionResult.Rejected(errors);
             }
 
-            Optional<FindingKey> existing = jdbc.sql(
-                            "SELECT key FROM finding WHERE pr_number = ? AND file_id = ? AND origin = ?")
-                    .params(scope.pr().value(), s.id().toString(), FindingOrigin.SUBMISSION.name())
+            // One finding per file id per PR (DESIGN D8): a resubmission, or a finding of an earlier review that this
+            // job submits again, keeps its key, origin and status
+            Optional<FindingKey> existing = jdbc.sql("SELECT key FROM finding WHERE pr_number = ? AND file_id = ?")
+                    .params(scope.pr().value(), s.id().toString())
                     .query((rs, rowNum) -> FindingKey.of(rs.getString("key")))
                     .optional();
 
@@ -175,8 +177,31 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                         .update();
             }
 
+            jdbc.sql("""
+                            INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json)
+                            VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM finding_submission WHERE job_id = ?),
+                                ?, ?)
+                            ON CONFLICT (job_id, file_id) DO UPDATE SET
+                                finding_key = excluded.finding_key,
+                                submission_json = excluded.submission_json
+                            """)
+                    .param(scope.job().value())
+                    .param(s.id().toString())
+                    .param(scope.job().value())
+                    .param(key.value())
+                    .param(SubmissionJson.encode(s))
+                    .update();
+
             return new SubmissionResult.Accepted(key.value());
         });
+    }
+
+    @Override
+    public List<FindingSubmission> submissions(JobId job) {
+        return jdbc.sql("SELECT submission_json FROM finding_submission WHERE job_id = ? ORDER BY position")
+                .param(job.value())
+                .query((rs, row) -> SubmissionJson.decode(rs.getString(1)))
+                .list();
     }
 
     @Override
@@ -354,7 +379,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
             Optional<FindingFileId> fileId,
             dev.joao.skeptic.core.model.Severity severity,
             String title,
-            dev.joao.skeptic.core.model.Introduced introduced,
+            Optional<dev.joao.skeptic.core.model.Introduced> introduced,
             FindingOrigin origin,
             FindingStatus status) {}
 
@@ -370,9 +395,10 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                     dev.joao.skeptic.core.model.Severity severity =
                             dev.joao.skeptic.core.model.Severity.valueOf(rs.getString("current_severity"));
                     String title = rs.getString("title");
-                    dev.joao.skeptic.core.model.Introduced introduced =
-                            dev.joao.skeptic.core.model.Introduced.valueOf(rs.getString("introduced"));
-                    FindingOrigin origin = FindingOrigin.valueOf(rs.getString("origin"));
+                    Optional<dev.joao.skeptic.core.model.Introduced> introduced = Optional.ofNullable(
+                                    rs.getString("introduced"))
+                            .map(dev.joao.skeptic.core.model.Introduced::valueOf);
+                    FindingOrigin origin = origin(rs.getString("origin"));
                     FindingStatus status = FindingStatus.valueOf(rs.getString("status"));
 
                     return new FindingData(pr, fileId, severity, title, introduced, origin, status);
@@ -385,6 +411,18 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
             return new FindingView(
                     key, d.pr, d.fileId, d.severity, d.title, d.introduced, d.origin, d.status, anchors, flow);
         });
+    }
+
+    /**
+     * The stored origin. Rows the merger wrote carry its merge origin: {@code BOTH} and {@code FILE_ONLY} are in the
+     * file, {@code NOT_IN_FILE} was only submitted.
+     */
+    static FindingOrigin origin(String stored) {
+        return switch (stored) {
+            case "BOTH", "FILE_ONLY" -> FindingOrigin.FILE;
+            case "NOT_IN_FILE" -> FindingOrigin.SUBMISSION;
+            default -> FindingOrigin.valueOf(stored);
+        };
     }
 
     private List<Anchor> loadAnchors(FindingKey key) {

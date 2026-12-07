@@ -13,12 +13,18 @@ import java.util.Optional;
 public interface JobQueue extends AutoCloseable {
 
     /**
-     * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) already exists and is not terminal,
-     * returns that job. Otherwise creates a new job.
+     * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) is queued, running, or cancelled while
+     * its handler still runs, returns that job. Otherwise creates a new one. Jobs that ended in any other way,
+     * {@code NEEDS_ATTENTION}, {@code INTERRUPTED} and {@code BUDGET_EXCEEDED} included, don't block a new job.
      *
-     * @return the enqueued or existing job
+     * @return the job and whether it was created
      */
-    Job enqueue(EnqueueRequest request);
+    Enqueued submit(EnqueueRequest request);
+
+    /** {@link #submit} without saying whether the job is new. */
+    default Job enqueue(EnqueueRequest request) {
+        return submit(request).job();
+    }
 
     /**
      * Find a job by id.
@@ -30,16 +36,21 @@ public interface JobQueue extends AutoCloseable {
      */
     List<Job> list(JobFilter filter);
 
+    /** The newest {@code limit} jobs matching the filter, newest first (by creation time, then id). */
+    List<Job> latest(JobFilter filter, int limit);
+
     /**
-     * Cancel a running or queued job. Cancelled jobs transition to CANCELLED. Running jobs set a flag
-     * that handlers observe via {@link JobContext#isCancelled()}.
+     * Cancel a running or queued job. The status moves to CANCELLED only from QUEUED or RUNNING, in one conditional
+     * update, so a job that has just ended keeps its status. A running handler then sees
+     * {@link JobContext#isCancelled()}.
      *
-     * @return true if the job was cancelled, false if it was already terminal
+     * @return true if the job was cancelled, false if it was unknown or had already ended
      */
     boolean cancel(JobId id);
 
     /**
-     * Resume a job that is in BUDGET_EXCEEDED state, if budget now permits.
+     * Resume a job that is in BUDGET_EXCEEDED state, if budget now permits. The job is queued again with the next
+     * attempt number, and its handler runs again with the same job id.
      *
      * @return true if the job was re-queued, false otherwise
      */
@@ -59,7 +70,9 @@ public interface JobQueue extends AutoCloseable {
     void start();
 
     /**
-     * Stop the executors and wait for running jobs to finish or reach INTERRUPTED state.
+     * Stop the workers: running jobs become INTERRUPTED, every running handler is cancelled through
+     * {@link JobContext#isCancelled()}, and the call waits for the handlers to return. Handlers still running after
+     * a grace period are interrupted.
      */
     @Override
     void close();

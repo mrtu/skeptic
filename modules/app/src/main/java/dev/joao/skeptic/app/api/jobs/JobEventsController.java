@@ -6,15 +6,20 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobEventStream;
+import dev.joao.skeptic.jobs.JobOutcome;
 import dev.joao.skeptic.jobs.JobQueue;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,6 +40,15 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * <p>Events after {@code Last-Event-ID} are replayed from the store first. Every send reads the store from the
  * last sequence sent, so live events arrive in order without duplicates or gaps. The listener only schedules a
  * read: it never blocks the job's thread.
+ *
+ * <p>The queue stores a terminal status and its event in one transaction. A send reads the status before the
+ * events, so once it sees a terminal status it also reads the event that recorded it. A job that ends while the
+ * stream is open ends the stream only after an event of a terminal type was sent, and not followed by a
+ * {@code resumed} or {@code requeued} event. One that had ended before the
+ * stream opened ends it after the replay.
+ *
+ * <p>Each stream sends on its own virtual thread, at most one at a time, so a client that stops reading holds up
+ * only its own stream.
  */
 @Slf4j
 @RestController
@@ -43,20 +57,33 @@ public class JobEventsController implements DisposableBean {
     /** A stream that stays open this long is closed. The browser reconnects with {@code Last-Event-ID}. */
     static final Duration STREAM_TIMEOUT = Duration.ofMinutes(30);
 
-    /**
-     * The queue sets a terminal status just before it emits the terminal event. Once a terminal status is seen the
-     * stream waits this long for that last event before it ends.
-     */
-    static final Duration END_GRACE = Duration.ofMillis(200);
+    /** Event types that record a job's ending, one per terminal status. */
+    static final Set<String> TERMINAL_EVENTS = Arrays.stream(JobStatus.values())
+            .filter(JobStatus::isTerminal)
+            .map(JobOutcome::eventType)
+            .collect(Collectors.toUnmodifiableSet());
+
+    /** Event types that put an ended job back in the queue: {@code JobQueue.resume} and start-up recovery. */
+    static final Set<String> REQUEUE_EVENTS = Set.of("resumed", "requeued");
 
     private final JobQueue queue;
     private final JobEventStream events;
-    private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(
-            4, Thread.ofVirtual().name("job-sse-", 0).factory());
+    private final ExecutorService executor;
 
+    @Autowired
     public JobEventsController(JobQueue queue, JobEventStream events) {
+        this(
+                queue,
+                events,
+                Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("job-sse-", 0).factory()));
+    }
+
+    /** With the executor that runs the sends, for tests. */
+    JobEventsController(JobQueue queue, JobEventStream events, ExecutorService executor) {
         this.queue = queue;
         this.events = events;
+        this.executor = executor;
     }
 
     @GetMapping(path = "/api/jobs/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -67,9 +94,13 @@ public class JobEventsController implements DisposableBean {
             throw ApiProblems.notFound("No job " + id);
         }
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT.toMillis());
-        Relay relay = new Relay(JobId.of(id), emitter, lastEventId(last));
-        relay.open();
+        open(JobId.of(id), emitter, lastEventId(last));
         return emitter;
+    }
+
+    /** Starts relaying the job's events to the emitter, after sequence {@code lastSent}. */
+    void open(JobId job, SseEmitter emitter, long lastSent) {
+        new Relay(job, emitter, lastSent).open();
     }
 
     /** A sequence number, or 0 (replay everything) when the header is absent or not a number. */
@@ -89,15 +120,23 @@ public class JobEventsController implements DisposableBean {
         executor.shutdownNow();
     }
 
-    /** One open stream. */
+    /** One open stream. Its sends run one at a time on the executor, never on the job's thread. */
     private final class Relay {
         private final JobId job;
         private final SseEmitter emitter;
+        /** Pending requests for a send. The request that takes it from 0 starts the drain. */
+        private final AtomicInteger requests = new AtomicInteger();
+
+        // Touched only by the drain, which runs one at a time
         private long lastSent;
+        /** A terminal event was sent and no event that re-queues the job came after it. */
+        private boolean terminalEventSent;
+
+        private boolean firstSend = true;
         private @Nullable JobStatus lastStatus;
-        private boolean ending;
-        private boolean done;
-        private JobEventStream.@Nullable Subscription subscription;
+
+        private volatile boolean done;
+        private volatile JobEventStream.@Nullable Subscription subscription;
 
         Relay(JobId job, SseEmitter emitter, long lastSent) {
             this.job = job;
@@ -111,38 +150,61 @@ public class JobEventsController implements DisposableBean {
             emitter.onError(e -> stop());
             // Subscribe before the first read, so nothing emitted in between is missed
             subscription = events.subscribe(this::onEvent);
-            executor.execute(this::pump);
+            schedule();
         }
 
         private void onEvent(JobEvent event) {
             if (event.job().equals(job)) {
-                executor.execute(this::pump);
+                schedule();
             }
         }
 
-        private synchronized void pump() {
+        private void schedule() {
+            if (requests.getAndIncrement() == 0) {
+                try {
+                    executor.execute(this::drain);
+                } catch (RuntimeException e) {
+                    // The app is stopping
+                    stop();
+                }
+            }
+        }
+
+        private void drain() {
+            int handled;
+            do {
+                handled = requests.get();
+                send();
+            } while (requests.addAndGet(-handled) != 0);
+        }
+
+        private void send() {
             if (done) {
                 return;
             }
             try {
+                // The status first: a terminal status read here means its event is stored, see the class comment
+                Job current = queue.findById(job).orElseThrow();
                 for (JobEvent event : events.after(job, lastSent)) {
                     emitter.send(SseEmitter.event()
                             .id(Long.toString(event.sequence()))
                             .name("job-event")
                             .data(JobJson.Event.of(event), MediaType.APPLICATION_JSON));
                     lastSent = event.sequence();
+                    if (TERMINAL_EVENTS.contains(event.type())) {
+                        terminalEventSent = true;
+                    } else if (REQUEUE_EVENTS.contains(event.type())) {
+                        // The ending before this belongs to an earlier attempt: a resume, or a requeue at start-up
+                        terminalEventSent = false;
+                    }
                 }
-                Job current = queue.findById(job).orElseThrow();
                 if (current.status() != lastStatus) {
                     emitter.send(SseEmitter.event().name("job").data(JobJson.of(current), MediaType.APPLICATION_JSON));
                     lastStatus = current.status();
                 }
-                if (current.status().isTerminal()) {
-                    if (!ending) {
-                        ending = true;
-                        var unused = executor.schedule(this::pump, END_GRACE.toMillis(), TimeUnit.MILLISECONDS);
-                        return;
-                    }
+                boolean endedBeforeOpening = firstSend;
+                firstSend = false;
+                if (current.status().isTerminal() && (endedBeforeOpening || terminalEventSent)) {
                     emitter.send(SseEmitter.event().name("end").data(JobJson.of(current), MediaType.APPLICATION_JSON));
                     stop();
                     emitter.complete();
@@ -158,11 +220,12 @@ public class JobEventsController implements DisposableBean {
             }
         }
 
-        private synchronized void stop() {
+        private void stop() {
             done = true;
-            if (subscription != null) {
-                subscription.close();
+            JobEventStream.Subscription current = subscription;
+            if (current != null) {
                 subscription = null;
+                current.close();
             }
         }
     }

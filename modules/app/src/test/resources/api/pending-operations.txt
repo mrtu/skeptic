@@ -28,5 +28,4 @@ POST /api/overlay/proposals/{id}/reject
 POST /api/overlay/proposals/{id}/replace
 POST /api/prs/{n}/export
 POST /api/prs/{n}/findings
-POST /api/session
 PUT /api/prs/{n}/viewed

@@ -141,4 +141,36 @@ class JobEventsTest {
 
         assertThat(received[0]).isNull();
     }
+
+    @Test
+    void listenersHearOfAnEventInATransactionOnlyAfterTheCommit() {
+        java.util.List<JobEvent> heard = new java.util.concurrent.CopyOnWriteArrayList<>();
+        events.subscribe(heard::add);
+        var transactions = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(db.dataSource()));
+
+        transactions.executeWithoutResult(status -> {
+            events.emit(jobId, "succeeded", "done");
+            assertThat(heard).isEmpty();
+        });
+        assertThat(heard).extracting(JobEvent::type).containsExactly("succeeded");
+
+        transactions.executeWithoutResult(status -> {
+            events.emit(jobId, "failed", "rolled back");
+            status.setRollbackOnly();
+        });
+        assertThat(heard).extracting(JobEvent::type).containsExactly("succeeded");
+        assertThat(events.after(jobId, 0)).extracting(JobEvent::type).containsExactly("succeeded");
+    }
+
+    @Test
+    void latestReturnsTheLastEventsInOrder() {
+        for (int i = 1; i <= 5; i++) {
+            events.emit(jobId, "e" + i, "event " + i);
+        }
+
+        assertThat(events.latest(jobId, 3)).extracting(JobEvent::sequence).containsExactly(3L, 4L, 5L);
+        assertThat(events.latest(jobId, 10)).hasSize(5);
+        assertThat(events.latest(jobId, 0)).isEmpty();
+    }
 }
