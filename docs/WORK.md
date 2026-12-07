@@ -69,6 +69,11 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | ANA-3 | M4 |  | todo |  |  |
 | OVL-1 | M4 |  | todo |  |  |
 | OVL-2 | M4 | yes | todo |  |  |
+| FIX-1 | M1 | yes | in-progress |  | Fable 2a: git diffs, mapping, grep, process output cap |
+| FIX-2 | M1 | yes | in-progress |  | Fable 2a: sync blocker (PR code ran at recording), rebase_check args, base branch, shim |
+| FIX-3 | M1 | yes | in-progress |  | Fable 2a and 2b: mcp read and submit tools, output bounds, contract limits |
+| FIX-4 | M1 | yes | in-progress |  | Fable 2a and 2b: stream parser, runner, canary, process groups |
+| FIX-5 | M1 | yes | in-progress |  | Fable 2b and WF-2, APP-6 requests: queue, SSE, session endpoint, findings merge, config |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
