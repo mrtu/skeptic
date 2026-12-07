@@ -87,6 +87,10 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-7 | M4 |  | todo |  |  |
 | UI-8 | M4 |  | todo |  |  |
 
+## M1 exit
+
+2026-12-07: install, pre-flight canary and three real reviews (18304, 18260, 18315) all succeeded, lint passing, no denials or canary hits, $5.86. Details and open items (side-by-side equivalence with a manual run, a re-review, the UI for cost and denials) in `docs/reviews/m1-exit.md`.
+
 ## Contract change log
 
 - 2026-12-04: `contracts/csp.txt` holds the one CSP value. APP-1 serves it, UI-2's Playwright test reads it.
