@@ -2,7 +2,7 @@
 
 Every live `claude` or Vertex call made while building Skeptic. Cost comes from the `result` event of `--output-format stream-json` (`total_cost_usd`), or the equivalent field. No cap for now (user, 2026-12-04). Keep the running total up to date.
 
-**Running total: $2.4465**
+**Running total: $3.7950**
 
 | Date | WP | Purpose | Model | Effort | Cost (USD) | Input tokens | Output tokens | Duration | Notes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -46,3 +46,4 @@ Every live `claude` or Vertex call made while building Skeptic. Cost comes from 
 | 2026-12-07 | FIX-4 | Live `skeptic`-connected capture through `/mcp` (`fixtures/stream-json/mcp-connected.jsonl`) | claude-haiku-5-5 | - | 0.0036 | - | - | - | MCP connected, one tool call |
 | 2026-12-07 | FIX-8 | `processesThatLeaveClaudesGroupDieWithTheRun` live, three runs (two failed setup) | claude-haiku-5-5 | - | 0.0094 | - | - | - | Detached processes die with the run |
 | 2026-12-07 | M1 exit | Pre-flight canary at install (11 checks passed) | claude-haiku-5-5 | - | 0.0054 | - | - | - | First install, CLI 2.1.322 |
+| 2026-12-07 | M1 exit | Review PR 18304 (first real review through `bin/skeptic`) | claude-opus-5-5 | high | 1.3485 | - | - | 30 turns, ~4 min | Succeeded, lint clean, 3 findings, no denials or canary hits |
