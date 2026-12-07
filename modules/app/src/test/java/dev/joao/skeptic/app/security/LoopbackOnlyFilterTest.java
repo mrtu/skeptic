@@ -105,20 +105,14 @@ class LoopbackOnlyFilterTest {
     @Test
     void mcpEndpointsAreProtected() {
         // /mcp also gets Origin and Sec-Fetch-Site checks
-        assertThat(mvc.post()
-                        .uri("/mcp/endpoint")
-                        .header("Host", "127.0.0.1:7779")
-                        .header("Origin", "https://evil.example"))
+        assertThat(mvc.post().uri("/mcp").header("Host", "127.0.0.1:7779").header("Origin", "https://evil.example"))
                 .hasStatus(HttpStatus.FORBIDDEN);
 
-        assertThat(mvc.post()
-                        .uri("/mcp/endpoint")
-                        .header("Host", "127.0.0.1:7779")
-                        .header("Sec-Fetch-Site", "cross-site"))
+        assertThat(mvc.post().uri("/mcp").header("Host", "127.0.0.1:7779").header("Sec-Fetch-Site", "cross-site"))
                 .hasStatus(HttpStatus.FORBIDDEN);
 
         // Without Origin or Sec-Fetch-*, passes the loopback filter (claude's behaviour)
-        assertThat(mvc.post().uri("/mcp/endpoint").header("Host", "127.0.0.1:7779"))
+        assertThat(mvc.post().uri("/mcp").header("Host", "127.0.0.1:7779"))
                 .hasStatus(HttpStatus.NOT_FOUND); // no handler, but passed the filter
     }
 

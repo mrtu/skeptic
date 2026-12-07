@@ -24,6 +24,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class SessionTokenFilter extends OncePerRequestFilter {
+    private static final org.springframework.web.util.UrlPathHelper PATHS = urlPathHelper();
+
+    private static org.springframework.web.util.UrlPathHelper urlPathHelper() {
+        org.springframework.web.util.UrlPathHelper helper = new org.springframework.web.util.UrlPathHelper();
+        helper.setUrlDecode(true);
+        helper.setRemoveSemicolonContent(true);
+        return helper;
+    }
 
     public static final String HEADER = "X-Skeptic-Session";
     private static final String SESSION_TOKEN = generateToken();
@@ -43,23 +51,19 @@ public class SessionTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String path = request.getRequestURI();
+        // The decoded path, as Spring routes it: the raw URI would let /%6Dcp or /%61pi/... skip a prefix test
+        String path = PATHS.getPathWithinApplication(request);
         String method = request.getMethod();
 
-        // /mcp has its own bearer token check
-        if (path.startsWith("/mcp")) {
-            chain.doFilter(request, response);
-            return;
-        }
-
-        // Only /api/** state-changing requests need the session token (DESIGN §13, §14.2)
-        // GET, HEAD and OPTIONS are read-only and pass through (but still checked by LoopbackOnlyFilter)
-        if (!path.startsWith("/api/")) {
-            chain.doFilter(request, response);
-            return;
-        }
-
+        // Read-only methods pass (LoopbackOnlyFilter still applies to them)
         if ("GET".equals(method) || "HEAD".equals(method) || "OPTIONS".equals(method)) {
+            chain.doFilter(request, response);
+            return;
+        }
+
+        // /mcp has its own bearer token check (APP-5). Every other state-changing request needs the session token,
+        // whatever its path (DESIGN §13, §14.2)
+        if (path.equals("/mcp")) {
             chain.doFilter(request, response);
             return;
         }

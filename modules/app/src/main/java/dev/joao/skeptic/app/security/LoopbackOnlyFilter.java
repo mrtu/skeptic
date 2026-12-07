@@ -56,19 +56,17 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
             return "host " + host + " is not loopback";
         }
 
-        // Check Origin and Sec-Fetch-Site for /api/** and /mcp to reject browser cross-site requests.
-        // Local processes (curl, bin/skeptic, claude) send neither header and pass.
-        String path = request.getRequestURI();
-        if (path.startsWith("/api/") || path.startsWith("/mcp")) {
-            String origin = request.getHeader("Origin");
-            if (origin != null && !isLoopbackOrigin(origin)) {
-                return "origin " + origin + " is not loopback";
-            }
+        // Origin and Sec-Fetch-Site on every path: a path test on the raw URI can be skipped with percent-encoding
+        // (/%61pi/... reaches /api/...), so none is made. Local processes (curl, bin/skeptic, claude) send neither
+        // header and pass.
+        String origin = request.getHeader("Origin");
+        if (origin != null && !isLoopbackOrigin(origin)) {
+            return "origin " + origin + " is not loopback";
+        }
 
-            String fetchSite = request.getHeader("Sec-Fetch-Site");
-            if (fetchSite != null && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite)) {
-                return "Sec-Fetch-Site " + fetchSite + " not allowed";
-            }
+        String fetchSite = request.getHeader("Sec-Fetch-Site");
+        if (fetchSite != null && !"same-origin".equals(fetchSite) && !"none".equals(fetchSite)) {
+            return "Sec-Fetch-Site " + fetchSite + " not allowed";
         }
 
         return null;
