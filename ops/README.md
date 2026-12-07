@@ -10,18 +10,21 @@ Runs Skeptic on the user's Mac as the launchd agent `dev.joao.skeptic` (DESIGN �
 
 Both scripts are idempotent, never use `sudo` and refuse to run as root. `--dry-run` prints each step and changes nothing.
 
-- **Stopping the old agent:** `install.sh` waits up to 40 seconds for it to exit after `launchctl bootout`, longer
-  than launchd's 20-second exit timeout and the app's own wait for running jobs. It then tries
+- **Stopping the old agent:** `install.sh` waits up to 60 seconds for it to exit after `launchctl bootout`, longer
+  than the plist's 45-second `ExitTimeOut` (launchd's SIGKILL) and the app's own wait for running jobs. It then tries
   `launchctl bootstrap` up to 5 times, 2 seconds apart, and stops with the commands that fix a stuck agent if all
   fail.
-- **Uninstall:** if `launchctl bootout` fails, or the agent is still loaded 40 seconds later, `uninstall.sh` stops
+- **Uninstall:** if `launchctl bootout` fails, or the agent is still loaded 60 seconds later, `uninstall.sh` stops
   and removes nothing, so the plist and jar never disappear under a running agent.
 - **Permissions:** `install.sh` makes `~/.skeptic` owner-only (0700) on every run: it holds the database, the logs
   and the run directories with review files and traces.
+- **Stopping the app:** the plist sets `ExitTimeOut` to 45 seconds. On SIGTERM the app gives running jobs 5 seconds
+  to end as INTERRUPTED, then stops every `claude` (SIGTERM, SIGKILL 10 seconds later) while the queue waits up to
+  30 seconds for the handlers (F5-3).
 - **Pre-flight canary:** the plist passes `--skeptic.review.preflight-at-start-up=true`, so the app runs the canary
-  at start-up when the installed `claude` and settings template have no passing result (DESIGN §7.4), and
-  `--skeptic.review.preflight-api=true`, which is now inert because `POST /api/preflight` is always served. Reviews are refused until a canary has
-  passed.
+  at start-up when the ledger has no result for the installed `claude` and settings template (DESIGN §7.4). A failed
+  result is not retried at each start, since each run costs money: `bin/skeptic preflight` runs it again. Reviews
+  are refused until a canary has passed.
 - **Settings schema:** the app reads the Claude settings schema bundled in its jar, so it needs nothing from the
   repository at run time.
 

@@ -18,8 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  * review gate after an install or a CLI upgrade ({@code bin/skeptic preflight}). Takes about a minute. Needs the
  * session token like every other POST.
  *
- * <p>{@code POST /api/preflight} in {@code contracts/openapi.yaml}. The old {@code skeptic.review.preflight-api}
- * switch no longer gates it.
+ * <p>{@code POST /api/preflight} in {@code contracts/openapi.yaml}, always served.
  */
 @RestController
 public class PreflightController {

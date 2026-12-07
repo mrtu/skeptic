@@ -54,9 +54,6 @@ import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -70,31 +67,12 @@ import org.springframework.context.annotation.Configuration;
  * <p>At start-up, review runs a previous process left {@code RUNNING} are marked {@code INTERRUPTED}, so they can
  * be resumed (FIX-6 W3).
  *
- * <p>Settings come from {@code SkepticProperties.review()} and {@code .vertex()}. The keys FIX-6 added
- * ({@code allowed-models}, {@code preflight-at-start-up}, {@code preflight-api}) are in {@link ReviewExtras} until
- * the coordinator moves them there. The review's {@link ClaudeRunner} is a {@link JobsWiring.ProcessOwner}, closed
- * after the queue when the app stops.
+ * <p>Settings come from {@code SkepticProperties.review()} and {@code .vertex()}. The review's {@link ClaudeRunner}
+ * is a {@link JobsWiring.ProcessOwner}, closed when the app stops.
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ReviewWiring.ReviewExtras.class)
 public class ReviewWiring {
-
-    /**
-     * The {@code skeptic.review.*} keys FIX-6 added, bound beside {@code SkepticProperties.Review}.
-     *
-     * @param allowedModels the models a job's params may name, besides {@code skeptic.review.model}
-     * @param preflightAtStartUp run the pre-flight canary at start-up when the installed CLI and settings template
-     *     have no passing result. Off by default, so no test context starts {@code claude}. {@code ops/install.sh}
-     *     turns it on
-     * @param preflightApi serve {@code POST /api/preflight}. Off by default until the operation is in
-     *     {@code contracts/openapi.yaml}. {@code ops/install.sh} turns it on
-     */
-    @ConfigurationProperties("skeptic.review")
-    public record ReviewExtras(
-            @Nullable List<String> allowedModels,
-            @Nullable Boolean preflightAtStartUp,
-            @Nullable Boolean preflightApi) {}
 
     /**
      * {@code claude} and everything a run of it needs, shared by the review handler and the pre-flight canary.
@@ -120,57 +98,15 @@ public class ReviewWiring {
             RunDirectoryBuilder runDirectories,
             String schemaSource) {}
 
-    /**
-     * {@code FindingsWiring}'s {@code submissionSink} is the findings store itself, which is also a
-     * {@link FindingQuery}, so without this the context has two {@code FindingQuery} beans and
-     * {@code AnalyseWiring.factsBuilder} can't choose. Until {@code FindingsWiring} narrows it (coordinator request),
-     * the bean is replaced by a view that is only a {@link SubmissionSink}. WF-2's recording wrapper used to hide this.
-     */
-    @Bean
-    static BeanPostProcessor submissionSinkView() {
-        return new BeanPostProcessor() {
-            @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) {
-                if (beanName.equals("submissionSink")
-                        && bean instanceof SubmissionSink sink
-                        && bean instanceof FindingQuery) {
-                    return new SubmissionSinkView(sink);
-                }
-                return bean;
-            }
-        };
-    }
-
-    /** A {@link SubmissionSink} and nothing else. */
-    record SubmissionSinkView(SubmissionSink delegate) implements SubmissionSink {
-        @Override
-        public dev.joao.skeptic.core.finding.SubmissionResult submitFinding(
-                dev.joao.skeptic.core.finding.ReviewScope scope,
-                dev.joao.skeptic.core.finding.FindingSubmission submission) {
-            return delegate.submitFinding(scope, submission);
-        }
-
-        @Override
-        public dev.joao.skeptic.core.finding.SubmissionResult submitDisposition(
-                dev.joao.skeptic.core.finding.ReviewScope scope,
-                dev.joao.skeptic.core.finding.DispositionSubmission submission) {
-            return delegate.submitDisposition(scope, submission);
-        }
-
-        @Override
-        public dev.joao.skeptic.core.finding.SubmissionResult submitHint(
-                dev.joao.skeptic.core.finding.ReviewScope scope,
-                dev.joao.skeptic.core.finding.HintSubmission submission) {
-            return delegate.submitHint(scope, submission);
-        }
-    }
-
     @Bean
     ReviewRuns reviewRuns(DataSource dataSource, FindingQuery findings, MigratedSchema migrated) {
         return ReviewRuns.sqlite(dataSource, findings);
     }
 
-    /** Stops every review run when the app stops, after the queue has interrupted their jobs (DESIGN §5.5). */
+    /**
+     * Stops every review run when the app stops (DESIGN §5.5), once the queue has marked their jobs INTERRUPTED and
+     * at most {@code StopProcessesOnClose.QUEUE_HEAD_START} after it began closing.
+     */
     @Bean
     JobsWiring.ProcessOwner reviewRunnerOwner(ClaudeSetup setup) {
         return () -> setup.claude().ifPresent(c -> c.runner().close());
@@ -253,7 +189,6 @@ public class ReviewWiring {
     /** No bean ({@code null}) when {@code claude} or the settings schema can't be found. */
     @Bean
     JobHandlers.@Nullable Registration reviewRegistration(
-            ReviewExtras extras,
             SkepticProperties skeptic,
             ClaudeSetup setup,
             MainCloneLocation clone,
@@ -296,15 +231,13 @@ public class ReviewWiring {
         ReviewSettings settings = new ReviewSettings(
                 skeptic.runRoot().toAbsolutePath().normalize(),
                 skeptic.skillDir().toAbsolutePath().normalize(),
-                (review.reviewsDir() != null ? review.reviewsDir() : skeptic.corpusDir())
-                        .toAbsolutePath()
-                        .normalize(),
+                skeptic.reviewsDir(),
                 clone.path(),
                 clone.githubUrl(),
                 orDefault(review.mcpUrl(), "http://127.0.0.1:" + port + "/mcp"),
                 orDefault(review.model(), "claude-opus-5-5"),
                 orDefault(review.effort(), "high"),
-                extras.allowedModels() != null ? Set.copyOf(extras.allowedModels()) : Set.of(),
+                review.allowedModels() != null ? Set.copyOf(review.allowedModels()) : Set.of(),
                 review.typeBudgetUsd() != null ? review.typeBudgetUsd() : ReviewSettings.DEFAULT_TYPE_BUDGET,
                 claude.options().maxDuration(),
                 featureKeys(skeptic),

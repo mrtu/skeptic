@@ -7,14 +7,17 @@ import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.GitWiring.MainCloneLocation;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
 import dev.joao.skeptic.core.facts.FactsStore;
+import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.git.MainClone;
+import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.store.ModuleSchema;
 import dev.joao.skeptic.workflows.WorkflowsModule;
+import dev.joao.skeptic.workflows.cleanup.RunDirectoryCleanup;
 import dev.joao.skeptic.workflows.facts.FactsStores;
 import dev.joao.skeptic.workflows.sync.SyncHandler;
 import dev.joao.skeptic.workflows.sync.SyncSettings;
@@ -22,12 +25,14 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.Function;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -54,7 +59,10 @@ public class WorkflowsWiring {
         return FactsStores.sqlite(dataSource);
     }
 
-    /** The sync settings, empty when {@code gh} can't be found. */
+    /**
+     * The sync settings, empty when {@code gh} can't be found. The previous review is read from
+     * {@link SkepticProperties#reviewsDir()}, where the review handler promotes it.
+     */
     static Optional<SyncSettings> syncSettings(SkepticProperties skeptic, MainCloneLocation clone) {
         SkepticProperties.Sync sync = skeptic.sync();
         Function<String, Optional<Path>> onPath = name -> findExecutable(name, System.getenv("PATH"));
@@ -75,7 +83,32 @@ public class WorkflowsWiring {
                 skeptic.runRoot().toAbsolutePath().normalize(),
                 Path.of(System.getProperty("java.home"), "bin", "java"),
                 classpath,
-                RecorderMain.class.getName()));
+                RecorderMain.class.getName(),
+                // The directory reviews are promoted to: a re-review's sync records rebase_check.sh with the
+                // previous review's Base SHA and Reviewed at head rows (X1)
+                Optional.of(skeptic.reviewsDir())));
+    }
+
+    /**
+     * The 30-day expiry of run directories (DESIGN §5.5), swept once a day, first ten minutes after the start so it
+     * never slows the start-up (FIX-9 follow-up).
+     */
+    @Bean
+    DailyTask runDirectoryCleanup(
+            SkepticProperties skeptic,
+            ObjectProvider<JobQueue> queue,
+            PrSnapshots snapshots,
+            FindingQuery findings,
+            DataSource dataSource,
+            Clock clock) {
+        RunDirectoryCleanup cleanup = new RunDirectoryCleanup(new RunDirectoryCleanup.Ports(
+                skeptic.runRoot().toAbsolutePath().normalize(),
+                queue::getObject,
+                snapshots,
+                findings,
+                dataSource,
+                clock));
+        return new DailyTask("run-directory-cleanup", cleanup::sweep, Duration.ofMinutes(10), Duration.ofDays(1));
     }
 
     /** No bean ({@code null}) when {@code gh} can't be found. */

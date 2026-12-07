@@ -103,6 +103,20 @@ class LoopbackOnlyFilterTest {
         assertThat(write()).as("no Origin, as curl sends").hasStatus(HttpStatus.METHOD_NOT_ALLOWED);
     }
 
+    /**
+     * X3, as {@code contracts/openapi.yaml} now says: any loopback host and port in {@code Host} and {@code Origin},
+     * so the Vite dev server's proxy works, and a browser page on another local port is refused on
+     * {@code Sec-Fetch-Site}.
+     */
+    @Test
+    void anyLoopbackPortPassesButAPageOnAnotherLocalPortIsRefused() {
+        assertThat(mvc.get().uri("/api/meta").header("Host", "localhost:8080")).hasStatusOk();
+        assertThat(mvc.get().uri("/api/meta").header("Host", "127.0.0.1:7779").header("Origin", "http://[::1]:5173"))
+                .hasStatusOk();
+        assertThat(write().header("Origin", "http://localhost:3000").header("Sec-Fetch-Site", "same-site"))
+                .hasStatus(HttpStatus.FORBIDDEN);
+    }
+
     @Test
     void writeFromAnotherSiteIsForbiddenEvenWithTheHeader() {
         assertThat(write().header("Origin", "https://evil.example")).hasStatus(HttpStatus.FORBIDDEN);

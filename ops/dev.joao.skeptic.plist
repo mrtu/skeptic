@@ -15,10 +15,9 @@
         <!-- The gh and linear recorder wrappers can't load classes from inside the boot jar: they use the
              unpacked copy next to it -->
         <string>--skeptic.sync.recorder-classpath=@RECORDER_CLASSPATH@</string>
-        <!-- Run the pre-flight canary at start-up when the installed claude and settings template have no passing
-             result, and serve POST /api/preflight for bin/skeptic preflight (DESIGN §7.4) -->
+        <!-- Run the pre-flight canary at start-up when the installed claude and settings template have no result
+             yet (DESIGN §7.4) -->
         <string>--skeptic.review.preflight-at-start-up=true</string>
-        <string>--skeptic.review.preflight-api=true</string>
         <!-- Rolling log file. Console output is dropped -->
         <string>--logging.file.name=@LOG_DIR@/skeptic.log</string>
     </array>
@@ -34,6 +33,10 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- launchd sends SIGKILL this long after SIGTERM (20 s by default). The app stops claude within about 15 s and
+         gives running jobs up to 30 s to end as INTERRUPTED (F5-3) -->
+    <key>ExitTimeOut</key>
+    <integer>45</integer>
     <!-- Unthrottled, like splash: the app runs git, gh and claude for the user -->
     <key>ProcessType</key>
     <string>Interactive</string>

@@ -22,6 +22,9 @@ import org.slf4j.MDC;
  * <p>A call that times out is interrupted. It keeps its slots until it actually returns, so handlers that ignore the
  * interrupt can't pile up beyond {@code maxConcurrentCalls}, and one token's slow calls can't take more than its
  * share: other tokens keep the rest. The agent is told that a timed-out call may still complete.
+ *
+ * <p>A token's share is counted only while it has calls running: the count goes when its last call returns, so a
+ * job whose token was revoked, or that ended, leaves nothing behind (F5-6).
  */
 @Slf4j
 public final class ToolCallRunner implements AutoCloseable {
@@ -33,7 +36,9 @@ public final class ToolCallRunner implements AutoCloseable {
     private final Duration timeout;
     private final Semaphore slots;
     private final int perToken;
-    private final ConcurrentHashMap<String, Semaphore> tokenSlots = new ConcurrentHashMap<>();
+    /** Calls running per token. A token with none has no entry. */
+    private final ConcurrentHashMap<String, Integer> tokenCalls = new ConcurrentHashMap<>();
+
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public ToolCallRunner(Duration timeout, int maxConcurrentCalls) {
@@ -60,17 +65,16 @@ public final class ToolCallRunner implements AutoCloseable {
      * @param tool the registered tool name, for the log
      */
     public ToolResult run(String token, String tool, Supplier<ToolResult> call) {
-        Semaphore mine = tokenSlots.computeIfAbsent(token, t -> new Semaphore(perToken));
-        if (!mine.tryAcquire()) {
+        if (!acquireShare(token)) {
             return ToolResult.error(BUSY, "This job has too many tool calls running. Wait for one to return.");
         }
         if (!slots.tryAcquire()) {
-            mine.release();
+            releaseShare(token);
             return ToolResult.error(BUSY, "Too many tool calls are running. Try again shortly.");
         }
         Runnable releaseSlots = () -> {
             slots.release();
-            mine.release();
+            releaseShare(token);
         };
         var mdc = MDC.getCopyOfContextMap();
         // Claimed by whichever comes first: the task starting, or a cancel before it started. The claimant releases.
@@ -115,6 +119,30 @@ public final class ToolCallRunner implements AutoCloseable {
             Thread.currentThread().interrupt();
             return internalError();
         }
+    }
+
+    /** Counts a call against the token's share, false when the share is used up. */
+    private boolean acquireShare(String token) {
+        boolean[] acquired = {false};
+        tokenCalls.compute(token, (t, running) -> {
+            int now = running == null ? 0 : running;
+            if (now >= perToken) {
+                return running;
+            }
+            acquired[0] = true;
+            return now + 1;
+        });
+        return acquired[0];
+    }
+
+    /** Gives a call's share back. The token's entry goes with its last running call. */
+    private void releaseShare(String token) {
+        tokenCalls.computeIfPresent(token, (t, running) -> running <= 1 ? null : running - 1);
+    }
+
+    /** The tokens with calls running, for tests. */
+    int tokensWithCallsRunning() {
+        return tokenCalls.size();
     }
 
     /** Releases the slots of a task that never started. A started task releases its own slots when it returns. */

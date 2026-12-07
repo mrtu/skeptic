@@ -1,0 +1,298 @@
+package dev.joao.skeptic.app.wiring;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
+import dev.joao.skeptic.app.api.jobs.Api;
+import dev.joao.skeptic.app.mcp.McpProtocol;
+import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.job.JobStatus;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.pr.PrSnapshot;
+import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.jobs.Job;
+import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.mcp.auth.BearerToken;
+import dev.joao.skeptic.mcp.auth.TokenIssuer;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * X2: the seam between sync, git and the MCP read tools, crossed with nothing faked but GitHub. A SYNC enqueued over
+ * HTTP fetches a fixture PR from a fixture origin over real git and records it with the app's recorders, and then
+ * every read tool {@code tools/list} serves is called through {@code /mcp} with a job token for the synced head, its
+ * answer checked against the tool's output schema in {@code contracts/mcp-tools.json}.
+ *
+ * <p>PR 104 has a file whose name holds a space, a failing CI check and a review thread without a path. PR 105 has a
+ * file whose name holds a backslash, which git allows and {@code RepoPath} refuses (F1-1).
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class SyncMcpSeamTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final GitHubFixture GITHUB = GitHubFixture.create("skeptic-seam");
+    private static final String SPACE_PATH = "docs/release notes.md";
+    private static final String BACKSLASH_PATH = "scripts/win\\setup.txt";
+
+    /** The arguments each read tool is called with. A tool the server lists that is missing here fails the test. */
+    private static final Map<String, ObjectNode> SPACE_ARGS = Map.of(
+            "github_pr", args(),
+            "github_threads", args(),
+            "github_checks", args(),
+            "ci_log", args().put("check", "build"),
+            "linear_issue", args().put("id", "ENG-42"),
+            "facts", args(),
+            "source", args().put("path", SPACE_PATH).put("side", "HEAD"),
+            "grep", args().put("pattern", "seam marker").put("side", "HEAD"),
+            "history", args().put("path", SPACE_PATH).put("side", "HEAD"));
+
+    /** Tools that are stubs by design (mcp README): they answer {@code not_available} and nothing else. */
+    private static final Set<String> STUBS = Set.of("linear_issue");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        CommitSha base = GITHUB.sha("pr101.head");
+        GITHUB.pushPr(
+                104,
+                GITHUB.commit(
+                        base,
+                        Map.of(SPACE_PATH, "# Release notes\n\nseam marker one\nseam marker two\n"),
+                        "Add release notes"));
+        GITHUB.pushPr(
+                105, GITHUB.commit(base, Map.of(BACKSLASH_PATH, "seam marker on windows\n"), "Add a Windows script"));
+        GITHUB.prContext();
+        String ci =
+                "[{\"name\": \"build\", \"conclusion\": \"FAILURE\"}, {\"name\": \"lint\", \"conclusion\": \"SUCCESS\"}]";
+        String threads = """
+                [{"resolved": false, "author": "reviewer", "path": "%s", "line": 3, "snippet": "Typo here"},
+                 {"resolved": false, "author": "reviewer", "snippet": "A comment on the whole PR"}]""".formatted(SPACE_PATH);
+        GITHUB.snapshot(104, ci, threads);
+        GITHUB.snapshot(105, ci, "[]");
+
+        registry.add("skeptic.git.main-clone", GITHUB.main::toString);
+        registry.add("skeptic.sync.gh-path", GITHUB.gh::toString);
+        registry.add(
+                "skeptic.sync.linear-path",
+                () -> GITHUB.root.resolve("no-linear").toString());
+        registry.add("skeptic.skill-dir", GITHUB.skillDir::toString);
+        registry.add("skeptic.run-root", () -> GITHUB.root.resolve("runs").toString());
+        registry.add(
+                "skeptic.review.reviews-dir",
+                () -> GITHUB.root.resolve("pr-analysis").toString());
+    }
+
+    @Autowired
+    MockMvcTester mvc;
+
+    @Autowired
+    JobQueue queue;
+
+    @Autowired
+    PrSnapshots snapshots;
+
+    @Autowired
+    TokenIssuer tokens;
+
+    @Test
+    void everyReadToolAnswersWithinItsSchemaForAPathWithASpaceAFailingCheckAndAThreadWithoutAPath() {
+        Map<String, JsonNode> outputs = callEveryReadTool(104, SPACE_ARGS);
+
+        assertThat(outputs.get("github_pr").get("ci").get("failing").asInt()).isEqualTo(1);
+        JsonNode threads = outputs.get("github_threads").get("threads");
+        assertThat(threads).hasSize(2);
+        assertThat(threads.get(0).get("path").asString()).isEqualTo(SPACE_PATH);
+        assertThat(threads.get(1).has("path")).as("a thread on the whole PR").isFalse();
+        assertThat(outputs.get("source").toString()).contains("seam marker two");
+        assertThat(outputs.get("grep").toString()).contains(SPACE_PATH.replace("\\", "\\\\"));
+        assertThat(outputs.get("history").toString()).contains("Add release notes");
+    }
+
+    /** Before FIX-7 the sync failed with "backslash in path: scripts/win\setup.txt", the scenario of F1-1. */
+    @Test
+    void aPathWithABackslashNeitherFailsTheSyncNorAnyReadTool() {
+        Map<String, ObjectNode> backslash = new LinkedHashMap<>(SPACE_ARGS);
+        backslash.put("source", args().put("path", BACKSLASH_PATH).put("side", "HEAD"));
+        backslash.put("history", args().put("path", BACKSLASH_PATH).put("side", "HEAD"));
+
+        Map<String, JsonNode> outputs = callEveryReadTool(105, backslash);
+
+        assertThat(outputs.get("source").toString()).contains("seam marker on windows");
+    }
+
+    /**
+     * The tool errors git's answers turn into on this seam: a missing file whose name holds a space is
+     * {@code not_found} (F1-2), and a pattern git grep refuses is {@code invalid_pattern} (F3-1), never an internal
+     * error.
+     */
+    @Test
+    void gitsRefusalsBecomeTheContractsToolErrors() {
+        JobId sync = sync(104);
+        PrSnapshot snapshot = snapshots.latest(PrNumber.of(104)).orElseThrow();
+        BearerToken token = tokens.issue(
+                new ReviewScope(sync, PrNumber.of(104), snapshot.mergeBase(), snapshot.head(), Set.of()),
+                Duration.ofHours(1));
+
+        assertThat(errorCode(
+                        token,
+                        "source",
+                        args().put("path", "docs/no such notes.md").put("side", "HEAD")))
+                .isEqualTo("not_found");
+        assertThat(errorCode(
+                        token, "grep", args().put("pattern", "seam (marker").put("side", "HEAD")))
+                .isEqualTo("invalid_pattern");
+    }
+
+    private String errorCode(BearerToken token, String tool, ObjectNode arguments) {
+        ObjectNode params = JSON.createObjectNode();
+        params.put("name", tool);
+        params.set("arguments", arguments);
+        JsonNode result = rpc(token, request("tools/call", params));
+        assertThat(result.path("isError").asBoolean(false))
+                .as("%s answered %s", tool, result)
+                .isTrue();
+        String text = result.get("content").get(0).get("text").asString();
+        return JSON.readTree(text).path("error").path("code").asString(text);
+    }
+
+    /** Syncs the PR, then calls every read tool the server lists, each answer checked against its output schema. */
+    private Map<String, JsonNode> callEveryReadTool(int pr, Map<String, ObjectNode> arguments) {
+        JobId sync = sync(pr);
+        PrSnapshot snapshot = snapshots.latest(PrNumber.of(pr)).orElseThrow();
+        BearerToken token = tokens.issue(
+                new ReviewScope(sync, PrNumber.of(pr), snapshot.mergeBase(), snapshot.head(), Set.of()),
+                Duration.ofHours(1));
+        Map<String, JsonNode> contract = readToolContracts();
+
+        JsonNode listed = rpc(token, request("tools/list", JSON.createObjectNode()));
+        List<String> readTools = new ArrayList<>();
+        listed.get("tools").forEach(tool -> {
+            if (contract.containsKey(tool.get("name").asString())) {
+                readTools.add(tool.get("name").asString());
+            }
+        });
+        assertThat(readTools).as("read tools served").isNotEmpty();
+        assertThat(arguments.keySet())
+                .as("arguments for every read tool served")
+                .containsAll(readTools);
+
+        Map<String, JsonNode> outputs = new LinkedHashMap<>();
+        List<String> problems = new ArrayList<>();
+        for (String tool : readTools) {
+            ObjectNode params = JSON.createObjectNode();
+            params.put("name", tool);
+            params.set("arguments", arguments.get(tool).deepCopy());
+            JsonNode result = rpc(token, request("tools/call", params));
+            JsonNode data = result.get("structuredContent");
+            boolean error = result.path("isError").asBoolean(false);
+            if (STUBS.contains(tool)) {
+                if (!error || !result.toString().contains("not_available")) {
+                    problems.add(tool + " is a stub and must answer not_available: " + result);
+                }
+                continue;
+            }
+            if (error || data == null) {
+                problems.add(tool + " failed: " + result);
+                continue;
+            }
+            Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+                    .getSchema(contract.get(tool).get("outputSchema"));
+            List<Error> errors = schema.validate(data);
+            if (!errors.isEmpty()) {
+                problems.add(tool + " breaks its output schema: " + errors + " in " + data);
+            }
+            outputs.put(tool, data);
+        }
+        assertThat(problems).isEmpty();
+        return outputs;
+    }
+
+    private JobId sync(int pr) {
+        Api.Response created = new Api(mvc).post("/api/jobs", "/api/jobs", "{\"type\":\"SYNC\",\"pr\":" + pr + "}");
+        assertThat(created.status()).as(created.json().toString()).isIn(200, 202);
+        JobId id = JobId.of(created.json().get("id").asString());
+        GitHubFixture.await(
+                "the sync of PR " + pr + " to finish",
+                () -> queue.findById(id).orElseThrow().status().isTerminal());
+        Job job = queue.findById(id).orElseThrow();
+        assertThat(job.status()).as("the sync of PR %d: %s", pr, job.error()).isEqualTo(JobStatus.SUCCEEDED);
+        return id;
+    }
+
+    private JsonNode rpc(BearerToken token, String body) {
+        MvcTestResult result = mvc.post()
+                .uri("/mcp")
+                .header("Host", "127.0.0.1:7779")
+                .header("Authorization", "Bearer " + token.value())
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+                .content(body)
+                .exchange();
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        JsonNode response =
+                JSON.readTree(new String(result.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8));
+        if (!response.has("result")) {
+            throw new AssertionError("not a result: " + response);
+        }
+        return response.get("result");
+    }
+
+    private static String request(String method, ObjectNode params) {
+        ObjectNode meta = params.putObject("_meta");
+        meta.put("io.modelcontextprotocol/protocolVersion", McpProtocol.PROTOCOL_VERSION);
+        ObjectNode request = JSON.createObjectNode();
+        request.put("jsonrpc", "2.0");
+        request.put("id", 1);
+        request.put("method", method);
+        request.set("params", params);
+        return JSON.writeValueAsString(request);
+    }
+
+    /** The read tools of {@code contracts/mcp-tools.json}, by name. */
+    private static Map<String, JsonNode> readToolContracts() {
+        try (InputStream in = SyncMcpSeamTest.class.getResourceAsStream("/mcp/mcp-tools.json")) {
+            if (in == null) {
+                throw new AssertionError("mcp/mcp-tools.json is not on the classpath");
+            }
+            Map<String, JsonNode> tools = new LinkedHashMap<>();
+            JSON.readTree(in).get("tools").forEach(tool -> {
+                if (tool.get("kind").asString().equals("read")) {
+                    tools.put(tool.get("name").asString(), tool);
+                }
+            });
+            return tools;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static ObjectNode args() {
+        return JSON.createObjectNode();
+    }
+}

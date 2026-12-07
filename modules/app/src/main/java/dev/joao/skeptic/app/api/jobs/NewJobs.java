@@ -27,7 +27,7 @@ final class NewJobs {
             .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
             .build();
     private static final String SHA = "^[0-9a-f]{40}$";
-    private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents");
+    private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents", "oldBase", "oldHead");
     private static final String BRANCH = "^[A-Za-z0-9._/-]{1,200}$";
 
     private NewJobs() {}
@@ -66,7 +66,9 @@ final class NewJobs {
 
     /**
      * What {@code SyncHandler} reads: the PR, its base branch and its stack parents. Both default to the latest
-     * snapshot of the PR, then to {@code master} and no parents.
+     * snapshot of the PR, then to {@code master} and no parents. {@code oldBase} and {@code oldHead}, given together,
+     * name the previous review's {@code Base SHA} and {@code Reviewed at head} for the recorded
+     * {@code rebase_check.sh}, when the review file is not in the reviews directory (X1).
      */
     private static Map<String, Object> syncParams(
             @Nullable Integer pr, Map<String, Object> params, PrSnapshots snapshots) {
@@ -75,7 +77,8 @@ final class NewJobs {
         }
         for (String key : params.keySet()) {
             if (!SYNC_KEYS.contains(key)) {
-                throw ApiProblems.badRequest("unknown SYNC param " + key + ", expected baseRef or stackParents");
+                throw ApiProblems.badRequest(
+                        "unknown SYNC param " + key + ", expected baseRef, stackParents, oldBase or oldHead");
             }
         }
         Optional<PrSnapshot> latest = snapshots.latest(PrNumber.of(pr));
@@ -102,11 +105,26 @@ final class NewJobs {
             latest.ifPresent(s -> s.context().stackParents().forEach(p -> parents.add(p.value())));
         }
 
+        if (params.containsKey("oldBase") != params.containsKey("oldHead")) {
+            throw ApiProblems.badRequest("oldBase and oldHead go together");
+        }
+
         Map<String, Object> sync = new LinkedHashMap<>();
         sync.put("pr", pr);
         sync.put("baseRef", ref);
         sync.put("stackParents", parents);
+        if (params.containsKey("oldBase")) {
+            sync.put("oldBase", sha(params.get("oldBase"), "oldBase"));
+            sync.put("oldHead", sha(params.get("oldHead"), "oldHead"));
+        }
         return sync;
+    }
+
+    private static String sha(@Nullable Object value, String name) {
+        if (!(value instanceof String sha) || !sha.matches(SHA)) {
+            throw ApiProblems.badRequest(name + " must be a 40 character lower case hex commit SHA");
+        }
+        return sha;
     }
 
     static String canonical(Map<String, Object> params) {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """skeptic - the command line for the running Skeptic app (DESIGN §5.4).
 
-  skeptic review <N> [--effort low|medium|high|xhigh] [--wait]
-  skeptic sync <N> [--wait]
+  skeptic review <N> [--base <branch>] [--effort low|medium|high|xhigh] [--wait]
+  skeptic sync <N> [--base <branch>] [--wait]
   skeptic jobs [--pr N] [--limit N]
   skeptic cancel <job>
   skeptic preflight
@@ -14,6 +14,9 @@ bidirectional, tag) and surrogate characters removed.
 
 `review` without --wait still waits for the sync, because the review runs on the head the sync fetched. It then
 enqueues the review, prints its id and returns.
+
+--base names the PR's base branch for the sync, for a PR stacked on another branch. Without it the app uses the
+base branch of the PR's last sync, else master, so a stacked PR needs it only on its first sync.
 
 Exit codes: 0 done (or the job succeeded), 1 failure, 2 the job needs attention, 64 usage error,
 130 interrupted. Python 3.9+ standard library only.
@@ -583,8 +586,15 @@ def cmd_cancel(api: Api, args: argparse.Namespace) -> int:
     raise CliError("the app refused to cancel job " + job_id + " (" + str(resp.status) + "): " + resp.detail())
 
 
-def sync_and_wait(api: Api, token: str, pr: int, verbose: bool) -> Dict[str, Any]:
-    job = enqueue(api, token, "SYNC", pr)
+def sync_params(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
+    """The SYNC job's params: the base branch when --base names one, else none, so the app chooses."""
+    if args.base is None:
+        return None
+    return {"params": {"baseRef": args.base}}
+
+
+def sync_and_wait(api: Api, token: str, pr: int, verbose: bool, extra: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    job = enqueue(api, token, "SYNC", pr, extra)
     try:
         return follow(api, job, "sync", verbose)
     except KeyboardInterrupt:
@@ -594,9 +604,9 @@ def sync_and_wait(api: Api, token: str, pr: int, verbose: bool) -> Dict[str, Any
 def cmd_sync(api: Api, args: argparse.Namespace) -> int:
     token = session_token(api)
     if not args.wait:
-        enqueue(api, token, "SYNC", args.pr)
+        enqueue(api, token, "SYNC", args.pr, sync_params(args))
         return EXIT_OK
-    final = sync_and_wait(api, token, args.pr, True)
+    final = sync_and_wait(api, token, args.pr, True, sync_params(args))
     return outcome_code(final["status"])
 
 
@@ -605,7 +615,7 @@ def cmd_review(api: Api, args: argparse.Namespace) -> int:
     # The review runs on the head the sync fetched, so it is enqueued once the sync has finished
     if not args.wait:
         say("Waiting for the sync to finish before the review is enqueued")
-    synced = sync_and_wait(api, token, args.pr, args.wait)
+    synced = sync_and_wait(api, token, args.pr, args.wait, sync_params(args))
     if synced["status"] != "SUCCEEDED":
         warn("the sync didn't succeed, so no review was enqueued")
         return outcome_code(synced["status"])
@@ -639,8 +649,8 @@ def cmd_preflight(api: Api, args: argparse.Namespace) -> int:
     resp = api.request("POST", "/api/preflight", None, token, timeout=PREFLIGHT_TIMEOUT)
     if resp.status == 404:
         raise CliError(
-            "this app doesn't serve POST /api/preflight. Start it with --skeptic.review.preflight-api=true, as"
-            " ops/install.sh does"
+            "this app doesn't serve POST /api/preflight, so it is older than this CLI. Install the current one"
+            " with ops/install.sh"
         )
     if resp.status == 409:
         raise CliError("a pre-flight canary is already running: " + resp.detail())
@@ -686,6 +696,13 @@ def pr_number(text: str) -> int:
     return int(text)
 
 
+def branch(text: str) -> str:
+    """A base branch name as the app accepts it: no option, no '..', a plain ref name."""
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", text) or text.startswith("-") or ".." in text:
+        raise argparse.ArgumentTypeError("not a branch name: " + clean(text))
+    return text
+
+
 def limit(text: str) -> int:
     if not re.fullmatch(r"[0-9]{1,3}", text) or not 1 <= int(text) <= 500:
         raise argparse.ArgumentTypeError("limit must be between 1 and 500")
@@ -699,12 +716,14 @@ def parser() -> Parser:
 
     review = sub.add_parser("review", help="sync a PR, then review it")
     review.add_argument("pr", type=pr_number, metavar="N")
+    review.add_argument("--base", type=branch, metavar="BRANCH", help="the PR's base branch, for a stacked PR")
     review.add_argument("--effort", choices=EFFORTS)
     review.add_argument("--wait", action="store_true", help="stream progress and print the review file path")
     review.set_defaults(run=cmd_review)
 
     sync = sub.add_parser("sync", help="fetch a PR and record its context")
     sync.add_argument("pr", type=pr_number, metavar="N")
+    sync.add_argument("--base", type=branch, metavar="BRANCH", help="the PR's base branch, for a stacked PR")
     sync.add_argument("--wait", action="store_true", help="stream progress until the sync ends")
     sync.set_defaults(run=cmd_sync)
 

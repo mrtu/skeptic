@@ -134,6 +134,16 @@ public record SkepticProperties(
                 new Vertex(null, null));
     }
 
+    /**
+     * Where review files live ({@code pr-analysis/}): {@code skeptic.review.reviews-dir}, else
+     * {@code skeptic.corpus-dir}, absolute. Reviews are promoted there and sync reads the previous review there.
+     */
+    public Path reviewsDir() {
+        return (review.reviewsDir() != null ? review.reviewsDir() : corpusDir)
+                .toAbsolutePath()
+                .normalize();
+    }
+
     public record Security(String contentSecurityPolicy) {
         public Security {
             if (contentSecurityPolicy == null || contentSecurityPolicy.isBlank()) {
@@ -239,6 +249,10 @@ public record SkepticProperties(
      * @param preflightLedger the pre-flight canary results
      * @param expectedMcpTools tools {@code system/init} must list
      * @param extraEnvironment extra variables for claude, for tests
+     * @param allowedModels the models a job's params may name, besides {@code model}
+     * @param preflightAtStartUp run the pre-flight canary at start-up when the ledger has no result for the installed
+     *     CLI and settings template. Off by default, so no test context starts {@code claude}.
+     *     {@code ops/install.sh} turns it on
      */
     public record Review(
             @Nullable String claudePath,
@@ -254,7 +268,9 @@ public record SkepticProperties(
             @Nullable Path userClaudeMd,
             @Nullable Path preflightLedger,
             @Nullable List<String> expectedMcpTools,
-            @Nullable Map<String, String> extraEnvironment) {
+            @Nullable Map<String, String> extraEnvironment,
+            @Nullable List<String> allowedModels,
+            @Nullable Boolean preflightAtStartUp) {
 
         private static final Pattern EFFORT = Pattern.compile("low|medium|high|xhigh|max");
 
@@ -279,10 +295,20 @@ public record SkepticProperties(
             notBlankIfSet(vertexRegion, "skeptic.review.vertex-region");
             expectedMcpTools = expectedMcpTools == null ? null : List.copyOf(expectedMcpTools);
             extraEnvironment = extraEnvironment == null ? null : Map.copyOf(extraEnvironment);
+            if (allowedModels != null) {
+                allowedModels.forEach(m -> notBlankIfSet(m, "skeptic.review.allowed-models"));
+                allowedModels = List.copyOf(allowedModels);
+            }
         }
 
         static Review none() {
-            return new Review(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            return new Review(
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        }
+
+        /** Whether the start-up canary is switched on. */
+        public boolean preflightAtStartUpEnabled() {
+            return Boolean.TRUE.equals(preflightAtStartUp);
         }
     }
 

@@ -3,6 +3,15 @@ package dev.joao.skeptic.ai.rundir;
 import dev.joao.skeptic.ai.internal.rundir.RunDirectoryBuilders;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
+import java.util.Set;
 
 /** Public entry point for creating a {@link RunDirectoryBuilder}, for wiring in other modules. */
 public final class RunDirectories {
@@ -13,6 +22,53 @@ public final class RunDirectories {
     public static final String SETTINGS_SCHEMA_RESOURCE = "/ai/rundir/claude-settings.schema.json";
 
     private RunDirectories() {}
+
+    /**
+     * Deletes a run directory and everything in it. Symbolic links are deleted, never followed, so a link the agent
+     * left in the run can't make this delete anything outside it. Directories the run made read-only are made
+     * writable by their owner first. A missing directory is not an error.
+     *
+     * @throws IOException if {@code root} is a symbolic link, or something in it can't be deleted
+     */
+    public static void delete(Path root) throws IOException {
+        if (Files.isSymbolicLink(root)) {
+            throw new IOException("not deleting a run directory that is a symbolic link: " + root);
+        }
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS);
+                Set<PosixFilePermission> owner = EnumSet.of(
+                        PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.OWNER_EXECUTE);
+                if (!permissions.containsAll(owner)) {
+                    Set<PosixFilePermission> writable = EnumSet.copyOf(owner);
+                    writable.addAll(permissions);
+                    Files.setPosixFilePermissions(dir, writable);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException failure) throws IOException {
+                if (failure != null) {
+                    throw failure;
+                }
+                Files.delete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
 
     /**
      * Creates a builder that validates settings against the given schema and advertises tools from the given contract.

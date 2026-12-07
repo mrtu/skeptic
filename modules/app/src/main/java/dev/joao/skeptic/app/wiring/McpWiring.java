@@ -17,6 +17,7 @@ import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenIssuers;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
+import dev.joao.skeptic.mcp.submit.StoredCounts;
 import dev.joao.skeptic.mcp.submit.SubmitTools;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -124,7 +125,9 @@ public class McpWiring {
             return Optional.empty();
         }
         ToolRegistry registry = ReadTools.createRegistry(snapshots, facts, git, json.mapper());
-        SubmitTools.register(registry, submissions, ports.proposals(), git, diffs, json.mapper(), false);
+        // The findings store enforces the per-job finding and hint caps itself (FIX-9), so no stored counts here
+        SubmitTools.register(
+                registry, submissions, ports.proposals(), git, diffs, json.mapper(), false, StoredCounts.NONE);
         return Optional.of(registry);
     }
 }

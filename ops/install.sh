@@ -11,7 +11,7 @@
 # classpath of the gh and linear recorder wrappers), ~/.skeptic/logs, ~/.skeptic/config (port=, read by
 # bin/skeptic). The database and run directories stay in ~/.skeptic, which is made owner-only (0700).
 # SKEPTIC_GRADLEW, SKEPTIC_START_TIMEOUT (seconds, default 120), SKEPTIC_STOP_TIMEOUT (seconds the old agent gets to
-# exit, default 40) and SKEPTIC_BOOTSTRAP_PAUSE (seconds between bootstrap attempts, default 2) exist for tests.
+# exit, default 60) and SKEPTIC_BOOTSTRAP_PAUSE (seconds between bootstrap attempts, default 2) exist for tests.
 set -eu
 
 label=dev.joao.skeptic
@@ -20,7 +20,7 @@ repo=$(dirname "$ops_dir")
 gradlew=${SKEPTIC_GRADLEW:-$repo/gradlew}
 start_timeout=${SKEPTIC_START_TIMEOUT:-120}
 # Longer than launchd's 20 s exit timeout and the app's own up-to-20 s wait for running jobs
-stop_timeout=${SKEPTIC_STOP_TIMEOUT:-40}
+stop_timeout=${SKEPTIC_STOP_TIMEOUT:-60}
 bootstrap_pause=${SKEPTIC_BOOTSTRAP_PAUSE:-2}
 bootstrap_attempts=5
 

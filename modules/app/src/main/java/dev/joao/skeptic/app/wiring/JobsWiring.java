@@ -1,6 +1,7 @@
 package dev.joao.skeptic.app.wiring;
 
 import dev.joao.skeptic.app.api.jobs.JobHandlers;
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.jobs.CostLedger;
@@ -9,6 +10,7 @@ import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.JobsModule;
 import dev.joao.skeptic.store.ModuleSchema;
 import java.time.Clock;
+import java.time.Duration;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,9 +39,10 @@ public class JobsWiring {
         return JobsModule.events(dataSource, clock);
     }
 
+    /** The per-PR-head cap is {@code skeptic.cost-cap} (F5-5), not the ledger's built-in default. */
     @Bean
-    CostLedger costLedger(DataSource dataSource, MigratedSchema migrated) {
-        return JobsModule.costLedger(dataSource);
+    CostLedger costLedger(DataSource dataSource, SkepticProperties skeptic, MigratedSchema migrated) {
+        return JobsModule.costLedger(dataSource, skeptic.costCap());
     }
 
     @Bean
@@ -68,16 +71,13 @@ public class JobsWiring {
 
     @Bean
     StopProcessesOnClose stopProcessesOnClose(JobQueue queue, ObjectProvider<ProcessOwner> owners) {
-        return new StopProcessesOnClose(queue, owners);
+        return new StopProcessesOnClose(queue, owners, StopProcessesOnClose.QUEUE_HEAD_START);
     }
 
     /**
      * Something that starts child processes and stops them all on {@link #close()}, such as {@code ClaudeRunner}
-     * (DESIGN §5.5, review X1). Declare one as a bean and the app closes it when the context closes, after the
-     * queue.
-     *
-     * <p>Hook for FIX-6: {@code ReviewWiring} registers {@code ClaudeRunner::close} once FIX-4's
-     * {@code ClaudeRunner.close()} is merged.
+     * (DESIGN §5.5, review X1). Declare one as a bean and the app closes it when the context closes, alongside the
+     * queue. {@code close()} must be idempotent.
      */
     @FunctionalInterface
     public interface ProcessOwner extends AutoCloseable {
@@ -87,22 +87,45 @@ public class JobsWiring {
 
     /**
      * When the context closes, before any bean is destroyed: closes the queue, which marks running jobs INTERRUPTED,
-     * cancels their handlers and waits for them, then closes every {@link ProcessOwner}. A paused test context only
-     * stops, it doesn't close, so nothing happens then.
+     * cancels their handlers and waits for them, and closes every {@link ProcessOwner} once the queue has closed or
+     * {@code queueHeadStart} has passed, whichever is first (F5-3). A handler busy in lint or git can keep the queue's
+     * close waiting for its whole grace (30 seconds), longer than launchd waits before SIGKILL: {@code claude} must
+     * be stopped by then. The head start lets the queue mark the jobs INTERRUPTED before their runs end, so a
+     * handler sees a shutdown and not a failed run. A paused test context only stops, it doesn't close, so nothing
+     * happens then.
      */
     static final class StopProcessesOnClose implements ApplicationListener<ContextClosedEvent> {
+        /** How long the queue closes alone before the process owners are closed too. */
+        static final Duration QUEUE_HEAD_START = Duration.ofSeconds(5);
+
         private final JobQueue queue;
         private final ObjectProvider<ProcessOwner> owners;
+        private final Duration queueHeadStart;
 
-        StopProcessesOnClose(JobQueue queue, ObjectProvider<ProcessOwner> owners) {
+        StopProcessesOnClose(JobQueue queue, ObjectProvider<ProcessOwner> owners, Duration queueHeadStart) {
             this.queue = queue;
             this.owners = owners;
+            this.queueHeadStart = queueHeadStart;
         }
 
         @Override
         public void onApplicationEvent(ContextClosedEvent event) {
             log.info("Stopping jobs and their processes");
-            queue.close();
+            Thread closing = Thread.ofPlatform().name("close-job-queue").start(() -> {
+                try {
+                    queue.close();
+                } catch (RuntimeException e) {
+                    log.error("Could not close the job queue", e);
+                }
+            });
+            boolean interrupted = false;
+            try {
+                if (!closing.join(queueHeadStart)) {
+                    log.warn("The job queue is still closing after {}: stopping processes alongside", queueHeadStart);
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
             owners.orderedStream().forEach(owner -> {
                 try {
                     owner.close();
@@ -110,6 +133,16 @@ public class JobsWiring {
                     log.error("Could not stop the processes of {}", owner, e);
                 }
             });
+            while (closing.isAlive()) {
+                try {
+                    closing.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

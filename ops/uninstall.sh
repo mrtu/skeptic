@@ -2,7 +2,7 @@
 # Stops the launchd agent dev.joao.skeptic and removes it and ~/.skeptic/app. Idempotent, no sudo.
 # Keeps the database, run directories, logs and config in ~/.skeptic.
 # Fails, and removes nothing, when the agent can't be unloaded: the plist and jar stay under a running agent.
-# SKEPTIC_STOP_TIMEOUT (seconds the agent gets to exit, default 40) exists for tests.
+# SKEPTIC_STOP_TIMEOUT (seconds the agent gets to exit, default 60) exists for tests.
 #
 # Usage: ops/uninstall.sh [--dry-run]
 set -eu
@@ -33,7 +33,7 @@ esac
 home_dir=$HOME/.skeptic
 plist=$HOME/Library/LaunchAgents/$label.plist
 domain=gui/$(id -u)
-stop_timeout=${SKEPTIC_STOP_TIMEOUT:-40}
+stop_timeout=${SKEPTIC_STOP_TIMEOUT:-60}
 
 step() {
     description=$1

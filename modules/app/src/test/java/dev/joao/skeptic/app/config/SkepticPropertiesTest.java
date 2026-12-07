@@ -114,6 +114,9 @@ class SkepticPropertiesTest {
             assertThat(p.sync().ghPath()).isNull();
             assertThat(p.mcp()).isEqualTo(SkepticProperties.Mcp.defaults());
             assertThat(p.review().model()).isNull();
+            assertThat(p.review().allowedModels()).isNull();
+            assertThat(p.review().preflightAtStartUpEnabled()).isFalse();
+            assertThat(p.reviewsDir()).isEqualTo(Path.of("/tmp"));
             assertThat(p.vertex().project()).isNull();
         });
     }
@@ -129,6 +132,9 @@ class SkepticPropertiesTest {
                         "skeptic.review.effort=xhigh",
                         "skeptic.review.type-budget-usd=12.5",
                         "skeptic.review.mcp-url=http://127.0.0.1:7779/mcp",
+                        "skeptic.review.allowed-models=claude-a,claude-b",
+                        "skeptic.review.preflight-at-start-up=true",
+                        "skeptic.review.reviews-dir=/srv/reviews/../pr-analysis",
                         "skeptic.vertex.project=my-project-1",
                         "skeptic.vertex.region=us-east5")
                 .run(context -> {
@@ -140,6 +146,10 @@ class SkepticPropertiesTest {
                     assertThat(p.mcp().maxCallsPerToken()).isEqualTo(2);
                     assertThat(p.review().effort()).isEqualTo("xhigh");
                     assertThat(p.review().typeBudgetUsd()).isEqualByComparingTo("12.5");
+                    // FIX-6's ReviewExtras keys, now in SkepticProperties.Review
+                    assertThat(p.review().allowedModels()).containsExactly("claude-a", "claude-b");
+                    assertThat(p.review().preflightAtStartUpEnabled()).isTrue();
+                    assertThat(p.reviewsDir()).isEqualTo(Path.of("/srv/pr-analysis"));
                     assertThat(p.vertex().project()).isEqualTo("my-project-1");
                     assertThat(p.vertex().region()).isEqualTo("us-east5");
                 });
@@ -157,6 +167,7 @@ class SkepticPropertiesTest {
                 "skeptic.review.type-budget-usd=-1|skeptic.review.type-budget-usd must be positive",
                 "skeptic.review.max-duration=0s|skeptic.review.max-duration must be positive",
                 "skeptic.review.mcp-url=http://evil.example/mcp|skeptic.review.mcp-url must be an http URL",
+                "skeptic.review.allowed-models=a, ,b|skeptic.review.allowed-models must not be blank",
                 "skeptic.vertex.project=Bad Project|skeptic.vertex.project is not",
                 "skeptic.vertex.region=mars|skeptic.vertex.region is not"
             })

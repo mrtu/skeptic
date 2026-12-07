@@ -95,6 +95,43 @@ class WorkflowsWiringTest {
         assertThat(defaults.recorderClasspath()).isEqualTo(System.getProperty("java.class.path"));
     }
 
+    /** X1: sync reads the previous review where reviews are promoted, so a re-review records rebase_check.sh. */
+    @Test
+    void syncReadsThePreviousReviewFromTheReviewsDirectory() throws IOException {
+        Path gh = file(dir.resolve("bin/gh"), "rwxr-xr-x");
+        MainCloneLocation clone = new MainCloneLocation(dir.resolve("repo"), SkepticProperties.NETSPRING_URL);
+        SkepticProperties.Sync sync = new SkepticProperties.Sync(gh.toString(), null, null);
+
+        assertThat(WorkflowsWiring.syncSettings(properties(new SkepticProperties.Git(null, null), sync), clone)
+                        .orElseThrow()
+                        .reviewsDir())
+                .as("skeptic.corpus-dir when skeptic.review.reviews-dir is not set")
+                .hasValue(dir.resolve("corpus"));
+        SkepticProperties configured = properties(
+                new SkepticProperties.Git(null, null),
+                sync,
+                new SkepticProperties.Review(
+                        null,
+                        null,
+                        dir.resolve("reviews/../pr-analysis"),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null));
+        assertThat(WorkflowsWiring.syncSettings(configured, clone).orElseThrow().reviewsDir())
+                .hasValue(dir.resolve("pr-analysis"))
+                .hasValue(configured.reviewsDir());
+    }
+
     @Test
     void withoutGhThereAreNoSyncSettings() {
         assertThat(WorkflowsWiring.syncSettings(
@@ -123,6 +160,16 @@ class WorkflowsWiringTest {
     }
 
     private SkepticProperties properties(SkepticProperties.Git git, SkepticProperties.Sync sync) {
+        return properties(
+                git,
+                sync,
+                new SkepticProperties.Review(
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null));
+    }
+
+    private SkepticProperties properties(
+            SkepticProperties.Git git, SkepticProperties.Sync sync, SkepticProperties.Review review) {
         return new SkepticProperties(
                 dir.resolve("data"),
                 dir.resolve("runs"),
@@ -135,8 +182,7 @@ class WorkflowsWiringTest {
                 git,
                 sync,
                 SkepticProperties.Mcp.defaults(),
-                new SkepticProperties.Review(
-                        null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                review,
                 new SkepticProperties.Vertex(null, null));
     }
 

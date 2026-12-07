@@ -28,11 +28,11 @@ public class MyModuleWiring {
 
 ## Configuration
 
-Every `skeptic.*` setting binds into `SkepticProperties` and is checked when the app starts: a bad value stops the start with a message that names the property. The sections are `git` (main clone, fetch URL), `sync` (`gh`, `linear`, recorder classpath), `mcp` (request size, call timeout, concurrent calls, calls per token), `review` (claude, model, effort, budget, MCP URL...) and `vertex` (project, region). `ReviewWiring` still reads its own `skeptic.review.*` binding until FIX-6 moves it to `SkepticProperties.review()` and `vertex()`.
+Every `skeptic.*` setting binds into `SkepticProperties` and is checked when the app starts: a bad value stops the start with a message that names the property. The sections are `git` (main clone, fetch URL), `sync` (`gh`, `linear`, recorder classpath), `mcp` (request size, call timeout, concurrent calls, calls per token), `review` (claude, model, effort, budget, MCP URL, allowed models, pre-flight at start-up...) and `vertex` (project, region). `SkepticProperties.reviewsDir()` is where reviews are promoted and where sync reads the previous review, so a re-review records `rebase_check.sh` (X1).
 
 ## Shutdown
 
-When the context closes, `JobsWiring.StopProcessesOnClose` closes the job queue (running jobs become INTERRUPTED, their handlers are cancelled and waited for) and then every `JobsWiring.ProcessOwner` bean, before any bean is destroyed. A module that starts child processes, such as `ClaudeRunner`, registers a `ProcessOwner` whose `close()` stops them all. `close()` must be idempotent.
+When the context closes, `JobsWiring.StopProcessesOnClose` closes the job queue (running jobs become INTERRUPTED, their handlers are cancelled and waited for, up to 30 seconds) and every `JobsWiring.ProcessOwner` bean, before any bean is destroyed. The owners close once the queue has closed or 5 seconds after it began, whichever is first, so `claude` is stopped well inside the plist's 45-second `ExitTimeOut` even when a handler is slow to return (F5-3). A module that starts child processes, such as `ClaudeRunner` or the pre-flight canary, registers a `ProcessOwner` whose `close()` stops them all. `close()` must be idempotent.
 
 ## Session token
 

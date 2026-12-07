@@ -111,8 +111,41 @@ class CliCommandsTest {
         JsonNode body = JSON.readTree(posts.getFirst().body());
         assertThat(body.get("type").asString()).isEqualTo("SYNC");
         assertThat(body.get("pr").asInt()).isEqualTo(PR);
+        // Without --base the app chooses the base branch
+        assertThat(body.has("params")).isFalse();
         // Without --wait it doesn't follow the job
         assertThat(app.requests("GET", "/api/jobs/")).isEmpty();
+    }
+
+    /** F2-2: a PR stacked on another branch can be synced and reviewed from the CLI. */
+    @Test
+    void baseNamesTheBaseBranchOfTheSync() {
+        app.onEnqueue("SYNC", Answer.json(202, job(SYNC, "SYNC", PR, "QUEUED")));
+
+        assertThat(shell.skeptic("sync", Integer.toString(PR), "--base", "feature/parent-1.2")
+                        .exit())
+                .isZero();
+
+        JsonNode body =
+                JSON.readTree(app.requests("POST", "/api/jobs").getFirst().body());
+        assertThat(body.get("params").get("baseRef").asString()).isEqualTo("feature/parent-1.2");
+    }
+
+    @Test
+    void reviewPassesTheBaseBranchToItsSyncOnly() {
+        scriptSync(app, "SUCCEEDED");
+        app.pr(PR, StubSkeptic.pr(PR, HEAD, null))
+                .onEnqueue("REVIEW", Answer.json(202, job(REVIEW, "REVIEW", PR, "QUEUED")));
+
+        assertThat(shell.skeptic("review", Integer.toString(PR), "--base", "feature-parent")
+                        .exit())
+                .isZero();
+
+        List<Request> posts = app.requests("POST", "/api/jobs");
+        JsonNode sync = JSON.readTree(posts.get(0).body());
+        assertThat(sync.get("type").asString()).isEqualTo("SYNC");
+        assertThat(sync.get("params").get("baseRef").asString()).isEqualTo("feature-parent");
+        assertThat(JSON.readTree(posts.get(1).body()).has("params")).isFalse();
     }
 
     @Test
@@ -334,11 +367,15 @@ class CliCommandsTest {
     }
 
     @Test
-    void preflightOnAnAppThatDoesNotServeItSaysHowToTurnItOn() {
+    void preflightOnAnAppThatDoesNotServeItSaysTheAppIsTooOld() {
         Result result = shell.skeptic("preflight");
 
         assertThat(result.exit()).as("%s", result).isEqualTo(1);
-        assertThat(result.err()).contains("doesn't serve POST /api/preflight").contains("preflight-api=true");
+        // F6-5: the operation is always served, so a 404 means an older app. No inert switch is suggested
+        assertThat(result.err())
+                .contains("doesn't serve POST /api/preflight, so it is older than this CLI")
+                .contains("ops/install.sh")
+                .doesNotContain("preflight-api");
     }
 
     @Test
@@ -399,6 +436,9 @@ class CliCommandsTest {
                 "sync 0",
                 "sync -5",
                 "review 1 --effort extreme",
+                "sync 1 --base --upload-pack=x",
+                "sync 1 --base a..b",
+                "review 1 --base feature;rm",
                 "jobs --limit 0",
                 "jobs --pr x",
                 "frobnicate",

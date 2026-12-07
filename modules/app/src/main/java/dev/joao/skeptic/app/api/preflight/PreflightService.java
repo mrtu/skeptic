@@ -1,13 +1,16 @@
 package dev.joao.skeptic.app.api.preflight;
 
+import dev.joao.skeptic.ai.canary.CliIdentity;
 import dev.joao.skeptic.ai.canary.PreflightCanary;
 import dev.joao.skeptic.ai.canary.PreflightLedger;
 import dev.joao.skeptic.ai.canary.PreflightResult;
+import dev.joao.skeptic.ai.rundir.RunDirectories;
 import dev.joao.skeptic.ai.rundir.RunDirectoryBuilder;
 import dev.joao.skeptic.ai.rundir.RunDirectoryResult;
 import dev.joao.skeptic.ai.rundir.RunSpec;
 import dev.joao.skeptic.ai.runner.ClaudeSettings;
 import dev.joao.skeptic.ai.runner.PreflightGate;
+import dev.joao.skeptic.ai.runner.PriceTable;
 import dev.joao.skeptic.ai.runner.RunnerOptions;
 import dev.joao.skeptic.core.git.BlameLine;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -23,21 +26,30 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Runs the pre-flight canary (DESIGN §7.4) from the app, so a fresh install or a CLI upgrade can open the gate that
  * review jobs wait on. One run at a time. The run directory is built by the review's own builder, so the settings
- * under test are the ones reviews use, under {@code <run-root>/preflight-<ulid>}.
+ * under test are the ones reviews use, under {@code <run-root>/preflight-<ulid>}, and deleted after the run (F6-3).
+ *
+ * <p>One canary, built once, starts its {@code claude} through {@link StoppableProcesses}, so {@link #close()} stops
+ * it when the app stops, and its runner stops a run after {@link #MAX_DURATION}, not the review's three hours (F6-2).
  */
-public final class PreflightService {
+@Slf4j
+public final class PreflightService implements AutoCloseable {
     /** {@code --max-budget-usd} of a canary run: it reads three files and runs one script. */
     static final BigDecimal BUDGET_USD = new BigDecimal("0.50");
 
     static final String EFFORT = "low";
+
+    /** A canary run is stopped after this long. It reads three files and runs one script, in about a minute. */
+    public static final Duration MAX_DURATION = Duration.ofMinutes(5);
 
     private static final CommitSha NO_COMMIT = CommitSha.of("0".repeat(40));
 
@@ -48,20 +60,18 @@ public final class PreflightService {
      * @param runDirectories the review's run directory builder
      */
     public record Claude(
-            ClaudeSettings settings,
-            RunnerOptions options,
-            PreflightLedger ledger,
-            PreflightGate gate,
-            RunDirectoryBuilder runDirectories) {}
+            ClaudeSettings settings, PreflightLedger ledger, PreflightGate gate, RunDirectoryBuilder runDirectories) {}
 
     private final Optional<Claude> claude;
     private final String unavailable;
     private final Path runRoot;
     private final Path skillDir;
-    private final ProcessRunner processes;
+    private final StoppableProcesses processes;
+    private final Optional<PreflightCanary> canary;
     private final Clock clock;
     private final UlidGenerator ids;
     private final ReentrantLock running = new ReentrantLock();
+    private volatile boolean closed;
 
     /**
      * @param claude empty when {@code claude} can't run, with {@code unavailable} saying why
@@ -76,11 +86,28 @@ public final class PreflightService {
             ProcessRunner processes,
             Clock clock,
             UlidGenerator ids) {
+        this(claude, unavailable, runRoot, skillDir, processes, clock, ids, MAX_DURATION);
+    }
+
+    /** A service whose canary runs are stopped after {@code maxDuration}, for tests. */
+    PreflightService(
+            Optional<Claude> claude,
+            String unavailable,
+            Path runRoot,
+            Path skillDir,
+            ProcessRunner processes,
+            Clock clock,
+            UlidGenerator ids,
+            Duration maxDuration) {
         this.claude = claude;
         this.unavailable = unavailable;
         this.runRoot = runRoot;
         this.skillDir = skillDir;
-        this.processes = processes;
+        RunnerOptions defaults = RunnerOptions.defaults();
+        this.processes = new StoppableProcesses(processes, defaults.terminateGrace());
+        RunnerOptions options = new RunnerOptions(
+                defaults.terminateGrace(), defaults.expansionTimeout(), maxDuration, PriceTable.defaults());
+        this.canary = claude.map(c -> new PreflightCanary(this.processes, clock, c.settings(), options, c.ledger()));
         this.clock = clock;
         this.ids = ids;
     }
@@ -90,7 +117,7 @@ public final class PreflightService {
         /** The canary ran and its result is in the ledger. */
         record Ran(PreflightResult result) implements Outcome {}
 
-        /** Nothing ran: {@code claude} is missing, or the run directory could not be built. */
+        /** Nothing ran: {@code claude} is missing, the run directory could not be built, or the app is stopping. */
         record Unavailable(String reason) implements Outcome {}
 
         /** Another canary run is in progress. */
@@ -102,41 +129,89 @@ public final class PreflightService {
         return claude.flatMap(c -> c.gate().refusal());
     }
 
+    /**
+     * Why the canary should run at start-up: the ledger has no result at all for the installed CLI version and the
+     * pre-flight key. Empty when it has one, passed or failed, so a failing sandbox doesn't cost a paid run at every
+     * start (F6-3), and when there is no {@code claude} or its version can't be read, since the canary would then
+     * fail without a run.
+     */
+    public Optional<String> firstRunReason() {
+        if (claude.isEmpty()) {
+            return Optional.empty();
+        }
+        ClaudeSettings settings = claude.get().settings();
+        Optional<String> version = CliIdentity.cliVersion(processes, settings.claudeExecutable(), settings.home());
+        if (version.isEmpty()) {
+            return Optional.empty();
+        }
+        String key = CliIdentity.settingsTemplateHash();
+        try {
+            if (claude.get().ledger().latest(version.get(), key).isPresent()) {
+                return Optional.empty();
+            }
+        } catch (IOException e) {
+            log.warn("Cannot read the pre-flight ledger", e);
+            return Optional.empty();
+        }
+        return Optional.of(
+                "no pre-flight result for claude " + version.get() + " and pre-flight key " + key.substring(0, 12));
+    }
+
     /** Runs the canary and records the result in the ledger the review gate reads. */
     public Outcome run() throws IOException, InterruptedException {
-        if (claude.isEmpty()) {
+        if (claude.isEmpty() || canary.isEmpty()) {
             return new Outcome.Unavailable(unavailable);
         }
         if (!running.tryLock()) {
             return new Outcome.Busy();
         }
         try {
-            Claude c = claude.get();
+            if (closed) {
+                return new Outcome.Unavailable("Skeptic is stopping");
+            }
             Path root =
                     runRoot.resolve("preflight-" + ids.next()).toAbsolutePath().normalize();
-            RunSpec spec = new RunSpec(
-                    PrNumber.of(1),
-                    NO_COMMIT,
-                    NO_COMMIT,
-                    root,
-                    skillDir.toAbsolutePath().normalize(),
-                    // The canary makes no MCP call. The run directory still gets the review's mcp.json shape
-                    "http://127.0.0.1:9/mcp",
-                    "pre-flight-canary-has-no-mcp-token",
-                    Set.of("core"),
-                    "",
-                    EFFORT);
-            RunDirectoryResult built = c.runDirectories().build(spec, NoGit.INSTANCE, clock);
-            if (built instanceof RunDirectoryResult.Invalid invalid) {
-                return new Outcome.Unavailable(
-                        "the canary's run directory is invalid: " + String.join("; ", invalid.reasons()));
+            try {
+                return runIn(claude.get(), canary.get(), root);
+            } finally {
+                // Nothing in it is needed once the result is in the ledger (F6-3)
+                RunDirectories.delete(root);
             }
-            PreflightCanary canary = new PreflightCanary(processes, clock, c.settings(), c.options(), c.ledger());
-            return new Outcome.Ran(canary.run(
-                    ((RunDirectoryResult.Valid) built).directory(), PreflightCanary.DEFAULT_MODEL, EFFORT, BUDGET_USD));
         } finally {
             running.unlock();
         }
+    }
+
+    private Outcome runIn(Claude c, PreflightCanary canary, Path root) throws IOException, InterruptedException {
+        RunSpec spec = new RunSpec(
+                PrNumber.of(1),
+                NO_COMMIT,
+                NO_COMMIT,
+                root,
+                skillDir.toAbsolutePath().normalize(),
+                // The canary makes no MCP call. The run directory still gets the review's mcp.json shape
+                "http://127.0.0.1:9/mcp",
+                "pre-flight-canary-has-no-mcp-token",
+                Set.of("core"),
+                "",
+                EFFORT);
+        RunDirectoryResult built = c.runDirectories().build(spec, NoGit.INSTANCE, clock);
+        if (built instanceof RunDirectoryResult.Invalid invalid) {
+            return new Outcome.Unavailable(
+                    "the canary's run directory is invalid: " + String.join("; ", invalid.reasons()));
+        }
+        return new Outcome.Ran(canary.run(
+                ((RunDirectoryResult.Valid) built).directory(), PreflightCanary.DEFAULT_MODEL, EFFORT, BUDGET_USD));
+    }
+
+    /**
+     * Stops a running canary's {@code claude} and refuses new runs, for the app to call when it stops (F6-2). A run
+     * in progress ends with the outcome its runner gives a killed run. Calling it again does nothing more.
+     */
+    @Override
+    public void close() {
+        closed = true;
+        processes.close();
     }
 
     /** A repository with nothing in it: the canary's run directory has no project {@code CLAUDE.md} to read. */

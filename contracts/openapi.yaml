@@ -8,9 +8,11 @@ info:
   description: >
     REST contract for Skeptic (DESIGN §13, §14). Loopback only. Every request other than GET, HEAD and OPTIONS
     must carry `X-Skeptic-Session: <token>` (the `skepticSession` scheme). The session token is issued by `/api/session`
-    and is per-session, random, stored same-origin only. Additionally, the LoopbackOnlyFilter checks Host (must be 127.0.0.1:7779),
-    Origin (if present, must be http://127.0.0.1:7779), and Sec-Fetch-Site (if present, must be same-origin or none).
-    GET requests skip the session token check but still pass through the loopback filter.
+    and is per-session, random, stored same-origin only. On every request, /mcp included, the LoopbackOnlyFilter checks
+    that the peer address is loopback, that Host names a loopback host (127.0.0.1, localhost or ::1, any port), that
+    Origin, if present, is an http or https URL on a loopback host (any port, so the Vite dev server's proxy works),
+    and that Sec-Fetch-Site, if present, is same-origin or none. A page on another local port is refused on
+    Sec-Fetch-Site (same-site). GET requests skip the session token check but still pass through the loopback filter.
     /mcp uses bearer tokens and is outside this scheme.
     Errors are RFC 9457 problem details.
     Text fields that come from PRs, the agent or the overlay are untrusted and must be rendered as text.
@@ -40,7 +42,8 @@ paths:
       description: >
         Returns a session token that must be included in X-Skeptic-Session for all mutating requests.
         The UI stores this in memory and includes it in every POST/PATCH/DELETE.
-        Tokens expire when the app restarts or after 24 hours of inactivity.
+        The token lives as long as the app process: a restart issues a new one. expiresAt is when a client should
+        ask again, 24 hours after the request, not a time the token stops working.
       responses:
         '200':
           description: OK
@@ -1306,7 +1309,11 @@ components:
         head: { $ref: '#/components/schemas/CommitSha' }
         params:
           type: object
-          description: 'Per type, e.g. REVIEW: {effort, model}, INDEX: {commit}, ASK: {question, anchor}'
+          description: >
+            Per type, e.g. REVIEW: {effort, model}, INDEX: {commit}, ASK: {question, anchor}. SYNC: {baseRef,
+            stackParents, oldBase, oldHead}, all optional. oldBase and oldHead come together, as full commit SHAs: the
+            previous review's Base SHA and Reviewed at head, when its review file is not in the reviews directory.
+            Unknown SYNC params are refused with 400.
           additionalProperties: true
     Job:
       type: object

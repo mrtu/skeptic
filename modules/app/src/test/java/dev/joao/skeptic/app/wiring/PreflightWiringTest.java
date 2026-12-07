@@ -31,8 +31,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * FIX-6 C3: the installed app can run the pre-flight canary. With {@code skeptic.review.preflight-at-start-up} it
- * runs at start-up when the CLI version and settings template have no passing result, and with
- * {@code skeptic.review.preflight-api} {@code POST /api/preflight} runs it on request. Both record the result in the
+ * runs at start-up when the CLI version and pre-flight key have no result yet (F6-3), and
+ * {@code POST /api/preflight} runs it on request. Both record the result in the
  * ledger the review gate reads. fake-claude plays the {@code success} trace, which is not a sandbox self-test, so
  * the canary fails: what matters here is that it ran with the review's settings and was recorded.
  */
@@ -65,7 +65,6 @@ class PreflightWiringTest {
                         .resolve("fixtures/fake-claude/scenarios/success")
                         .toString());
         registry.add("skeptic.review.preflight-at-start-up", () -> "true");
-        registry.add("skeptic.review.preflight-api", () -> "true");
     }
 
     @Autowired
@@ -90,9 +89,10 @@ class PreflightWiringTest {
         assertThat(first.runStatus()).isEqualTo(RunStatus.SUCCEEDED);
         assertThat(first.passed()).isFalse();
         assertThat(first.failures()).extracting(PreflightResult.Check::name).contains("canary-ran");
+        // F6-3: the run directory went with the run
         try (Stream<Path> runs = Files.list(ROOT.resolve("runs"))) {
             assertThat(runs.map(p -> p.getFileName().toString()))
-                    .anySatisfy(name -> assertThat(name).startsWith("preflight-"));
+                    .noneSatisfy(name -> assertThat(name).startsWith("preflight-"));
         }
     }
 
@@ -129,28 +129,39 @@ class PreflightWiringTest {
     }
 
     @Test
-    void theStartUpRunIsOffByDefaultAndSkippedWhenTheGateIsOpen() {
-        PreflightService open = service(Optional::empty);
-        PreflightService closed = service(() -> Optional.of("the pre-flight canary has not run"));
+    void theStartUpRunIsOffByDefaultAndSkippedWhenAnyResultExists() throws IOException {
+        Path ledger = ROOT.resolve("failed.jsonl");
+        PreflightLedger.file(ledger)
+                .record(new PreflightResult(
+                        "2.1.322",
+                        CliIdentity.settingsTemplateHash(),
+                        false,
+                        List.of(new PreflightResult.Check("canary-ran", false, "no canary hit")),
+                        RunStatus.SUCCEEDED,
+                        0.04,
+                        Instant.parse("2026-12-07T10:00:00Z")));
+        PreflightService none = service(ROOT.resolve("empty.jsonl"));
+        PreflightService failed = service(ledger);
 
-        PreflightWiring.PreflightAtStartUp off = new PreflightWiring.PreflightAtStartUp(false, closed);
+        PreflightWiring.PreflightAtStartUp off = new PreflightWiring.PreflightAtStartUp(false, none);
         off.start();
-        PreflightWiring.PreflightAtStartUp passed = new PreflightWiring.PreflightAtStartUp(true, open);
-        passed.start();
+        PreflightWiring.PreflightAtStartUp afterAFailure = new PreflightWiring.PreflightAtStartUp(true, failed);
+        afterAFailure.start();
 
         assertThat(off.thread()).as("switched off").isEmpty();
-        assertThat(passed.thread()).as("a passing result exists").isEmpty();
+        assertThat(afterAFailure.thread())
+                .as("F6-3: a failed result is not paid for again at each start")
+                .isEmpty();
         assertThat(off.isRunning()).isTrue();
+        assertThat(none.firstRunReason()).as("the run the switch would start").isPresent();
     }
 
-    private static PreflightService service(dev.joao.skeptic.ai.runner.PreflightGate gate) {
-        PreflightService.Claude claude = new PreflightService.Claude(
-                new dev.joao.skeptic.ai.runner.ClaudeSettings(
-                        Path.of("/nonexistent/claude"), ROOT, "p", "global", java.util.Map.of()),
-                dev.joao.skeptic.ai.runner.RunnerOptions.defaults(),
-                PreflightLedger.file(ROOT.resolve("unused.jsonl")),
-                gate,
-                (spec, git, clock) -> {
+    private static PreflightService service(Path ledgerFile) {
+        dev.joao.skeptic.ai.runner.ClaudeSettings settings = new dev.joao.skeptic.ai.runner.ClaudeSettings(
+                REPO_ROOT.resolve("fixtures/workflows/claude"), ROOT, "p", "global", java.util.Map.of());
+        PreflightLedger ledger = PreflightLedger.file(ledgerFile);
+        PreflightService.Claude claude =
+                new PreflightService.Claude(settings, ledger, () -> Optional.of("closed"), (spec, git, clock) -> {
                     throw new AssertionError("no run directory may be built");
                 });
         return new PreflightService(

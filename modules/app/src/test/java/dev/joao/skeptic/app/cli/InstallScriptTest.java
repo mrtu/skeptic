@@ -57,7 +57,7 @@ class InstallScriptTest {
                 .contains("(recorder classpath " + mac.skeptic() + "/app/recorder/BOOT-INF/classes:" + mac.skeptic()
                         + "/app/recorder/BOOT-INF/lib/*, PATH ")
                 .contains("would load the agent: launchctl bootstrap gui/" + FakeMac.uid() + " " + mac.plist())
-                .contains("if loaded, waiting up to 40 s for it to exit")
+                .contains("if loaded, waiting up to 60 s for it to exit")
                 .endsWith("Dry run: nothing was changed\n");
         assertThat(tree(mac.root)).as("files under the fake home").isEqualTo(before);
         assertThat(mac.launchctlCalls()).as("launchctl calls").isEmpty();
@@ -108,11 +108,13 @@ class InstallScriptTest {
                         "--skeptic.sync.recorder-classpath=" + home + "/app/recorder/BOOT-INF/classes:" + home
                                 + "/app/recorder/BOOT-INF/lib/*",
                         "--skeptic.review.preflight-at-start-up=true",
-                        "--skeptic.review.preflight-api=true",
                         "--logging.file.name=" + home + "/logs/skeptic.log");
         assertThat(text(plist.get("WorkingDirectory"))).isEqualTo(home);
         assertThat(plist.get("RunAtLoad").getNodeName()).isEqualTo("true");
         assertThat(plist.get("KeepAlive").getNodeName()).isEqualTo("true");
+        // F5-3: launchd's SIGKILL comes after the app has stopped claude and given jobs their grace
+        assertThat(plist.get("ExitTimeOut").getNodeName()).isEqualTo("integer");
+        assertThat(Integer.parseInt(plist.get("ExitTimeOut").getTextContent())).isBetween(40, 50);
         assertThat(text(plist.get("StandardErrorPath"))).isEqualTo(home + "/logs/stderr.log");
         Map<String, Node> env = dict(plist.get("EnvironmentVariables"));
         assertThat(text(env.get("PATH")).split(":")).contains("/usr/bin", "/bin");
