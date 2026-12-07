@@ -113,7 +113,9 @@ class LoopbackOnlyFilterTest {
 
         // Without Origin or Sec-Fetch-*, passes the loopback filter (claude's behaviour)
         assertThat(mvc.post().uri("/mcp").header("Host", "127.0.0.1:7779"))
-                .hasStatus(HttpStatus.NOT_FOUND); // no handler, but passed the filter
+                .hasStatus(
+                        HttpStatus.UNAUTHORIZED); // passed the filters, refused by McpController for want of a bearer
+        // token
     }
 
     @Test

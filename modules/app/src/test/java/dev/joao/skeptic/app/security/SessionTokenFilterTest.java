@@ -82,7 +82,9 @@ class SessionTokenFilterTest {
     void mcpPathIsExempt() {
         // /mcp doesn't need the session token (has its own bearer token check)
         assertThat(mvc.post().uri("/mcp").header("Host", "127.0.0.1:7779"))
-                .hasStatus(HttpStatus.NOT_FOUND); // no handler, but passed the filter
+                .hasStatus(
+                        HttpStatus.UNAUTHORIZED); // passed the filters, refused by McpController for want of a bearer
+        // token
         // Only /mcp itself: anything else that changes state needs the session token
         assertThat(mvc.post().uri("/mcp/endpoint").header("Host", "127.0.0.1:7779"))
                 .hasStatus(HttpStatus.FORBIDDEN);
