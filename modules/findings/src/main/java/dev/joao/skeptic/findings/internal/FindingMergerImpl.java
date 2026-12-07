@@ -4,7 +4,9 @@ import dev.joao.skeptic.core.finding.AnchorInput;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.AnchorRole;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Introduced;
@@ -37,9 +39,31 @@ public final class FindingMergerImpl implements FindingMerger {
         this.ids = ids;
     }
 
+    /** A stored submission and the commits its anchors were checked at, absent on rows from before V3. */
+    private record Stored(FindingSubmission submission, Optional<CommitSha> head, Optional<CommitSha> mergeBase) {}
+
     @Override
-    public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, List<FindingSubmission> submissions) {
+    public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job) {
         return tx.execute(status -> {
+            List<Stored> stored = jdbc
+                    .sql("""
+                            SELECT submission_json, head_sha, merge_base FROM finding_submission
+                            WHERE job_id = ? ORDER BY position
+                            """)
+                    .param(job.value())
+                    .query((rs, row) -> new Stored(
+                            SubmissionJson.decode(rs.getString("submission_json")),
+                            Optional.ofNullable(rs.getString("head_sha")).map(CommitSha::of),
+                            Optional.ofNullable(rs.getString("merge_base")).map(CommitSha::of)))
+                    .list()
+                    .stream()
+                    .filter(s -> s.submission().id().pr().equals(pr))
+                    .toList();
+            List<FindingSubmission> submissions =
+                    stored.stream().map(Stored::submission).toList();
+            Map<FindingFileId, Stored> byId = new LinkedHashMap<>();
+            stored.forEach(s -> byId.put(s.submission().id(), s));
+
             // Load existing keys for this PR
             Map<FindingFileId, FindingKey> existingKeys = jdbc
                     .sql("SELECT file_id, key FROM finding WHERE pr_number = ?")
@@ -168,6 +192,18 @@ public final class FindingMergerImpl implements FindingMerger {
                         .param(merged.origin().name())
                         .param(initial.name())
                         .update();
+                Stored submitted = byId.get(merged.fileId());
+                if (submitted != null
+                        && submitted.head().isPresent()
+                        && submitted.mergeBase().isPresent()) {
+                    // The submission's anchors and flow, which the sink left alone on a merged finding (F5-1)
+                    AnchorRows.replace(
+                            jdbc,
+                            merged.key(),
+                            submitted.submission(),
+                            submitted.head().get(),
+                            submitted.mergeBase().get());
+                }
             }
 
             return results;

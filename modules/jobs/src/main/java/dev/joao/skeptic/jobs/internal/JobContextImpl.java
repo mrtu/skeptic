@@ -26,11 +26,13 @@ final class JobContextImpl implements JobContext {
     private final OptionalInt prNumber;
     private final String headSha;
     private final String jobType;
+    private final String dedupKey;
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final Optional<BigDecimal> remainingBudget;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final Map<String, String> stageResults = new ConcurrentHashMap<>();
 
     JobContextImpl(Job job, DataSource dataSource, Clock clock, Optional<BigDecimal> remainingBudget) {
@@ -38,6 +40,7 @@ final class JobContextImpl implements JobContext {
         this.prNumber = job.prNumber();
         this.headSha = job.headSha().orElse("");
         this.jobType = job.type().name();
+        this.dedupKey = JobQueueImpl.dedupKey(job);
         this.jdbc = JdbcClient.create(dataSource);
         this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.clock = clock;
@@ -100,6 +103,22 @@ final class JobContextImpl implements JobContext {
 
     void cancel() {
         cancelled.set(true);
+    }
+
+    @Override
+    public boolean isShuttingDown() {
+        return shuttingDown.get();
+    }
+
+    /** The queue is closing: the flag is set before the cancel, so a handler that sees the cancel sees it too. */
+    void shutDown() {
+        shuttingDown.set(true);
+        cancelled.set(true);
+    }
+
+    /** The job's deduplication key: type, PR, head and params hash. */
+    String dedupKey() {
+        return dedupKey;
     }
 
     @Override

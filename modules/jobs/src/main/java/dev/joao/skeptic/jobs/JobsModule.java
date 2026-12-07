@@ -6,6 +6,7 @@ import dev.joao.skeptic.jobs.internal.CostLedgerImpl;
 import dev.joao.skeptic.jobs.internal.JobEventsImpl;
 import dev.joao.skeptic.jobs.internal.JobQueueImpl;
 import dev.joao.skeptic.store.ModuleSchema;
+import java.math.BigDecimal;
 import java.time.Clock;
 import javax.sql.DataSource;
 
@@ -20,9 +21,18 @@ public final class JobsModule {
         return new JobEventsImpl(dataSource, clock);
     }
 
-    /** The per-PR cost ledger (DESIGN §5.6). */
+    /** The per-PR cost ledger (DESIGN §5.6) with the default cap of 30 USD per PR head. */
     public static CostLedger costLedger(DataSource dataSource) {
         return new CostLedgerImpl(dataSource);
+    }
+
+    /**
+     * The per-PR cost ledger (DESIGN §5.6) with {@code capUsd} per PR head ({@code skeptic.cost-cap}).
+     *
+     * @throws IllegalArgumentException when the cap is not positive
+     */
+    public static CostLedger costLedger(DataSource dataSource, BigDecimal capUsd) {
+        return new CostLedgerImpl(dataSource, capUsd);
     }
 
     /** The job queue. Register handlers, then {@link JobQueue#start()}. Close it to stop the workers. */

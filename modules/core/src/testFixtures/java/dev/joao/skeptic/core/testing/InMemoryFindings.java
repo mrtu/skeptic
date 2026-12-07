@@ -46,6 +46,7 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     private final List<HintSubmission> hints = new ArrayList<>();
     private final Map<JobId, Map<dev.joao.skeptic.core.model.FindingFileId, FindingSubmission>> submissions =
             new LinkedHashMap<>();
+    private final Map<JobId, Integer> hintCounts = new LinkedHashMap<>();
 
     public InMemoryFindings(GitObjects git, DiffSource diffs, UlidGenerator ids) {
         this.git = git;
@@ -78,12 +79,25 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         if (!errors.isEmpty()) {
             return new SubmissionResult.Rejected(errors);
         }
+        Map<dev.joao.skeptic.core.model.FindingFileId, FindingSubmission> ofJob =
+                submissions.getOrDefault(scope.job(), Map.of());
+        if (!ofJob.containsKey(s.id()) && ofJob.size() >= MAX_FINDINGS_PER_JOB) {
+            return new SubmissionResult.Rejected(List.of("this job already submitted " + MAX_FINDINGS_PER_JOB
+                    + " findings, the most one review may. Resubmit an existing id to change it"));
+        }
         // One finding per file id per PR (DESIGN D8): a resubmission or a re-review keeps the key
         Optional<FindingView> current = findings.values().stream()
                 .filter(f -> f.pr().equals(scope.pr()) && f.fileId().equals(Optional.of(s.id())))
                 .findFirst();
         Optional<FindingKey> existing = current.map(FindingView::key);
         FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
+        submissions.computeIfAbsent(scope.job(), j -> new LinkedHashMap<>()).put(s.id(), s);
+        if (current.isPresent()
+                && !(current.get().origin() == FindingOrigin.SUBMISSION
+                        && current.get().status() == FindingStatus.DRAFT)) {
+            // A merged finding changes only through the merge after promotion (F5-1)
+            return new SubmissionResult.Accepted(key.value());
+        }
         List<Anchor> anchors = s.anchors().stream()
                 .map(a -> {
                     CommitSha commit = a.side() == Side.HEAD ? scope.head() : diff.mergeBase();
@@ -113,7 +127,6 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
                         current.map(FindingView::status).orElse(FindingStatus.DRAFT),
                         anchors,
                         s.flow()));
-        submissions.computeIfAbsent(scope.job(), j -> new LinkedHashMap<>()).put(s.id(), s);
         return new SubmissionResult.Accepted(key.value());
     }
 
@@ -147,6 +160,12 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         if (!errors.isEmpty()) {
             return new SubmissionResult.Rejected(errors);
         }
+        int stored = hintCounts.getOrDefault(scope.job(), 0);
+        if (stored >= MAX_HINTS_PER_JOB) {
+            return new SubmissionResult.Rejected(
+                    List.of("this job already submitted " + MAX_HINTS_PER_JOB + " hints, the most one review may"));
+        }
+        hintCounts.put(scope.job(), stored + 1);
         hints.add(s);
         return new SubmissionResult.Accepted("hint-" + hints.size());
     }
@@ -224,6 +243,30 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     @Override
     public synchronized List<FindingSubmission> submissions(JobId job) {
         return List.copyOf(submissions.getOrDefault(job, Map.of()).values());
+    }
+
+    /**
+     * What a review's merge does to a finding: it now has {@code origin} and {@code status}, and later submissions
+     * no longer change it live.
+     */
+    public synchronized void merged(FindingKey key, FindingOrigin origin, FindingStatus status) {
+        FindingView f = findings.get(key);
+        if (f == null) {
+            throw new IllegalArgumentException("no finding " + key);
+        }
+        findings.put(
+                key,
+                new FindingView(
+                        f.key(),
+                        f.pr(),
+                        f.fileId(),
+                        f.severity(),
+                        f.title(),
+                        f.introduced(),
+                        origin,
+                        status,
+                        f.anchors(),
+                        f.flow()));
     }
 
     public synchronized List<DispositionSubmission> dispositions() {

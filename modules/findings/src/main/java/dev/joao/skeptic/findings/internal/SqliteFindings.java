@@ -28,11 +28,8 @@ import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Side;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,149 +48,141 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
     private final DiffSource diffs;
     private final UlidGenerator ids;
 
+    /** @param diffs read through a small cache: a review checks many submissions against one (base, head) */
     public SqliteFindings(
             JdbcClient jdbc, TransactionTemplate tx, GitObjects git, DiffSource diffs, UlidGenerator ids) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.git = git;
-        this.diffs = diffs;
+        this.diffs = new CachedDiffs(diffs);
         this.ids = ids;
     }
 
+    /**
+     * Checks the submission against git first, outside any transaction: the store shares the app's only database
+     * connection, so a {@code git diff} must never hold it (F5-2). Then stores it in one short transaction.
+     */
     @Override
     public SubmissionResult submitFinding(ReviewScope scope, FindingSubmission s) {
-        return tx.execute(status -> {
-            List<String> errors = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
 
-            if (!s.id().pr().equals(scope.pr())) {
-                errors.add("finding id " + s.id() + " is not for PR " + scope.pr());
+        if (!s.id().pr().equals(scope.pr())) {
+            errors.add("finding id " + s.id() + " is not for PR " + scope.pr());
+        }
+
+        if (s.title().isBlank()) {
+            errors.add("title is blank");
+        }
+
+        long primaries =
+                s.anchors().stream().filter(a -> a.role() == AnchorRole.PRIMARY).count();
+        if (primaries != 1) {
+            errors.add("exactly one primary anchor is required, found " + primaries);
+        }
+
+        PrDiff diff = diffs.diff(scope.base(), scope.head());
+
+        for (AnchorInput a : s.anchors()) {
+            checkAnchor(scope, diff, a, errors);
+            if (a.role() == AnchorRole.PRIMARY
+                    && s.introduced() != dev.joao.skeptic.core.model.Introduced.PRE_EXISTING
+                    && !touchesDiff(diff, a)) {
+                errors.add("primary anchor " + a.path() + ":" + a.lines()
+                        + " is outside the diff. Mark the finding pre-existing or anchor it on a changed line");
             }
+        }
 
-            if (s.title().isBlank()) {
-                errors.add("title is blank");
-            }
+        if (!errors.isEmpty()) {
+            return new SubmissionResult.Rejected(errors);
+        }
+        CommitSha mergeBase = diff.mergeBase();
+        return tx.execute(status -> store(scope, s, mergeBase));
+    }
 
-            long primaries = s.anchors().stream()
-                    .filter(a -> a.role() == AnchorRole.PRIMARY)
-                    .count();
-            if (primaries != 1) {
-                errors.add("exactly one primary anchor is required, found " + primaries);
-            }
-
-            PrDiff diff = diffs.diff(scope.base(), scope.head());
-
-            for (AnchorInput a : s.anchors()) {
-                checkAnchor(scope, diff, a, errors);
-                if (a.role() == AnchorRole.PRIMARY
-                        && s.introduced() != dev.joao.skeptic.core.model.Introduced.PRE_EXISTING
-                        && !touchesDiff(diff, a)) {
-                    errors.add("primary anchor " + a.path() + ":" + a.lines()
-                            + " is outside the diff. Mark the finding pre-existing or anchor it on a changed line");
-                }
-            }
-
-            if (!errors.isEmpty()) {
-                return new SubmissionResult.Rejected(errors);
-            }
-
-            // One finding per file id per PR (DESIGN D8): a resubmission, or a finding of an earlier review that this
-            // job submits again, keeps its key, origin and status
-            Optional<FindingKey> existing = jdbc.sql("SELECT key FROM finding WHERE pr_number = ? AND file_id = ?")
-                    .params(scope.pr().value(), s.id().toString())
-                    .query((rs, rowNum) -> FindingKey.of(rs.getString("key")))
-                    .optional();
-
-            FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
-
-            if (existing.isPresent()) {
-                jdbc.sql("DELETE FROM finding_anchor WHERE finding_key = ?")
-                        .params(key.value())
-                        .update();
-                jdbc.sql("DELETE FROM finding_flow WHERE finding_key = ?")
-                        .params(key.value())
-                        .update();
-                jdbc.sql("UPDATE finding SET current_severity = ?, title = ?, introduced = ? WHERE key = ?")
-                        .params(s.severity().name(), s.title(), s.introduced().name(), key.value())
-                        .update();
-            } else {
-                jdbc.sql(
-                                "INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced, origin, status) "
-                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                        .params(
-                                key.value(),
-                                scope.pr().value(),
-                                s.id().toString(),
-                                s.id().letter().name().substring(0, 1),
-                                s.severity().name(),
-                                s.title(),
-                                s.introduced().name(),
-                                FindingOrigin.SUBMISSION.name(),
-                                FindingStatus.DRAFT.name())
-                        .update();
-            }
-
-            int pos = 0;
-            for (AnchorInput a : s.anchors()) {
-                CommitSha commit = a.side() == Side.HEAD ? scope.head() : diff.mergeBase();
-                String actualText = git.blob(commit, a.path())
-                        .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
-                        .map(content -> {
-                            List<String> lines = List.of(content.split("\n", -1));
-                            return String.join(
-                                    "\n",
-                                    lines.subList(
-                                            a.lines().start() - 1, a.lines().end()));
-                        })
-                        .orElse("");
-
-                jdbc.sql(
-                                "INSERT INTO finding_anchor (finding_key, position, commit_sha, path, side, line_start, line_end, quoted_sha256, role, derived) "
-                                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                        .params(
-                                key.value(),
-                                pos++,
-                                commit.hex(),
-                                a.path().value(),
-                                a.side().name(),
-                                a.lines().start(),
-                                a.lines().end(),
-                                sha256(actualText),
-                                a.role().name(),
-                                false)
-                        .update();
-            }
-
-            pos = 0;
-            for (FlowStep step : s.flow()) {
-                jdbc.sql("INSERT INTO finding_flow (finding_key, position, symbol_id, path, line, note, computed) "
-                                + "VALUES (?, ?, ?, ?, ?, ?, ?)")
-                        .param(key.value())
-                        .param(pos++)
-                        .param(step.symbol().isPresent() ? step.symbol().get().value() : null)
-                        .param(step.path().isPresent() ? step.path().get().value() : null)
-                        .param(step.line().isPresent() ? step.line().getAsInt() : null)
-                        .param(step.note())
-                        .param(step.computed())
-                        .update();
-            }
-
-            jdbc.sql("""
-                            INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json)
-                            VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM finding_submission WHERE job_id = ?),
-                                ?, ?)
-                            ON CONFLICT (job_id, file_id) DO UPDATE SET
-                                finding_key = excluded.finding_key,
-                                submission_json = excluded.submission_json
-                            """)
+    /** Stores a checked submission. Runs in the transaction and reads no git. */
+    private SubmissionResult store(ReviewScope scope, FindingSubmission s, CommitSha mergeBase) {
+        boolean submittedBefore = jdbc.sql("SELECT COUNT(*) FROM finding_submission WHERE job_id = ? AND file_id = ?")
+                        .param(scope.job().value())
+                        .param(s.id().toString())
+                        .query(Integer.class)
+                        .single()
+                > 0;
+        if (!submittedBefore) {
+            int submitted = jdbc.sql("SELECT COUNT(*) FROM finding_submission WHERE job_id = ?")
                     .param(scope.job().value())
-                    .param(s.id().toString())
-                    .param(scope.job().value())
-                    .param(key.value())
-                    .param(SubmissionJson.encode(s))
+                    .query(Integer.class)
+                    .single();
+            if (submitted >= MAX_FINDINGS_PER_JOB) {
+                return new SubmissionResult.Rejected(List.of("this job already submitted " + MAX_FINDINGS_PER_JOB
+                        + " findings, the most one review may. Resubmit an existing id to change it"));
+            }
+        }
+
+        // One finding per file id per PR (DESIGN D8): a resubmission, or a finding of an earlier review that this
+        // job submits again, keeps its key, origin and status
+        Optional<Existing> existing = jdbc.sql(
+                        "SELECT key, origin, status FROM finding WHERE pr_number = ? AND file_id = ?")
+                .params(scope.pr().value(), s.id().toString())
+                .query((rs, rowNum) -> new Existing(
+                        FindingKey.of(rs.getString("key")), rs.getString("origin"), rs.getString("status")))
+                .optional();
+
+        FindingKey key = existing.map(Existing::key).orElseGet(() -> FindingKey.of(ids.next()));
+
+        if (existing.isEmpty()) {
+            jdbc.sql(
+                            "INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced, origin, status) "
+                                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    .params(
+                            key.value(),
+                            scope.pr().value(),
+                            s.id().toString(),
+                            s.id().letter().name().substring(0, 1),
+                            s.severity().name(),
+                            s.title(),
+                            s.introduced().name(),
+                            FindingOrigin.SUBMISSION.name(),
+                            FindingStatus.DRAFT.name())
                     .update();
+            AnchorRows.replace(jdbc, key, s, scope.head(), mergeBase);
+        } else if (existing.get().isLiveDraft()) {
+            jdbc.sql("UPDATE finding SET current_severity = ?, title = ?, introduced = ? WHERE key = ?")
+                    .params(s.severity().name(), s.title(), s.introduced().name(), key.value())
+                    .update();
+            AnchorRows.replace(jdbc, key, s, scope.head(), mergeBase);
+        }
+        // Otherwise a review merged this finding: it changes only when this job's review file is promoted and merged
+        // (F5-1). Until then the submission is only recorded below
 
-            return new SubmissionResult.Accepted(key.value());
-        });
+        jdbc.sql("""
+                        INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json,
+                            head_sha, merge_base)
+                        VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM finding_submission WHERE job_id = ?),
+                            ?, ?, ?, ?)
+                        ON CONFLICT (job_id, file_id) DO UPDATE SET
+                            finding_key = excluded.finding_key,
+                            submission_json = excluded.submission_json,
+                            head_sha = excluded.head_sha,
+                            merge_base = excluded.merge_base
+                        """)
+                .param(scope.job().value())
+                .param(s.id().toString())
+                .param(scope.job().value())
+                .param(key.value())
+                .param(SubmissionJson.encode(s))
+                .param(scope.head().hex())
+                .param(mergeBase.hex())
+                .update();
+
+        return new SubmissionResult.Accepted(key.value());
+    }
+
+    /** A finding the PR already has for a submitted id. */
+    private record Existing(FindingKey key, String origin, String status) {
+        /** Only the sink wrote it, and no merge has: a draft the agent may still reshape live. */
+        boolean isLiveDraft() {
+            return origin.equals(FindingOrigin.SUBMISSION.name()) && status.equals(FindingStatus.DRAFT.name());
+        }
     }
 
     @Override
@@ -239,21 +228,31 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
 
     @Override
     public SubmissionResult submitHint(ReviewScope scope, HintSubmission s) {
+        List<String> errors = new ArrayList<>();
+
+        if (s.text().isBlank()) {
+            errors.add("text is blank");
+        }
+
+        if (s.text().length() > HintSubmission.MAX_TEXT) {
+            errors.add("text is longer than " + HintSubmission.MAX_TEXT + " characters");
+        }
+
+        // Git outside the transaction, as for findings
+        s.anchor().ifPresent(a -> checkAnchor(scope, diffs.diff(scope.base(), scope.head()), a, errors));
+
+        if (!errors.isEmpty()) {
+            return new SubmissionResult.Rejected(errors);
+        }
+
         return tx.execute(status -> {
-            List<String> errors = new ArrayList<>();
-
-            if (s.text().isBlank()) {
-                errors.add("text is blank");
-            }
-
-            if (s.text().length() > HintSubmission.MAX_TEXT) {
-                errors.add("text is longer than " + HintSubmission.MAX_TEXT + " characters");
-            }
-
-            s.anchor().ifPresent(a -> checkAnchor(scope, diffs.diff(scope.base(), scope.head()), a, errors));
-
-            if (!errors.isEmpty()) {
-                return new SubmissionResult.Rejected(errors);
+            int stored = jdbc.sql("SELECT COUNT(*) FROM hint WHERE job_id = ?")
+                    .param(scope.job().value())
+                    .query(Integer.class)
+                    .single();
+            if (stored >= MAX_HINTS_PER_JOB) {
+                return new SubmissionResult.Rejected(
+                        List.of("this job already submitted " + MAX_HINTS_PER_JOB + " hints, the most one review may"));
             }
 
             String hintId = ids.next();
@@ -305,15 +304,6 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                     var n = a.side() == Side.HEAD ? l.headLine() : l.baseLine();
                     return n.isPresent() && a.lines().contains(n.getAsInt());
                 });
-    }
-
-    private static String sha256(String text) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     @Override

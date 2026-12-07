@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** An in-memory {@link JobContext} that records what the review handler reports. */
 final class ReviewContext implements JobContext {
     private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final AtomicBoolean shuttingDown = new AtomicBoolean();
     private final Optional<BigDecimal> remaining;
     private final List<String> stages = new ArrayList<>();
     private volatile Optional<BigDecimal> cost = Optional.empty();
@@ -45,6 +46,17 @@ final class ReviewContext implements JobContext {
 
     void cancel() {
         cancelled.set(true);
+    }
+
+    /** What {@code JobQueue.close} does: the shutdown flag, then the cancel. */
+    void shutDown() {
+        shuttingDown.set(true);
+        cancelled.set(true);
+    }
+
+    @Override
+    public boolean isShuttingDown() {
+        return shuttingDown.get();
     }
 
     synchronized List<String> stages() {

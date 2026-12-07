@@ -203,12 +203,18 @@ class JobOutcomesTest {
         assertThat(events.after(job.id(), 0).stream().map(JobEvent::type)).doesNotContain("needs-attention");
     }
 
-    /** The handler has returned once a new identical job is created rather than deduplicated onto this one. */
+    /**
+     * The handler has returned once a new identical job runs: the queue holds that job back while the cancelled
+     * one's handler still runs.
+     */
     private void awaitNoHandler(Job job) {
         Enqueued again = queue.submit(review("{}"));
-        while (!again.created()) {
+        assertThat(again.created()).isTrue();
+        assertThat(again.job().id()).isNotEqualTo(job.id());
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (queue.findById(again.job().id()).orElseThrow().status() == JobStatus.QUEUED) {
+            assertThat(System.nanoTime()).isLessThan(deadline);
             LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
-            again = queue.submit(review("{}"));
         }
         queue.cancel(again.job().id());
     }

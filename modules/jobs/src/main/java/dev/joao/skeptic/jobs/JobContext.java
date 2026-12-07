@@ -40,6 +40,15 @@ public interface JobContext {
     boolean isCancelled();
 
     /**
+     * Whether the queue is shutting down. The queue marks the job {@code INTERRUPTED} and then cancels it, so
+     * {@link #isCancelled()} is true too: this tells a shutdown from a user's cancel. Never true without
+     * {@link #isCancelled()}.
+     */
+    default boolean isShuttingDown() {
+        return false;
+    }
+
+    /**
      * Remaining budget for AI jobs, the PR head cap less what other jobs spent on that head, taken when the run
      * started. This job's own spend, from an earlier attempt or earlier in this run, is not subtracted, so the
      * handler subtracts it. Empty for deterministic jobs.

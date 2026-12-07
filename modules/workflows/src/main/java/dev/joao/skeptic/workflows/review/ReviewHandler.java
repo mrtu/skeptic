@@ -172,10 +172,11 @@ public final class ReviewHandler implements JobHandler {
     }
 
     /**
-     * Marks the review runs a previous process left {@code RUNNING} as {@code INTERRUPTED}, so they can be resumed.
-     * Call once at start-up, before the queue runs jobs.
+     * Start-up recovery, called once before the queue runs jobs: marks the review runs a previous process left
+     * {@code RUNNING} as {@code INTERRUPTED}, so they can be resumed, then merges every promoted review file the
+     * findings store never took ({@link #remergePromoted()}).
      *
-     * @return how many runs were marked
+     * @return how many runs were marked interrupted
      */
     public int markInterruptedRuns() {
         int marked = runs.markRunningInterrupted(
@@ -184,7 +185,46 @@ public final class ReviewHandler implements JobHandler {
         if (marked > 0) {
             log.log(System.Logger.Level.WARNING, marked + " review run(s) were left running and are now interrupted");
         }
+        remergePromoted();
         return marked;
+    }
+
+    /**
+     * Merges each review file that was promoted but whose merge failed or never ran (F6-4), with the submissions of
+     * its job. A file changed since its promotion is left alone: the store must describe what the run promoted, and
+     * the user's edits come in through the review file import. A merge that fails again is tried at the next start.
+     *
+     * @return how many runs were merged
+     */
+    public int remergePromoted() {
+        int merged = 0;
+        for (JobId job : runs.promotedNotMerged()) {
+            Optional<ReviewRuns.ReviewRun> run = runs.find(job);
+            if (run.isEmpty() || run.get().promotedPath().isEmpty()) {
+                continue;
+            }
+            Path path = run.get().promotedPath().get();
+            try {
+                byte[] bytes = Files.readAllBytes(path);
+                if (!ReviewFiles.sha256(bytes).equals(run.get().promotedSha256().orElse(""))) {
+                    log.log(
+                            System.Logger.Level.WARNING,
+                            path + " changed after review " + job + " promoted it, so its findings are not merged");
+                    continue;
+                }
+                Optional<ReviewFileView> view = parser.parse(bytes).file().map(f -> f.buildView());
+                if (view.isEmpty()) {
+                    continue;
+                }
+                ports.merger().mergeAndPersist(run.get().pr(), view.get(), job);
+                runs.recordMerged(job, ports.clock().instant());
+                ports.events().emit(job, "review-merged", path.toString());
+                merged++;
+            } catch (IOException | RuntimeException e) {
+                log.log(System.Logger.Level.ERROR, "Merging " + path + " of review " + job + " failed again", e);
+            }
+        }
+        return merged;
     }
 
     /** Runs the job with the params of its row. */
@@ -289,7 +329,7 @@ public final class ReviewHandler implements JobHandler {
             return noBudget();
         }
         if (context.isCancelled()) {
-            return stopped(jobId);
+            return stopped(context);
         }
 
         ReentrantLock lock = locks.of(pr);
@@ -394,7 +434,7 @@ public final class ReviewHandler implements JobHandler {
             context.setCliInfo(cliVersion(), directory.skillSha256());
             context.completeStage("prepare");
             if (context.isCancelled()) {
-                return stopped(job);
+                return stopped(context);
             }
 
             RunRequest request = RunRequest.review(
@@ -486,7 +526,7 @@ public final class ReviewHandler implements JobHandler {
         PrNumber pr = attempt.pr();
         stage(job, "run");
         RunOutcome outcome = call(job, context, kind, request);
-        Optional<ReviewOutcome> stopped = stopUnlessSucceeded(job, outcome);
+        Optional<ReviewOutcome> stopped = stopUnlessSucceeded(context, outcome);
         if (stopped.isPresent()) {
             return stopped.get();
         }
@@ -567,7 +607,7 @@ public final class ReviewHandler implements JobHandler {
             repaired = true;
             stage(job, "repair");
             if (context.isCancelled()) {
-                return stopped(job);
+                return stopped(context);
             }
             Optional<String> session =
                     outcome.sessionId().or(() -> runs.find(job).flatMap(r -> r.sessionId()));
@@ -595,7 +635,7 @@ public final class ReviewHandler implements JobHandler {
                             budget.get(),
                             expectations(skillVersion),
                             sessionCost));
-            stopped = stopUnlessSucceeded(job, outcome);
+            stopped = stopUnlessSucceeded(context, outcome);
             if (stopped.isPresent()) {
                 return stopped.get();
             }
@@ -608,7 +648,7 @@ public final class ReviewHandler implements JobHandler {
 
         stage(job, "promote");
         if (context.isCancelled()) {
-            return stopped(job);
+            return stopped(context);
         }
         Path target = settings.reviewsDir().resolve(staged.name());
         Files.createDirectories(settings.reviewsDir());
@@ -627,9 +667,20 @@ public final class ReviewHandler implements JobHandler {
         ports.events().emit(job, "review-file", target.toString());
         context.completeStage("promote");
 
-        // Only now: the findings store must describe the review file on disk, so nothing merges before promotion
+        // Only now: the findings store must describe the review file on disk, so nothing merges before promotion.
+        // A cancel from here on changes nothing: the file is promoted, so its findings are merged
         stage(job, "merge");
-        ports.merger().mergeAndPersist(pr, view, ports.findingQuery().submissions(job));
+        try {
+            ports.merger().mergeAndPersist(pr, view, job);
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.ERROR, "Merging the promoted review file of " + job + " failed", e);
+            return ReviewOutcome.of(
+                    JobStatus.NEEDS_ATTENTION,
+                    "MERGE_FAILED",
+                    "the review file was promoted to " + target + " but its findings were not stored (" + e.getMessage()
+                            + "). Skeptic merges it again at its next start");
+        }
+        runs.recordMerged(job, ports.clock().instant());
         context.completeStage("merge");
         // Overlay findings submitted during the job stay queued proposals: applying them is M4 (DESIGN §7.7 step 7)
         return ReviewOutcome.succeeded();
@@ -831,7 +882,7 @@ public final class ReviewHandler implements JobHandler {
      * resumes. The runner's other codes ({@code NO_SYSTEM_INIT}, {@code SKILL_EXPANSION_UNVERIFIED},
      * {@code STREAM_LINE_TOO_LONG}...) keep the status it gave them.
      */
-    private Optional<ReviewOutcome> stopUnlessSucceeded(JobId job, RunOutcome outcome) {
+    private Optional<ReviewOutcome> stopUnlessSucceeded(JobContext context, RunOutcome outcome) {
         String code = outcome.reasonCode().orElse("UNKNOWN");
         String message = outcome.reasonMessage().orElse(code);
         if (code.equals("RUNNER_CLOSED")) {
@@ -840,7 +891,10 @@ public final class ReviewHandler implements JobHandler {
         return switch (outcome.status()) {
             case SUCCEEDED -> Optional.empty();
             case CANCELLED ->
-                Optional.of(shuttingDown(job) ? interrupted() : ReviewOutcome.of(JobStatus.CANCELLED, code, message));
+                Optional.of(
+                        context.isShuttingDown()
+                                ? interrupted()
+                                : ReviewOutcome.of(JobStatus.CANCELLED, code, message));
             case ABORTED, REFUSED -> Optional.of(ReviewOutcome.of(JobStatus.ABORTED, code, message));
             case BUDGET_EXCEEDED ->
                 Optional.of(ReviewOutcome.of(
@@ -923,22 +977,13 @@ public final class ReviewHandler implements JobHandler {
     }
 
     /**
-     * The job's context says it was cancelled: by the user ({@code CANCELLED}), or by the queue shutting down, which
-     * marks the job {@code INTERRUPTED} before it cancels the context. {@code JobContext} has no shutting-down signal,
-     * so the job's row tells the two apart.
+     * The job's context says it was cancelled: by the user ({@code CANCELLED}), or by the queue shutting down
+     * ({@link JobContext#isShuttingDown()}), which marks the job {@code INTERRUPTED} so its session resumes.
      */
-    private ReviewOutcome stopped(JobId job) {
-        return shuttingDown(job)
+    private static ReviewOutcome stopped(JobContext context) {
+        return context.isShuttingDown()
                 ? interrupted()
                 : ReviewOutcome.of(JobStatus.CANCELLED, "CANCELLED", "cancelled by the user");
-    }
-
-    private boolean shuttingDown(JobId job) {
-        return ports.jobs()
-                .find(job)
-                .map(Job::status)
-                .filter(s -> s == JobStatus.INTERRUPTED)
-                .isPresent();
     }
 
     private static ReviewOutcome interrupted() {

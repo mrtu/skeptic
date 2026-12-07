@@ -4,8 +4,8 @@ import java.math.BigDecimal;
 import java.util.OptionalInt;
 
 /**
- * Tracks AI job costs per PR head, enforcing the cumulative cap (DESIGN §5.6).
- * Default cap: 30 USD.
+ * Tracks AI job costs per PR head, enforcing the cumulative cap (DESIGN §5.6). The cap is given to
+ * {@code JobsModule.costLedger}, 30 USD by default.
  */
 public interface CostLedger {
 
@@ -20,7 +20,7 @@ public interface CostLedger {
     BigDecimal remainingBudget(OptionalInt prNumber, String headSha, BigDecimal maxPerCall);
 
     /**
-     * Default cap per PR head.
+     * The cap per PR head the ledger was built with.
      */
     BigDecimal defaultCap();
 

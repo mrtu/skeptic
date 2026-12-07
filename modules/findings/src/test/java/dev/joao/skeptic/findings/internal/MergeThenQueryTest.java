@@ -70,7 +70,7 @@ class MergeThenQueryTest {
         accept(w1);
         accept(b1);
 
-        merger.mergeAndPersist(PR, file(W1, W2), store.query().submissions(scope.job()));
+        merger.mergeAndPersist(PR, file(W1, W2), scope.job());
 
         List<FindingView> all = store.query().findings(PR);
         assertThat(all).extracting(f -> f.fileId().orElseThrow()).containsExactlyInAnyOrder(W1, W2, B1);
@@ -97,7 +97,7 @@ class MergeThenQueryTest {
     @Test
     void aReReviewKeepsKeysAndDecidedStatusesAndAcceptsSubmissionsOfEarlierFindings() {
         accept(submission(W1, Introduced.INTRODUCED, 3, "  long b;"));
-        merger.mergeAndPersist(PR, file(W1, W2), store.query().submissions(scope.job()));
+        merger.mergeAndPersist(PR, file(W1, W2), scope.job());
         FindingView before = byId(store.query().findings(PR), W1);
         db.jdbc()
                 .sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
@@ -110,7 +110,7 @@ class MergeThenQueryTest {
         SubmissionResult w2 =
                 store.submissions().submitFinding(next, submission(W2, Introduced.INTRODUCED, 3, "  long b;"));
         assertThat(w2).isInstanceOf(SubmissionResult.Accepted.class);
-        merger.mergeAndPersist(PR, file(W1, W2), store.query().submissions(next.job()));
+        merger.mergeAndPersist(PR, file(W1, W2), next.job());
 
         List<FindingView> after = store.query().findings(PR);
         assertThat(after).hasSize(2);

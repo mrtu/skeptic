@@ -68,7 +68,7 @@ class ReviewParamsTest {
 
     @Test
     void whatTheParamsLeaveOutComesFromTheSettings() throws Exception {
-        JobId job = h.job(Optional.of(HEAD), "{\"effort\":\"xhigh\",\"unrelated\":1}");
+        JobId job = h.job(Optional.of(HEAD), "{\"effort\":\"xhigh\"}");
 
         assertThat(h.handler().review(job, new ReviewContext()).status()).isEqualTo(JobStatus.SUCCEEDED);
 
@@ -85,6 +85,8 @@ class ReviewParamsTest {
                 "{\"model\":\"gpt-5\"}",
                 "{\"effort\":3}",
                 "{\"model\":null}",
+                "{\"efort\":\"low\"}",
+                "{\"effort\":\"low\",\"unrelated\":1}",
                 "[]",
                 "\"high\"",
                 "not json"
@@ -100,6 +102,12 @@ class ReviewParamsTest {
         assertThat(h.tokens.issued).isEmpty();
         assertThat(h.runs.find(job)).isEmpty();
         assertThat(h.runDir(job)).doesNotExist();
+    }
+
+    @Test
+    void anUnknownKeyIsRefusedAndNamed() {
+        assertThat(ReviewParams.parse("{\"efort\":\"low\",\"model\":\"" + MODEL + "\"}", h.settings()))
+                .isEqualTo(new ReviewParams.Parsed.Invalid("unknown review params [efort], expected [effort, model]"));
     }
 
     @Test

@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.finding.AnchorInput;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.finding.FlowStep;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.Introduced;
@@ -53,6 +54,31 @@ class FindingMergerTest {
         merger = new FindingMergerImpl(jdbc, tx, ids);
     }
 
+    private int jobs;
+
+    /** Stores the submissions for a new job, as the sink does, and merges that job. */
+    private List<FindingMerger.MergedFinding> merge(
+            PrNumber pr, ReviewFileView file, List<FindingSubmission> submissions) {
+        JobId job = JobId.of("01J%023d".formatted(++jobs));
+        int position = 0;
+        for (FindingSubmission s : submissions) {
+            db.jdbc()
+                    .sql("""
+                            INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json,
+                                head_sha, merge_base)
+                            VALUES (?, ?, ?, 'unused', ?, ?, ?)
+                            """)
+                    .param(job.value())
+                    .param(s.id().toString())
+                    .param(++position)
+                    .param(SubmissionJson.encode(s))
+                    .param("a".repeat(40))
+                    .param("b".repeat(40))
+                    .update();
+        }
+        return merger.mergeAndPersist(pr, file, job);
+    }
+
     @AfterEach
     void tearDown() {
         if (db != null) {
@@ -86,7 +112,7 @@ class FindingMergerTest {
                 List.of(new FlowStep(
                         Optional.empty(), Optional.of(RepoPath.of("Svc.java")), OptionalInt.of(10), "here", false)));
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         FindingMerger.MergedFinding merged = results.get(0);
@@ -126,7 +152,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.line(10), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).mismatches()).contains(FindingMerger.MismatchFlag.TITLE);
@@ -157,7 +183,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.line(10), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).severity()).isEqualTo(Severity.WARNING); // File wins
@@ -194,7 +220,7 @@ class FindingMergerTest {
                         AnchorRole.PRIMARY)), // Line 20!
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).mismatches()).contains(FindingMerger.MismatchFlag.PRIMARY_ANCHOR_OUTSIDE_WHERE);
@@ -226,7 +252,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.line(10), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).mismatches()).doesNotContain(FindingMerger.MismatchFlag.PRIMARY_ANCHOR_OUTSIDE_WHERE);
@@ -258,7 +284,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.of(15, 18), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).mismatches()).doesNotContain(FindingMerger.MismatchFlag.PRIMARY_ANCHOR_OUTSIDE_WHERE);
@@ -289,7 +315,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.line(10), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(submission));
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).mismatches()).doesNotContain(FindingMerger.MismatchFlag.PRIMARY_ANCHOR_OUTSIDE_WHERE);
@@ -311,7 +337,7 @@ class FindingMergerTest {
         ReviewFileView file =
                 new ReviewFileView(Optional.empty(), List.of(fileFinding), List.of(), Optional.empty(), List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of());
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of());
 
         assertThat(results).hasSize(1);
         FindingMerger.MergedFinding merged = results.get(0);
@@ -338,7 +364,7 @@ class FindingMergerTest {
         ReviewFileView emptyFile =
                 new ReviewFileView(Optional.empty(), List.of(), List.of(), Optional.empty(), List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, emptyFile, List.of(submission));
+        List<FindingMerger.MergedFinding> results = merge(PR, emptyFile, List.of(submission));
 
         assertThat(results).hasSize(1);
         FindingMerger.MergedFinding merged = results.get(0);
@@ -364,8 +390,7 @@ class FindingMergerTest {
         ReviewFileView emptyFile =
                 new ReviewFileView(Optional.empty(), List.of(), List.of(), Optional.empty(), List.of());
 
-        List<FindingMerger.MergedFinding> firstResults =
-                merger.mergeAndPersist(PR, emptyFile, List.of(initialSubmission));
+        List<FindingMerger.MergedFinding> firstResults = merge(PR, emptyFile, List.of(initialSubmission));
 
         assertThat(firstResults).hasSize(1);
         String firstKey = firstResults.get(0).key().value();
@@ -394,8 +419,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("Svc.java"), LineRange.line(10), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> rereviewResults =
-                merger.mergeAndPersist(PR, fileWithFinding, List.of(rereviewSubmission));
+        List<FindingMerger.MergedFinding> rereviewResults = merge(PR, fileWithFinding, List.of(rereviewSubmission));
 
         assertThat(rereviewResults).hasSize(1);
         assertThat(rereviewResults.get(0).key().value()).isEqualTo(firstKey); // Same key!
@@ -427,8 +451,8 @@ class FindingMergerTest {
         ReviewFileView emptyFile =
                 new ReviewFileView(Optional.empty(), List.of(), List.of(), Optional.empty(), List.of());
 
-        List<FindingMerger.MergedFinding> results1 = merger.mergeAndPersist(pr1, emptyFile, List.of(submission1));
-        List<FindingMerger.MergedFinding> results2 = merger.mergeAndPersist(pr2, emptyFile, List.of(submission2));
+        List<FindingMerger.MergedFinding> results1 = merge(pr1, emptyFile, List.of(submission1));
+        List<FindingMerger.MergedFinding> results2 = merge(pr2, emptyFile, List.of(submission2));
 
         assertThat(results1.get(0).key()).isNotEqualTo(results2.get(0).key()); // Different keys
     }
@@ -478,7 +502,7 @@ class FindingMergerTest {
                         Side.HEAD, RepoPath.of("New.java"), LineRange.line(6), "code", AnchorRole.PRIMARY)),
                 List.of());
 
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of(sub1, sub2));
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of(sub1, sub2));
 
         assertThat(results).hasSize(4);
         // File order first
@@ -502,7 +526,7 @@ class FindingMergerTest {
         assertThat(file.findings()).isNotEmpty();
 
         // Merge with empty submissions
-        List<FindingMerger.MergedFinding> results = merger.mergeAndPersist(PR, file, List.of());
+        List<FindingMerger.MergedFinding> results = merge(PR, file, List.of());
 
         assertThat(results).hasSameSizeAs(file.findings());
         assertThat(results).allMatch(m -> m.origin() == FindingMerger.MergeOrigin.FILE_ONLY);

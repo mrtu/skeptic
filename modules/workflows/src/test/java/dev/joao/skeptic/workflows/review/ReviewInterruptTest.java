@@ -118,9 +118,9 @@ class ReviewInterruptTest {
                 Duration.ofSeconds(30),
                 () -> h.runs.find(job).flatMap(ReviewRuns.ReviewRun::sessionId).isPresent());
 
-        // JobQueue.close: the job's row becomes INTERRUPTED, then its context is cancelled
-        h.status(job, JobStatus.INTERRUPTED);
-        context.cancel();
+        // JobQueue.close: the job's row becomes INTERRUPTED, then its context is shut down. The handler reads the
+        // context's flag, not the row
+        context.shutDown();
 
         ReviewOutcome outcome = running.outcome.get(60, TimeUnit.SECONDS);
         assertThat(outcome.status()).isEqualTo(JobStatus.INTERRUPTED);
@@ -129,7 +129,6 @@ class ReviewInterruptTest {
                 .singleElement()
                 .satisfies(c -> assertThat(c.status()).isEqualTo("CANCELLED"));
 
-        h.status(job, JobStatus.RUNNING);
         assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(flag(h.calls().get(1), "-p")).contains(ReviewHandler.INTERRUPTED_PROMPT);
     }

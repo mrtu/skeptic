@@ -1,6 +1,6 @@
 package dev.joao.skeptic.findings;
 
-import dev.joao.skeptic.core.finding.FindingSubmission;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -11,18 +11,22 @@ import java.util.Optional;
 /**
  * Merges findings from the review file and agent submissions (DESIGN §7.7 step 5). The file text wins
  * on conflicts, anchors and flow come from submissions where available, and mismatches are flagged.
+ *
+ * <p>The merge is the only place a submission reaches a finding a review already merged (F5-1): the sink only records
+ * it. So the merge runs after the review file is promoted, never before.
  */
 public interface FindingMerger {
     /**
-     * Merge findings from the parsed review file and submissions from one job, then persist with
-     * stable surrogate keys.
+     * Merges the parsed review file with the findings {@code job} submitted ({@code FindingQuery.submissions(job)}),
+     * then persists them with stable surrogate keys, in one transaction. Each submitted finding gets the
+     * submission's anchors and flow, checked at the commits the sink recorded.
      *
      * @param pr the PR number
      * @param file parsed review file (or empty if this is a first review)
-     * @param submissions findings submitted by the agent during the job
+     * @param job the review job whose submissions are merged. A job that submitted nothing merges the file alone
      * @return merged findings with stable surrogate keys keyed by (pr, fileId)
      */
-    List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, List<FindingSubmission> submissions);
+    List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job);
 
     record MergedFinding(
             FindingKey key,

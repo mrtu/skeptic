@@ -219,49 +219,11 @@ class JobQueueOrderingTest {
         assertThat(exported.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
-    @Test
-    void aCancelledJobWhoseHandlerStillRunsDeduplicates() throws Exception {
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch sawCancel = new CountDownLatch(1);
-        CountDownLatch mayReturn = new CountDownLatch(1);
-        CountDownLatch returned = new CountDownLatch(1);
-        queue.registerHandler(JobType.SYNC, Handlers.deterministic((job, params, context) -> {
-            if (started.getCount() == 0) {
-                return;
-            }
-            started.countDown();
-            Handlers.awaitCancel(context);
-            sawCancel.countDown();
-            mayReturn.await();
-            returned.countDown();
-        }));
-        queue.start();
-        Job first = queue.enqueue(sync(1, "{}"));
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(queue.cancel(first.id())).isTrue();
-        assertThat(sawCancel.await(5, TimeUnit.SECONDS)).isTrue();
-
-        Enqueued again = queue.submit(sync(1, "{}"));
-
-        assertThat(again.created()).isFalse();
-        assertThat(again.job().id()).isEqualTo(first.id());
-        assertThat(again.job().status()).isEqualTo(JobStatus.CANCELLED);
-
-        mayReturn.countDown();
-        assertThat(returned.await(5, TimeUnit.SECONDS)).isTrue();
-        Enqueued afterReturn = queue.submit(sync(1, "{}"));
-        while (!afterReturn.created()) {
-            // The worker removes the context just after the handler returns
-            LockSupport.parkNanos(Duration.ofMillis(5).toNanos());
-            afterReturn = queue.submit(sync(1, "{}"));
-        }
-        assertThat(afterReturn.job().id()).isNotEqualTo(first.id());
-    }
-
     @ParameterizedTest
     @EnumSource(
             value = JobStatus.class,
-            names = {"NEEDS_ATTENTION", "INTERRUPTED", "BUDGET_EXCEEDED", "SUCCEEDED", "FAILED", "ABORTED"})
+            names = {"NEEDS_ATTENTION", "INTERRUPTED", "BUDGET_EXCEEDED", "SUCCEEDED", "FAILED", "ABORTED", "CANCELLED"
+            })
     void aJobThatEndedDoesNotBlockANewIdenticalOne(JobStatus ended) {
         Job old = queue.enqueue(sync(1, "{}"));
         setStatus(old.id(), ended);

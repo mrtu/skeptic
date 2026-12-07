@@ -134,7 +134,7 @@ class ReviewQueueTest {
     void twoReviewsOfOnePrRunOneAfterTheOtherThroughTheQueue() throws Exception {
         sync(HEAD);
         Job first = review(HEAD.hex(), "{}");
-        Job second = review(HEAD.hex(), "{\"again\":true}");
+        Job second = review(HEAD.hex(), "{\"effort\":\"medium\"}");
 
         Job a = finished(first.id());
         Job b = finished(second.id());
@@ -205,6 +205,44 @@ class ReviewQueueTest {
         assertThat(h.runs.calls(stopped.id())).extracting(ReviewRuns.Call::kind).containsExactly("review", "resume");
         assertThat(flag(h.calls().get(1), "--resume")).contains("test-session-budget-exceeded");
         assertThat(h.target()).hasBinaryContent(ReviewHarness.scenarioReview("resume"));
+    }
+
+    @Test
+    void aReviewInterruptedByAShutdownResumesThroughTheQueueAfterARestart() throws Exception {
+        h.scenario("slow");
+        h.resumeScenario("success");
+        restartQueue();
+        sync(HEAD);
+        Job job = review(HEAD.hex(), "{}");
+        ReviewHarness.await(
+                "the session to be stored",
+                Duration.ofSeconds(30),
+                () -> h.runs.find(job.id())
+                        .flatMap(ReviewRuns.ReviewRun::sessionId)
+                        .isPresent());
+
+        // The app stops: the queue marks the job INTERRUPTED and shuts its context down
+        queue.close();
+
+        Job interrupted = queue.findById(job.id()).orElseThrow();
+        assertThat(interrupted.status()).isEqualTo(JobStatus.INTERRUPTED);
+        assertThat(h.runs.find(job.id()).orElseThrow().status()).isEqualTo(JobStatus.INTERRUPTED);
+
+        queue = startQueue();
+        assertThat(queue.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.INTERRUPTED);
+        assertThat(queue.resume(job.id())).isTrue();
+        ReviewHarness.await(
+                "the resumed review to start",
+                Duration.ofSeconds(60),
+                () -> queue.findById(job.id()).orElseThrow().attempt() > 1);
+        Job resumed = finished(job.id());
+
+        assertThat(resumed.status()).as(resumed.error().orElse("")).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(resumed.attempt()).isEqualTo(2);
+        assertThat(h.runs.calls(job.id())).extracting(ReviewRuns.Call::kind).containsExactly("review", "resume");
+        assertThat(flag(h.calls().get(1), "--resume")).contains("test-session-123");
+        assertThat(flag(h.calls().get(1), "-p")).contains(ReviewHandler.INTERRUPTED_PROMPT);
+        assertThat(h.target()).hasBinaryContent(ReviewHarness.scenarioReview("success"));
     }
 
     private static int index(List<JobEvent> events, JobId job, String type) {

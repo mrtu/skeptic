@@ -13,9 +13,10 @@ import java.util.Optional;
 public interface JobQueue extends AutoCloseable {
 
     /**
-     * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) is queued, running, or cancelled while
-     * its handler still runs, returns that job. Otherwise creates a new one. Jobs that ended in any other way,
-     * {@code NEEDS_ATTENTION}, {@code INTERRUPTED} and {@code BUDGET_EXCEEDED} included, don't block a new job.
+     * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) is queued or running, returns that job.
+     * Otherwise creates a new one. Jobs that ended, {@code CANCELLED}, {@code NEEDS_ATTENTION}, {@code INTERRUPTED}
+     * and {@code BUDGET_EXCEEDED} included, don't block a new job. A new job identical to a cancelled one whose
+     * handler still runs waits in the queue until that handler returns.
      *
      * @return the job and whether it was created
      */
@@ -49,8 +50,9 @@ public interface JobQueue extends AutoCloseable {
     boolean cancel(JobId id);
 
     /**
-     * Resume a job that is in BUDGET_EXCEEDED state, if budget now permits. The job is queued again with the next
-     * attempt number, and its handler runs again with the same job id.
+     * Resume a {@code BUDGET_EXCEEDED} job, or an AI job left {@code INTERRUPTED} by a shutdown, when at least 1 USD
+     * remains under the PR head's cap. The job is queued again with the next attempt number, and its handler runs
+     * again with the same job id. Refused while the job's handler still runs.
      *
      * @return true if the job was re-queued, false otherwise
      */
@@ -71,7 +73,7 @@ public interface JobQueue extends AutoCloseable {
 
     /**
      * Stop the workers: running jobs become INTERRUPTED, every running handler is cancelled through
-     * {@link JobContext#isCancelled()}, and the call waits for the handlers to return. Handlers still running after
+     * {@link JobContext#isCancelled()} with {@link JobContext#isShuttingDown()} set, and the call waits for the handlers to return. Handlers still running after
      * a grace period are interrupted.
      */
     @Override

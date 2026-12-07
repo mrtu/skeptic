@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 
-/** The review tables of {@code V003__review.sql} and {@code V006__review_model_effort.sql}. */
+/** The review tables of {@code V003__review.sql}, {@code V006__review_model_effort.sql} and {@code V007}. */
 public final class ReviewRunRepository implements ReviewRuns {
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -221,6 +221,25 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .param(sha256)
                 .param(job.value())
                 .update();
+    }
+
+    /** The findings store took the promoted file (V007). */
+    public void recordMerged(JobId job, Instant at) {
+        jdbc.sql("UPDATE review_run SET merged_at = ? WHERE job_id = ?")
+                .param(at.toString())
+                .param(job.value())
+                .update();
+    }
+
+    /** Runs whose review file was promoted but never merged, oldest first. */
+    public List<JobId> promotedNotMerged() {
+        return jdbc.sql("""
+                        SELECT job_id FROM review_run
+                        WHERE promoted_path IS NOT NULL AND merged_at IS NULL
+                        ORDER BY started_at, job_id
+                        """)
+                .query((rs, row) -> JobId.of(rs.getString("job_id")))
+                .list();
     }
 
     public void finish(JobId job, ReviewOutcome outcome, Instant at) {

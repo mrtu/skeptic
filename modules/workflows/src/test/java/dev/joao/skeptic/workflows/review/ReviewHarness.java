@@ -106,6 +106,9 @@ final class ReviewHarness implements AutoCloseable {
     final Path replayDir;
     final Path callsLog;
     PreflightGate gate = Optional::empty;
+    /** Wraps the real merger, so a test can make it fail. */
+    java.util.function.UnaryOperator<dev.joao.skeptic.findings.FindingMerger> mergers = m -> m;
+
     List<String> expectedMcpTools = MCP_TOOLS;
 
     ReviewHarness(Path temp) throws IOException {
@@ -366,7 +369,7 @@ final class ReviewHarness implements AutoCloseable {
                         () -> gate.refusal(),
                         tokens,
                         new ReviewLint(repoRoot().resolve("fixtures/workflows/skill"), processes),
-                        FindingsModule.merger(db.dataSource(), ids),
+                        mergers.apply(FindingsModule.merger(db.dataSource(), ids)),
                         findings.query(),
                         FindingsModule.promoter(),
                         events,

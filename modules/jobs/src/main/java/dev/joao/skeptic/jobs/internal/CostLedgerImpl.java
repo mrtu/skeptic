@@ -9,16 +9,29 @@ import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Cost ledger implementation. Default cap: 30 USD. Per-PR caps can be configured via {@link #setCapFor}.
+ * Cost ledger implementation. The cap per PR head is the one given ({@code skeptic.cost-cap}), else 30 USD. Per-PR
+ * caps can be configured via {@link #setCapFor}.
  */
 public final class CostLedgerImpl implements CostLedger {
 
-    private static final BigDecimal DEFAULT_CAP = new BigDecimal("30.00");
+    /** DESIGN §5.6. */
+    public static final BigDecimal DEFAULT_CAP = new BigDecimal("30.00");
+
     private final JdbcClient jdbc;
+    private final BigDecimal cap;
     private final Map<Integer, BigDecimal> perPrCaps = new ConcurrentHashMap<>();
 
     public CostLedgerImpl(DataSource dataSource) {
+        this(dataSource, DEFAULT_CAP);
+    }
+
+    /** @param cap the cumulative cap per PR head in USD, positive */
+    public CostLedgerImpl(DataSource dataSource, BigDecimal cap) {
+        if (cap.signum() <= 0) {
+            throw new IllegalArgumentException("the cost cap must be positive: " + cap);
+        }
         this.jdbc = JdbcClient.create(dataSource);
+        this.cap = cap;
     }
 
     @Override
@@ -44,12 +57,12 @@ public final class CostLedgerImpl implements CostLedger {
 
     @Override
     public BigDecimal defaultCap() {
-        return DEFAULT_CAP;
+        return cap;
     }
 
     @Override
     public BigDecimal capFor(int prNumber) {
-        return perPrCaps.getOrDefault(prNumber, DEFAULT_CAP);
+        return perPrCaps.getOrDefault(prNumber, cap);
     }
 
     /**

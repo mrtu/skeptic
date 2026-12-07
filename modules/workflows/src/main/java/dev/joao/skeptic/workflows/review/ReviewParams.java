@@ -1,5 +1,6 @@
 package dev.joao.skeptic.workflows.review;
 
+import java.util.List;
 import java.util.Optional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -7,10 +8,13 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The model and effort a review runs with: the job's {@code params} ({@code {"effort": "low", "model": "..."}}, both
- * optional, other keys ignored), else the settings (contract {@code NewJob.params}, DESIGN §5.4).
+ * optional, any other key refused), else the settings (contract {@code NewJob.params}, DESIGN §5.4).
  */
 public record ReviewParams(String model, String effort) {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** The keys a review's params may have (contract {@code NewJob.params}). */
+    public static final List<String> KEYS = List.of("effort", "model");
 
     /** The parsed params, or why they are refused. */
     public sealed interface Parsed {
@@ -21,7 +25,8 @@ public record ReviewParams(String model, String effort) {
 
     /**
      * Reads {@code params}. The effort must be one of {@link ReviewSettings#EFFORTS} and the model one of
-     * {@link ReviewSettings#allowedModels()}. A blank {@code params} is the settings' defaults.
+     * {@link ReviewSettings#allowedModels()}. Any other key is refused, so a misspelt one ({@code efort}) doesn't run
+     * silently with the default. A blank {@code params} is the settings' defaults.
      */
     public static Parsed parse(String params, ReviewSettings settings) {
         if (params.isBlank()) {
@@ -35,6 +40,13 @@ public record ReviewParams(String model, String effort) {
         }
         if (root == null || !root.isObject()) {
             return new Parsed.Invalid("the job's params must be a JSON object");
+        }
+        List<String> unknown = root.propertyNames().stream()
+                .filter(name -> !KEYS.contains(name))
+                .sorted()
+                .toList();
+        if (!unknown.isEmpty()) {
+            return new Parsed.Invalid("unknown review params " + unknown + ", expected " + KEYS);
         }
         Optional<String> effort = text(root, "effort");
         Optional<String> model = text(root, "model");

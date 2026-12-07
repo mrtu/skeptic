@@ -159,12 +159,13 @@ public final class JobQueueImpl implements JobQueue {
             String paramsHash = hashParams(request.params());
             Integer pr = request.prNumber().isPresent() ? request.prNumber().getAsInt() : null;
 
-            // A cancelled job whose handler still runs is live too: a second run would race it (DESIGN §5.3)
+            // Only queued and running jobs deduplicate. A new job identical to a cancelled one whose handler still
+            // runs is created, and claimNext holds it back until that handler returns (DESIGN §5.3)
             Optional<Job> existing = jdbc
                     .sql("""
                             SELECT * FROM job
                             WHERE type = ? AND pr_number IS ? AND head_sha = ? AND params_hash = ?
-                                AND status IN ('QUEUED', 'RUNNING', 'CANCELLED')
+                                AND status IN ('QUEUED', 'RUNNING')
                             ORDER BY created_at DESC, id DESC
                             """)
                     .param(request.type().name())
@@ -174,7 +175,6 @@ public final class JobQueueImpl implements JobQueue {
                     .query(this::mapJob)
                     .list()
                     .stream()
-                    .filter(j -> LIVE.contains(j.status()) || runningContexts.containsKey(j.id()))
                     .findFirst();
             if (existing.isPresent()) {
                 log.info(
@@ -311,9 +311,10 @@ public final class JobQueueImpl implements JobQueue {
         queueLock.lock();
         try {
             Optional<Job> job = findById(id);
-            if (job.isEmpty() || job.get().status() != JobStatus.BUDGET_EXCEEDED) {
+            if (job.isEmpty() || !resumable(job.get()) || runningContexts.containsKey(id)) {
                 return false;
             }
+            JobStatus from = job.get().status();
             if (remainingForPr(job.get()).compareTo(MIN_AI_BUDGET) < 0) {
                 return false;
             }
@@ -322,8 +323,8 @@ public final class JobQueueImpl implements JobQueue {
                                 UPDATE job
                                 SET status = 'QUEUED', attempt = attempt + 1, started_at = NULL, finished_at = NULL,
                                     error = NULL
-                                WHERE id = ? AND status = 'BUDGET_EXCEEDED'
-                                """).param(id.value()).update();
+                                WHERE id = ? AND status = ?
+                                """).param(id.value()).param(from.name()).update();
                 if (updated == 0) {
                     return false;
                 }
@@ -339,6 +340,12 @@ public final class JobQueueImpl implements JobQueue {
         } finally {
             queueLock.unlock();
         }
+    }
+
+    /** A budget-exceeded job, or an AI job interrupted by a shutdown: its session can be resumed (DESIGN §5.5). */
+    private static boolean resumable(Job job) {
+        return job.status() == JobStatus.BUDGET_EXCEEDED
+                || (job.status() == JobStatus.INTERRUPTED && job.type().isAi());
     }
 
     @Override
@@ -361,7 +368,7 @@ public final class JobQueueImpl implements JobQueue {
                         Optional.of("Skeptic stopped while the job ran"),
                         "Job interrupted: Skeptic stopped");
             }
-            runningContexts.values().forEach(JobContextImpl::cancel);
+            runningContexts.values().forEach(JobContextImpl::shutDown);
             workAvailable.signalAll();
         } finally {
             queueLock.unlock();
@@ -397,6 +404,20 @@ public final class JobQueueImpl implements JobQueue {
 
         for (Job job : interruptedJobs) {
             JobHandler handler = handlers.get(job.type());
+            if (handler == null && job.type().isAi()) {
+                // An AI job is never re-run automatically, so it waits INTERRUPTED for a resume whether or not its
+                // handler is registered on this start (claude missing from PATH, say)
+                if (job.status() == JobStatus.RUNNING) {
+                    transition(
+                            job.id(),
+                            RUNNING_ONLY,
+                            JobStatus.INTERRUPTED,
+                            Optional.empty(),
+                            "Job interrupted by restart");
+                }
+                log.warn("No handler for AI job {} type {}, left INTERRUPTED", job.id(), job.type());
+                continue;
+            }
             if (handler == null) {
                 log.warn("No handler for job {} type {}, marking as ABORTED", job.id(), job.type());
                 transition(
@@ -448,7 +469,8 @@ public final class JobQueueImpl implements JobQueue {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                // The worker keeps polling: an Error must not leave the executor without a loop (F5-4)
                 log.error("Error in poll loop", e);
             }
         }
@@ -477,7 +499,14 @@ public final class JobQueueImpl implements JobQueue {
                             WHERE status = 'QUEUED' AND type IN (%s)
                             ORDER BY priority, created_at, id
                             """.formatted(types)).query(this::mapJob).list();
+            Set<String> handlersRunning = runningContexts.values().stream()
+                    .map(JobContextImpl::dedupKey)
+                    .collect(Collectors.toSet());
             for (Job job : queued) {
+                if (handlersRunning.contains(dedupKey(job))) {
+                    // An identical job was cancelled and its handler hasn't returned yet: the two must not race
+                    continue;
+                }
                 OptionalInt pr = writerLockFor(job);
                 if (pr.isPresent() && lockedPrs.contains(pr.getAsInt())) {
                     continue;
@@ -552,6 +581,10 @@ public final class JobQueueImpl implements JobQueue {
                 String error =
                         e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 end(job.id(), JobStatus.FAILED, Optional.of(error));
+            } catch (Error e) {
+                // StackOverflowError, NoClassDefFoundError...: the job fails and the worker goes on to the next one
+                log.error("Job {} failed with an error", job.id(), e);
+                end(job.id(), JobStatus.FAILED, Optional.of(e.getClass().getSimpleName() + ": " + e.getMessage()));
             }
         } finally {
             queueLock.lock();
@@ -662,6 +695,11 @@ public final class JobQueueImpl implements JobQueue {
                         ? Optional.of(Instant.parse(rs.getString("finished_at")))
                         : Optional.empty(),
                 Optional.ofNullable(rs.getString("error")));
+    }
+
+    /** What deduplicates two jobs: type, PR, head SHA and params hash (DESIGN §5.3). */
+    static String dedupKey(Job job) {
+        return job.type().name() + "|" + job.prNumber() + "|" + job.headSha().orElse("") + "|" + job.paramsHash();
     }
 
     private static String hashParams(String params) {

@@ -47,6 +47,14 @@ public abstract class SubmissionSinkContract {
     /** An empty store whose submissions are validated against {@code git} and {@code diffs}. */
     protected abstract Findings create(GitObjects git, DiffSource diffs);
 
+    /**
+     * Does to {@code key} what a review's merge does: the finding is in the promoted review file, {@code OPEN}. A store
+     * that can't is skipped by the tests that need it.
+     */
+    protected void merge(Findings store, FindingKey key) {
+        org.junit.jupiter.api.Assumptions.abort("this store can't mark a finding merged");
+    }
+
     static final PrNumber PR = PrNumber.of(101);
     static final RepoPath SVC = RepoPath.of("Svc.java");
     static final FindingFileId W1 = new FindingFileId(PR, Severity.WARNING, 1);
@@ -135,6 +143,56 @@ public abstract class SubmissionSinkContract {
                                 List.of(primary(3, "  long b;")),
                                 List.of()));
         assertThat(findings.query().findings(PR)).extracting(FindingView::title).containsExactly("renamed");
+    }
+
+    @Test
+    void aSubmissionNeverChangesAFindingAReviewMerged() {
+        SubmissionResult first =
+                findings.sink().submitFinding(scope, finding(B1, Introduced.PRE_EXISTING, primary(1, "class Svc {")));
+        FindingKey key = FindingKey.of(((SubmissionResult.Accepted) first).key());
+        merge(findings, key);
+        FindingView merged = findings.query().finding(key).orElseThrow();
+        ReviewScope rereview =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of(B1));
+        FindingSubmission changed = new FindingSubmission(
+                B1, Severity.BLOCKER, "rewritten", Introduced.INTRODUCED, List.of(primary(3, "  long b;")), List.of());
+
+        assertThat(findings.sink().submitFinding(rereview, changed))
+                .isEqualTo(new SubmissionResult.Accepted(key.value()));
+
+        assertThat(findings.query().finding(key)).contains(merged);
+        assertThat(findings.query().submissions(rereview.job())).containsExactly(changed);
+    }
+
+    @Test
+    void aJobMaySubmitAtMostTheCapOfFindingIdsAndHints() {
+        for (int n = 1; n <= SubmissionSink.MAX_FINDINGS_PER_JOB; n++) {
+            assertThat(findings.sink()
+                            .submitFinding(
+                                    scope,
+                                    finding(
+                                            new FindingFileId(PR, Severity.WARNING, n),
+                                            Introduced.INTRODUCED,
+                                            primary(3, "  long b;"))))
+                    .isInstanceOf(SubmissionResult.Accepted.class);
+        }
+        FindingFileId over = new FindingFileId(PR, Severity.WARNING, SubmissionSink.MAX_FINDINGS_PER_JOB + 1);
+        assertThat(errors(findings.sink()
+                        .submitFinding(scope, finding(over, Introduced.INTRODUCED, primary(3, "  long b;")))))
+                .singleElement()
+                .asString()
+                .contains("findings");
+        assertThat(findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;"))))
+                .isInstanceOf(SubmissionResult.Accepted.class);
+
+        HintSubmission hint = new HintSubmission(HintKind.QUESTION, Optional.empty(), Optional.empty(), "why?");
+        for (int i = 0; i < SubmissionSink.MAX_HINTS_PER_JOB; i++) {
+            assertThat(findings.sink().submitHint(scope, hint)).isInstanceOf(SubmissionResult.Accepted.class);
+        }
+        assertThat(errors(findings.sink().submitHint(scope, hint)))
+                .singleElement()
+                .asString()
+                .contains("hints");
     }
 
     @Test
