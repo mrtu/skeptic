@@ -5,22 +5,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.joao.skeptic.ai.replay.ReplayRecord;
 import dev.joao.skeptic.ai.replay.ReplayRecords;
 import dev.joao.skeptic.analyse.facts.FactsBuilder;
-import dev.joao.skeptic.cli.ProcessRunners;
+import dev.joao.skeptic.core.facts.Fact;
+import dev.joao.skeptic.core.facts.FactKind;
 import dev.joao.skeptic.core.facts.FactsPack;
-import dev.joao.skeptic.core.git.DiffSource;
-import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessResult;
-import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.core.process.ProcessSpec;
 import dev.joao.skeptic.core.testing.InMemoryFactsStore;
+import dev.joao.skeptic.core.testing.InMemoryFindings;
 import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.git.GitModule;
-import dev.joao.skeptic.git.MainClone;
 import dev.joao.skeptic.store.ModuleSchema;
 import dev.joao.skeptic.store.TestDatabase;
 import dev.joao.skeptic.workflows.WorkflowsModule;
@@ -30,22 +29,24 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Full integration test for sync workflow: creates a real repo, runs the sync handler with the
- * user's real skill scripts and a fake gh, verifies the snapshot, replay records, facts pack, and
- * that replay produces identical output.
+ * Sync with the user's real skill scripts over the fixture repository and a fake {@code gh}: the snapshot, the replay
+ * records and the tier 1 facts exist, a PR's planted Python modules never run, and the agent's own calls, run exactly
+ * as {@code SKILL.md} gives them, replay through AI-1's shim with no misses.
  *
- * <p>Tagged "skill" because it needs ~/.claude-optz/skills/code-review/scripts/pr_context.sh.
+ * <p>Tagged "skill" because it needs {@code ~/.claude-optz/skills/code-review/scripts}, read in place.
  */
 @Tag("skill")
 final class SyncIntegrationTest {
@@ -53,232 +54,161 @@ final class SyncIntegrationTest {
     @TempDir
     Path tempDir;
 
-    private final ProcessRunner processRunner = ProcessRunners.jdk();
-
     private TestDatabase db;
+    private SyncFixture fixture;
+    private Path skillScripts;
 
-    @AfterEach
-    void tearDown() {
-        if (db != null) {
-            db.close();
-        }
-    }
-
-    @Test
-    void fullSyncWorkflow() throws Exception {
-        // Find the real skill scripts
+    @BeforeEach
+    void setUp() {
+        db = TestDatabase.create(new ModuleSchema("store", 1), WorkflowsModule.SCHEMA);
+        fixture = SyncFixture.create(tempDir);
         String skillDir = System.getenv("SKEPTIC_SKILL_DIR");
         if (skillDir == null || skillDir.isBlank()) {
             skillDir = System.getProperty("user.home") + "/.claude-optz/skills/code-review";
         }
+        skillScripts = Path.of(skillDir, "scripts");
+        assertThat(skillScripts.resolve("pr_context.sh"))
+                .as("this test needs the user's skill scripts")
+                .exists();
+    }
 
-        Path prContextScript = Path.of(skillDir, "scripts/pr_context.sh");
-        if (!Files.exists(prContextScript)) {
-            throw new AssertionError("pr_context.sh not found at: " + prContextScript
-                    + ". This test requires the user's skill scripts.");
-        }
+    @AfterEach
+    void tearDown() {
+        db.close();
+    }
 
-        Path skillScriptsDir = Path.of(skillDir, "scripts");
+    @Test
+    void syncRecordsWhatTheAgentReplaysAndNeverRunsPlantedModules() throws Exception {
+        Path marker = tempDir.resolve("pwned");
+        CommitSha head = fixture.plantHostileHead(marker);
+        JobId job = JobId.of("01JDSYNC0000000000000000S1");
+        PrSnapshots snapshots = new SqlitePrSnapshots(db.dataSource());
+        InMemoryFactsStore facts = new InMemoryFactsStore();
 
-        // Create a bare origin and a main clone using the fixture repo
-        Path originPath = tempDir.resolve("origin.git");
-        Path mainClonePath = tempDir.resolve("main");
+        sync(job, snapshots, facts, Optional.empty());
 
-        createFixtureRepo(originPath, mainClonePath);
+        assertThat(marker).as("a planted module ran during sync").doesNotExist();
+        PrSnapshot pr = snapshots.latest(PrNumber.of(101)).orElseThrow();
+        assertThat(pr.head()).isEqualTo(head);
+        assertThat(pr.mergeBase()).isEqualTo(fixture.sha("pr101.merge_base"));
 
-        // Create a fake gh that serves fixtures/gh/pr101
-        Path fixturesDir = findFixtures();
-        Path pr101Fixtures = fixturesDir.resolve("gh/pr101");
-        assertThat(pr101Fixtures).exists();
+        // The tier 1 facts pack, not an empty one
+        FactsPack pack = facts.at(pr.pr(), pr.head()).orElseThrow();
+        assertThat(pack.facts()).extracting(Fact::kind).contains(FactKind.SIZE, FactKind.FILE_CLASS);
 
-        Path ghInvocationLog = tempDir.resolve("gh-calls.txt");
-        Path fakeGh = createFakeGh(pr101Fixtures, ghInvocationLog);
-
-        // Set up the sync handler and job queue
-        db = TestDatabase.create(new ModuleSchema("store", 1), WorkflowsModule.SCHEMA);
-        MutableClock clock = new MutableClock();
-        UlidGenerator ulidGen = new UlidGenerator(clock, new Random(42));
-
-        GitModule gitModule = new GitModule(processRunner);
-        String githubUrl = "https://github.com/netspringio/netspring";
-        GitObjects gitObjects = gitModule.objects(mainClonePath);
-        DiffSource diffSource = gitModule.diffs(mainClonePath);
-        MainClone mainClone = gitModule.mainClone(mainClonePath, githubUrl);
-
-        PrSnapshots prSnapshots = new SqlitePrSnapshots(db.dataSource());
-
-        FactsBuilder factsBuilder = new FactsBuilder(List.of(), clock);
-        InMemoryFactsStore factsStore = new InMemoryFactsStore();
-
-        Path javaHome = Path.of(System.getProperty("java.home"));
-        Path javaExec = javaHome.resolve("bin/java");
-        String classpath = System.getProperty("java.class.path");
-
-        SyncSettings settings = new SyncSettings(
-                fakeGh,
-                Optional.empty(),
-                skillScriptsDir,
-                githubUrl,
-                mainClonePath,
-                tempDir.resolve("runs"),
-                javaExec,
-                classpath,
-                TestRecorderMain.class.getName());
-
-        SyncHandler handler = new SyncHandler(
-                mainClone,
-                gitObjects,
-                diffSource,
-                prSnapshots,
-                factsBuilder,
-                factsStore,
-                processRunner,
-                settings,
-                clock);
-
-        String params = SyncParams.serialise(new SyncParams(PrNumber.of(101), null, null, "master", List.of()));
-        JobId jobId = JobId.of(ulidGen.next());
-        TestJobContext context = new TestJobContext();
-        handler.handle(jobId, params, context);
-        assertThat(context.stages().keySet()).containsExactlyElementsOf(handler.stages());
-
-        // Verify: the PR snapshot exists and was saved
-        Optional<PrSnapshot> snapshot = prSnapshots.latest(PrNumber.of(101));
-        assertThat(snapshot).isPresent();
-
-        PrSnapshot pr = snapshot.get();
-        assertThat(pr.pr()).isEqualTo(PrNumber.of(101));
-        assertThat(pr.head()).isNotNull();
-        assertThat(pr.baseTip()).isNotNull();
-        assertThat(pr.mergeBase()).isNotNull();
-
-        // Verify: the replay JSONL exists and is non-empty with no refusals
-        Path replayDir = tempDir.resolve("runs").resolve(jobId.value()).resolve("control/replay");
-        Path ghJsonl = replayDir.resolve("gh.jsonl");
-        assertThat(ghJsonl).exists();
-
-        List<ReplayRecord> records = ReplayRecords.read(ghJsonl);
-        assertThat(records).isNotEmpty();
-        assertThat(records.stream().filter(ReplayRecord::isRefused))
-                .as("No write calls should have been attempted")
-                .isEmpty();
-
-        // Verify: the fake gh was called
-        assertThat(ghInvocationLog).exists();
-        String calls = Files.readString(ghInvocationLog);
-        assertThat(calls).isNotBlank();
-
-        // Verify: the facts pack exists
-        Optional<FactsPack> factsPack = factsStore.at(pr.pr(), pr.head());
-        assertThat(factsPack).isPresent();
-        assertThat(factsPack.get().facts()).isNotNull();
-
-        // Verify: the recorders are gone, so a review run cannot reach the real gh through them
-        Path runDir = tempDir.resolve("runs").resolve(jobId.value());
+        Path runDir = fixture.runDir(job);
+        List<ReplayRecord> records = ReplayRecords.read(runDir.resolve("control/replay/gh.jsonl"));
+        assertThat(records).isNotEmpty().noneMatch(ReplayRecord::isRefused);
         assertThat(runDir.resolve("sync")).doesNotExist();
 
-        // Install AI-1's replay shim where the run directory builder puts it (control/bin/gh)
-        Path controlBin = runDir.resolve("control/bin");
-        Files.createDirectories(controlBin);
-        Path shimGh = controlBin.resolve("gh");
-        Files.writeString(shimGh, Files.readString(findShimTemplate()).replace("{{CLI}}", "gh"));
-        Files.setPosixFilePermissions(shimGh, PosixFilePermissions.fromString("rwxr-xr-x"));
-
-        Path jobClone = runDir.resolve("repo");
-        assertThat(jobClone).exists();
-
-        // The markdown the agent would have seen, straight from the fake gh
-        ProcessResult expected = runPrContextMarkdown(prContextScript, jobClone, fakeGh.getParent(), runDir);
+        // The agent's preamble call from SKILL.md, against the fake gh, then through the shim alone
+        Path agentDir = runDir.resolve("repo");
+        ProcessResult expected =
+                agentRun(agentDir, fixture.fakeGh().getParent(), runDir, "pr_context.sh", "101", "--markdown");
         assertThat(expected.exitCode()).as(expected.stderrText()).isZero();
+        Path controlBin = installShim(runDir);
+        ProcessResult replayed = agentRun(agentDir, controlBin, runDir, "pr_context.sh", "101", "--markdown");
 
-        // Delete the fake gh so only the shim can answer
-        Files.delete(fakeGh);
-        ProcessResult replayed = runPrContextMarkdown(prContextScript, jobClone, controlBin, runDir);
-
-        assertThat(replayed.exitCode())
-                .as("Replay should succeed. stderr: %s", replayed.stderrText())
-                .isZero();
+        assertThat(replayed.exitCode()).as(replayed.stderrText()).isZero();
         assertThat(replayed.stdoutText()).contains("101").isEqualTo(expected.stdoutText());
         assertThat(runDir.resolve("work/tmp/replay-misses.jsonl")).doesNotExist();
     }
 
-    private void createFixtureRepo(Path originPath, Path mainClonePath) throws Exception {
-        // Build the fixture repo using the make-repo.sh script
-        Path makeRepoScript = findFixtures().resolve("git/make-repo.sh");
-        assertThat(makeRepoScript).exists();
+    @Test
+    void aReReviewReplaysTheAgentsRebaseCheckWithNoMisses() throws Exception {
+        CommitSha oldBase = fixture.sha("pr101.merge_base");
+        CommitSha oldHead = fixture.sha("pr101.head");
+        fixture.movePrHead(101, fixture.sha("pr101.rereview"));
+        Path reviews = tempDir.resolve("pr-analysis");
+        SyncFixture.write(reviews.resolve("NO-ISSUE_pr_101_review.md"), SyncRecordingTest.reviewFile(oldHead, oldBase));
+        JobId job = JobId.of("01JDSYNC0000000000000000S2");
 
-        ProcessResult result =
-                processRunner.run(ProcessSpec.of("bash", makeRepoScript.toString(), originPath.toString())
-                        .timeout(Duration.ofSeconds(30))
-                        .build());
+        sync(job, new SqlitePrSnapshots(db.dataSource()), new InMemoryFactsStore(), Optional.of(reviews));
 
-        assertThat(result.exitCode())
-                .as("make-repo.sh failed: %s", result.stderrText())
-                .isEqualTo(0);
+        Path runDir = fixture.runDir(job);
+        Path controlBin = installShim(runDir);
+        // SKILL.md: rebase_check.sh <PR> --old-base <Base SHA row> --old-head <Reviewed at head row>
+        ProcessResult replayed = agentRun(
+                runDir.resolve("repo"),
+                controlBin,
+                runDir,
+                "rebase_check.sh",
+                "101",
+                "--old-base",
+                oldBase.hex(),
+                "--old-head",
+                oldHead.hex());
 
-        // Clone it to create the main clone
-        result = processRunner.run(ProcessSpec.of("git", "clone", "-q", originPath.toString(), mainClonePath.toString())
-                .timeout(Duration.ofSeconds(10))
-                .build());
-
-        assertThat(result.exitCode())
-                .as("git clone failed: %s", result.stderrText())
-                .isEqualTo(0);
+        assertThat(replayed.exitCode()).as(replayed.stderrText()).isEqualTo(1);
+        assertThat(replayed.stdoutText()).startsWith("SUBSTANTIVE\n");
+        assertThat(runDir.resolve("work/tmp/replay-misses.jsonl")).doesNotExist();
+        // A third run of the preamble in one review still replays (X4)
+        for (int i = 0; i < 3; i++) {
+            ProcessResult again =
+                    agentRun(runDir.resolve("repo"), controlBin, runDir, "pr_context.sh", "101", "--markdown");
+            assertThat(again.exitCode()).as(again.stderrText()).isZero();
+        }
+        assertThat(runDir.resolve("work/tmp/replay-misses.jsonl")).doesNotExist();
     }
 
-    private Path createFakeGh(Path pr101Fixtures, Path invocationLog) throws Exception {
-        Path fakeGh = tempDir.resolve("real/gh");
-        Files.createDirectories(fakeGh.getParent());
+    private void sync(JobId job, PrSnapshots snapshots, InMemoryFactsStore facts, Optional<Path> reviews)
+            throws Exception {
+        MutableClock clock = new MutableClock();
+        GitModule git = new GitModule(fixture.runner);
+        InMemoryFindings findings = new InMemoryFindings(
+                git.objects(fixture.main), git.diffs(fixture.main), new UlidGenerator(clock, new Random(42)));
+        SyncSettings fakes = fixture.settings(fixture.fakeGh(), Optional.empty(), reviews);
+        SyncSettings settings = new SyncSettings(
+                fakes.ghPath(),
+                fakes.linearPath(),
+                skillScripts,
+                fakes.githubRepoUrl(),
+                fakes.mainClonePath(),
+                fakes.runBaseDir(),
+                fakes.javaExecutable(),
+                fakes.recorderClasspath(),
+                fakes.recorderMainClass(),
+                fakes.reviewsDir());
+        SyncHandler handler = fixture.handler(settings, snapshots, FactsBuilder.tier1(findings, clock), facts);
+        TestJobContext context = new TestJobContext();
 
-        String script = String.format("""
-                #!/bin/sh
-                # Fake gh serving the pr101 payloads
-                echo "Called: $*" >> "%s"
-                F="%s"
-                case "$1 $2" in
-                  "auth status") echo "Logged in to github.com"; exit 0 ;;
-                  "pr view")
-                    # Find the PR number
-                    pr=""
-                    for arg in "$@"; do
-                      case "$arg" in [0-9]*) pr="$arg"; break ;; esac
-                    done
-                    if [ -f "$F/pr.json" ]; then cat "$F/pr.json"; else echo "{}"; fi
-                    exit 0 ;;
-                  "pr list")
-                    dir=""; br=""
-                    while [ $# -gt 0 ]; do
-                      case "$1" in --base|--head) dir="${1#--}"; br="$2"; shift ;; esac
-                      shift
-                    done
-                    name="prs_${dir}_$(printf '%%s' "$br" | tr '/:' '__')"
-                    if [ -f "$F/$name.json" ]; then cat "$F/$name.json"; else echo '[]'; fi
-                    exit 0 ;;
-                  "api graphql")
-                    echo '{"data":{"repository":{"pullRequest":{"reviewThreads":'\
-                '{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}'
-                    exit 0 ;;
-                esac
-                echo "fake-gh: unhandled: $*" >&2
-                exit 1
-                """, invocationLog, pr101Fixtures);
+        handler.handle(
+                job, SyncParams.serialise(new SyncParams(PrNumber.of(101), null, null, "master", List.of())), context);
 
-        Files.writeString(fakeGh, script);
-        Files.setPosixFilePermissions(fakeGh, PosixFilePermissions.fromString("rwxr-xr-x"));
-
-        return fakeGh;
+        assertThat(context.stages().keySet()).containsExactlyElementsOf(handler.stages());
     }
 
-    private ProcessResult runPrContextMarkdown(Path script, Path clone, Path ghDir, Path runDir) throws Exception {
+    /** AI-1's replay shim where the run directory builder puts it ({@code control/bin/gh}). */
+    private static Path installShim(Path runDir) throws Exception {
+        Path controlBin = runDir.resolve("control/bin");
+        Files.createDirectories(controlBin);
+        Path shim = controlBin.resolve("gh");
+        Files.writeString(shim, Files.readString(findShimTemplate()).replace("{{CLI}}", "gh"));
+        Files.setPosixFilePermissions(shim, PosixFilePermissions.fromString("rwxr-xr-x"));
+        return controlBin;
+    }
+
+    /**
+     * Runs a skill script as the agent does, with the given {@code gh} directory first on PATH. Git cannot reach the
+     * network, as in the sandbox.
+     */
+    private ProcessResult agentRun(Path dir, Path ghDir, Path runDir, String script, String... args) throws Exception {
         Path tmp = runDir.resolve("work/tmp");
         Files.createDirectories(tmp);
-        Map<String, String> env = new HashMap<>(System.getenv());
-        env.put("PATH", ghDir + ":" + env.get("PATH"));
+        Map<String, String> env = new HashMap<>();
+        env.put("HOME", tempDir.toString());
+        env.put("PATH", ghDir + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
         env.put("TMPDIR", tmp.toString());
         env.put("GIT_CONFIG_GLOBAL", "/dev/null");
-        return processRunner.run(ProcessSpec.of(script.toString(), "101", "--no-fetch", "--markdown")
+        env.put("GIT_ALLOW_PROTOCOL", "file");
+        env.put("GIT_TERMINAL_PROMPT", "0");
+        List<String> command =
+                new ArrayList<>(List.of(skillScripts.resolve(script).toString()));
+        command.addAll(List.of(args));
+        return fixture.runner.run(ProcessSpec.of(command)
                 .env(env)
-                .in(clone)
+                .cleanEnvironment()
+                .in(dir)
                 .timeout(Duration.ofSeconds(60))
                 .build());
     }
@@ -293,17 +223,5 @@ final class SyncIntegrationTest {
             current = current.getParent();
         }
         throw new AssertionError("shim.sh template not found");
-    }
-
-    private static Path findFixtures() {
-        Path current = Path.of(".").toAbsolutePath().normalize();
-        while (current != null) {
-            Path candidate = current.resolve("fixtures");
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            current = current.getParent();
-        }
-        throw new AssertionError("Could not find fixtures directory");
     }
 }

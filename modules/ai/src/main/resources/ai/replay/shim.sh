@@ -155,16 +155,19 @@ function jtext(raw,    s, p, c, cp) {
 }
 '
 
-# 5. Find the record: prints "<line> <exit> <version>", or nothing when there is no match.
+# 5. Find the record: prints "<line> <exit> <version>", or nothing when there is no match. A counter past
+# the recorded duplicates replays the last one (the highest dupIndex): sync runs each script a fixed number
+# of times, the agent may run it more often.
 MATCH=$(awk -v key="$KEY" -v dup="$DUP" "$AWK_LIB"'
+  BEGIN { done = 0; last = -1 }
   index($0, key) {
     k = jfield($0, "key"); if (k != "\"" key "\"") next
     d = jfield($0, "dupIndex"); if (!FOUND) d = 0
-    if (d + 0 != dup + 0) next
     e = jfield($0, "exit"); v = jfield($0, "v")
-    print NR, e + 0, v
-    exit
+    if (d + 0 == dup + 0) { print NR, e + 0, v; done = 1; exit }
+    if (d + 0 > last) { last = d + 0; lastLine = NR; lastExit = e + 0; lastV = v }
   }
+  END { if (!done && last >= 0 && dup + 0 > last) print lastLine, lastExit, lastV }
 ' "$REPLAY_FILE")
 
 [ -n "$MATCH" ] || miss "$@"

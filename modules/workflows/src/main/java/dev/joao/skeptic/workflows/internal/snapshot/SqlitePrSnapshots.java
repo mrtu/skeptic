@@ -15,6 +15,8 @@ import java.util.Optional;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -26,15 +28,23 @@ import tools.jackson.databind.ObjectMapper;
 public final class SqlitePrSnapshots implements PrSnapshots {
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate tx;
     private final ObjectMapper objectMapper;
 
     public SqlitePrSnapshots(DataSource dataSource) {
         this.jdbc = new JdbcTemplate(dataSource);
+        this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.objectMapper = new ObjectMapper();
     }
 
     @Override
     public void save(PrSnapshot snapshot) {
+        String contextJson = serialiseContext(snapshot.context());
+        // Both rows or neither (W7): a failure between them must not update pr without pr_head
+        tx.executeWithoutResult(status -> write(snapshot, contextJson));
+    }
+
+    private void write(PrSnapshot snapshot, String contextJson) {
         jdbc.update(
                 """
                 INSERT INTO pr (pr, title, author, url, base_ref)
@@ -46,16 +56,15 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                     base_ref = excluded.base_ref
                 """, snapshot.pr().value(), snapshot.title(), snapshot.author(), snapshot.url(), snapshot.baseRef());
 
-        String contextJson = serialiseContext(snapshot.context());
-
         jdbc.update(
                 """
-                INSERT INTO pr_head (pr, head_sha, merge_base, base_tip, synced_at, context_json)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO pr_head (pr, head_sha, merge_base, base_tip, synced_at, synced_at_nanos, context_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(pr, head_sha) DO UPDATE SET
                     merge_base = excluded.merge_base,
                     base_tip = excluded.base_tip,
                     synced_at = excluded.synced_at,
+                    synced_at_nanos = excluded.synced_at_nanos,
                     context_json = excluded.context_json
                 """,
                 snapshot.pr().value(),
@@ -63,6 +72,7 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                 snapshot.mergeBase().hex(),
                 snapshot.baseTip().hex(),
                 snapshot.syncedAt().toString(),
+                epochNanos(snapshot.syncedAt()),
                 contextJson);
     }
 
@@ -74,7 +84,7 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                 FROM pr p
                 JOIN pr_head h ON p.pr = h.pr
                 WHERE p.pr = ?
-                ORDER BY h.synced_at DESC
+                ORDER BY h.synced_at_nanos DESC
                 LIMIT 1
                 """, this::mapSnapshot, pr.value());
 
@@ -102,13 +112,18 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                 FROM pr p
                 JOIN pr_head h ON p.pr = h.pr
                 WHERE p.pr = ?
-                ORDER BY h.synced_at DESC
+                ORDER BY h.synced_at_nanos DESC
                 """, this::mapSnapshot, pr.value());
     }
 
     @Override
     public List<PrNumber> list() {
         return jdbc.query("SELECT DISTINCT pr FROM pr ORDER BY pr", (rs, rowNum) -> PrNumber.of(rs.getInt("pr")));
+    }
+
+    /** Nanoseconds since the epoch: a number orders where Instant.toString() text does not. */
+    static long epochNanos(Instant instant) {
+        return Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000_000L), instant.getNano());
     }
 
     private PrSnapshot mapSnapshot(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {

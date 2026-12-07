@@ -32,8 +32,21 @@ public final class SnapshotParser {
 
     private SnapshotParser() {}
 
+    /**
+     * Parses the script's JSON for the job's PR.
+     *
+     * @param expectedPr the job's PR: a snapshot of another PR is refused (W5)
+     * @param expectedBaseRef the base branch whose tip the refs stage pinned: a PR based elsewhere is refused (W4),
+     *     since its merge-base, diff and facts would cover the wrong range
+     */
     public static PrSnapshot parse(
-            String json, CommitSha head, CommitSha baseTip, CommitSha mergeBase, Instant syncedAt) {
+            String json,
+            PrNumber expectedPr,
+            String expectedBaseRef,
+            CommitSha head,
+            CommitSha baseTip,
+            CommitSha mergeBase,
+            Instant syncedAt) {
         JsonNode root;
         try {
             root = MAPPER.readTree(json);
@@ -45,10 +58,18 @@ public final class SnapshotParser {
         }
 
         PrNumber pr = PrNumber.of(root.path("pr").asInt());
+        if (!pr.equals(expectedPr)) {
+            throw new InfrastructureException(
+                    "pr_context.sh described PR " + pr.value() + ", but the job syncs PR " + expectedPr.value());
+        }
         String title = text(root, "title");
         String author = text(root, "author");
         String url = text(root, "url");
         String baseRef = required(root, "base_ref");
+        if (!baseRef.equals(expectedBaseRef)) {
+            throw new InfrastructureException("PR " + pr.value() + " is based on '" + baseRef
+                    + "', but the sync pinned '" + expectedBaseRef + "'. Sync again with baseRef " + baseRef);
+        }
 
         List<PrNumber> stackParents = new ArrayList<>();
         for (JsonNode item : root.path("stack").path("down")) {

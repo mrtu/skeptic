@@ -94,6 +94,72 @@ final class RecorderGeneratorTest {
     }
 
     @Test
+    void anUnconfiguredLinearGetsAStubThatRefusesEveryCall() throws Exception {
+        Path ran = tempDir.resolve("java-ran");
+        Path javaPath = tempDir.resolve("java");
+        Files.writeString(javaPath, "#!/bin/sh\ntouch '" + ran + "'\n");
+        Files.setPosixFilePermissions(javaPath, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        SyncSettings settings = new SyncSettings(
+                tempDir.resolve("gh"),
+                Optional.empty(),
+                tempDir.resolve("skills"),
+                "https://github.com/owner/repo",
+                tempDir.resolve("main"),
+                tempDir.resolve("runs"),
+                javaPath,
+                "cp",
+                "Main");
+        Path binDir = tempDir.resolve("bin");
+
+        new RecorderGenerator(settings, tempDir.resolve("replay")).generate(binDir);
+
+        Path linear = binDir.resolve("linear");
+        assertThat(Files.isExecutable(linear)).isTrue();
+        ProcessResult result = processRunner.run(ProcessSpec.of(linear.toString(), "issue", "view", "ENG-1", "$(id)")
+                .timeout(Duration.ofSeconds(5))
+                .build());
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(result.stdoutText()).isEmpty();
+        assertThat(result.stderrText())
+                .isEqualTo("skeptic: not configured for sync, refused: linear issue view ENG-1 $(id)\n");
+        assertThat(ran).as("nothing is launched").doesNotExist();
+        assertThat(Files.readString(linear)).doesNotContain("exec");
+    }
+
+    @Test
+    void aNewlineInAConfiguredPathCannotAddAShellLine() throws Exception {
+        Path injected = tempDir.resolve("injected");
+        Path ghPath = tempDir.resolve("gh\ntouch " + injected + "\n#");
+        Path javaPath = tempDir.resolve("java");
+        Files.writeString(javaPath, "#!/bin/sh\nexit 0\n");
+        Files.setPosixFilePermissions(javaPath, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        Path replayDir = tempDir.resolve("replay\ntouch " + injected + "2\n#");
+        SyncSettings settings = new SyncSettings(
+                ghPath,
+                Optional.of(ghPath),
+                tempDir.resolve("skills"),
+                "https://github.com/owner/repo",
+                tempDir.resolve("main"),
+                tempDir.resolve("runs"),
+                javaPath,
+                "cp",
+                "Main");
+        Path binDir = tempDir.resolve("bin");
+
+        new RecorderGenerator(settings, replayDir).generate(binDir);
+
+        for (String cli : java.util.List.of("gh", "linear")) {
+            Path wrapper = binDir.resolve(cli);
+            ProcessResult result = processRunner.run(ProcessSpec.of("/bin/sh", wrapper.toString(), "auth", "status")
+                    .timeout(Duration.ofSeconds(5))
+                    .build());
+            assertThat(result.exitCode()).as(result.stderrText()).isZero();
+        }
+        assertThat(injected).doesNotExist();
+        assertThat(Path.of(injected + "2")).doesNotExist();
+    }
+
+    @Test
     void generatesScriptThatCanBeExecuted() throws Exception {
         Path javaHome = Path.of(System.getProperty("java.home"));
         Path javaExec = javaHome.resolve("bin/java");

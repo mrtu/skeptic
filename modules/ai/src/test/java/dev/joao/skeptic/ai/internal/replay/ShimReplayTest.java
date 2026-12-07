@@ -117,8 +117,43 @@ final class ShimReplayTest {
         assertThat(one.exitCode()).isZero();
         assertThat(two.stdoutText()).isEqualTo("second\n");
         assertThat(two.exitCode()).isEqualTo(1);
+        assertThat(three.stdoutText()).isEqualTo("second\n");
         assertThat(three.exitCode()).isEqualTo(1);
-        assertThat(three.stderrText()).startsWith("skeptic: offline run, this call was not recorded at sync: gh");
+    }
+
+    @Test
+    void callsPastTheRecordedDuplicatesReplayTheLastRecord() throws Exception {
+        // Sync runs pr_context.sh twice, so each call has two records. A third and fourth run in one review
+        // (X4) must not miss.
+        record(List.of("pr", "view", "8"), 0, bytes("one\n"), new byte[0]);
+        record(List.of("pr", "view", "8"), 0, bytes("two\n"), new byte[0]);
+        record(List.of("pr", "view", "9"), 3, bytes("other\n"), new byte[0]);
+
+        List<String> outputs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            ProcessResult replay = replay("pr", "view", "8");
+            assertThat(replay.exitCode())
+                    .as("call %d: %s", i, replay.stderrText())
+                    .isZero();
+            outputs.add(replay.stdoutText());
+        }
+        ProcessResult other = replay("pr", "view", "9");
+
+        assertThat(outputs).containsExactly("one\n", "two\n", "two\n", "two\n");
+        assertThat(other.stdoutText()).isEqualTo("other\n");
+        assertThat(other.exitCode()).isEqualTo(3);
+        assertThat(run.resolve("work/tmp/replay-misses.jsonl")).doesNotExist();
+    }
+
+    @Test
+    void anUnrecordedCallStillMissesWhenOtherKeysHaveDuplicates() throws Exception {
+        record(List.of("pr", "view", "8"), 0, bytes("one\n"), new byte[0]);
+        record(List.of("pr", "view", "8"), 0, bytes("two\n"), new byte[0]);
+
+        ProcessResult miss = replay("pr", "view", "80");
+
+        assertThat(miss.exitCode()).isEqualTo(1);
+        assertThat(miss.stderrText()).startsWith("skeptic: offline run, this call was not recorded at sync: gh");
     }
 
     @Test

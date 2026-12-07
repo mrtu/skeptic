@@ -13,17 +13,21 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 
 /**
- * Runs skill scripts ({@code pr_context.sh}, {@code rebase_check.sh}) from the user's
- * original skill directory, with the recorder bin directory first on PATH.
+ * Runs skill scripts ({@code pr_context.sh}, {@code rebase_check.sh}) from the user's original skill directory, in
+ * the {@link RecordingClone} (no working tree), with the environment from {@link ScriptEnvironment} (recorders first
+ * on {@code PATH}).
  */
 public final class SkillScriptRunner {
 
@@ -34,25 +38,27 @@ public final class SkillScriptRunner {
 
     private final Path skillScriptsDir;
     private final Path repoDir;
-    private final Path recorderBinDir;
+    private final Map<String, String> environment;
     private final ProcessRunner processRunner;
     private final BooleanSupplier cancelled;
 
     public SkillScriptRunner(
             Path skillScriptsDir,
             Path repoDir,
-            Path recorderBinDir,
+            Map<String, String> environment,
             ProcessRunner processRunner,
             BooleanSupplier cancelled) {
         this.skillScriptsDir = skillScriptsDir;
         this.repoDir = repoDir;
-        this.recorderBinDir = recorderBinDir;
+        this.environment = Map.copyOf(environment);
         this.processRunner = processRunner;
         this.cancelled = cancelled;
     }
 
     /**
-     * Runs {@code pr_context.sh <PR> --markdown} or {@code pr_context.sh <PR> --json --linear}.
+     * Runs {@code pr_context.sh <PR> --no-fetch --markdown} or {@code pr_context.sh <PR> --no-fetch --json --linear}.
+     * {@code --no-fetch} changes only the script's git calls, never its {@code gh} calls, so the records match the
+     * agent's {@code pr_context.sh <PR> --markdown}.
      *
      * @param pr PR number
      * @param jsonMode if true, run with {@code --json --linear}, otherwise {@code --markdown}
@@ -81,32 +87,19 @@ public final class SkillScriptRunner {
     }
 
     /**
-     * Runs {@code rebase_check.sh <PR> --old-base SHA --old-head SHA --new-base SHA --new-head SHA}.
+     * Runs {@code rebase_check.sh <PR> --old-base SHA --old-head SHA}, exactly as {@code SKILL.md} tells the agent to
+     * on a re-review, so every {@code gh} call of the agent's own invocation is recorded (W2).
      *
      * @param pr PR number
-     * @param oldBase old merge-base
-     * @param oldHead old head
-     * @param newBase new merge-base
-     * @param newHead new head
+     * @param oldBase the {@code Base SHA} row of the previous review
+     * @param oldHead the {@code Reviewed at head} row of the previous review
      * @return stdout from the script
      */
-    public String runRebaseCheck(
-            PrNumber pr, CommitSha oldBase, CommitSha oldHead, CommitSha newBase, CommitSha newHead) {
-        List<String> args = List.of(
-                skillScriptsDir.resolve("rebase_check.sh").toString(),
-                String.valueOf(pr.value()),
-                "--old-base",
-                oldBase.hex(),
-                "--old-head",
-                oldHead.hex(),
-                "--new-base",
-                newBase.hex(),
-                "--new-head",
-                newHead.hex(),
-                "--no-fetch");
+    public String runRebaseCheck(PrNumber pr, CommitSha oldBase, CommitSha oldHead) {
+        ProcessResult result =
+                runWithRecorder(rebaseCheckCommand(skillScriptsDir, pr, oldBase, oldHead), Duration.ofMinutes(2));
 
-        ProcessResult result = runWithRecorder(args, Duration.ofMinutes(2));
-
+        // 0 identical or rebase only, 1 substantive, 2 unreachable SHA or bad arguments
         if (result.exitCode() > 1) {
             throw new InfrastructureException("rebase_check.sh failed: " + result.stderrText());
         }
@@ -114,46 +107,86 @@ public final class SkillScriptRunner {
         return result.stdoutText();
     }
 
+    /** The agent's invocation from {@code SKILL.md}, "Establish provenance before reviewing". */
+    public static List<String> rebaseCheckCommand(Path scripts, PrNumber pr, CommitSha oldBase, CommitSha oldHead) {
+        return List.of(
+                scripts.resolve("rebase_check.sh").toString(),
+                String.valueOf(pr.value()),
+                "--old-base",
+                oldBase.hex(),
+                "--old-head",
+                oldHead.hex());
+    }
+
     private ProcessResult runWithRecorder(List<String> command, Duration timeout) {
-        Map<String, String> env = new HashMap<>();
-
-        // Recorder bin dir first on PATH
-        String originalPath = System.getenv("PATH");
-        env.put("PATH", recorderBinDir + ":" + originalPath);
-
-        // Ignore the user's global git config
-        env.put("GIT_CONFIG_GLOBAL", "/dev/null");
-
-        ProcessSpec spec =
-                ProcessSpec.of(command).in(repoDir).env(env).timeout(timeout).build();
+        // Never next to PR content (W1)
+        RecordingClone.requireNoWorkingTree(repoDir);
+        ProcessSpec spec = ProcessSpec.of(command)
+                .in(repoDir)
+                .env(environment)
+                .cleanEnvironment()
+                .timeout(timeout)
+                .build();
         RunningProcess process = processRunner.start(spec);
         CompletableFuture<byte[]> stdout = drain(process.stdout());
         CompletableFuture<byte[]> stderr = drain(process.stderr());
+        CompletableFuture<Void> output = CompletableFuture.allOf(stdout, stderr);
+        long deadline = System.nanoTime() + timeout.toNanos();
         try {
             process.stdin().close();
-            long deadline = System.nanoTime() + timeout.toNanos();
-            while (true) {
-                Optional<Integer> exit = process.waitFor(POLL);
-                if (exit.isPresent()) {
-                    return new ProcessResult(exit.get(), join(stdout), join(stderr), Duration.ZERO, false);
-                }
-                if (cancelled.getAsBoolean()) {
-                    process.terminate(GRACE);
-                    throw new CancellationException("cancelled while running " + command.get(0));
-                }
-                if (System.nanoTime() - deadline > 0) {
-                    process.terminate(GRACE);
-                    throw new InfrastructureException(command.get(0) + " timed out after " + timeout);
+            Optional<Integer> exit = Optional.empty();
+            while (exit.isEmpty()) {
+                exit = process.waitFor(POLL);
+                if (exit.isEmpty()) {
+                    stopIfCancelledOrLate(process, command, timeout, deadline);
                 }
             }
+            // A background child still holding stdout or stderr must not hang the stage once the script exited (W7)
+            while (!awaitOutput(output)) {
+                stopIfCancelledOrLate(process, command, timeout, deadline);
+            }
+            return new ProcessResult(exit.get(), join(stdout), join(stderr), Duration.ZERO, false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            terminateQuietly(process);
+            stop(process);
             throw new CancellationException("interrupted while running " + command.get(0));
         } catch (IOException e) {
-            terminateQuietly(process);
+            stop(process);
             throw new InfrastructureException("cannot run " + command.get(0), e);
         }
+    }
+
+    private static boolean awaitOutput(CompletableFuture<Void> output) throws InterruptedException {
+        try {
+            output.get(POLL.toMillis(), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        } catch (ExecutionException e) {
+            // Reported by join below
+            return true;
+        }
+    }
+
+    private void stopIfCancelledOrLate(RunningProcess process, List<String> command, Duration timeout, long deadline) {
+        if (cancelled.getAsBoolean()) {
+            stop(process);
+            throw new CancellationException("cancelled while running " + command.get(0));
+        }
+        if (System.nanoTime() - deadline > 0) {
+            stop(process);
+            throw new InfrastructureException(command.get(0) + " timed out after " + timeout);
+        }
+    }
+
+    /**
+     * Terminates the script's process tree (a no-op once it exited) and stops reading its output, so an orphan
+     * holding the pipes cannot keep the stage waiting.
+     */
+    private static void stop(RunningProcess process) {
+        terminateQuietly(process);
+        closeQuietly(process.stdout());
+        closeQuietly(process.stderr());
     }
 
     /** Reads a stream to the end, keeping at most {@link #MAX_OUTPUT_BYTES}. Fails when there was more. */
@@ -183,11 +216,19 @@ public final class SkillScriptRunner {
     private static byte[] join(CompletableFuture<byte[]> output) {
         try {
             return output.join();
-        } catch (java.util.concurrent.CompletionException e) {
+        } catch (CompletionException e) {
             if (e.getCause() instanceof RuntimeException cause) {
                 throw cause;
             }
             throw e;
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        try {
+            in.close();
+        } catch (IOException e) {
+            // Best effort: the reader may have closed it already
         }
     }
 
