@@ -74,6 +74,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-3 | M1 | yes | in-progress |  | Fable 2a and 2b: mcp read and submit tools, output bounds, contract limits |
 | FIX-4 | M1 | yes | in-progress |  | Fable 2a and 2b: stream parser, runner, canary, process groups |
 | FIX-5 | M1 | yes | in-progress |  | Fable 2b and WF-2, APP-6 requests: queue, SSE, session endpoint, findings merge, config |
+| FIX-6 | M1 | yes | in-progress |  | Fable 2c: review handler params, merge order, interrupt, install schema, pre-flight trigger, CLI and ops |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
