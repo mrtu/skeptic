@@ -10,8 +10,9 @@ import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.edits.EditPayload;
 import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.PendingEdit;
+import dev.joao.skeptic.findings.export.ExportResult;
+import dev.joao.skeptic.findings.internal.FileStatuses;
 import dev.joao.skeptic.reviewfile.Block;
-import dev.joao.skeptic.reviewfile.DispositionRow;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.FindingBlock;
 import dev.joao.skeptic.reviewfile.LogEntry;
@@ -29,21 +30,18 @@ import dev.joao.skeptic.reviewfile.edit.Verdict;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Set;
 
 /**
  * Builds the review file an export writes, from the file as read and the pending edits, through {@code
  * ReviewFileEditor} in its documented order. Pure: it reads no git, no database and no disk.
  */
 final class ExportPass {
-    private static final Pattern FIRST_WORD = Pattern.compile("^\\s*([A-Za-z]+)");
-    private static final Pattern DISPOSITION_WORD = Pattern.compile("[(\\[;–—]|\\s-\\s");
 
     private ExportPass() {}
 
@@ -106,6 +104,40 @@ final class ExportPass {
             return subject.inFile()
                     || (subject.status() == FindingStatus.DRAFT && (add.isPresent() || accept.isPresent()));
         }
+    }
+
+    /**
+     * The edits of findings the file has closed: the store has them closed, or the Findings section no longer has
+     * their id (wave M2b review, W-2). Drafts are never closed by the file.
+     */
+    static List<ExportResult.Lapsed> lapsed(
+            ReviewFile file, List<PendingEdit> pending, Map<FindingKey, Subject> subjects) {
+        Set<FindingFileId> inFindings = new HashSet<>();
+        for (Block b : file.blocks()) {
+            if (b instanceof FindingBlock fb) {
+                inFindings.add(fb.id());
+            }
+        }
+        List<LogEntry> log = file.buildView().logEntries();
+        List<ExportResult.Lapsed> out = new ArrayList<>();
+        for (PendingEdit e : pending) {
+            Subject s = subjects.get(e.finding());
+            if (s == null || s.status() == FindingStatus.DRAFT || s.fileId().isEmpty()) {
+                continue;
+            }
+            FindingFileId id = s.fileId().get();
+            if (s.inFile() && inFindings.contains(id)) {
+                continue;
+            }
+            String logged = FileStatuses.latest(log, id)
+                    .map(d -> " (" + d.label() + " in the review log)")
+                    .orElse("");
+            out.add(new ExportResult.Lapsed(
+                    e.id(),
+                    id + " is no longer in the Findings section of the review file" + logged
+                            + ", so this edit lapsed"));
+        }
+        return out;
     }
 
     static Outcome build(
@@ -239,8 +271,8 @@ final class ExportPass {
             Folded f = byId.get(id);
             if (f == null) {
                 Optional<Disposition> unchanged = inFindings.containsKey(id)
-                        ? Optional.of(status(inFindings.get(id)))
-                        : latest(view.logEntries(), id);
+                        ? Optional.of(FileStatuses.inFindings(inFindings.get(id)))
+                        : FileStatuses.latest(view.logEntries(), id);
                 if (unchanged.isEmpty()) {
                     problems.add("no earlier disposition for " + id + " to carry into the new log entry");
                     continue;
@@ -291,8 +323,9 @@ final class ExportPass {
                 problems.add(id + " is no longer in the Findings section of the review file: undo its edits");
                 continue;
             }
-            Disposition disposition = status(inFile);
-            Severity current = currentSeverity(block);
+            Disposition disposition = FileStatuses.inFindings(inFile);
+            // As the view reads it, from the Severity line and the newer log rows (N12-3)
+            Severity current = inFile.severity();
             boolean changesSeverity = f.severity().isPresent() && f.effectiveSeverity() != current;
             String rationale = f.text().isPresent() ? "Text edited by the reviewer" : "Changed by the reviewer";
             rows.add(
@@ -394,53 +427,6 @@ final class ExportPass {
         }
         problems.addAll(result.reasons());
         return before;
-    }
-
-    /** The finding's status in the Findings section: Open or Regressed, qualifiers dropped as the lint does. */
-    private static Disposition status(Finding finding) {
-        String word = finding.status()
-                .map(s -> DISPOSITION_WORD.split(s.replace("*", "").replace("`", ""), 2)[0].strip())
-                .orElse("Open");
-        return Disposition.fromLabel(word).filter(Disposition::keepsFindingOpen).orElse(Disposition.OPEN);
-    }
-
-    /** The newest disposition the log gives the id, for an id no longer in the Findings section. */
-    private static Optional<Disposition> latest(List<LogEntry> newestFirst, FindingFileId id) {
-        for (LogEntry entry : newestFirst) {
-            for (DispositionRow row : entry.dispositions()) {
-                if (row.id().equals(id)) {
-                    return Optional.of(row.disposition());
-                }
-            }
-        }
-        return Optional.empty();
-    }
-
-    /** The severity a finding has now: its {@code Severity} line if a pass changed it (R3-1), else its id letter. */
-    static Severity currentSeverity(FindingBlock block) {
-        String line = block.fields().get("Severity");
-        if (line != null) {
-            Matcher m = FIRST_WORD.matcher(line);
-            if (m.find()) {
-                Optional<Severity> named = severityNamed(m.group(1));
-                if (named.isPresent()) {
-                    return named.get();
-                }
-            }
-        }
-        return block.id().letter();
-    }
-
-    /** {@code Blocker}, {@code Warning}, {@code Suggestion} or {@code Nitpick}, as the editor writes them. */
-    static Optional<Severity> severityNamed(String word) {
-        String w = word.toLowerCase(Locale.ROOT);
-        return switch (w) {
-            case "blocker" -> Optional.of(Severity.BLOCKER);
-            case "warning" -> Optional.of(Severity.WARNING);
-            case "suggestion" -> Optional.of(Severity.SUGGESTION);
-            case "nitpick", "nit" -> Optional.of(Severity.NIT);
-            default -> Optional.empty();
-        };
     }
 
     private static Optional<CommitSha> sha(String text) {

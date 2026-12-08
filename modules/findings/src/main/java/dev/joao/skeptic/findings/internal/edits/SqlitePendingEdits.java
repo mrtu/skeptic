@@ -185,10 +185,10 @@ public final class SqlitePendingEdits implements PendingEdits {
                 fields.failure().map(String::strip),
                 fields.rule().map(String::strip));
         t.title().ifPresent(v -> HumanText.checkLine("the title", v, TITLE_MAX, problems));
-        t.where().ifPresent(v -> HumanText.checkLine("Where", v, FIELD_MAX, problems));
-        t.what().ifPresent(v -> HumanText.checkLine("What", v, FIELD_MAX, problems));
-        t.failure().ifPresent(v -> HumanText.checkLine("Failure", v, FIELD_MAX, problems));
-        t.rule().ifPresent(v -> HumanText.checkLine("Rule", v, FIELD_MAX, problems));
+        t.where().ifPresent(v -> HumanText.checkField("Where", v, problems));
+        t.what().ifPresent(v -> HumanText.checkField("What", v, problems));
+        t.failure().ifPresent(v -> HumanText.checkField("Failure", v, problems));
+        t.rule().ifPresent(v -> HumanText.checkField("Rule", v, problems));
         return inTx(() -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
@@ -406,10 +406,12 @@ public final class SqlitePendingEdits implements PendingEdits {
             return;
         }
         Set<String> known =
-                new HashSet<>(jdbc.sql("SELECT file_id FROM finding WHERE pr_number = ? AND file_id IS NOT NULL")
-                        .param(pr.value())
-                        .query(String.class)
-                        .list());
+                // A draft's id is in no review file, and the export can't log it (wave M2b review, E-3)
+                new HashSet<>(
+                        jdbc.sql("""
+                                SELECT file_id FROM finding
+                                WHERE pr_number = ? AND file_id IS NOT NULL AND status <> 'DRAFT'
+                                """).param(pr.value()).query(String.class).list());
         HumanText.checkIds(pr, all, known, problems);
     }
 

@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Introduced;
@@ -26,9 +27,7 @@ import dev.joao.skeptic.findings.anchors.Heads;
 import dev.joao.skeptic.findings.anchors.LocationResult;
 import dev.joao.skeptic.findings.anchors.RemappedAnchor;
 import dev.joao.skeptic.findings.anchors.WhereAnchors;
-import dev.joao.skeptic.reviewfile.DispositionRow;
 import dev.joao.skeptic.reviewfile.Finding;
-import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import java.util.ArrayList;
@@ -56,7 +55,6 @@ public final class FindingMergerImpl implements FindingMerger {
     /** A longer {@code Where} is not parsed: the grammar recurses per range (wave M2a review, N2-1). */
     static final int MAX_WHERE = 2_000;
 
-    private static final Pattern SEVERITY_CHANGE = Pattern.compile("^\\s*Severity changed from \\w+ to (\\w+)");
     private static final Pattern WHERE_ENTRY = Pattern.compile("`?([^`:]+\\.java):(?:(\\d+)-(\\d+)|(\\d+))`?");
 
     private final JdbcClient jdbc;
@@ -147,7 +145,8 @@ public final class FindingMergerImpl implements FindingMerger {
             // Process findings in file order
             for (Finding fileFinding : file.findings()) {
                 FindingFileId id = fileFinding.id();
-                Severity severity = currentSeverity(fileFinding, file.logEntries());
+                // The view reads the Severity line and the log rows together (wave M2b review, N12-3)
+                Severity severity = fileFinding.severity();
                 FindingSubmission submission = submittedFindings.get(id);
                 FindingKey key = existingKeys.computeIfAbsent(id, unused -> FindingKey.of(ids.next()));
 
@@ -217,11 +216,17 @@ public final class FindingMergerImpl implements FindingMerger {
             }
 
             // Upsert by key: a submission's row keeps its anchors and flow (a REPLACE would delete it and cascade).
-            // In the file means OPEN unless the user already decided. Submitted only stays a DRAFT (DESIGN §7.7).
-            // The origin column keeps the merge origin, which SqliteFindings reads as FILE or SUBMISSION
+            // The file decides the status of a finding in it: OPEN or REGRESSED, whatever the store said before, so a
+            // finding the user voided and the agent raised again is open (wave M2b review, X-1). Submitted only stays
+            // a DRAFT (DESIGN §7.7). The origin column keeps the merge origin, which SqliteFindings reads as FILE or
+            // SUBMISSION
             for (MergedFinding merged : results) {
                 boolean inFile = merged.origin() != MergeOrigin.NOT_IN_FILE;
-                FindingStatus initial = inFile ? FindingStatus.OPEN : FindingStatus.DRAFT;
+                FindingStatus initial = inFile
+                        ? Optional.ofNullable(fileFindings.get(merged.fileId()))
+                                .map(f -> FileStatuses.status(FileStatuses.inFindings(f)))
+                                .orElse(FindingStatus.OPEN)
+                        : FindingStatus.DRAFT;
                 jdbc.sql("""
                                 INSERT INTO finding (
                                     key, pr_number, file_id, letter, current_severity, title, introduced, origin, status,
@@ -234,7 +239,10 @@ public final class FindingMergerImpl implements FindingMerger {
                                     title = excluded.title,
                                     introduced = COALESCE(excluded.introduced, finding.introduced),
                                     origin = CASE WHEN finding.origin = 'HUMAN' THEN 'HUMAN' ELSE excluded.origin END,
-                                    status = CASE WHEN finding.status = 'DRAFT' THEN excluded.status ELSE finding.status END,
+                                    status = CASE
+                                        WHEN excluded.origin <> 'NOT_IN_FILE' OR finding.status = 'DRAFT'
+                                            THEN excluded.status
+                                        ELSE finding.status END,
                                     merged_where = excluded.merged_where
                                 """)
                         .param(merged.key().value())
@@ -281,6 +289,8 @@ public final class FindingMergerImpl implements FindingMerger {
                 }
             }
 
+            closeFindingsThatLeft(pr, file, fileFindings.keySet());
+
             // The job's dispositions count from now on: latestDispositions reads merged ones only (F9-4)
             jdbc.sql("UPDATE disposition SET merged = 1 WHERE job_id = ?")
                     .param(job.value())
@@ -288,6 +298,36 @@ public final class FindingMergerImpl implements FindingMerger {
 
             return results;
         });
+    }
+
+    /**
+     * A finding of the PR that is not in the Findings section takes the newest disposition the log gives it, such as
+     * {@code FIXED} after a re-review removed it (wave M2b review, X-1). A draft keeps its status, and an id the log
+     * never names keeps the one it has.
+     */
+    private void closeFindingsThatLeft(PrNumber pr, ReviewFileView file, Set<FindingFileId> inFindings) {
+        List<Map.Entry<FindingKey, FindingFileId>> left = jdbc
+                .sql(
+                        "SELECT key, file_id FROM finding WHERE pr_number = ? AND file_id IS NOT NULL AND status <> 'DRAFT'")
+                .param(pr.value())
+                .query((rs, row) -> {
+                    FindingKey key = FindingKey.of(rs.getString("key"));
+                    return FindingFileId.parse(rs.getString("file_id")).map(id -> Map.entry(key, id));
+                })
+                .list()
+                .stream()
+                .flatMap(Optional::stream)
+                .filter(e -> !inFindings.contains(e.getValue()))
+                .toList();
+        for (Map.Entry<FindingKey, FindingFileId> e : left) {
+            Optional<Disposition> logged = FileStatuses.latest(file.logEntries(), e.getValue());
+            if (logged.isPresent()) {
+                jdbc.sql("UPDATE finding SET status = ? WHERE key = ?")
+                        .param(FileStatuses.status(logged.get()).name())
+                        .param(e.getKey().value())
+                        .update();
+            }
+        }
     }
 
     /**
@@ -364,39 +404,6 @@ public final class FindingMergerImpl implements FindingMerger {
                 .query((rs, row) -> Optional.ofNullable(rs.getString("merged_where")))
                 .optional()
                 .flatMap(w -> w);
-    }
-
-    /**
-     * The severity the file gives a finding now: the newest log row that says {@code Severity changed from X to Y},
-     * which is how {@code ReviewFileEditor} records a change, else the id letter (wave M2a review, R3-1). The view
-     * does not carry the {@code Severity} line the editor also writes, and the two always agree.
-     */
-    static Severity currentSeverity(Finding finding, List<LogEntry> newestFirst) {
-        for (LogEntry entry : newestFirst) {
-            for (DispositionRow row : entry.dispositions()) {
-                if (!row.id().equals(finding.id())) {
-                    continue;
-                }
-                Matcher m = SEVERITY_CHANGE.matcher(row.rationale());
-                if (m.find()) {
-                    Optional<Severity> to = severityNamed(m.group(1));
-                    if (to.isPresent()) {
-                        return to.get();
-                    }
-                }
-            }
-        }
-        return finding.severity();
-    }
-
-    private static Optional<Severity> severityNamed(String word) {
-        return switch (word.toLowerCase(java.util.Locale.ROOT)) {
-            case "blocker" -> Optional.of(Severity.BLOCKER);
-            case "warning" -> Optional.of(Severity.WARNING);
-            case "suggestion" -> Optional.of(Severity.SUGGESTION);
-            case "nitpick", "nit" -> Optional.of(Severity.NIT);
-            default -> Optional.empty();
-        };
     }
 
     /** The heads the file was reviewed at, when its metadata names both as full shas. */

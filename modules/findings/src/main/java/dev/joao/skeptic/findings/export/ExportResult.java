@@ -18,11 +18,19 @@ public sealed interface ExportResult {
      *
      * @param edits the edits written, oldest first
      * @param newIds the id each added or accepted finding got, in the order they were written
+     * @param lapsed edits of findings the file has closed, which this export closed instead of writing (W-2)
      */
-    record Exported(List<EditId> edits, Map<FindingKey, FindingFileId> newIds) implements ExportResult {
+    record Exported(List<EditId> edits, Map<FindingKey, FindingFileId> newIds, List<Lapsed> lapsed)
+            implements ExportResult {
         public Exported {
             edits = List.copyOf(edits);
             newIds = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(newIds));
+            lapsed = List.copyOf(lapsed);
+        }
+
+        /** An export where no edit lapsed. */
+        public Exported(List<EditId> edits, Map<FindingKey, FindingFileId> newIds) {
+            this(edits, newIds, List.of());
         }
     }
 
@@ -30,8 +38,25 @@ public sealed interface ExportResult {
      * No edit could be written. Edits of drafts nobody accepted stay pending and do not count.
      *
      * @param waiting how many pending edits wait for an accept
+     * @param lapsed edits of findings the file has closed, which this export closed (W-2)
      */
-    record NothingPending(int waiting) implements ExportResult {}
+    record NothingPending(int waiting, List<Lapsed> lapsed) implements ExportResult {
+        public NothingPending {
+            lapsed = List.copyOf(lapsed);
+        }
+
+        public NothingPending(int waiting) {
+            this(waiting, List.of());
+        }
+    }
+
+    /**
+     * An edit of a finding the review file has closed since the edit was made, such as a void of a finding a
+     * re-review fixed and removed (wave M2b review, W-2). Any export closes it as {@code REPLACED}, with the export's
+     * job as {@code closed_by} and this reason in {@code pending_edit.closed_reason}, and goes on with the other edits.
+     * A lapse is kept whatever the rest of the export does.
+     */
+    record Lapsed(EditId edit, String reason) {}
 
     /**
      * The review file as it is fails the lint, so it is read-only (DESIGN §7.8): a review job or the user has to fix it

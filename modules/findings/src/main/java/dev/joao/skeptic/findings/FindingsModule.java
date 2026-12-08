@@ -11,14 +11,17 @@ import dev.joao.skeptic.findings.anchors.AnchorStatus;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.findings.internal.AnchorRows;
 import dev.joao.skeptic.findings.internal.FindingMergerImpl;
 import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
 import dev.joao.skeptic.findings.internal.edits.SqlitePendingEdits;
 import dev.joao.skeptic.findings.internal.export.ExporterImpl;
+import dev.joao.skeptic.findings.internal.export.HumanPassProbe;
 import dev.joao.skeptic.findings.internal.export.PrLocks;
 import dev.joao.skeptic.store.ModuleSchema;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -95,6 +98,14 @@ public final class FindingsModule {
                 promoter(),
                 clock,
                 new PrLocks());
+    }
+
+    /**
+     * Whether {@code lint} accepts the {@code human pass} entry an export writes (wave M2b review, W-1), probed once
+     * per content of {@code script} ({@code review_lint.py}). Share one per app: the cache is held in the instance.
+     */
+    public static LinterProbe linterProbe(ExportLint lint, Path script) {
+        return new HumanPassProbe(lint, script);
     }
 
     /**

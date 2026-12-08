@@ -23,12 +23,14 @@ import java.util.regex.Pattern;
  * the result carries the parsed fields a fresh parse of the written file would. Every other block is unchanged.
  *
  * <p>A field's value runs from its {@code **Field:**} marker to the next {@code ·} or the end of the line. When it runs
- * to the end of the line, the lines that continue it (not blank, not another field, not a heading) go too. A field the
- * block lacks is added as a new {@code - **Field:**} line after the last field line.
+ * to the end of the line, the lines that continue it (not blank, not another field, not a heading) go too, up to a code
+ * fence: a fence and the lines of a fenced block are never removed or read as fields (wave M2b review, E-1). A field
+ * the block lacks is added as a new {@code - **Field:**} line after the last field line.
  */
 final class FieldEditor {
     private static final Pattern HEADING = Pattern.compile("^(#{1,6}[ \\t]*\\S+[ \\t]*[-–—][ \\t]*)(.*)$");
     private static final Pattern FIELD_LINE = Pattern.compile("^[ \\t]*[-*][ \\t]+\\*\\*[A-Za-z][A-Za-z ]*:?\\*\\*.*$");
+    private static final Pattern FENCE = Pattern.compile("[ \\t]*(?:```|~~~)");
     private static final ReviewFileWriter WRITER = ReviewFileWriter.create();
 
     private FieldEditor() {}
@@ -82,10 +84,11 @@ final class FieldEditor {
 
     private static void setField(List<String> lines, String name, String value) {
         String marker = "**" + name + ":**";
+        boolean[] fenced = fenced(lines);
         for (int i = 1; i < lines.size(); i++) {
             String line = lines.get(i);
             int at = line.indexOf(marker);
-            if (at < 0) {
+            if (at < 0 || fenced[i]) {
                 continue;
             }
             int start = at + marker.length();
@@ -102,16 +105,37 @@ final class FieldEditor {
         }
         int last = 0;
         for (int i = 1; i < lines.size(); i++) {
-            if (FIELD_LINE.matcher(lines.get(i)).matches()) {
+            if (!fenced[i] && FIELD_LINE.matcher(lines.get(i)).matches()) {
                 last = i;
             }
         }
         lines.add(last + 1, "- " + marker + " " + value);
     }
 
+    /**
+     * A line that continues the field above it: not blank, not another field, not a heading, and not a code fence.
+     * A fence and everything after it stay, so an edit never cuts a fenced block in half (wave M2b review, E-1).
+     */
     private static boolean continues(String line) {
         String s = line.strip();
-        return !s.isEmpty() && !s.startsWith("#") && !FIELD_LINE.matcher(line).matches();
+        return !s.isEmpty()
+                && !s.startsWith("#")
+                && !FENCE.matcher(line).lookingAt()
+                && !FIELD_LINE.matcher(line).matches();
+    }
+
+    /** For each line, whether it is a fence or inside a fenced block: never a field line. */
+    private static boolean[] fenced(List<String> lines) {
+        boolean[] out = new boolean[lines.size()];
+        boolean open = false;
+        for (int i = 0; i < lines.size(); i++) {
+            boolean fence = FENCE.matcher(lines.get(i)).lookingAt();
+            out[i] = open || fence;
+            if (fence) {
+                open = !open;
+            }
+        }
+        return out;
     }
 
     private static String blockText(Block block) {

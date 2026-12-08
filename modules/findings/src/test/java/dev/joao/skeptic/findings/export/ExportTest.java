@@ -202,6 +202,22 @@ class ExportTest {
     }
 
     @Test
+    void aHumanPassKeepsTheVerdictEvenWhenItClosesEveryFindingThatJustifiedIt() {
+        // Wave M2b review, E-7: the rule chosen. A human pass reviews no code, so the verdict stays the last review's
+        // until the next review decides it again
+        ExportFixture f = fixture();
+        recorded(f.edits.voidFinding(f.key("301-W1"), "Stale settings are acceptable here", "joao"));
+        recorded(f.edits.voidFinding(f.key("301-W2"), "Few tenants", "joao"));
+
+        exported(export(f, f.job()));
+
+        String text = f.fileText();
+        assertThat(text).contains("| Verdict | Request Changes |");
+        assertThat(text).contains("human pass @ `3333333333` (skill 2026-09-09) - Request Changes");
+        assertThat(text).endsWith("**Request Changes.** 301-W1 serves stale settings.\n");
+    }
+
+    @Test
     void nothingPendingWritesNothing() {
         ExportFixture f = fixture();
 
@@ -307,9 +323,9 @@ class ExportTest {
     }
 
     @Test
-    void anEditOfAFindingALaterReviewRemovedRefusesTheExport() {
+    void anEditOfAFindingALaterReviewRemovedLapsesAndWritesNothing() {
         ExportFixture f = fixture();
-        recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao"));
+        PendingEdit edit = recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao"));
         // A review removed 301-W1 from Findings since: the file no longer has it
         String without = f.fixtureText()
                 .replaceAll("(?s)##### 301-W1.*?(?=##### 301-W2)", "")
@@ -320,8 +336,12 @@ class ExportTest {
 
         ExportResult result = export(f, f.job());
 
-        assertThat(result).isInstanceOf(ExportResult.Refused.class);
-        assertThat(((ExportResult.Refused) result).reasons()).anyMatch(r -> r.contains("301-W1 is no longer"));
+        // Wave M2b review, W-2: the edit lapses rather than refusing every later export
+        assertThat(result).isInstanceOf(ExportResult.NothingPending.class);
+        assertThat(((ExportResult.NothingPending) result).lapsed())
+                .singleElement()
+                .satisfies(l -> assertThat(l.reason()).contains("301-W1 is no longer"));
+        assertThat(state(edit)).isEqualTo("REPLACED");
         assertThat(f.fileText()).isEqualTo(without);
     }
 

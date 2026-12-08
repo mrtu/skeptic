@@ -47,6 +47,8 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     private final Map<JobId, Map<dev.joao.skeptic.core.model.FindingFileId, FindingSubmission>> submissions =
             new LinkedHashMap<>();
     private final Map<JobId, Integer> hintCounts = new LinkedHashMap<>();
+    /** Jobs whose drafts were discarded and that have not submitted since (F11-2). */
+    private final java.util.Set<JobId> discarded = new java.util.HashSet<>();
 
     public InMemoryFindings(GitObjects git, DiffSource diffs, UlidGenerator ids) {
         this.git = git;
@@ -92,6 +94,7 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         Optional<FindingKey> existing = current.map(FindingView::key);
         FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
         submissions.computeIfAbsent(scope.job(), j -> new LinkedHashMap<>()).put(s.id(), s);
+        discarded.remove(scope.job());
         if (current.isPresent()
                 && !(current.get().origin() == FindingOrigin.SUBMISSION
                         && current.get().status() == FindingStatus.DRAFT)) {
@@ -243,9 +246,18 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     @Override
     public synchronized int discardDrafts(JobId job) {
         var ids = submissions.getOrDefault(job, Map.of()).keySet();
+        discarded.add(job);
+        // A draft another job submitted too, and has not discarded, is still that job's (F11-2)
+        java.util.Set<dev.joao.skeptic.core.model.FindingFileId> held = new java.util.HashSet<>();
+        submissions.forEach((other, theirs) -> {
+            if (!discarded.contains(other)) {
+                held.addAll(theirs.keySet());
+            }
+        });
         List<FindingKey> drafts = findings.values().stream()
                 .filter(f -> f.origin() == FindingOrigin.SUBMISSION && f.status() == FindingStatus.DRAFT)
                 .filter(f -> f.fileId().isPresent() && ids.contains(f.fileId().get()))
+                .filter(f -> !held.contains(f.fileId().get()))
                 .map(FindingView::key)
                 .toList();
         drafts.forEach(findings::remove);

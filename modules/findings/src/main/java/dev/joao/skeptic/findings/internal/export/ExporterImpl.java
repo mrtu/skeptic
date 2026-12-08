@@ -1,6 +1,7 @@
 package dev.joao.skeptic.findings.internal.export;
 
 import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -9,6 +10,7 @@ import dev.joao.skeptic.findings.Promoter;
 import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.export.ExportBackups;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.ExportRequest;
 import dev.joao.skeptic.findings.export.ExportResult;
@@ -25,13 +27,18 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -103,10 +110,22 @@ public final class ExporterImpl implements Exporter {
             return read.refused().get();
         }
         Read file = read.read().orElseThrow();
+        // An earlier export that promoted this very file and died before its commit is completed, not redone (E-5)
+        Optional<ExportResult> recovered = recover(request, file, pending, subjects);
+        if (recovered.isPresent()) {
+            return recovered.get();
+        }
+        // Edits of findings the file has closed lapse, whatever the rest of the export does (W-2)
+        List<ExportResult.Lapsed> lapsed = ExportPass.lapsed(file.file(), pending, subjects);
+        if (!lapsed.isEmpty()) {
+            lapse(lapsed, request);
+            Set<EditId> gone = lapsed.stream().map(ExportResult.Lapsed::edit).collect(Collectors.toSet());
+            pending = pending.stream().filter(e -> !gone.contains(e.id())).toList();
+        }
         LocalDate today = LocalDate.now(clock);
         ExportPass.Outcome outcome = ExportPass.build(file.file(), pending, subjects, today, request.kind());
         if (outcome instanceof ExportPass.Nothing(int waiting)) {
-            return new ExportResult.NothingPending(waiting);
+            return new ExportResult.NothingPending(waiting, lapsed);
         }
         Path dir = tempDir();
         try {
@@ -130,7 +149,7 @@ public final class ExporterImpl implements Exporter {
                 }
                 case PASSED -> {}
             }
-            return commit(request, built, staged, file.bytes());
+            return commit(request, built, staged, file.bytes(), lapsed);
         } finally {
             delete(dir);
         }
@@ -149,45 +168,172 @@ public final class ExporterImpl implements Exporter {
 
     /**
      * Marks the edits exported and stores what they changed, then promotes, all in one transaction: a promotion that
-     * is refused rolls the store back, and a store that can't be updated never promotes.
+     * is refused rolls the store back, and a store that can't be updated never promotes. Before that transaction the
+     * attempt is recorded with the staged file's hash, committed on its own, so a process killed between the
+     * promotion and the commit leaves a record the next export completes the store from (E-5). The bytes replaced are
+     * kept in {@link ExportBackups} (E-1).
      */
-    private ExportResult commit(ExportRequest request, ExportPass.Built built, byte[] staged, byte[] previous) {
+    private ExportResult commit(
+            ExportRequest request,
+            ExportPass.Built built,
+            byte[] staged,
+            byte[] previous,
+            List<ExportResult.Lapsed> lapsed) {
+        recordAttempt(request, built, staged, previous);
         try {
             ExportResult done = tx.execute(status -> {
-                String now = clock.instant().toString();
-                int marked = 0;
-                for (EditId id : built.applied()) {
-                    marked += jdbc.sql("""
-                                    UPDATE pending_edit SET state = 'EXPORTED', exported_by_job = ?, closed_by = ?,
-                                        closed_at = ?
-                                    WHERE id = ? AND state = 'PENDING'
-                                    """)
-                            .param(request.job().value())
-                            .param(request.job().value())
-                            .param(now)
-                            .param(id.value())
-                            .update();
-                }
-                if (marked != built.applied().size()) {
-                    throw new Abort(new ExportResult.Refused(
-                            List.of("an edit was undone while the export ran, so nothing was written: export again")));
-                }
-                for (ExportPass.Change c : built.changes()) {
-                    store(request, c);
-                }
+                markAndStore(request, built);
+                ExportBackups.write(request.reviewFile(), request.job(), previous);
                 Promoter.PromotionResult promoted =
                         promoter.promote(staged, request.reviewFile(), Optional.of(previous));
                 if (promoted instanceof Promoter.PromotionResult.Conflict(String diff)) {
+                    ExportBackups.remove(request.reviewFile(), request.job());
                     throw new Abort(new ExportResult.Conflict(diff));
                 }
-                return new ExportResult.Exported(built.applied(), built.newIds());
+                attemptState(request.job(), "DONE");
+                return new ExportResult.Exported(built.applied(), built.newIds(), lapsed);
             });
             if (done == null) {
                 throw new IllegalStateException("the export transaction returned nothing");
             }
             return done;
         } catch (Abort abort) {
+            attemptState(request.job(), "REFUSED");
             return abort.result;
+        }
+    }
+
+    /** Marks the built edits exported by the request's job and stores what they changed. Runs in a transaction. */
+    private void markAndStore(ExportRequest request, ExportPass.Built built) {
+        String now = clock.instant().toString();
+        int marked = 0;
+        for (EditId id : built.applied()) {
+            marked += jdbc.sql("""
+                            UPDATE pending_edit SET state = 'EXPORTED', exported_by_job = ?, closed_by = ?,
+                                closed_at = ?
+                            WHERE id = ? AND state = 'PENDING'
+                            """)
+                    .param(request.job().value())
+                    .param(request.job().value())
+                    .param(now)
+                    .param(id.value())
+                    .update();
+        }
+        if (marked != built.applied().size()) {
+            throw new Abort(new ExportResult.Refused(
+                    List.of("an edit was undone while the export ran, so nothing was written: export again")));
+        }
+        for (ExportPass.Change c : built.changes()) {
+            store(request, c);
+        }
+        // E-2: an added or accepted finding keeps the anchor it was stated with while its Where is the one written
+        // here. The next merge carries a stored anchor whose Where is unchanged, rather than reading the Where again
+        // at the head of this entry, which is the file's head and not the one the user anchored at
+        Map<FindingFileId, String> written = new LinkedHashMap<>();
+        built.file().buildView().findings().forEach(f -> f.where().ifPresent(w -> written.put(f.id(), w)));
+        for (ExportPass.Change c : built.changes()) {
+            String where = written.get(c.fileId());
+            if (c.inserted() && where != null) {
+                jdbc.sql("UPDATE finding SET merged_where = ? WHERE key = ?")
+                        .param(where)
+                        .param(c.key().value())
+                        .update();
+            }
+        }
+    }
+
+    private void recordAttempt(ExportRequest request, ExportPass.Built built, byte[] staged, byte[] previous) {
+        tx.executeWithoutResult(status -> jdbc.sql("""
+                        INSERT INTO export_attempt (job_id, pr_number, staged_sha256, previous, edit_ids, state,
+                            created_at)
+                        VALUES (?, ?, ?, ?, ?, 'STAGED', ?)
+                        ON CONFLICT (job_id) DO UPDATE SET staged_sha256 = excluded.staged_sha256,
+                            previous = excluded.previous, edit_ids = excluded.edit_ids, state = 'STAGED'
+                        """)
+                .param(request.job().value())
+                .param(request.pr().value())
+                .param(sha256(staged))
+                .param(previous)
+                .param(built.applied().stream().map(EditId::value).collect(Collectors.joining(",")))
+                .param(clock.instant().toString())
+                .update());
+    }
+
+    private void attemptState(JobId job, String state) {
+        jdbc.sql("UPDATE export_attempt SET state = ? WHERE job_id = ?")
+                .param(state)
+                .param(job.value())
+                .update();
+    }
+
+    /** A recorded attempt that promoted and never committed. */
+    @SuppressWarnings("ArrayRecordComponent") // private, and the bytes are never changed
+    private record Attempt(JobId job, String stagedSha256, byte[] previous, Set<String> editIds) {}
+
+    /**
+     * Completes an export that promoted the file now on disk and died before its store was committed (E-5): the
+     * edits it wrote are marked exported by its job and their changes stored, built again from the file it read. An
+     * attempt whose file is not the one on disk never promoted, and is dropped.
+     */
+    private Optional<ExportResult> recover(
+            ExportRequest request, Read file, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
+        List<Attempt> staged = jdbc.sql("""
+                        SELECT job_id, staged_sha256, previous, edit_ids FROM export_attempt
+                        WHERE pr_number = ? AND state = 'STAGED' ORDER BY job_id DESC
+                        """)
+                .param(request.pr().value())
+                .query((rs, row) -> new Attempt(
+                        JobId.of(rs.getString("job_id")),
+                        rs.getString("staged_sha256"),
+                        rs.getBytes("previous"),
+                        Set.of(rs.getString("edit_ids").split(","))))
+                .list();
+        String onDisk = sha256(file.bytes());
+        Optional<ExportResult> done = Optional.empty();
+        for (Attempt a : staged) {
+            if (done.isEmpty() && a.stagedSha256().equals(onDisk)) {
+                done = complete(request, a, pending, subjects);
+            }
+            if (done.isEmpty()) {
+                attemptState(a.job(), "ABANDONED");
+            }
+        }
+        return done;
+    }
+
+    private Optional<ExportResult> complete(
+            ExportRequest request, Attempt a, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
+        Optional<ReviewFile> previous =
+                ReviewFileParser.create().parse(a.previous()).file();
+        List<PendingEdit> written = pending.stream()
+                .filter(e -> a.editIds().contains(e.id().value()))
+                .toList();
+        if (previous.isEmpty() || written.size() != a.editIds().size()) {
+            return Optional.empty();
+        }
+        ExportPass.Outcome rebuilt =
+                ExportPass.build(previous.get(), written, subjects, LocalDate.now(clock), request.kind());
+        if (!(rebuilt instanceof ExportPass.Built built)
+                || built.applied().size() != a.editIds().size()) {
+            return Optional.empty();
+        }
+        ExportRequest as = new ExportRequest(request.pr(), request.reviewFile(), a.job(), request.kind());
+        try {
+            return Optional.ofNullable(tx.execute(status -> {
+                markAndStore(as, built);
+                attemptState(a.job(), "DONE");
+                return new ExportResult.Exported(built.applied(), built.newIds());
+            }));
+        } catch (Abort abort) {
+            return Optional.empty();
+        }
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -226,6 +372,25 @@ public final class ExporterImpl implements Exporter {
                 .param(c.logged().name())
                 .param(c.rationale())
                 .update();
+    }
+
+    /** Closes lapsed edits as {@code REPLACED} by the export's job, with the reason (W-2). */
+    private void lapse(List<ExportResult.Lapsed> lapsed, ExportRequest request) {
+        tx.executeWithoutResult(status -> {
+            String now = clock.instant().toString();
+            for (ExportResult.Lapsed l : lapsed) {
+                jdbc.sql("""
+                                UPDATE pending_edit SET state = 'REPLACED', closed_by = ?, closed_at = ?,
+                                    closed_reason = ?
+                                WHERE id = ? AND state = 'PENDING'
+                                """)
+                        .param(request.job().value())
+                        .param(now)
+                        .param(l.reason())
+                        .param(l.edit().value())
+                        .update();
+            }
+        });
     }
 
     private record ReadOrRefused(Optional<Read> read, Optional<ExportResult> refused) {}

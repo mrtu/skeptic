@@ -125,14 +125,15 @@ class LiveSubmissionTest {
     @Test
     void aDecidedFindingAndAMergedDraftAreNotChangedLiveEither() {
         FindingView promoted = promotedB1();
+        // W1 was submitted but left out of the file: a merged draft
+        accept(first, submission(W1, "only submitted", Introduced.INTRODUCED, 3, "  long b;"));
+        merger.mergeAndPersist(PR, file(B1), first.job());
+        // The user decided B1 since, as an export would record it
         db.jdbc()
                 .sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
                 .param(promoted.key().value())
                 .update();
         FindingView decided = only(B1);
-        // W1 was submitted but left out of the file: a merged draft
-        accept(first, submission(W1, "only submitted", Introduced.INTRODUCED, 3, "  long b;"));
-        merger.mergeAndPersist(PR, file(B1), first.job());
         FindingView mergedDraft = only(W1);
         assertThat(mergedDraft.status()).isEqualTo(FindingStatus.DRAFT);
         assertThat(mergedDraft.origin()).isEqualTo(FindingOrigin.SUBMISSION);

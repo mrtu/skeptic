@@ -50,11 +50,32 @@ class ExportLintSkillTest {
         assertExportLintsClean(LogEntryKind.HUMAN_PASS);
     }
 
-    private void assertExportLintsClean(LogEntryKind kind) {
+    /**
+     * The probe's own file lints clean with the real linter, so the probe decides: accepted after SKL-2, rejected
+     * before it (wave M2b review, W-1).
+     */
+    @Test
+    void theLinterProbeDecidesAgainstTheRealLinter() {
+        Path skill = skill();
+        ReviewLint lint = new ReviewLint(skill, new JdkProcessRunner());
+
+        LinterProbe.HumanPass result = dev.joao.skeptic.findings.FindingsModule.linterProbe(
+                        lint::lint, skill.resolve("scripts/review_lint.py"))
+                .humanPass();
+
+        assertThat(result.support()).as(result.detail()).isNotEqualTo(LinterProbe.Support.UNKNOWN);
+    }
+
+    private static Path skill() {
         Path skill = Optional.ofNullable(System.getenv("SKEPTIC_SKILL_DIR"))
                 .map(Path::of)
                 .orElse(Path.of(System.getProperty("user.home"), ".claude-optz/skills/code-review"));
         assertThat(skill.resolve("scripts/review_lint.py")).isRegularFile();
+        return skill;
+    }
+
+    private void assertExportLintsClean(LogEntryKind kind) {
+        Path skill = skill();
         ReviewLint lint = new ReviewLint(skill, new JdkProcessRunner());
 
         try (ExportFixture f = new ExportFixture(dir)) {

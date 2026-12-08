@@ -141,6 +141,78 @@ class SeverityChangeTest {
         assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.NIT);
     }
 
+    /** PR 201 after an export set 201-W2 to Blocker on 2026-02-10, then a pass on {@code date} logged {@code row}. */
+    private static String exportedThenLogged(String date, String row) {
+        ReviewFile exported = ReviewFileEditor.appendLogEntry(
+                        load(PR_201),
+                        entry(
+                                LogEntryKind.HUMAN_PASS,
+                                rows(
+                                        load(PR_201),
+                                        LogRow.severityChange(
+                                                id("201-W2"), Disposition.OPEN, Severity.BLOCKER, "worse"))))
+                .orElseThrow();
+        return text(exported)
+                .replace(
+                        "## Review log\n\n",
+                        "## Review log\n\n### " + date + " - re-review @ `3333333333` (skill 2026-09-09) - Request"
+                                + " Changes\n\nThird pass.\n\n| ID | Disposition | Rationale |\n|---|---|---|\n"
+                                + "| 201-W1 | Open | still there |\n" + row + "\n"
+                                + "| 201-S1 | Open | still there |\n| 201-N1 | Open | still there |\n\n");
+    }
+
+    @Test
+    void aNewerLogRowBeatsTheSeverityLineALaterPassLeftAlone() {
+        // Wave M2b review, N12-3: the view said BLOCKER after the re-review logged the finding back to Warning
+        String source = exportedThenLogged(
+                "2026-02-12", "| 201-W2 | Open | Severity changed from Blocker to Warning: milder |");
+
+        assertThat(source).contains("- **Severity:** Blocker (changed from Warning on 2026-02-10)");
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.WARNING);
+    }
+
+    @Test
+    void aRowOfTheDayTheLineWasWrittenDoesNotBeatIt() {
+        // The day's own human pass row says Warning to Blocker, and the order within a day is unknown: the line holds
+        String source = exportedThenLogged(
+                "2026-02-10", "| 201-W2 | Open | Severity changed from Blocker to Suggestion: same day |");
+
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.BLOCKER);
+    }
+
+    @Test
+    void aRowWhoseFromIsASeverityTheFindingNeverHadIsNotAChange() {
+        // N12-3: any rationale that started "Severity changed from Nitpick to Blocker" set a Warning's severity
+        String source = source(PR_201)
+                .replace(
+                        "| 201-W2 | Open | Raised: `ExportLimiter.java:61` refills from the wall clock |",
+                        "| 201-W2 | Open | Severity changed from Nitpick to Blocker: quoting another review |");
+
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.WARNING);
+    }
+
+    @Test
+    void theNextChangeIsLoggedFromTheSeverityTheViewReads() {
+        String source = exportedThenLogged(
+                "2026-02-12", "| 201-W2 | Open | Severity changed from Blocker to Warning: milder |");
+        ReviewFile file = parse(source);
+        // An entry dated after the newest one, as an export dates its pass
+        NewLogEntry next = new NewLogEntry(
+                java.time.LocalDate.of(2026, 2, 13),
+                LogEntryKind.HUMAN_PASS,
+                entry(LogEntryKind.HUMAN_PASS, List.of()).head(),
+                entry(LogEntryKind.HUMAN_PASS, List.of()).skillVersion(),
+                Verdict.REQUEST_CHANGES,
+                "Edits the reviewer made in Skeptic.",
+                rows(file, LogRow.severityChange(id("201-W2"), Disposition.OPEN, Severity.SUGGESTION, "milder still")));
+
+        String text = text(ReviewFileEditor.appendLogEntry(file, next).orElseThrow());
+
+        assertThat(text).contains("| 201-W2 | Open | Severity changed from Warning to Suggestion: milder still |");
+        assertThat(text).contains("- **Severity:** Suggestion (changed from Warning on 2026-02-13)");
+        assertThat(view(parse(text), "201-W2").severity()).isEqualTo(Severity.SUGGESTION);
+    }
+
     @Test
     void anUnreadableSeverityLineFallsBackToTheIdLetter() {
         ReviewFile file = parse(

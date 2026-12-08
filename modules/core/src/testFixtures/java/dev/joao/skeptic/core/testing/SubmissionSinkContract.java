@@ -189,6 +189,40 @@ public abstract class SubmissionSinkContract {
     }
 
     @Test
+    void aDraftAnotherJobAlsoSubmittedStaysUntilThatJobDiscardsItToo() {
+        // Wave M2a review, F11-2: job A is interrupted with a draft of W1, job B submits W1 too and ends for good
+        FindingSubmission w1 = finding(W1, Introduced.INTRODUCED, primary(3, "  long b;"));
+        SubmissionResult draft = findings.sink().submitFinding(scope, w1);
+        ReviewScope other =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of());
+        findings.sink().submitFinding(other, w1);
+
+        assertThat(findings.sink().discardDrafts(other.job())).isZero();
+        assertThat(findings.query().findings(PR))
+                .as("A may still resume")
+                .extracting(FindingView::key)
+                .containsExactly(FindingKey.of(((SubmissionResult.Accepted) draft).key()));
+
+        assertThat(findings.sink().discardDrafts(scope.job())).isEqualTo(1);
+        assertThat(findings.query().findings(PR)).isEmpty();
+    }
+
+    @Test
+    void aJobThatSubmitsAgainAfterItsDiscardHoldsItsDraftsAgain() {
+        FindingSubmission w1 = finding(W1, Introduced.INTRODUCED, primary(3, "  long b;"));
+        ReviewScope other =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of());
+        findings.sink().submitFinding(scope, w1);
+        assertThat(findings.sink().discardDrafts(scope.job())).isEqualTo(1);
+        // A resumed: it submits again, and B submits the same id and ends
+        findings.sink().submitFinding(scope, w1);
+        findings.sink().submitFinding(other, w1);
+
+        assertThat(findings.sink().discardDrafts(other.job())).isZero();
+        assertThat(findings.query().findings(PR)).hasSize(1);
+    }
+
+    @Test
     void discardingAJobsDraftsLeavesAFindingAReviewMerged() {
         SubmissionResult first =
                 findings.sink().submitFinding(scope, finding(B1, Introduced.PRE_EXISTING, primary(1, "class Svc {")));

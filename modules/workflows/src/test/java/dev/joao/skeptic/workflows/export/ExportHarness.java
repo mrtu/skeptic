@@ -38,6 +38,7 @@ import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.git.GitModule;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobPriority;
@@ -46,6 +47,7 @@ import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.reviewfile.lint.ReviewLint;
 import dev.joao.skeptic.store.TestDatabase;
 import dev.joao.skeptic.workflows.WorkflowsModule;
+import dev.joao.skeptic.workflows.review.ResumableReviews;
 import dev.joao.skeptic.workflows.review.ReviewHandler;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import dev.joao.skeptic.workflows.review.ReviewSettings;
@@ -100,6 +102,8 @@ final class ExportHarness implements AutoCloseable {
     volatile ExportLint lint = rules;
 
     final Exporter exporter;
+    /** The linter probe the handlers ask, read at each call (W-1). */
+    volatile LinterProbe probe = LinterProbe.accepting();
 
     ExportHarness(Path temp) throws IOException {
         this.temp = temp;
@@ -176,11 +180,22 @@ final class ExportHarness implements AutoCloseable {
 
     ExportHandler handler() {
         return new ExportHandler(
-                settings(), new ExportHandler.Ports(id -> Optional.ofNullable(jobs.get(id)), exporter, edits, events));
+                settings(),
+                new ExportHandler.Ports(
+                        id -> Optional.ofNullable(jobs.get(id)),
+                        exporter,
+                        edits,
+                        events,
+                        () -> probe.humanPass(),
+                        ResumableReviews.of(reviewRuns(), id -> Optional.ofNullable(jobs.get(id)))));
     }
 
     /** A job row of {@code type} for {@code pr} with {@code params}, as the queue would have it. */
     JobId job(JobType type, OptionalInt pr, String params) {
+        return job(type, pr, params, JobStatus.RUNNING);
+    }
+
+    JobId job(JobType type, OptionalInt pr, String params, JobStatus status) {
         JobId id = JobId.of(ids.next());
         jobs.put(
                 id,
@@ -191,7 +206,7 @@ final class ExportHarness implements AutoCloseable {
                         Optional.of(type == JobType.REVIEW ? HEAD.hex() : ""),
                         params,
                         "hash",
-                        JobStatus.RUNNING,
+                        status,
                         JobPriority.USER,
                         1,
                         Optional.empty(),
@@ -216,6 +231,29 @@ final class ExportHarness implements AutoCloseable {
 
     JobId reviewJob() {
         return job(JobType.REVIEW, OptionalInt.of(PR.value()), "{}");
+    }
+
+    /**
+     * A review of the PR that stopped {@code status} and left its run, as the review handler records one: a job row
+     * with that status, a {@code review_run} row and its run directory.
+     */
+    JobId stoppedReview(JobStatus status) throws IOException {
+        JobId job = job(JobType.REVIEW, OptionalInt.of(PR.value()), "{}", status);
+        Path dir = Files.createDirectories(runBase.resolve(job.value()));
+        db.jdbc()
+                .sql("""
+                        INSERT INTO review_run (job_id, pr, head_sha, merge_base, run_dir, status, started_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """)
+                .param(job.value())
+                .param(PR.value())
+                .param(HEAD.hex())
+                .param(MERGE_BASE.hex())
+                .param(dir.toString())
+                .param(status.name())
+                .param(clock.instant().toString())
+                .update();
+        return job;
     }
 
     FindingKey key(String fileId) {
@@ -364,7 +402,12 @@ final class ExportHarness implements AutoCloseable {
                 review,
                 settings(),
                 new ExportBeforeReview.Ports(
-                        id -> Optional.ofNullable(jobs.get(id)), reviewRuns(), exporter, edits, events));
+                        id -> Optional.ofNullable(jobs.get(id)),
+                        reviewRuns(),
+                        exporter,
+                        edits,
+                        events,
+                        () -> probe.humanPass()));
     }
 
     Path previousOf(JobId reviewJob) {

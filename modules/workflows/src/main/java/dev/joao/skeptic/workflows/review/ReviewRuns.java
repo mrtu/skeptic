@@ -30,6 +30,14 @@ public interface ReviewRuns {
 
     Optional<ReviewRun> find(JobId job);
 
+    /**
+     * The PR's newest review run, by job id (a ULID, so in the order the jobs were made), for {@link ResumableReviews}. The SQLite store reads it, and an
+     * implementation that keeps no runs by PR has none.
+     */
+    default Optional<ReviewRun> latest(PrNumber pr) {
+        return Optional.empty();
+    }
+
     /** The job's {@code claude} calls in order: the review, then a repair or a resume. */
     List<Call> calls(JobId job);
 

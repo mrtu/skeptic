@@ -95,7 +95,7 @@ class MergeThenQueryTest {
     }
 
     @Test
-    void aReReviewKeepsKeysAndDecidedStatusesAndAcceptsSubmissionsOfEarlierFindings() {
+    void aReReviewKeepsKeysTakesStatusesFromTheFileAndAcceptsSubmissionsOfEarlierFindings() {
         accept(submission(W1, Introduced.INTRODUCED, 3, "  long b;"));
         merger.mergeAndPersist(PR, file(W1, W2), scope.job());
         FindingView before = byId(store.query().findings(PR), W1);
@@ -115,7 +115,8 @@ class MergeThenQueryTest {
         List<FindingView> after = store.query().findings(PR);
         assertThat(after).hasSize(2);
         assertThat(byId(after, W1).key()).isEqualTo(before.key());
-        assertThat(byId(after, W1).status()).isEqualTo(FindingStatus.FIXED);
+        // The file still has W1 in Findings, so it is open again whatever the store said (wave M2b review, X-1)
+        assertThat(byId(after, W1).status()).isEqualTo(FindingStatus.OPEN);
         assertThat(byId(after, W2).anchors()).hasSize(1);
         assertThat(byId(after, W2).introduced()).contains(Introduced.INTRODUCED);
         assertThat(store.query().submissions(next.job()))

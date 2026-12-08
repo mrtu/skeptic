@@ -84,7 +84,10 @@ public final class LogEntryAppender {
         checkFindingsAgree(findings, entry, problems);
         applyStatuses(blocks, findings, entry, problems);
         Map<FindingFileId, Severity> previousSeverity = new HashMap<>();
-        applySeverityChanges(blocks, findings, entry, previousSeverity, problems);
+        // The severity each finding has now, as the view reads it from its line and the log (N12-3)
+        Map<FindingFileId, Severity> current = new HashMap<>();
+        file.buildView().findings().forEach(f -> current.put(f.id(), f.severity()));
+        applySeverityChanges(blocks, findings, entry, current, previousSeverity, problems);
         if (!problems.isEmpty()) {
             return EditResult.rejected(problems);
         }
@@ -176,6 +179,7 @@ public final class LogEntryAppender {
             List<Block> blocks,
             Map<FindingFileId, Integer> findings,
             NewLogEntry entry,
+            Map<FindingFileId, Severity> current,
             Map<FindingFileId, Severity> previousSeverity,
             List<String> problems) {
         for (LogRow row : entry.rows()) {
@@ -190,13 +194,13 @@ public final class LogEntryAppender {
                 continue;
             }
             FindingBlock block = (FindingBlock) blocks.get(index);
-            Severity from = FindingEditor.currentSeverity(block);
+            Severity from = current.getOrDefault(row.id(), FindingEditor.currentSeverity(block));
             if (from == to) {
                 problems.add(row.id() + " is already a " + Blocks.singular(to));
                 continue;
             }
             previousSeverity.put(row.id(), from);
-            blocks.set(index, FindingEditor.withSeverity(block, to, entry.date()));
+            blocks.set(index, FindingEditor.withSeverity(block, from, to, entry.date()));
         }
     }
 

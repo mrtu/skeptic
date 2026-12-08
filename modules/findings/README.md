@@ -8,7 +8,7 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 ## Factory
 
-`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids, anchorService)` (the two-argument form leaves file-only anchors alone, the app should move off it), `promoter()`, `pendingEdits(dataSource, git, ids, clock)`, `exporter(dataSource, pendingEdits, lint, clock)` (`lint` is `ReviewLint::lint`, one exporter per app) and `anchorStatuses(dataSource, key)`.
+`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids, anchorService)` (the two-argument form leaves file-only anchors alone, the app should move off it), `promoter()`, `pendingEdits(dataSource, git, ids, clock)`, `exporter(dataSource, pendingEdits, lint, clock)` (`lint` is `ReviewLint::lint`, one exporter per app), `linterProbe(lint, script)` (W-1, one per app) and `anchorStatuses(dataSource, key)`.
 
 ## Submissions (FIX-9)
 
@@ -18,7 +18,8 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 ## Drafts and dispositions of a job that promoted nothing (FIX-11)
 
-- **Discarded drafts (F9-1):** `SubmissionSink.discardDrafts(job)` deletes the live drafts (`SUBMISSION`, `DRAFT`) the job's submissions show. The review calls it when a job ends for good without promoting (cancelled, needs attention, aborted, failed). A budget-exceeded or interrupted job keeps them for its resume, and a promoted file whose merge failed keeps them for the re-merge. The submissions stay in `finding_submission`.
+- **Discarded drafts (F9-1):** `SubmissionSink.discardDrafts(job)` deletes the live drafts (`SUBMISSION`, `DRAFT`) the job's submissions show. The review calls it when a job ends for good without promoting (cancelled, needs attention, aborted, failed), and when it is cancelled while queued (`ReviewHandler.abandoned`, N12-1). A budget-exceeded or interrupted job keeps them for its resume, and a promoted file whose merge failed keeps them for the re-merge. The submissions stay in `finding_submission`.
+- **Shared drafts (F11-2):** a discard marks the job's submissions `discarded` (V8) and leaves a draft another job also submitted and has not discarded, since that job may resume: the last of them to discard removes it. A job that submits again holds its drafts again. Rows from before V8 count as discarded.
 - **No inherited anchors (F9-1):** a `FILE_ONLY` finding whose row is still another job's live draft loses that draft's anchors, flow and `introduced` in the merge, since they were checked at that job's head and never promoted.
 - **Merged dispositions only (F9-4):** the merge sets `disposition.merged` (V4) for the job's dispositions, and `latestDispositions` reads merged ones only.
 
@@ -26,7 +27,8 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 - **Per job:** every accepted `submit_finding` is stored in `finding_submission` (V2, V3) with its job id. `FindingQuery.submissions(job)` lists them in first-submission order, each in its latest form. Reconcile merges the review file with exactly these.
 - **One finding per file id per PR:** a resubmission, or a later review's submission of an earlier finding, keeps the key, origin and status.
-- **Merge:** reads the job's submissions from `finding_submission`, upserts by key and replaces each submitted finding's anchors and flow with the submission's. In the file means `OPEN` unless the user already decided. Submitted only stays a `DRAFT`. The `origin` column keeps the merge origin (`BOTH`, `FILE_ONLY`, `NOT_IN_FILE`), which `FindingQuery` reads as `FILE` or `SUBMISSION`.
+- **Merge:** reads the job's submissions from `finding_submission`, upserts by key and replaces each submitted finding's anchors and flow with the submission's. Submitted only stays a `DRAFT`.
+- **Status from the file (wave M2b review, X-1):** every finding of the PR takes its status from the file the merge reads. In the Findings section means `OPEN`, or `REGRESSED` when its `Status` says so, whatever the store said before (a finding the user voided and the agent raised again is open). A finding that left the Findings section takes the newest disposition the log gives it (`FIXED`, `NOT_RELEVANT`, `VOIDED`...). A draft keeps its status, and an id the log never names keeps the one it has. `PendingEdits` refuses an edit of a closed finding. The `origin` column keeps the merge origin (`BOTH`, `FILE_ONLY`, `NOT_IN_FILE`), which `FindingQuery` reads as `FILE` or `SUBMISSION`.
 - **Introduced:** `FindingView.introduced` is empty when nothing said, as for a finding only in the file.
 
 ## Pending edits (FIN-3, DESIGN §7.8)
@@ -43,7 +45,7 @@ API in `dev.joao.skeptic.findings.edits`, start at `PendingEdits`. For APP-3:
 | undo | `undo(EditId, by)` | as above |
 | `Finding.pendingEdits` | `pending(pr)` or `pending(key)`, oldest first | |
 
-- **Text is the skill's fields (wave M2a review, X-1):** a human finding and an accepted draft carry `FindingText` (title, `Where`, `What`, `Failure`, `Rule`). A text edit carries any of those. `Failure` is required outside Nitpicks (R012). Each value is one line: refused with a line break (`\R`), a control character, a field marker such as `**Status:**` or `**Rule**`, an id of another PR, or an id this PR has no finding for (X-3, R3-4, R3-5). Limits: title 200, fields 2,000, void reason 1,000.
+- **Text is the skill's fields (wave M2a review, X-1):** a human finding and an accepted draft carry `FindingText` (title, `Where`, `What`, `Failure`, `Rule`). A text edit carries any of those. `Failure` is required outside Nitpicks (R012). Each value is one line: refused with a line break (`\R`), a control character, a field marker such as `**Status:**` or `**Rule**`, an id of another PR, or an id this PR has no finding for (X-3, R3-4, R3-5). A draft's id is not a finding of the PR here: no file has it, so the export could not log it (E-3). A field value (not a title or a void reason) is also refused with a `·`, which ends a field in the file, so the rest would not read back (E-4). Limits: title 200, fields 2,000, void reason 1,000.
 - **Who takes what:** a finding in the file (`OPEN`, `REGRESSED`) takes void, severity and text. A draft the agent did not write takes accept, severity and text, and its edits wait until it is accepted. A human draft takes severity and text, and undoing its add removes it. A closed finding takes nothing.
 - **One pending edit per kind:** a new severity or text edit replaces the pending one (`REPLACED`, a text edit keeps the fields it does not change). A second accept or void is a conflict.
 - **Who and when:** every edit stores `by` and `createdAt`. Undo stores who and when it was closed. States: `PENDING`, `EXPORTED` (with the job), `UNDONE`, `REPLACED` (V5).
@@ -60,16 +62,34 @@ API in `dev.joao.skeptic.findings.export`: `Exporter.export(ExportRequest.humanP
 | `ReadOnly(errors)` | the file as it is fails the lint, so export is refused (DESIGN §7.8) | 409 with the lint errors |
 | `LintFailed(errors, raw)` | the exported file failed the lint, nothing written | 409 |
 | `Conflict(threeWayDiff)` | the file changed on disk during the export, nothing written | 409 |
-| `Refused(reasons)` | no file, a file for another PR, an edit the file no longer allows, a linter that could not run | 409 or 500 |
+| `Refused(reasons)` | no file, a file for another PR, a linter that could not run | 409 or 500 |
+
+`Exported.lapsed()` and `NothingPending.lapsed()` list the edits the export closed because the file had closed their finding (`ExportResult.Lapsed(edit, reason)`, W-2).
 
 - **Order:** under a per-PR lock held in the exporter, read the file once, lint it as it is, then apply text edits (`FieldEditor`, which replaces only the named fields, continuation lines included, and adds a missing one after the last field line), `insertFinding` for each added or accepted finding (ids allocated now from the file as read), `removeFinding` for each void, and `appendLogEntry` with a row for every id in `idsNeedingRows`. Closed ids keep their newest disposition, untouched open ones their status. Severity changes go through the log row, which writes the `Severity` line. Then lint against the file as read (`--previous`) and promote.
 - **Entry:** `### <today> - human pass @ <Reviewed at head> (skill <Skill version>) - <Verdict>`, never dated before the newest entry. Metadata is not changed.
 - **Store, in the promotion's transaction:** edits `EXPORTED` with the job, new file ids (a draft the agent numbered with the same id, which no file has, gives it up), statuses, severities and titles, and a merged `human` disposition per edited id. A refused promotion rolls it all back. An edit undone while the export ran makes it refuse.
+- **Stale edits lapse (wave M2b review, W-2):** an edit of a finding the file has closed (the store has it closed, or the Findings section no longer has its id, as after a re-review that fixed it) is closed `REPLACED`, `closed_by` the export's job, with the reason in `pending_edit.closed_reason` (V6). The export goes on with the other edits. A lapse is kept whatever the rest of the export does, so one stale edit never blocks every later export and review.
+- **Backup (E-1):** before it promotes, the export keeps the bytes it replaces at `<reviews dir>/.skeptic-backups/<review file stem>.<job id>.md` (`ExportBackups`), removed again when the promotion is refused. The 20 newest per review file are kept. An export job has no run directory, so this is where to find the file as it was before an export. The skill and Skeptic look for review files only at the top of the reviews directory.
+- **Fenced blocks (E-1):** a text edit replaces a field's continuation lines up to a code fence. A fence and the lines of a fenced block are never removed, nor read as fields.
+- **Staged hash first (E-5):** the attempt (job, staged file's SHA-256, the file as read, the edit ids) is committed to `export_attempt` (V7) before the promotion's transaction. A process stopped between the rename and the commit leaves it `STAGED`: the next export of the PR finds the file on disk has that hash and completes the store from it (edits `EXPORTED` by the first job) instead of writing the edits again. An attempt whose hash is not on disk never promoted, and is dropped (`ABANDONED`).
+- **Human anchors (E-2):** an added or accepted finding gets `merged_where` set to the `Where` the export wrote, so the next merge carries its stated anchor while the `Where` is unchanged, rather than reading the `Where` again at the head of the `human pass` entry (the file's head, not the one the user anchored at).
+- **The reviewer's dispositions (E-6):** when the review job exported (`by = human`), the agent's `submit_disposition` of the same id in that job is rejected with a message to carry the reviewer's decision forward, so the human row stays.
+- **The verdict (E-7):** a human pass keeps the verdict, in the metadata, the entry heading and `## Verdict`, even when it closes every finding that justified it. Chosen over a verdict edit: a human pass reviews no code ("No code was reviewed in this pass"), the verdict is the judgement of the last review of the code, and the review that follows an export decides it again. `ReviewFileEditor.setVerdict` stays for a later verdict edit kind.
 - **`human pass` and the real lint:** `review_lint.py` accepts the kind only after SKL-2. Unit tests lint with `DocumentedRulesLint`, the skill test proves the same export lints clean as a `re-review`, and the `human pass` real-lint case is `@Disabled("SKL-2")`.
+
+## Linter probe (wave M2b review, W-1)
+
+For FIX-14's gate on edits and export. `FindingsModule.linterProbe(ReviewLint::lint, skillDir.resolve("scripts/review_lint.py"))`, one per app, then `probe.humanPass()`:
+
+- Returns `LinterProbe.HumanPass(support, detail, scriptSha256)`. `support` is `ACCEPTED` (the linter passed a tiny file with a `human pass` entry, appended by the same editor an export uses), `REJECTED` (it failed that file and passed the same file without the entry: before SKL-2, `detail` has the lint errors) or `UNKNOWN` (the linter could not run, the script could not be read, or it failed the probe's own base file). `accepted()` is `support == ACCEPTED`.
+- Cached by the script's SHA-256: the script is hashed at each call, and linted again only when its bytes changed, so SKL-2 is picked up without a restart. `UNKNOWN` is not cached. Two lint runs per probe, about a second.
+- Gate everything that would export unless `accepted()`: the export job ends `NEEDS_ATTENTION: LINTER_REJECTS_HUMAN_PASS`, and a review runs with the edits pending (`modules/workflows/README.md`). `LinterProbe.accepting()` is the probe of a test or of a lint known to accept the kind.
+- The skill test `ExportLintSkillTest.theLinterProbeDecidesAgainstTheRealLinter` proves the probe's base lints clean with the real linter, so the probe decides.
 
 ## Merge anchoring (FIN-3)
 
 - **Findings only in the file** are anchored before the transaction at the heads the metadata names (`Reviewed at head`, `Base SHA`): from their `Where` (derived anchors), or, when the `Where` is the one the last merge stored (`finding.merged_where`, V5, N2-2), by carrying the stored anchors with `remapAll`. A carried anchor that is lost is kept at its old commit with `finding_anchor.status = LOST`, read with `FindingsModule.anchorStatuses` (for OpenAPI `Anchor.drifted`).
 - **No guesses:** a `Where` longer than 2,000 characters or one that overflows the grammar gives no anchors (N2-1), as does a log entry head that is not in the clone (N2-3). An `InfrastructureException` from git loses that finding's anchors rather than failing the merge (N2-4).
-- **Current severity (R3-1):** the newest log row `Severity changed from X to Y` gives the severity, else the id letter, because `ReviewFileView` does not carry the `Severity` line.
+- **Current severity (R3-1, N12-3):** the view's severity, which reads the `Severity` line and the log rows together (`modules/reviewfile/README.md`). The export logs a change from that severity too.
 - **Origin:** a `HUMAN` finding stays `HUMAN` through later merges.

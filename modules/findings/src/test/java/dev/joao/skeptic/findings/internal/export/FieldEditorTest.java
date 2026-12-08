@@ -90,6 +90,63 @@ class FieldEditorTest {
         assertThat(text(edited)).contains("- **Raised:** 2026-03-02 · **Status:** Open\n");
     }
 
+    private static final String FENCED = """
+            # PR #501 Review - Fields
+
+            | Review metadata | |
+            |---|---|
+            | PR | #501 |
+
+            ## Findings
+
+            #### Nitpicks
+
+            ##### 501-N1 - Old title
+            - **Where:** `A.java:1`
+            - **Raised:** 2026-03-01 · **Status:** Open
+            - **What:** The value is read twice
+            ```java
+            int v = read();
+
+            return v;
+            ```
+            - **Rule:** Naming
+
+            ## Verdict
+
+            Approve.
+            """;
+
+    @Test
+    void aTextEditNeverRemovesAFenceOrTheLinesOfAFencedBlock() {
+        // Wave M2b review, E-1: the opening fence and its first line went, the rest of the block stayed open
+        ReviewFile edited =
+                applied(FieldEditor.replace(parse(FENCED), N1, Optional.empty(), Map.of("What", "Read once")));
+
+        assertThat(text(edited)).isEqualTo(FENCED.replace("The value is read twice", "Read once"));
+    }
+
+    @Test
+    void anUnindentedContinuationBeforeAFenceGoesAndTheFenceStays() {
+        String file = FENCED.replace("read twice\n```java", "read twice\nwhen the cache is cold\n```java");
+
+        ReviewFile edited =
+                applied(FieldEditor.replace(parse(file), N1, Optional.empty(), Map.of("What", "Read once")));
+
+        assertThat(text(edited)).isEqualTo(FENCED.replace("The value is read twice", "Read once"));
+    }
+
+    @Test
+    void aFieldMarkerInsideAFencedBlockIsNotAField() {
+        String file = FENCED.replace("int v = read();", "- **Failure:** in code");
+
+        ReviewFile edited = applied(FieldEditor.replace(parse(file), N1, Optional.empty(), Map.of("Failure", "Slow")));
+
+        String text = text(edited);
+        assertThat(text).contains("```java\n- **Failure:** in code\n");
+        assertThat(text).contains("- **Rule:** Naming\n- **Failure:** Slow\n");
+    }
+
     @Test
     void anUnknownFindingIsRefused() {
         EditResult<ReviewFile> result = FieldEditor.replace(

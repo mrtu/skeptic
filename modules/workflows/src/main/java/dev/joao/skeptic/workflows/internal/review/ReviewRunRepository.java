@@ -96,6 +96,14 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .update();
     }
 
+    /** The run directories of the runs still {@code RUNNING}: at start-up, the runs the last process left. */
+    public List<Path> runningRunDirectories() {
+        return jdbc.sql("SELECT run_dir FROM review_run WHERE status = ? ORDER BY job_id")
+                .param(JobStatus.RUNNING.name())
+                .query((rs, row) -> Path.of(rs.getString("run_dir")))
+                .list();
+    }
+
     /**
      * Marks every {@code RUNNING} run {@code INTERRUPTED}. Called once at start-up, before any review can run, so a
      * {@code RUNNING} row is one the previous process never finished.
@@ -231,11 +239,44 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .update();
     }
 
-    /** Runs whose review file was promoted but never merged, oldest first. */
+    /** The promotion the run was about to make never happened: a refused promotion, or a start that found the
+     * file as the run read it (F9-3). */
+    public void clearPromotion(JobId job) {
+        jdbc.sql("UPDATE review_run SET promoted_path = NULL, promoted_sha256 = NULL WHERE job_id = ?")
+                .param(job.value())
+                .update();
+    }
+
+    /** The promoted file changed before its merge ran again: it is left alone from now on (F9-3). */
+    public void recordSuperseded(JobId job, String reason, Instant at) {
+        jdbc.sql("UPDATE review_run SET superseded_at = ?, reason_code = ?, reason = ? WHERE job_id = ?")
+                .param(at.toString())
+                .param("PROMOTED_FILE_CHANGED")
+                .param(reason)
+                .param(job.value())
+                .update();
+    }
+
+    /** The start-up merged the run's promoted file: the run ended as a success, and is not resumed (F9-3). */
+    public void recordMergedAtStart(JobId job, Instant at) {
+        jdbc.sql("""
+                        UPDATE review_run SET status = ?, reason_code = ?, reason = ?,
+                            finished_at = COALESCE(finished_at, ?)
+                        WHERE job_id = ?
+                        """)
+                .param(JobStatus.SUCCEEDED.name())
+                .param("MERGED_AT_START")
+                .param("the promoted review file was merged when Skeptic next started")
+                .param(at.toString())
+                .param(job.value())
+                .update();
+    }
+
+    /** Runs whose review file was promoted but never merged, and not superseded since, oldest first. */
     public List<JobId> promotedNotMerged() {
         return jdbc.sql("""
                         SELECT job_id FROM review_run
-                        WHERE promoted_path IS NOT NULL AND merged_at IS NULL
+                        WHERE promoted_path IS NOT NULL AND merged_at IS NULL AND superseded_at IS NULL
                         ORDER BY started_at, job_id
                         """)
                 .query((rs, row) -> JobId.of(rs.getString("job_id")))
@@ -250,6 +291,14 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .param(at.toString())
                 .param(job.value())
                 .update();
+    }
+
+    @Override
+    public Optional<ReviewRun> latest(PrNumber pr) {
+        return jdbc.sql("SELECT * FROM review_run WHERE pr = ? ORDER BY job_id DESC LIMIT 1")
+                .param(pr.value())
+                .query(ReviewRunRepository::run)
+                .optional();
     }
 
     @Override

@@ -8,6 +8,7 @@ import dev.joao.skeptic.ai.rundir.RunSpec;
 import dev.joao.skeptic.ai.runner.ClaudeRunner;
 import dev.joao.skeptic.ai.runner.PreflightGate;
 import dev.joao.skeptic.ai.runner.RunHandle;
+import dev.joao.skeptic.ai.runner.RunLeftovers;
 import dev.joao.skeptic.ai.runner.RunOutcome;
 import dev.joao.skeptic.ai.runner.RunRequest;
 import dev.joao.skeptic.ai.runner.StartupExpectations;
@@ -144,6 +145,7 @@ public final class ReviewHandler implements JobHandler {
         this.settings = settings;
         this.ports = ports;
         this.runs = new ReviewRunRepository(ports.dataSource(), ports.findingQuery());
+        this.sweep = root -> RunLeftovers.sweep(ports.processes(), root);
     }
 
     /**
@@ -187,14 +189,59 @@ public final class ReviewHandler implements JobHandler {
      * @return how many runs were marked interrupted
      */
     public int markInterruptedRuns() {
+        List<Path> roots = runs.runningRunDirectories();
         int marked = runs.markRunningInterrupted(
                 "Skeptic stopped while the review ran. Resume the job to continue its session",
                 ports.clock().instant());
         if (marked > 0) {
             log.log(System.Logger.Level.WARNING, marked + " review run(s) were left running and are now interrupted");
         }
+        // N12-2 (F8-2): a process that escaped the run when the JVM died would survive the resume, being older than
+        // the new claude. Nothing can resume these runs yet: the queue has not started
+        for (Path root : roots) {
+            try {
+                int killed = sweep.sweep(root);
+                if (killed > 0) {
+                    log.log(System.Logger.Level.WARNING, killed + " process(es) left in " + root + " were killed");
+                }
+            } catch (RuntimeException e) {
+                log.log(System.Logger.Level.WARNING, "Could not sweep " + root + " for processes it left", e);
+            }
+        }
         remergePromoted();
         return marked;
+    }
+
+    /** Kills what a run left in its run root ({@link RunLeftovers#sweep}). A seam for tests. */
+    @FunctionalInterface
+    interface RunSweep {
+        int sweep(Path runRoot);
+    }
+
+    private volatile RunSweep sweep;
+
+    /** Replaces the start-up sweep of interrupted runs: tests count the run roots it is given. */
+    void sweepWith(RunSweep sweep) {
+        this.sweep = sweep;
+    }
+
+    /**
+     * The job was cancelled while queued, a resume included, so this handler never ran for it (N12-1, F11-1): its
+     * live drafts are discarded, as for a review that ends for good without promoting. A promoted file whose merge
+     * failed keeps them for the re-merge at start.
+     */
+    @Override
+    public void abandoned(JobId job) {
+        if (runs.find(job).flatMap(ReviewRuns.ReviewRun::promotedPath).isPresent()) {
+            return;
+        }
+        int discarded = ports.submissions().discardDrafts(job);
+        if (discarded > 0) {
+            log.log(
+                    System.Logger.Level.INFO,
+                    "Review " + job + " was cancelled before it ran again, " + discarded
+                            + " live draft finding(s) discarded");
+        }
     }
 
     /**
@@ -213,19 +260,36 @@ public final class ReviewHandler implements JobHandler {
             }
             Path path = run.get().promotedPath().get();
             try {
-                byte[] bytes = Files.readAllBytes(path);
-                if (!ReviewFiles.sha256(bytes).equals(run.get().promotedSha256().orElse(""))) {
+                Optional<String> onDisk = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                        ? Optional.of(ReviewFiles.sha256(Files.readAllBytes(path)))
+                        : Optional.empty();
+                if (!onDisk.equals(run.get().promotedSha256())) {
+                    if (onDisk.equals(run.get().previousSha256())) {
+                        // F9-3: the promotion is recorded before the file is written, and the process stopped in
+                        // between. The file is as the run read it, so the run can still resume and promote
+                        runs.clearPromotion(job);
+                        log.log(
+                                System.Logger.Level.WARNING,
+                                "Review " + job + " stopped before it promoted " + path + ", its run can resume");
+                        continue;
+                    }
+                    runs.recordSuperseded(
+                            job,
+                            path + " changed after this review promoted it, so its findings were not merged",
+                            ports.clock().instant());
                     log.log(
                             System.Logger.Level.WARNING,
                             path + " changed after review " + job + " promoted it, so its findings are not merged");
                     continue;
                 }
+                byte[] bytes = Files.readAllBytes(path);
                 Optional<ReviewFileView> view = parser.parse(bytes).file().map(f -> f.buildView());
                 if (view.isEmpty()) {
                     continue;
                 }
                 ports.merger().mergeAndPersist(run.get().pr(), view.get(), job);
                 runs.recordMerged(job, ports.clock().instant());
+                runs.recordMergedAtStart(job, ports.clock().instant());
                 ports.events().emit(job, "review-merged", path.toString());
                 merged++;
             } catch (IOException | RuntimeException e) {
@@ -696,9 +760,18 @@ public final class ReviewHandler implements JobHandler {
         }
         Path target = settings.reviewsDir().resolve(staged.name());
         Files.createDirectories(settings.reviewsDir());
-        Promoter.PromotionResult promoted =
-                ports.promoter().promote(staged.bytes(), target, previous.map(ExistingReview::bytes));
+        // F9-3: recorded before the file is written, so a process stopped between the two leaves a promotion the next
+        // start can check against the file, rather than a promoted file the store never learns of
+        runs.recordPromotion(job, target, staged.sha256());
+        Promoter.PromotionResult promoted;
+        try {
+            promoted = ports.promoter().promote(staged.bytes(), target, previous.map(ExistingReview::bytes));
+        } catch (RuntimeException e) {
+            runs.clearPromotion(job);
+            throw e;
+        }
         if (promoted instanceof Promoter.PromotionResult.Conflict conflict) {
+            runs.clearPromotion(job);
             runs.recordConflict(job, conflict.threeWayDiff());
             return ReviewOutcome.of(
                     JobStatus.NEEDS_ATTENTION,
@@ -706,7 +779,6 @@ public final class ReviewHandler implements JobHandler {
                     target + " changed outside Skeptic during the job. Nothing was overwritten. The staged file is "
                             + staged.copy());
         }
-        runs.recordPromotion(job, target, staged.sha256());
         // The path bin/skeptic prints at the end of `review --wait` (DESIGN §5.4)
         ports.events().emit(job, "review-file", target.toString());
         context.completeStage("promote");

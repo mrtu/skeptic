@@ -108,14 +108,16 @@ public final class PrExport {
                                         : ", new ids "
                                                 + exported.newIds().values().stream()
                                                         .map(Object::toString)
-                                                        .collect(Collectors.joining(", "))));
+                                                        .collect(Collectors.joining(", ")))
+                                + lapsed(exported.lapsed()));
             case ExportResult.NothingPending nothing ->
                 ExportOutcome.succeeded(
                         "NOTHING_PENDING",
                         "nothing to write"
                                 + (nothing.waiting() == 0
                                         ? ""
-                                        : ", " + nothing.waiting() + " edit(s) of drafts wait for an accept"));
+                                        : ", " + nothing.waiting() + " edit(s) of drafts wait for an accept")
+                                + lapsed(nothing.lapsed()));
             case ExportResult.ReadOnly readOnly ->
                 ExportOutcome.needsAttention(
                         "READ_ONLY",
@@ -134,6 +136,15 @@ public final class PrExport {
                                 + " pending. The export-conflict event has the three-way diff. Export again");
             case ExportResult.Refused refused -> ExportOutcome.failed("REFUSED", String.join("; ", refused.reasons()));
         };
+    }
+
+    /** The edits an export closed because the file had closed their finding (W-2), for the outcome's reason. */
+    static String lapsed(List<ExportResult.Lapsed> lapsed) {
+        if (lapsed.isEmpty()) {
+            return "";
+        }
+        return ". " + lapsed.size() + " edit(s) lapsed: "
+                + lapsed.stream().map(ExportResult.Lapsed::reason).distinct().collect(Collectors.joining("; "));
     }
 
     static String violations(List<LintViolation> errors) {

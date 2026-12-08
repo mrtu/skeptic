@@ -212,15 +212,16 @@ class ExportHandlerTest {
     }
 
     @Test
-    void anEditTheFileNoLongerAllowsIsARefusalAndTheJobFails() throws Exception {
+    void aFileTheExporterRefusesFailsTheJob() throws Exception {
         PendingEdit edit = h.severityOfW1();
-        // Someone renamed 101-W1 in the file by hand: the edit names a finding the file doesn't have
-        write(h.target(), h.fileText().replace("101-W1", "101-W2"));
+        // Someone pasted another PR's review into the file. An edit of a finding the file no longer has lapses
+        // instead (wave M2b review, W-2, ExportGateTest)
+        write(h.target(), h.fileText().replace("| PR | [#101]", "| PR | [#102]"));
 
         assertThatThrownBy(() -> h.handler().handle(h.exportJob(), "{}", context))
                 .isInstanceOfSatisfying(JobOutcomeException.class, e -> {
                     assertThat(e.outcome().status()).isEqualTo(JobStatus.FAILED);
-                    assertThat(e.outcome().reason()).startsWith("REFUSED: ").contains("101-W1");
+                    assertThat(e.outcome().reason()).startsWith("REFUSED: ").contains("PR 102");
                 });
         assertThat(h.state(edit)).isEqualTo("PENDING -");
     }

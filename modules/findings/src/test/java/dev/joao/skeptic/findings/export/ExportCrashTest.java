@@ -1,0 +1,110 @@
+package dev.joao.skeptic.findings.export;
+
+import static dev.joao.skeptic.findings.export.ExportFixture.PR;
+import static dev.joao.skeptic.findings.export.ExportFixture.recorded;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.Promoter;
+import dev.joao.skeptic.findings.edits.PendingEdit;
+import dev.joao.skeptic.findings.internal.export.PrLocks;
+import java.nio.file.Path;
+import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The staged file's hash is recorded before the promotion, so an export that died between writing the file and
+ * committing the store is completed by the next one, not written twice (wave M2b review, E-5).
+ */
+class ExportCrashTest {
+    @TempDir
+    Path dir;
+
+    private ExportFixture f;
+    private final DocumentedRulesLint rules = new DocumentedRulesLint();
+
+    @AfterEach
+    void close() {
+        if (f != null) {
+            f.close();
+        }
+    }
+
+    /** Promotes, then fails as a process killed before the commit would: the store rolls back. */
+    private static final class DiesAfterPromoting implements Promoter {
+        @Override
+        public PromotionResult promote(byte[] staged, Path target, Optional<byte[]> previousBytes) {
+            FindingsModule.promoter().promote(staged, target, previousBytes);
+            throw new IllegalStateException("killed after the rename");
+        }
+    }
+
+    private String state(PendingEdit edit) {
+        return f.jdbc()
+                .sql("SELECT state FROM pending_edit WHERE id = ?")
+                .param(edit.id().value())
+                .query(String.class)
+                .single();
+    }
+
+    @Test
+    void anExportThatDiedAfterPromotingIsCompletedByTheNextOneAndWritesNothingTwice() {
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-S1"), "Strings are fine", "joao"));
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        String promoted = f.fileText();
+        assertThat(promoted).contains("##### 301-W4 - Loader reads twice").doesNotContain("##### 301-S1");
+        assertThat(state(add)).isEqualTo("PENDING");
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(((ExportResult.Exported) result).edits()).containsExactlyInAnyOrder(add.id(), voided.id());
+        assertThat(f.fileText()).isEqualTo(promoted);
+        assertThat(state(add)).isEqualTo("EXPORTED");
+        assertThat(state(voided)).isEqualTo("EXPORTED");
+        assertThat(f.jdbc()
+                        .sql("SELECT exported_by_job FROM pending_edit WHERE id = ?")
+                        .param(add.id().value())
+                        .query(String.class)
+                        .single())
+                .isEqualTo(first.value());
+        assertThat(f.column(add.finding(), "file_id")).contains("301-W4");
+        assertThat(f.column(f.key("301-S1"), "status")).contains("VOIDED");
+        assertThat(f.edits.pending(PR)).isEmpty();
+    }
+
+    @Test
+    void anAttemptWhosePromotionNeverHappenedIsDroppedAndTheEditsAreExportedNormally() {
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        Promoter diesBefore = (staged, target, previous) -> {
+            throw new IllegalStateException("killed before the rename");
+        };
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), diesBefore)
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, f.job())))
+                .hasMessageContaining("killed");
+        assertThat(f.fileText()).isEqualTo(f.fixtureText());
+
+        JobId second = f.job();
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, second));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(f.fileText()).containsOnlyOnce("Loader reads twice");
+        assertThat(f.jdbc()
+                        .sql("SELECT exported_by_job FROM pending_edit WHERE id = ?")
+                        .param(add.id().value())
+                        .query(String.class)
+                        .single())
+                .isEqualTo(second.value());
+    }
+}

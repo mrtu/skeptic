@@ -22,6 +22,9 @@ final class HumanText {
     private static final Pattern FIELD_MARKER = Pattern.compile(
             "\\*\\*[^*\\n]*:\\s*\\*\\*|\\*\\*\\s*(?i:where|raised|status|what|failure|rule|fix|evidence|severity)\\s*\\*\\*");
 
+    /** What separates two fields on one line, such as {@code **Raised:** ... · **Status:** Open}. */
+    static final char FIELD_SEPARATOR = '·';
+
     private HumanText() {}
 
     /** Adds the problems of one single-line value to {@code problems}. */
@@ -43,12 +46,24 @@ final class HumanText {
         }
     }
 
+    /**
+     * {@link #checkLine} for the value of a {@code **Field:**}: a field runs to the next {@code ·} on its line, as the
+     * lint reads it, so a value with one would not read back as itself (wave M2b review, E-4).
+     */
+    static void checkField(String name, String value, List<String> problems) {
+        checkLine(name, value, PendingEdits.FIELD_MAX, problems);
+        if (value.indexOf(FIELD_SEPARATOR) >= 0) {
+            problems.add(name + " has a " + FIELD_SEPARATOR
+                    + ", which ends a field in the review file, so the rest would read as something else");
+        }
+    }
+
     static void checkText(FindingText text, List<String> problems) {
         checkLine("the title", text.title(), PendingEdits.TITLE_MAX, problems);
-        checkLine("Where", text.where(), PendingEdits.FIELD_MAX, problems);
-        checkLine("What", text.what(), PendingEdits.FIELD_MAX, problems);
-        text.failure().ifPresent(v -> checkLine("Failure", v, PendingEdits.FIELD_MAX, problems));
-        checkLine("Rule", text.rule(), PendingEdits.FIELD_MAX, problems);
+        checkField("Where", text.where(), problems);
+        checkField("What", text.what(), problems);
+        text.failure().ifPresent(v -> checkField("Failure", v, problems));
+        checkField("Rule", text.rule(), problems);
     }
 
     /**

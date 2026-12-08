@@ -6,13 +6,16 @@ import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.jobs.JobOutcome;
 import dev.joao.skeptic.jobs.JobOutcomeException;
+import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
 import dev.joao.skeptic.workflows.internal.export.PrExport;
 import dev.joao.skeptic.workflows.review.JobLookup;
+import dev.joao.skeptic.workflows.review.ResumableReviews;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
@@ -29,7 +32,8 @@ import tools.jackson.databind.ObjectMapper;
  * and promotes with the byte check, which covers writers outside the queue.
  *
  * <p>Endings: {@code SUCCEEDED} for {@code EXPORTED} and {@code NOTHING_PENDING}. {@code NEEDS_ATTENTION} for
- * {@code READ_ONLY}, {@code LINT_FAILED}, {@code CONFLICT} and {@code AMBIGUOUS_REVIEW_FILE}. {@code FAILED} for
+ * {@code READ_ONLY}, {@code LINT_FAILED}, {@code CONFLICT}, {@code AMBIGUOUS_REVIEW_FILE}, {@code REVIEW_RESUMABLE}
+ * (the PR has a review that can be resumed, W-3) and {@code LINTER_REJECTS_HUMAN_PASS} (W-1). {@code FAILED} for
  * {@code REFUSED}, {@code NO_REVIEW_FILE}, {@code JOB_NOT_FOUND}, {@code NO_PR}, {@code INVALID_PARAMS} and
  * {@code INTERNAL_ERROR}. Only {@code EXPORTED} changed anything: every other ending leaves the file and the edits as
  * they were. Each ending is also an {@code export-outcome} event.
@@ -38,6 +42,9 @@ public final class ExportHandler implements JobHandler {
     /** The only stage, recorded once the export ended on its own. */
     public static final String STAGE = "export";
 
+    /** The reason code of an export the linter probe stopped (W-1). */
+    public static final String LINTER_REJECTS_HUMAN_PASS = "LINTER_REJECTS_HUMAN_PASS";
+
     private static final System.Logger log = System.getLogger(ExportHandler.class.getName());
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -45,8 +52,23 @@ public final class ExportHandler implements JobHandler {
      * What the handler reads and writes through.
      *
      * @param exporter the app's one exporter, shared with the API
+     * @param probe whether the linter accepts a {@code human pass} entry (W-1). Read only for a {@code human pass}
+     *     export with pending edits
+     * @param resumable the PR's review that can still be resumed, which an export would make conflict (W-3)
      */
-    public record Ports(JobLookup jobs, Exporter exporter, PendingEdits edits, JobEvents events) {}
+    public record Ports(
+            JobLookup jobs,
+            Exporter exporter,
+            PendingEdits edits,
+            JobEvents events,
+            LinterProbe probe,
+            ResumableReviews resumable) {
+
+        /** Ports with no probe (every linter accepts the kind) and no resumable review: tests and earlier wiring. */
+        public Ports(JobLookup jobs, Exporter exporter, PendingEdits edits, JobEvents events) {
+            this(jobs, exporter, edits, events, LinterProbe.accepting(), ResumableReviews.none());
+        }
+    }
 
     private final ExportSettings settings;
     private final Ports ports;
@@ -116,6 +138,21 @@ public final class ExportHandler implements JobHandler {
         }
         if (context.isCancelled()) {
             return new ExportOutcome(JobStatus.CANCELLED, "CANCELLED", "cancelled before the export started");
+        }
+        Optional<ResumableReviews.Resumable> resumable = ports.resumable().of(pr);
+        if (resumable.isPresent()) {
+            return ExportOutcome.needsAttention(
+                    ResumableReviews.CODE, resumable.get().reason());
+        }
+        if (settings.kind() == LogEntryKind.HUMAN_PASS
+                && !ports.edits().pending(pr).isEmpty()) {
+            LinterProbe.HumanPass probe = ports.probe().humanPass();
+            if (!probe.accepted()) {
+                return ExportOutcome.needsAttention(
+                        LINTER_REJECTS_HUMAN_PASS,
+                        "the linter does not accept the human pass entry an export writes, so nothing was written"
+                                + " and the edits stay pending: " + probe.detail());
+            }
         }
         ExportOutcome outcome;
         try {

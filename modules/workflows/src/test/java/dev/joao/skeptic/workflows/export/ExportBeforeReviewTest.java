@@ -179,7 +179,7 @@ class ExportBeforeReviewTest {
     @Test
     void aRefusedExportFailsTheReviewBeforeItStarts() throws Exception {
         h.severityOfW1();
-        write(h.target(), h.fileText().replace("101-W1", "101-W2"));
+        write(h.target(), h.fileText().replace("| PR | [#101]", "| PR | [#102]"));
         JobId job = h.reviewJob();
 
         assertThatThrownBy(() -> h.exportBefore(review).handle(job, "{}", context))

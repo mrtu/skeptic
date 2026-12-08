@@ -39,7 +39,9 @@ public interface SubmissionSink {
      * Removes the live drafts {@code job}'s submissions show, for a job that ends without promoting a review file
      * (F9-1): a draft is a finding only the sink wrote ({@code SUBMISSION}, {@code DRAFT}), which no merge took. A
      * finding a review merged is left alone, and so are the job's recorded submissions, so a merge of its file later
-     * (a re-merge at start) still has them.
+     * (a re-merge at start) still has them. A draft another job also submitted and has not discarded stays, as that
+     * job may still resume: the last of them to discard removes it (F11-2). A job that submits again after its
+     * discard holds its drafts again.
      *
      * @return how many findings were removed
      */

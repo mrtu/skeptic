@@ -108,6 +108,8 @@ final class ReviewHarness implements AutoCloseable {
     PreflightGate gate = Optional::empty;
     /** Wraps the real merger, so a test can make it fail. */
     java.util.function.UnaryOperator<dev.joao.skeptic.findings.FindingMerger> mergers = m -> m;
+    /** Wraps the real promoter, for a test that checks what was recorded before a promotion. */
+    java.util.function.UnaryOperator<dev.joao.skeptic.findings.Promoter> promoter = p -> p;
 
     List<String> expectedMcpTools = MCP_TOOLS;
 
@@ -372,7 +374,7 @@ final class ReviewHarness implements AutoCloseable {
                         mergers.apply(FindingsModule.merger(db.dataSource(), ids)),
                         findings.query(),
                         submissions,
-                        FindingsModule.promoter(),
+                        promoter.apply(FindingsModule.promoter()),
                         events,
                         processes,
                         db.dataSource(),

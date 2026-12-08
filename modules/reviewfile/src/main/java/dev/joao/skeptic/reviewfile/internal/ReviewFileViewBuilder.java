@@ -22,7 +22,10 @@ public final class ReviewFileViewBuilder {
     private static final Pattern LABEL_NOTE = Pattern.compile("\\s*\\(.*$");
     private static final Pattern FIRST_WORD = Pattern.compile("\\s*([A-Za-z]+)");
     private static final Pattern LOGGED_CHANGE =
-            Pattern.compile("\\s*Severity changed from [A-Za-z]+ to ([A-Za-z]+)", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("\\s*Severity changed from ([A-Za-z]+) to ([A-Za-z]+)", Pattern.CASE_INSENSITIVE);
+    // "Blocker (changed from Warning on 2026-02-10)", as FindingEditor writes the line
+    private static final Pattern LINE_CHANGE =
+            Pattern.compile("changed from ([A-Za-z]+) on (\\d{4}-\\d{2}-\\d{2})", Pattern.CASE_INSENSITIVE);
     // "#201", or "201 (stack 2 of 3)": the PR number is the number the row starts with
     private static final Pattern PR_NUMBER = Pattern.compile("^#?(\\d{1,9})(?!\\d)");
     private static final Pattern LEADING_DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}");
@@ -38,7 +41,7 @@ public final class ReviewFileViewBuilder {
         List<Finding> findings = new ArrayList<>();
         List<LogEntry> logEntries = new ArrayList<>();
         Optional<String> verdict = Optional.empty();
-        Set<FindingFileId> withLine = new HashSet<>();
+        Map<FindingFileId, String> withLine = new HashMap<>();
 
         for (Block block : file.blocks()) {
             switch (block) {
@@ -46,7 +49,7 @@ public final class ReviewFileViewBuilder {
                 case FindingBlock f -> {
                     parseFinding(f, problems).ifPresent(findings::add);
                     if (severityLine(f.fields()).isPresent()) {
-                        withLine.add(f.id());
+                        withLine.put(f.id(), f.fields().get("Severity"));
                     }
                 }
                 case LogEntryBlock l -> parseLogEntry(l, problems).ifPresent(logEntries::add);
@@ -64,37 +67,78 @@ public final class ReviewFileViewBuilder {
     }
 
     /**
-     * Each finding with the severity it has now. An id keeps its letter for life, so a change is read from
-     * the {@code Severity} line the editor writes, or else from the newest log row that records one, as the
-     * skill does ({@code Severity changed from Warning to Blocker: ...}).
+     * Each finding with the severity it has now (wave M2b review, N12-3). An id keeps its letter for life, so a change
+     * is read from the {@code Severity} line the editor writes ({@code Blocker (changed from Warning on <date>)}) and
+     * from the log rows that record one, as the skill does ({@code Severity changed from Warning to Blocker: ...}).
+     *
+     * <p>The line holds as of its date. Then each row of a later entry, oldest first, changes the severity if it
+     * changes it from one the finding has had (its letter, the line's, or one an earlier row gave it), so a rationale
+     * that only quotes another change does not count. Without a line the rows apply from the letter. A row of the
+     * line's own day does not beat it, since the order within a day is unknown, and a line with no date beats every row.
      */
     private static List<Finding> currentSeverities(
-            List<Finding> findings, Set<FindingFileId> withLine, List<LogEntry> newestFirst) {
-        Map<FindingFileId, Severity> fromLog = new HashMap<>();
-        for (LogEntry entry : newestFirst) {
+            List<Finding> findings, Map<FindingFileId, String> withLine, List<LogEntry> newestFirst) {
+        return findings.stream()
+                .map(f -> {
+                    Severity now = currentSeverity(f, Optional.ofNullable(withLine.get(f.id())), newestFirst);
+                    return now == f.severity()
+                            ? f
+                            : new Finding(
+                                    f.id(),
+                                    now,
+                                    f.title(),
+                                    f.where(),
+                                    f.raised(),
+                                    f.status(),
+                                    f.what(),
+                                    f.failure(),
+                                    f.rule());
+                })
+                .toList();
+    }
+
+    private static Severity currentSeverity(Finding f, Optional<String> line, List<LogEntry> newestFirst) {
+        Severity now = f.id().letter();
+        Set<Severity> had = new HashSet<>(Set.of(now));
+        Optional<LocalDate> since = Optional.empty();
+        Optional<Severity> stated = line.flatMap(l -> severityLine(Map.of("Severity", l)));
+        if (stated.isPresent()) {
+            now = stated.get();
+            had.add(now);
+            Matcher m = LINE_CHANGE.matcher(line.orElseThrow());
+            if (!m.find()) {
+                return now;
+            }
+            severityNamed(m.group(1)).ifPresent(had::add);
+            try {
+                since = Optional.of(LocalDate.parse(m.group(2)));
+            } catch (DateTimeParseException e) {
+                return now;
+            }
+        }
+        List<LogEntry> oldestFirst = new ArrayList<>(newestFirst);
+        Collections.reverse(oldestFirst);
+        for (LogEntry entry : oldestFirst) {
+            if (since.isPresent() && !entry.date().isAfter(since.get())) {
+                continue;
+            }
             for (DispositionRow row : entry.dispositions()) {
-                if (!fromLog.containsKey(row.id())) {
-                    Matcher m = LOGGED_CHANGE.matcher(row.rationale());
-                    if (m.lookingAt()) {
-                        severityNamed(m.group(1)).ifPresent(s -> fromLog.put(row.id(), s));
-                    }
+                if (!row.id().equals(f.id())) {
+                    continue;
+                }
+                Matcher m = LOGGED_CHANGE.matcher(row.rationale());
+                if (!m.lookingAt()) {
+                    continue;
+                }
+                Optional<Severity> from = severityNamed(m.group(1));
+                Optional<Severity> to = severityNamed(m.group(2));
+                if (from.isPresent() && to.isPresent() && had.contains(from.get())) {
+                    now = to.get();
+                    had.add(now);
                 }
             }
         }
-        return findings.stream()
-                .map(f -> withLine.contains(f.id()) || !fromLog.containsKey(f.id())
-                        ? f
-                        : new Finding(
-                                f.id(),
-                                fromLog.get(f.id()),
-                                f.title(),
-                                f.where(),
-                                f.raised(),
-                                f.status(),
-                                f.what(),
-                                f.failure(),
-                                f.rule()))
-                .toList();
+        return now;
     }
 
     private static Optional<Severity> severityNamed(String word) {

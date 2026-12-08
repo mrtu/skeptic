@@ -173,6 +173,10 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                 .param(scope.head().hex())
                 .param(mergeBase.hex())
                 .update();
+        // A job that submits is live again, after a discard too (a resume): its submissions hold their drafts (F11-2)
+        jdbc.sql("UPDATE finding_submission SET discarded = 0 WHERE job_id = ? AND discarded = 1")
+                .param(scope.job().value())
+                .update();
 
         return new SubmissionResult.Accepted(key.value());
     }
@@ -188,18 +192,27 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
     @Override
     public int discardDrafts(JobId job) {
         return tx.execute(status -> {
+            jdbc.sql("UPDATE finding_submission SET discarded = 1 WHERE job_id = ?")
+                    .param(job.value())
+                    .update();
+            // A draft another job submitted too, and has not discarded, is still that job's: it may resume (F11-2)
             String drafts = """
                     SELECT f.key FROM finding f
                     WHERE f.origin = 'SUBMISSION' AND f.status = 'DRAFT'
                         AND f.key IN (SELECT finding_key FROM finding_submission WHERE job_id = ?)
+                        AND f.key NOT IN (
+                            SELECT finding_key FROM finding_submission WHERE job_id <> ? AND discarded = 0)
                     """;
             jdbc.sql("DELETE FROM finding_anchor WHERE finding_key IN (" + drafts + ")")
+                    .param(job.value())
                     .param(job.value())
                     .update();
             jdbc.sql("DELETE FROM finding_flow WHERE finding_key IN (" + drafts + ")")
                     .param(job.value())
+                    .param(job.value())
                     .update();
             return jdbc.sql("DELETE FROM finding WHERE key IN (" + drafts + ")")
+                    .param(job.value())
                     .param(job.value())
                     .update();
         });
@@ -224,6 +237,19 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
 
             if (s.rationale().isBlank()) {
                 errors.add("rationale is blank");
+            }
+
+            // The review job exported the reviewer's decision before the run: that row is theirs (wave M2b review, E-6)
+            boolean reviewers =
+                    jdbc.sql("SELECT COUNT(*) FROM disposition WHERE file_id = ? AND job_id = ? AND by = 'human'")
+                                    .param(s.id().toString())
+                                    .param(scope.job().value())
+                                    .query(Integer.class)
+                                    .single()
+                            > 0;
+            if (reviewers) {
+                errors.add(s.id() + " was decided by the reviewer in this job's human pass, before the review ran:"
+                        + " its disposition is theirs, as the review log's human pass entry says. Carry it forward");
             }
 
             if (!errors.isEmpty()) {

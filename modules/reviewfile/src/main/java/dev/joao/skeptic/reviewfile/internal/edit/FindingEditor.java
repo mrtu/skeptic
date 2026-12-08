@@ -176,7 +176,8 @@ public final class FindingEditor {
 
     /**
      * The part of a finding block after its last field line or closing code fence, from the first non-blank
-     * line on: text that was written after the finding rather than as part of it.
+     * line on: text that was written after the finding rather than as part of it. A non-blank line right after a
+     * line of the finding is a field wrapped onto an unindented line, so it is part of the finding (N12-4).
      */
     private static String tail(String raw) {
         List<String> lines = LINE.splitAsStream(raw).toList();
@@ -189,7 +190,9 @@ public final class FindingEditor {
                 last = n;
             } else if (inFence
                     || FIELD_LINE.matcher(line).lookingAt()
-                    || CONTINUATION.matcher(line).lookingAt()) {
+                    || CONTINUATION.matcher(line).lookingAt()
+                    // A field wrapped onto an unindented line: no blank line between, so still the finding (N12-4)
+                    || (last == n - 1 && !line.isBlank())) {
                 last = n;
             }
         }
@@ -258,9 +261,9 @@ public final class FindingEditor {
      * Writes the finding's current severity as a {@code Severity} line, replacing an earlier one. The
      * block keeps its id, heading and place.
      */
-    static FindingBlock withSeverity(FindingBlock block, Severity to, LocalDate on) {
-        String line = "- **Severity:** " + Blocks.singular(to) + " (changed from "
-                + Blocks.singular(currentSeverity(block)) + " on " + on + ")";
+    static FindingBlock withSeverity(FindingBlock block, Severity from, Severity to, LocalDate on) {
+        String line = "- **Severity:** " + Blocks.singular(to) + " (changed from " + Blocks.singular(from) + " on " + on
+                + ")";
         String raw = block.rawText();
         Matcher existing = SEVERITY_LINE.matcher(raw);
         String text;

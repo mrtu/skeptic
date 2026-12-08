@@ -51,6 +51,37 @@ class RemoveFindingTest {
     }
 
     @Test
+    void aLastFieldThatWrapsOntoAnUnindentedLineGoesWhole() {
+        // Wave M2b review, N12-4: the wrapped line was left under the section heading as a fragment
+        ReviewFile file = parse(
+                source(PR_201)
+                        .replace(
+                                "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n",
+                                "- **Rule:** Concurrency & Performance - monotonic clocks\nfor intervals, as the guide says\n"));
+
+        ReviewFile edited = ReviewFileEditor.removeFinding(file, id("201-W2")).orElseThrow();
+
+        String text = text(edited);
+        assertThat(text).doesNotContain("for intervals, as the guide says");
+        assertThat(text).contains("Concurrency & Performance - per-tenant limits\n\n#### Suggestions");
+        assertStable(edited);
+    }
+
+    @Test
+    void textWrittenAfterTheFindingPastABlankLineStays() {
+        ReviewFile file = parse(source(PR_201)
+                .replace(
+                        "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n",
+                        "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n\n"
+                                + "A note the reviewer wrote under the warnings.\n"));
+
+        ReviewFile edited = ReviewFileEditor.removeFinding(file, id("201-W2")).orElseThrow();
+
+        assertThat(text(edited)).contains("A note the reviewer wrote under the warnings.\n");
+        assertThat(text(edited)).doesNotContain("##### 201-W2");
+    }
+
+    @Test
     void aHeadingWithItsOwnTextStays() {
         ReviewFile file = parse(source(PR_201).replace("#### Nitpicks\n\n", "#### Nitpicks\n\nOptional polish.\n\n"));
 

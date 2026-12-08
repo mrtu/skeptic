@@ -6,11 +6,13 @@ import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.jobs.JobOutcome;
 import dev.joao.skeptic.jobs.JobOutcomeException;
+import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
 import dev.joao.skeptic.workflows.internal.export.PrExport;
 import dev.joao.skeptic.workflows.review.JobLookup;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
@@ -37,6 +39,8 @@ import java.util.Optional;
  *   <li>{@code Exported}, {@code NothingPending}: the review runs on the exported file.
  *   <li>{@code ReadOnly}: the file fails the lint, so it takes no export (DESIGN §7.8) and the review, which may fix
  *       it, runs with the edits still pending.
+ *   <li>The linter does not accept a {@code human pass} entry ({@link LinterProbe}, before skill edit 2): no export is
+ *       tried, an {@code export-skipped} event says why, and the review runs with the edits pending (W-1).
  *   <li>{@code LintFailed} and {@code Conflict} end the job {@code NEEDS_ATTENTION} ({@code EXPORT_LINT_FAILED},
  *       {@code EXPORT_CONFLICT}), {@code Refused} ends it {@code FAILED} ({@code EXPORT_REFUSED}), before
  *       {@code claude} starts: a review that ignored the user's decisions would spend the budget on a file the user
@@ -49,12 +53,26 @@ public final class ExportBeforeReview implements JobHandler {
      *
      * @param runs the review runs, to tell a first run from a resume
      * @param exporter the app's one exporter, shared with the {@code export} job and the API
+     * @param probe whether the linter accepts a {@code human pass} entry (W-1)
      */
-    public record Ports(JobLookup jobs, ReviewRuns runs, Exporter exporter, PendingEdits edits, JobEvents events) {}
+    public record Ports(
+            JobLookup jobs,
+            ReviewRuns runs,
+            Exporter exporter,
+            PendingEdits edits,
+            JobEvents events,
+            LinterProbe probe) {
+
+        /** Ports with no probe: every linter accepts the kind. For tests and earlier wiring. */
+        public Ports(JobLookup jobs, ReviewRuns runs, Exporter exporter, PendingEdits edits, JobEvents events) {
+            this(jobs, runs, exporter, edits, events, LinterProbe.accepting());
+        }
+    }
 
     private final JobHandler review;
     private final Ports ports;
     private final PrExport export;
+    private final LogEntryKind kind;
 
     /**
      * @param review the review job's handler, which runs after the export
@@ -62,6 +80,7 @@ public final class ExportBeforeReview implements JobHandler {
     public ExportBeforeReview(JobHandler review, ExportSettings settings, Ports ports) {
         this.review = review;
         this.ports = ports;
+        this.kind = settings.kind();
         this.export =
                 new PrExport(settings.reviewsDir(), settings.kind(), ports.exporter(), ports.edits(), ports.events());
     }
@@ -89,6 +108,21 @@ public final class ExportBeforeReview implements JobHandler {
         if (pr.isEmpty()) {
             // The review reports a missing job or PR itself
             return;
+        }
+        if (kind == LogEntryKind.HUMAN_PASS && !ports.edits().pending(pr.get()).isEmpty()) {
+            LinterProbe.HumanPass probe = ports.probe().humanPass();
+            if (!probe.accepted()) {
+                // W-1: the export would fail the lint and stop every review of the PR. The review runs with the
+                // edits pending, as for a read-only file, and they reach it through its plan
+                ports.events()
+                        .emit(
+                                job,
+                                "export-skipped",
+                                ports.edits().pending(pr.get()).size()
+                                        + " pending edit(s) stay pending: the linter does not accept the human pass"
+                                        + " entry an export writes (" + probe.detail() + ")");
+                return;
+            }
         }
         switch (export.run(pr.get(), job)) {
             case PrExport.Attempt.NoPendingEdits none -> {}

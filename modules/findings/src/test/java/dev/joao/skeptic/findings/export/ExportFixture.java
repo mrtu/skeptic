@@ -92,12 +92,16 @@ public final class ExportFixture implements AutoCloseable {
     }
 
     public Exporter exporter(ExportLint lint, PrLocks locks) {
+        return exporter(lint, locks, FindingsModule.promoter());
+    }
+
+    public Exporter exporter(ExportLint lint, PrLocks locks, dev.joao.skeptic.findings.Promoter promoter) {
         return new ExporterImpl(
                 db.jdbc(),
                 new TransactionTemplate(new DataSourceTransactionManager(db.dataSource())),
                 edits,
                 lint,
-                FindingsModule.promoter(),
+                promoter,
                 clock,
                 locks);
     }
