@@ -494,7 +494,15 @@ class ClaudeRunnerHardeningTest {
 
         assertThat(outcome.status()).isEqualTo(RunStatus.ABORTED);
         assertThat(outcome.reasonCode()).contains("SANDBOX_INACTIVE");
-        assertKilled(outcome);
+        // What this guards (2b A5) is that claude dies and never finishes. Under load the kill can win the race with
+        // the exit capture, leaving no exit code, so check the process itself rather than the recorded exit
+        long pid = handle.pid().orElseThrow();
+        ProcessHandle.of(pid)
+                .ifPresent(p -> p.onExit()
+                        .completeOnTimeout(p, HANG_GUARD_SECONDS, TimeUnit.SECONDS)
+                        .join());
+        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive)).isNotEqualTo(java.util.Optional.of(true));
+        assertThat(outcome.traceIndex()).extracting(IndexEntry::type).doesNotContain("result");
     }
 
     // --- 2b A8, X3, wave 3 F4-3: deadlines on a monotonic source, not the wall clock ---
