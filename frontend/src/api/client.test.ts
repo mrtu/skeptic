@@ -1,87 +1,49 @@
-import { describe, it, expect, beforeAll, afterEach, afterAll } from 'vitest'
-import { setupServer } from 'msw/node'
 import { http, HttpResponse } from 'msw'
-import { apiClient } from './client'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
+import { apiClient, forgetClientSessionToken, SESSION_HEADER } from './client'
 
-const server = setupServer()
+const seen: Record<string, string | null> = {}
+// The global MSW server in test-setup also intercepts, so a request can reach a handler twice: count ids
+const sessionCalls = new Set<string>()
+const server = setupServer(
+  http.post('/api/session', ({ requestId }) => {
+    sessionCalls.add(requestId)
+    return HttpResponse.json({ token: 't'.repeat(43), expiresAt: '2999-01-01T00:00:00Z' })
+  }),
+  http.post('/api/jobs/:id/cancel', ({ request }) => {
+    seen.cancel = request.headers.get(SESSION_HEADER)
+    return HttpResponse.json({}, { status: 202 })
+  }),
+  http.get('/api/jobs', ({ request }) => {
+    seen.list = request.headers.get(SESSION_HEADER)
+    return HttpResponse.json({ items: [] })
+  }),
+)
 
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterAll(() => server.close())
+beforeEach(() => {
+  forgetClientSessionToken()
+  sessionCalls.clear()
+})
+afterEach(() => server.resetHandlers())
 
-describe('API Client', () => {
-  it('adds X-Skeptic header to POST requests', async () => {
-    let receivedHeaders: Headers | undefined
-
-    server.use(
-      http.post('/api/test', ({ request }) => {
-        receivedHeaders = request.headers
-        return HttpResponse.json({ ok: true })
-      }),
-    )
-
-    await apiClient.POST('/api/test' as never, { body: { test: true } } as never)
-
-    expect(receivedHeaders?.get('X-Skeptic')).toBe('1')
+test('mutating calls through the shared client carry the session token', async () => {
+  await apiClient.POST('/api/jobs/{id}/cancel', {
+    params: { path: { id: '01M98QP1HHEZ4361MSQVK79TDJ' } },
   })
+  expect(seen.cancel).toBe('t'.repeat(43))
+})
 
-  it('adds X-Skeptic header to PUT requests', async () => {
-    let receivedHeaders: Headers | undefined
-
-    server.use(
-      http.put('/api/test', ({ request }) => {
-        receivedHeaders = request.headers
-        return HttpResponse.json({ ok: true })
-      }),
-    )
-
-    await apiClient.PUT('/api/test' as never, { body: { test: true } } as never)
-
-    expect(receivedHeaders?.get('X-Skeptic')).toBe('1')
+test('reads carry no session token and the token is fetched once', async () => {
+  await apiClient.GET('/api/jobs', {})
+  expect(seen.list).toBeNull()
+  await apiClient.POST('/api/jobs/{id}/cancel', {
+    params: { path: { id: '01M98QP1HHEZ4361MSQVK79TDJ' } },
   })
-
-  it('adds X-Skeptic header to DELETE requests', async () => {
-    let receivedHeaders: Headers | undefined
-
-    server.use(
-      http.delete('/api/test', ({ request }) => {
-        receivedHeaders = request.headers
-        return HttpResponse.json({ ok: true })
-      }),
-    )
-
-    await apiClient.DELETE('/api/test' as never)
-
-    expect(receivedHeaders?.get('X-Skeptic')).toBe('1')
+  await apiClient.POST('/api/jobs/{id}/cancel', {
+    params: { path: { id: '01M98QP1HHEZ4361MSQVK79TDJ' } },
   })
-
-  it('does not add X-Skeptic header to GET requests', async () => {
-    let receivedHeaders: Headers | undefined
-
-    server.use(
-      http.get('/api/test', ({ request }) => {
-        receivedHeaders = request.headers
-        return HttpResponse.json({ ok: true })
-      }),
-    )
-
-    await apiClient.GET('/api/test' as never)
-
-    expect(receivedHeaders?.get('X-Skeptic')).toBeNull()
-  })
-
-  it('does not add X-Skeptic header to HEAD requests', async () => {
-    let receivedHeaders: Headers | undefined
-
-    server.use(
-      http.head('/api/test', ({ request }) => {
-        receivedHeaders = request.headers
-        return new HttpResponse(null, { status: 200 })
-      }),
-    )
-
-    await apiClient.HEAD('/api/test' as never)
-
-    expect(receivedHeaders?.get('X-Skeptic')).toBeNull()
-  })
+  expect(sessionCalls.size).toBe(1)
 })
