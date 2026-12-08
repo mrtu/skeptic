@@ -31,7 +31,7 @@ class SqliteCodeFactsContractTest extends CodeFactsContract {
         TestDatabase db = TestDatabase.create(IndexModule.SCHEMA);
         database = db;
         Path tree = temp.resolve("tree");
-        sources.forEach((path, content) -> write(tree.resolve(path), withMethodReference(content)));
+        sources.forEach((path, content) -> write(tree.resolve(path), content));
         JavaIndexer indexer = new JavaIndexer(
                 db.dataSource(),
                 new ScriptedProcessRunner(),
@@ -47,17 +47,6 @@ class SqliteCodeFactsContractTest extends CodeFactsContract {
         if (database != null) {
             database.close();
         }
-    }
-
-    /**
-     * Local adapter for a contract source bug (requested from the coordinator, IMPLEMENTATION §8.4).
-     * {@code handlesMethodReferences} expects a {@code METHOD_REF} from {@code Overload#caller()} to
-     * {@code process(String)}, but {@link CodeFactsContract#OVERLOAD} line 12 is the call {@code this.process("ref")},
-     * which has no method reference. This writes a real one on the same line, so every other line and position
-     * the contract checks stays as given.
-     */
-    static String withMethodReference(String content) {
-        return content.replace("this.process(\"ref\");", "java.util.function.Consumer<String> ref = this::process;");
     }
 
     private static void write(Path file, String content) {

@@ -77,27 +77,70 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Lambdas are numbered {@code $lambda1}, {@code $lambda2} and so on in source order within their method, nested
  * lambdas included. Lambdas in an initializer block count within {@code Type#<clinit>} or {@code Type#<init>}.
+ *
+ * <p>One bad unit costs that unit, never the commit. A unit's facts are held until its extraction and visitors
+ * finish, and an exception or a {@code StackOverflowError} on the way drops them and becomes a {@linkplain #notes()
+ * note}. A type whose id another file already declared is skipped with a note, so its members are never stored
+ * under the first file's type. One extractor serves one commit.
  */
 public final class FactExtractor {
 
+    /** Unit notes kept word for word. The rest are counted. */
+    static final int MAX_NOTES = 20;
+
     private final ResolutionStats stats;
     private final List<UnitVisitor> visitors;
+    private final Map<String, RepoPath> declaredTypes = new HashMap<>();
+    private final List<String> notes = new ArrayList<>();
+    private int unnoted;
 
     public FactExtractor(ResolutionStats stats, List<UnitVisitor> visitors) {
         this.stats = stats;
         this.visitors = List.copyOf(visitors);
     }
 
+    /**
+     * Extracts one bound unit into {@code sink}. Never throws for the unit's content: a failure drops the unit's
+     * facts, except its compile errors, and is noted. Exceptions from {@code sink} itself propagate.
+     */
     public void extract(CompilationUnit unit, RepoPath path, String source, FactSink sink) {
         for (IProblem problem : unit.getProblems()) {
             if (problem.isError()) {
                 sink.compileError(path, Math.max(1, problem.getSourceLineNumber()), problem.getMessage());
             }
         }
-        unit.accept(new Extraction(unit, path, source, sink));
-        UnitContext context = new UnitContext(unit, path, source, sink);
-        for (UnitVisitor visitor : visitors) {
-            visitor.visit(context);
+        UnitBuffer buffer = new UnitBuffer();
+        Map<String, RepoPath> types = new HashMap<>();
+        try {
+            unit.accept(new Extraction(unit, path, source, buffer, types));
+            UnitContext context = new UnitContext(unit, path, source, buffer);
+            for (UnitVisitor visitor : visitors) {
+                visitor.visit(context);
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            String message = e.getMessage();
+            note("Skipped " + path.value() + ": " + e.getClass().getSimpleName()
+                    + (message == null ? "" : ": " + message) + ".");
+            return;
+        }
+        declaredTypes.putAll(types);
+        buffer.replayTo(sink);
+    }
+
+    /** What extraction skipped: failed units and duplicate types, at most {@value #MAX_NOTES} and then a count. */
+    public List<String> notes() {
+        List<String> all = new ArrayList<>(notes);
+        if (unnoted > 0) {
+            all.add("And " + unnoted + " more skipped units or types.");
+        }
+        return all;
+    }
+
+    private void note(String note) {
+        if (notes.size() < MAX_NOTES) {
+            notes.add(note);
+        } else {
+            unnoted++;
         }
     }
 
@@ -123,13 +166,15 @@ public final class FactExtractor {
         private final String packagePrefix;
         private final Deque<Frame> frames = new ArrayDeque<>();
         private final Map<String, Integer> lambdaCounters = new HashMap<>();
+        private final Map<String, RepoPath> unitTypes;
 
-        Extraction(CompilationUnit unit, RepoPath path, String source, FactSink sink) {
+        Extraction(CompilationUnit unit, RepoPath path, String source, FactSink sink, Map<String, RepoPath> unitTypes) {
             super(false);
             this.unit = unit;
             this.path = path;
             this.source = source;
             this.sink = sink;
+            this.unitTypes = unitTypes;
             PackageDeclaration pkg = unit.getPackage();
             this.packagePrefix = pkg == null ? "" : pkg.getName().getFullyQualifiedName() + ".";
         }
@@ -148,8 +193,8 @@ public final class FactExtractor {
 
         @Override
         public boolean visit(TypeDeclaration node) {
-            enterType(node, node.isInterface() ? SymbolKind.INTERFACE : SymbolKind.CLASS);
-            return true;
+            return enterType(node, node.isInterface() ? SymbolKind.INTERFACE : SymbolKind.CLASS)
+                    .isPresent();
         }
 
         @Override
@@ -159,8 +204,7 @@ public final class FactExtractor {
 
         @Override
         public boolean visit(EnumDeclaration node) {
-            enterType(node, SymbolKind.ENUM);
-            return true;
+            return enterType(node, SymbolKind.ENUM).isPresent();
         }
 
         @Override
@@ -170,8 +214,7 @@ public final class FactExtractor {
 
         @Override
         public boolean visit(AnnotationTypeDeclaration node) {
-            enterType(node, SymbolKind.ANNOTATION);
-            return true;
+            return enterType(node, SymbolKind.ANNOTATION).isPresent();
         }
 
         @Override
@@ -181,7 +224,11 @@ public final class FactExtractor {
 
         @Override
         public boolean visit(RecordDeclaration node) {
-            String typeId = enterType(node, SymbolKind.RECORD);
+            Optional<String> entered = enterType(node, SymbolKind.RECORD);
+            if (entered.isEmpty()) {
+                return false;
+            }
+            String typeId = entered.get();
             for (Object component : node.recordComponents()) {
                 SingleVariableDeclaration variable = (SingleVariableDeclaration) component;
                 declare(
@@ -203,10 +250,17 @@ public final class FactExtractor {
             leave(node);
         }
 
-        private String enterType(AbstractTypeDeclaration node, SymbolKind kind) {
+        /** Declares a type and enters it, or skips it when another file already declared its id (I-5). */
+        private Optional<String> enterType(AbstractTypeDeclaration node, SymbolKind kind) {
             ITypeBinding binding = node.resolveBinding();
             String name = node.getName().getIdentifier();
             String id = Optional.ofNullable(binding).flatMap(SymbolIds::type).orElseGet(() -> fallbackTypeId(name));
+            RepoPath earlier = declaredTypes.getOrDefault(id, unitTypes.get(id));
+            if (earlier != null) {
+                note("Skipped " + id + " in " + path.value() + ": already declared in " + earlier.value() + ".");
+                return Optional.empty();
+            }
+            unitTypes.put(id, path);
             Optional<String> enclosing = enclosingId();
             if (!frames.isEmpty() && node.isLocalTypeDeclaration()) {
                 containsClass(node.getName(), id);
@@ -221,8 +275,18 @@ public final class FactExtractor {
                     node.getName(),
                     node.modifiers(),
                     enclosing);
+            if (binding != null) {
+                inheritedOverrides(binding);
+            }
             frames.push(new Frame(node, id, id + "#<init>", binding));
-            return id;
+            return Optional.of(id);
+        }
+
+        /** Overrides by inheritance (I-3): a superclass method that implements an interface method for this type. */
+        private void inheritedOverrides(ITypeBinding type) {
+            for (Overrides.Inherited inherited : Overrides.inheritedImplementations(type)) {
+                sink.override(SymbolId.of(inherited.implementation()), SymbolId.of(inherited.overridden()));
+            }
         }
 
         private String fallbackTypeId(String name) {
@@ -256,6 +320,9 @@ public final class FactExtractor {
                     nameNode,
                     List.of(),
                     Optional.of(outer.id()));
+            if (binding != null) {
+                inheritedOverrides(binding);
+            }
             frames.push(new Frame(node, id, id + "#<init>", binding));
             return true;
         }
@@ -307,7 +374,7 @@ public final class FactExtractor {
                     : node.getName().getIdentifier();
             String parameters = ((List<?>) node.parameters())
                     .stream()
-                            .map(p -> erasedSource((SingleVariableDeclaration) p))
+                            .map(p -> TypeNames.parameterErasure((SingleVariableDeclaration) p))
                             .collect(Collectors.joining(","));
             return typeId + "#" + name + "(" + parameters + ")";
         }
@@ -478,6 +545,7 @@ public final class FactExtractor {
             Expression receiver = node.getExpression();
             call(
                     binding,
+                    ReferenceKind.CALL,
                     node.getName(),
                     node.arguments().size(),
                     receiver == null ? null : receiver.resolveTypeBinding(),
@@ -489,8 +557,10 @@ public final class FactExtractor {
         public boolean visit(SuperMethodInvocation node) {
             Frame frame = frames.peek();
             ITypeBinding type = frame == null ? null : frame.type();
+            // Bound statically to the method named, so CodeIntel never expands it to overrides (G-1)
             call(
                     node.resolveMethodBinding(),
+                    ReferenceKind.SUPER_CALL,
                     node.getName(),
                     node.arguments().size(),
                     type == null ? null : type.getSuperclass(),
@@ -500,6 +570,7 @@ public final class FactExtractor {
 
         private void call(
                 @Nullable IMethodBinding binding,
+                ReferenceKind kind,
                 SimpleName name,
                 int arguments,
                 @Nullable ITypeBinding receiverType,
@@ -507,7 +578,7 @@ public final class FactExtractor {
             Optional<String> target = resolved(binding).flatMap(SymbolIds::method);
             if (target.isPresent() && binding != null) {
                 stats.resolved(isOwn(binding.getDeclaringClass()));
-                reference(target.get(), ReferenceKind.CALL, name, Confidence.RESOLVED);
+                reference(target.get(), kind, name, Confidence.RESOLVED);
                 return;
             }
             ITypeBinding receiver = receiverType;
@@ -523,7 +594,7 @@ public final class FactExtractor {
                         erased.getPackage() == null ? "" : erased.getPackage().getName();
                 stats.unresolved(pkg.isEmpty() ? ResolutionStats.UNKNOWN_RECEIVER : pkg, !erased.isFromSource());
             }
-            reference(SymbolIds.unresolved(name.getIdentifier(), arguments), ReferenceKind.CALL, name, Confidence.NAME);
+            reference(SymbolIds.unresolved(name.getIdentifier(), arguments), kind, name, Confidence.NAME);
         }
 
         @Override
@@ -538,8 +609,12 @@ public final class FactExtractor {
                 if (created != null && !created.isRecovered() && !created.isInterface() && binding != null) {
                     Optional<String> superclass = SymbolIds.type(created);
                     if (superclass.isPresent()) {
-                        String target = superclass.get() + "#" + SymbolIds.simpleTypeName(superclass.get()) + "("
-                                + parameterErasures(binding) + ")";
+                        // Named by the superclass constructor's declaration, never by the substituted types (I-4)
+                        String target = superConstructor(created, binding)
+                                .flatMap(SymbolIds::method)
+                                .orElseGet(() -> superclass.get() + "#"
+                                        + SymbolIds.simpleTypeName(superclass.get()) + "("
+                                        + parameterErasures(binding) + ")");
                         stats.resolved(isOwn(created));
                         sink.reference(referenceAt(
                                 currentId(),
@@ -575,11 +650,9 @@ public final class FactExtractor {
             return true;
         }
 
+        /** The simple name of the created type, from its name node only, so annotations never reach an id (I-1). */
         private String typeNameOf(ClassInstanceCreation node) {
-            String written = node.getType().toString();
-            int generic = written.indexOf('<');
-            String raw = generic < 0 ? written : written.substring(0, generic);
-            return raw.substring(raw.lastIndexOf('.') + 1);
+            return TypeNames.simpleName(node.getType());
         }
 
         @Override
@@ -616,7 +689,11 @@ public final class FactExtractor {
 
         @Override
         public boolean visit(SuperMethodReference node) {
-            return methodReference(node);
+            // super::m is bound statically, like super.m() (G-1)
+            resolved(node.resolveMethodBinding())
+                    .flatMap(SymbolIds::method)
+                    .ifPresent(target -> reference(target, ReferenceKind.SUPER_CALL, node, Confidence.RESOLVED));
+            return true;
         }
 
         @Override
@@ -826,10 +903,30 @@ public final class FactExtractor {
         return String.join(",", erasures);
     }
 
-    private static String erasedSource(SingleVariableDeclaration parameter) {
-        String written = parameter.getType().toString();
-        String raw = written.replaceAll("<.*>", "");
-        return raw + (parameter.isVarargs() ? "[]" : "");
+    /**
+     * The superclass constructor an anonymous class's own constructor forwards to: the one of {@code created}, as
+     * the creation parameterises it, taking the same parameter types.
+     */
+    private static Optional<IMethodBinding> superConstructor(ITypeBinding created, IMethodBinding anonymous) {
+        ITypeBinding[] wanted = anonymous.getParameterTypes();
+        for (IMethodBinding candidate : created.getDeclaredMethods()) {
+            if (candidate.isConstructor() && sameTypes(candidate.getParameterTypes(), wanted)) {
+                return Optional.of(candidate);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static boolean sameTypes(ITypeBinding[] a, ITypeBinding[] b) {
+        if (a.length != b.length) {
+            return false;
+        }
+        for (int i = 0; i < a.length; i++) {
+            if (!a[i].isEqualTo(b[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String typeParameters(List<?> parameters) {

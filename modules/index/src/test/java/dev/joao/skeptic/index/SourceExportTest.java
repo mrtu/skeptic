@@ -1,6 +1,7 @@
 package dev.joao.skeptic.index;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -53,6 +54,19 @@ class SourceExportTest {
             assertThat(report.files()).isEqualTo(2);
             assertThat(fixture.facts().symbol(base, SymbolId.of("io.a.A#m()"))).isPresent();
         }
+    }
+
+    @Test
+    void failsWhenTheListingHasNoJavaFilesRatherThanExportingAnEmptyTree() {
+        // RealGitObjects.files answers an empty list when git ls-tree fails or times out
+        InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
+                .commit("none", List.of(), Map.of("maven_install.json", "{\"artifacts\": {}}"))
+                .build());
+        Path dir = temp.resolve("none");
+        assertThatThrownBy(() -> SourceExport.export(git, git.sha("none"), dir))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("No .java files");
+        assertThat(dir.resolve("maven_install.json")).doesNotExist();
     }
 
     @Test

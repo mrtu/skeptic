@@ -1,5 +1,6 @@
 package dev.joao.skeptic.index;
 
+import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.process.ProcessRunner;
@@ -24,6 +25,7 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -32,8 +34,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Indexes one commit's Java sources into {@code index.db} (DESIGN §9.2, S1):
@@ -48,11 +52,15 @@ import javax.sql.DataSource;
  * <p>The caller provides a checkout of the commit (a temporary export, never the main clone) and deletes it after.
  * Generated sources are bound so that references to them resolve, but their own declarations are not stored, since
  * they are not files of the commit. Symbolic links in the tree are skipped, so a commit can't make the indexer read
- * outside it. Running {@link #index} for a commit that is already indexed replaces its facts.
+ * outside it. Running {@link #index} for a commit that is already indexed replaces its facts once the new run is
+ * {@code READY}. Until then, and if the new run fails, readers keep the earlier facts.
  */
 public final class JavaIndexer {
 
     private static final String MAVEN_INSTALL = "maven_install.json";
+
+    /** The bind thread's stack. Reserved address space, committed only as deep recursion uses it. */
+    static final long BIND_STACK_BYTES = 512L * 1024 * 1024;
 
     private final IndexStore store;
     private final DataSource dataSource;
@@ -81,7 +89,8 @@ public final class JavaIndexer {
 
     /** Indexes the checkout at {@code sourceRoot} as {@code commit}. Never throws for a bad tree: see the report. */
     public IndexReport index(CommitSha commit, Path sourceRoot) {
-        long id = store.begin(commit, clock.instant());
+        Instant startedAt = clock.instant();
+        long id = store.begin(commit, startedAt);
         boolean recorded = false;
         Path workDir = null;
         try {
@@ -100,14 +109,42 @@ public final class JavaIndexer {
                 deleteTree(workDir);
             }
         }
-        return store.report(commit).orElseThrow();
+        // The run's own row: a failed re-index reports its failure while the commit keeps its earlier facts
+        return store.run(id).orElseGet(() -> deleted(commit, startedAt));
+    }
+
+    /** What a run reports when its row was deleted under it, which the store's lifecycle doesn't do itself. */
+    private IndexReport deleted(CommitSha commit, Instant startedAt) {
+        return new IndexReport(
+                commit,
+                IndexStatus.State.FAILED,
+                0,
+                0,
+                0,
+                0,
+                Map.of(),
+                List.of(),
+                0,
+                Optional.of("The run's record was deleted while it was indexing."),
+                startedAt,
+                Optional.empty(),
+                Optional.empty(),
+                OptionalLong.empty());
     }
 
     private void run(long id, Path root, Path workDir) throws IOException {
         Map<String, RepoPath> sources = javaFiles(root);
+        if (sources.isEmpty()) {
+            // A READY index of nothing would answer "no callers" for everything (I-7)
+            throw new IllegalStateException("No .java files in the tree: nothing to index.");
+        }
         List<String> notes = new ArrayList<>();
 
         Classpath classpath = classpath(root, workDir, notes);
+        if (classpath.overLimit() > 0) {
+            notes.add(classpath.overLimit() + " jars over the classpath limit of " + ClasspathBuilder.MAX_JARS
+                    + " left out.");
+        }
         Optional<Path> generated = generate(sources, classpath, workDir, notes);
         List<Path> files = new ArrayList<>();
         sources.keySet().forEach(p -> files.add(Path.of(p)));
@@ -121,16 +158,17 @@ public final class JavaIndexer {
         try (IndexWriter writer = new IndexWriter(dataSource, id);
                 HeapPeak heap = HeapPeak.start()) {
             sources.values().forEach(writer::registerFile);
-            JdtBatch.bind(files, classpath.jars(), config.javaRelease(), (file, unit) -> {
+            onBindThread(() -> JdtBatch.bind(files, classpath.jars(), config.javaRelease(), (file, unit) -> {
                 RepoPath path = sources.get(file);
                 if (path != null) {
                     extractor.extract(unit, path, read(Path.of(file)), writer);
                 }
-            });
+            }));
             heapPeak = heap.peakBytes();
             writer.flush();
             compileErrors = writer.compileErrors();
         }
+        notes.addAll(extractor.notes());
 
         store.ready(
                 id,
@@ -145,6 +183,43 @@ public final class JavaIndexer {
                         notes.isEmpty() ? Optional.empty() : Optional.of(String.join(" ", notes)),
                         heapPeak > 0 ? OptionalLong.of(heapPeak) : OptionalLong.empty()),
                 clock.instant());
+    }
+
+    /**
+     * Runs the bind on its own thread with a {@value #BIND_STACK_BYTES}-byte stack, since JDT and the extraction
+     * recurse once per nested expression. A {@code StackOverflowError} even so (I-2) fails the run with its reason
+     * instead of reaching the caller.
+     */
+    static void onBindThread(Runnable bind) {
+        AtomicReference<@Nullable Throwable> failure = new AtomicReference<>();
+        Thread thread = new Thread(
+                null,
+                () -> {
+                    try {
+                        bind.run();
+                    } catch (RuntimeException | Error e) {
+                        failure.set(e);
+                    }
+                },
+                "index-bind",
+                BIND_STACK_BYTES);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while binding", e);
+        }
+        Throwable thrown = failure.get();
+        switch (thrown) {
+            case null -> {}
+            case RuntimeException e -> throw e;
+            case StackOverflowError e ->
+                throw new IllegalStateException(
+                        "StackOverflowError in the JDT bind: an expression nests too deeply", e);
+            case Error e -> throw e;
+            default -> throw new IllegalStateException(thrown);
+        }
     }
 
     private Classpath classpath(Path root, Path workDir, List<String> notes) {

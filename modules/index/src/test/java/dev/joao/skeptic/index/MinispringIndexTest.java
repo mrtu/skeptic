@@ -18,11 +18,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -32,9 +38,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Indexes {@code fixtures/minispring} and checks it against {@code expected.json} and the fixture's documented
- * examples. {@code expected.json} writes ids with simple parameter names and {@code <init>} for constructors, so ids
- * are compared through {@link #normalise}.
+ * Indexes {@code fixtures/minispring} and checks it against every section of {@code expected.json}: entry point
+ * symbols, call edges, the documented examples and the compilation note. Ids are compared exactly as DESIGN §9.3
+ * writes them.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MinispringIndexTest {
@@ -83,7 +89,7 @@ class MinispringIndexTest {
         try (Stream<ReferenceFact> references = facts.references(COMMIT)) {
             edges = references
                     .filter(r -> r.confidence() == Confidence.RESOLVED)
-                    .map(r -> normalise(r.from()) + " -> " + normalise(r.target()) + " " + r.kind())
+                    .map(r -> r.from().value() + " -> " + r.target().value() + " " + r.kind())
                     .toList();
         }
         List<String> wanted = new ArrayList<>();
@@ -116,7 +122,7 @@ class MinispringIndexTest {
         Set<String> methods;
         try (Stream<SymbolFact> symbols = facts.symbols(COMMIT)) {
             methods = symbols.filter(s -> s.kind() == SymbolKind.METHOD)
-                    .map(s -> normalise(s.id()))
+                    .map(s -> s.id().value())
                     .collect(Collectors.toSet());
         }
         List<String> wanted = new ArrayList<>();
@@ -135,7 +141,7 @@ class MinispringIndexTest {
         });
         // The other kinds are IDX-2's
         assertThat(facts.entryPoints(COMMIT))
-                .extracting(e -> normalise(e.symbol()), EntryPointFact::kind)
+                .extracting(e -> e.symbol().value(), EntryPointFact::kind)
                 .containsExactlyElementsOf(
                         mains.stream().map(m -> tuple(m, EntryPointKind.MAIN)).toList());
         assertThat(facts.entryPoints(COMMIT))
@@ -237,30 +243,123 @@ class MinispringIndexTest {
         assertThat(cleanup.signature()).isEqualTo("public void scheduledCleanup()");
     }
 
-    /** An id in {@code expected.json}'s form: simple parameter names, {@code <init>} for constructors. */
-    static String normalise(SymbolId id) {
-        if (id.isType()) {
-            return id.value();
+    @Test
+    void compilesAsTheCompilationSectionSays(@TempDir Path out) throws IOException {
+        JsonNode compilation = expected.path("compilation");
+        List<String> excluded = new ArrayList<>();
+        compilation.path("excluded_files").forEach(f -> excluded.add(f.asString()));
+        for (String file : excluded) {
+            assertThat(minispring.resolve(file)).as("excluded file").isRegularFile();
         }
-        String member = id.member();
-        int paren = member.indexOf('(');
-        if (paren < 0) {
-            return id.value();
+        assertThat(compilation.path("command").asString()).contains("--release 21");
+        List<String> arguments = new ArrayList<>(List.of("--release", "21", "-proc:none", "-d", out.toString()));
+        try (Stream<Path> files = Files.walk(minispring)) {
+            files.filter(f -> f.toString().endsWith(".java"))
+                    .filter(f -> !excluded.contains(
+                            minispring.relativize(f).toString().replace('\\', '/')))
+                    .map(Path::toString)
+                    .sorted()
+                    .forEach(arguments::add);
         }
-        String name = member.substring(0, paren);
-        String typeName = id.typeName();
-        String simpleType = typeName.substring(Math.max(typeName.lastIndexOf('.'), typeName.lastIndexOf('$')) + 1);
-        if (name.equals(simpleType)) {
-            name = "<init>";
-        }
-        String params = member.substring(paren + 1, member.indexOf(')', paren));
-        String simpleParams = params.isEmpty()
-                ? ""
-                : Stream.of(params.split(","))
-                        .map(p -> p.substring(p.lastIndexOf('.') + 1).replace('$', '.'))
-                        .collect(Collectors.joining(","));
-        return typeName + "#" + name + "(" + simpleParams + ")" + member.substring(member.indexOf(')', paren) + 1);
+        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        java.io.ByteArrayOutputStream errors = new java.io.ByteArrayOutputStream();
+
+        int exit = javac.run(null, null, errors, arguments.toArray(String[]::new));
+
+        assertThat(exit)
+                .as(errors.toString(java.nio.charset.StandardCharsets.UTF_8))
+                .isZero();
+        // The index sees the same: every file binds without errors
+        assertThat(report.compileErrors()).isZero();
     }
+
+    /** {@code File.java}, {@code File.java:12} or {@code File.java:12-20}, then anything. */
+    private static final Pattern EXAMPLE = Pattern.compile("([\\w$]+\\.java)(?::(\\d+)(?:-(\\d+))?)?.*");
+
+    @Test
+    void everyExampleOfExpectedJsonIsWhereItSays() throws IOException {
+        Map<String, Path> byName = new HashMap<>();
+        try (Stream<Path> files = Files.walk(minispring)) {
+            files.filter(f -> f.toString().endsWith(".java"))
+                    .forEach(f -> assertThat(byName.put(f.getFileName().toString(), f))
+                            .as("unique file name " + f.getFileName())
+                            .isNull());
+        }
+        Map<String, Predicate<Example>> checks = Map.of(
+                "method_reference", e -> e.references().stream().anyMatch(r -> r.kind() == ReferenceKind.METHOD_REF),
+                "graphql_wiring_with_sync",
+                        e -> e.references().stream().anyMatch(r -> r.kind() == ReferenceKind.METHOD_REF),
+                "anonymous_class", e -> e.symbols().stream().anyMatch(s -> s.kind() == SymbolKind.ANONYMOUS_CLASS),
+                "interface_dispatch",
+                        e -> e.references().stream()
+                                .anyMatch(r -> r.kind() == ReferenceKind.CALL
+                                        && !facts.overriddenBy(COMMIT, r.target())
+                                                .isEmpty()),
+                "overloads",
+                        e -> e.symbols().stream()
+                                .filter(s -> s.kind() == SymbolKind.METHOD)
+                                .collect(Collectors.groupingBy(SymbolFact::name, Collectors.counting()))
+                                .values()
+                                .stream()
+                                .anyMatch(n -> n > 1),
+                "nested_types",
+                        e -> e.symbols().stream()
+                                .anyMatch(s -> s.kind().isType()
+                                        && s.enclosing()
+                                                .flatMap(o -> facts.symbol(COMMIT, o))
+                                                .filter(o -> o.kind().isType())
+                                                .isPresent()),
+                "scheduled",
+                        e -> e.symbols().stream()
+                                .anyMatch(s -> s.annotations().stream().anyMatch(a -> a.endsWith(".Scheduled"))),
+                "post_construct",
+                        e -> e.symbols().stream()
+                                .anyMatch(s -> s.annotations().stream().anyMatch(a -> a.endsWith(".PostConstruct"))),
+                "test",
+                        e -> e.symbols().stream()
+                                .anyMatch(s -> s.annotations().stream().anyMatch(a -> a.endsWith(".Test"))),
+                "generics",
+                        e -> e.symbols().stream().anyMatch(s -> s.signature().contains("<")));
+        int checked = 0;
+        for (Map.Entry<String, JsonNode> example : expected.path("examples").properties()) {
+            String where = example.getValue().asString();
+            Matcher matcher = EXAMPLE.matcher(where);
+            assertThat(matcher.matches()).as(example.getKey() + ": " + where).isTrue();
+            Path file = byName.get(matcher.group(1));
+            assertThat(file).as(example.getKey() + ": " + where).isNotNull();
+            int lines = Files.readAllLines(file).size();
+            int from = matcher.group(2) == null ? 1 : Integer.parseInt(matcher.group(2));
+            int to = matcher.group(3) == null
+                    ? (matcher.group(2) == null ? lines : from)
+                    : Integer.parseInt(matcher.group(3));
+            assertThat(to).as(example.getKey()).isBetween(from, lines);
+            RepoPath path = RepoPath.of(minispring.relativize(file).toString().replace('\\', '/'));
+            Example found = new Example(
+                    facts.symbolsIn(COMMIT, path).stream()
+                            .filter(s -> s.location().lines().start() <= to
+                                    && s.location().lines().end() >= from)
+                            .filter(s -> s.namePosition().line() >= from
+                                    && s.namePosition().line() <= to)
+                            .toList(),
+                    facts.referencesIn(COMMIT, path).stream()
+                            .filter(r -> r.line() >= from && r.line() <= to)
+                            .toList());
+            assertThat(found.symbols().isEmpty() && found.references().isEmpty())
+                    .as(example.getKey() + ": nothing indexed at " + where)
+                    .isFalse();
+            Predicate<Example> check = checks.get(example.getKey());
+            if (check != null) {
+                assertThat(check.test(found))
+                        .as(example.getKey() + " at " + where)
+                        .isTrue();
+                checked++;
+            }
+        }
+        assertThat(checked).isEqualTo(checks.size());
+    }
+
+    /** What the index holds within one example's lines: symbols named there and references made there. */
+    private record Example(List<SymbolFact> symbols, List<ReferenceFact> references) {}
 
     private static ReferenceKind kind(String expectedKind) {
         return Map.of(

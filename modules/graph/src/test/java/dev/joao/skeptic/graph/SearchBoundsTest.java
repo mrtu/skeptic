@@ -152,7 +152,9 @@ class SearchBoundsTest {
         assertThatThrownBy(() -> new GraphLimits(0, 1, 1)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new GraphLimits(1, 0, 1)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new GraphLimits(1, 1, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new GraphLimits(1, 1, 1, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThat(new GraphLimits(1, 1, 1).maxNodes()).isEqualTo(1);
+        assertThat(new GraphLimits(1, 1, 1).maxEdges()).isEqualTo(2_000_000);
         assertThat(GraphLimits.DEFAULT).isEqualTo(new GraphLimits(16, 1_000, 100_000));
     }
 }

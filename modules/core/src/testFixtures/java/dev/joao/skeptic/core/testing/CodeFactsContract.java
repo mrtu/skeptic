@@ -96,7 +96,7 @@ public abstract class CodeFactsContract {
                     process("text");
                     process(42);
                     process("text", 42);
-                    this.process("ref");
+                    java.util.function.Consumer<String> ref = this::process;
                     Unknown.missing("unresolved");
                 }
             }

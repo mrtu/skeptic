@@ -131,7 +131,7 @@ class ExtractionTest {
                 .extracting(r -> r.target().value())
                 .containsExactly("io.x.Base#Base(int)");
         assertThat(from("io.x.Child#hello()"))
-                .filteredOn(r -> r.kind() == ReferenceKind.CALL)
+                .filteredOn(r -> r.kind() == ReferenceKind.SUPER_CALL)
                 .extracting(r -> r.target().value(), ReferenceFact::confidence)
                 .containsExactly(tuple("io.x.Base#hello()", Confidence.RESOLVED));
         assertThat(facts.overrides(COMMIT, SymbolId.of("io.x.Child#hello()")))

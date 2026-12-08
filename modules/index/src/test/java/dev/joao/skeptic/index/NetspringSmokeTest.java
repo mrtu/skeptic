@@ -38,7 +38,11 @@ class NetspringSmokeTest {
     /** DESIGN §9.2: a full commit in under 3 minutes. S1's generation and bind took about 20 s. */
     private static final Duration MAX_DURATION = Duration.ofMinutes(3);
 
-    /** S1's 2 GB budget. The netspring test JVM runs with {@code -Xmx2g}, so the bind must fit it. */
+    /**
+     * S1's 2 GB budget. The sampled heap peak includes garbage and can never exceed {@code -Xmx}, so comparing it
+     * with the budget proves nothing. The budget is enforced by running in a JVM capped at it: a bind that needs
+     * more fails with {@code OutOfMemoryError} and the run is not {@code READY}. The test checks the cap holds.
+     */
     private static final long MAX_HEAP = 2L * 1024 * 1024 * 1024;
 
     @TempDir
@@ -129,7 +133,10 @@ class NetspringSmokeTest {
                     .isGreaterThan(100);
             assertThat(report.resolutionRate()).isGreaterThanOrEqualTo(MIN_RESOLUTION);
             assertThat(elapsed).isLessThan(MAX_DURATION);
-            assertThat(report.heapPeakBytes().orElseThrow()).isLessThan(MAX_HEAP);
+            assertThat(Runtime.getRuntime().maxMemory())
+                    .as("the netspring JVM must be capped at the 2 GB budget for READY to prove the bind fits it")
+                    .isLessThanOrEqualTo(MAX_HEAP);
+            assertThat(report.heapPeakBytes()).isPresent();
             assertThat(symbols).isPositive();
             assertThat(references).isGreaterThan(report.callSites());
         }

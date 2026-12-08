@@ -23,10 +23,11 @@ import java.util.function.Function;
  * The call graph of one commit, read edge by edge from {@link CodeFacts} (DESIGN §9.4).
  *
  * <ul>
- *   <li>A <b>call edge</b> is a {@code CALL}, {@code CONSTRUCTOR_CALL} or {@code METHOD_REF} reference.
+ *   <li>A <b>call edge</b> is a {@code CALL}, {@code SUPER_CALL}, {@code CONSTRUCTOR_CALL} or {@code METHOD_REF}
+ *       reference.
  *   <li>A <b>dispatch edge</b> is a call to a method that the callee overrides, directly or transitively, with
  *       confidence {@code DISPATCH} and {@code via} set to the method actually called. Methods outside the index
- *       (JDK and libraries) are not expanded.
+ *       (JDK and libraries) are not expanded, and neither is a {@code SUPER_CALL}, which is bound statically.
  *   <li>A <b>containment edge</b> joins a lambda to the method that contains it ({@code CONTAINS_LAMBDA}), and a
  *       method of an anonymous class to the method that creates the class ({@code CONTAINS_CLASS}). A lambda runs
  *       on behalf of its enclosing method, so containment does not add a level of depth.
@@ -34,12 +35,13 @@ import java.util.function.Function;
  */
 public final class CallGraph {
     /** Reference kinds that are call edges. */
-    public static final Set<ReferenceKind> CALL_KINDS =
-            EnumSet.of(ReferenceKind.CALL, ReferenceKind.CONSTRUCTOR_CALL, ReferenceKind.METHOD_REF);
+    public static final Set<ReferenceKind> CALL_KINDS = EnumSet.of(
+            ReferenceKind.CALL, ReferenceKind.SUPER_CALL, ReferenceKind.CONSTRUCTOR_CALL, ReferenceKind.METHOD_REF);
 
     /** Reference kinds that form the call graph: calls plus containment of lambdas and anonymous classes. */
     public static final Set<ReferenceKind> EDGE_KINDS = EnumSet.of(
             ReferenceKind.CALL,
+            ReferenceKind.SUPER_CALL,
             ReferenceKind.CONSTRUCTOR_CALL,
             ReferenceKind.METHOD_REF,
             ReferenceKind.CONTAINS_LAMBDA,
@@ -55,6 +57,10 @@ public final class CallGraph {
 
     public CommitSha commit() {
         return commit;
+    }
+
+    public CodeFacts facts() {
+        return facts;
     }
 
     public Optional<SymbolFact> symbol(SymbolId id) {
@@ -74,7 +80,7 @@ public final class CallGraph {
         }
         for (SymbolId overridden : ancestors(callee)) {
             for (ReferenceFact ref : facts.referencesTo(commit, overridden)) {
-                if (CALL_KINDS.contains(ref.kind())) {
+                if (CALL_KINDS.contains(ref.kind()) && ref.kind() != ReferenceKind.SUPER_CALL) {
                     Confidence confidence = weaker(ref.confidence(), Confidence.DISPATCH);
                     sites.add(site(ref, callee, confidence, Optional.of(overridden), depth));
                 }
@@ -107,6 +113,17 @@ public final class CallGraph {
             }
         }
         return sites;
+    }
+
+    /** The symbols a type declares directly (methods, fields, nested types), in source order. */
+    public List<SymbolFact> members(SymbolId type) {
+        Optional<SymbolFact> declared = symbol(type);
+        if (declared.isEmpty()) {
+            return List.of();
+        }
+        return facts.symbolsIn(commit, declared.get().location().path()).stream()
+                .filter(s -> s.enclosing().filter(type::equals).isPresent())
+                .toList();
     }
 
     /**

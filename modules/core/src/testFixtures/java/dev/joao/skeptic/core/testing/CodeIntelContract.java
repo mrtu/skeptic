@@ -170,6 +170,41 @@ public abstract class CodeIntelContract {
     }
 
     @Test
+    void completeAnswersAreNotTruncated() {
+        assertThat(intel.searchCallers(HEAD, s(SQL_SAVE), 8).truncated()).isFalse();
+        assertThat(intel.searchCallers(HEAD, s(SQL_SAVE), 8).sites()).isEqualTo(intel.callers(HEAD, s(SQL_SAVE), 8));
+        assertThat(intel.searchPaths(HEAD, s(MEM_SAVE), 8).truncated()).isFalse();
+        assertThat(intel.searchPaths(HEAD, s(MEM_SAVE), 8).paths())
+                .isEqualTo(intel.pathsToEntryPoints(HEAD, s(MEM_SAVE), 8));
+        assertThat(intel.graphDiff(BASE, HEAD, Optional.empty()).complete()).isTrue();
+    }
+
+    @Test
+    void aSuperCallIsNeverExpandedToOverrides() {
+        // SqlStore#save calls super.save() on a base class that MemStore also extends
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        String base = "x.BaseStore#save()";
+        facts.at(HEAD)
+                .type("x.BaseStore", "BaseStore.java", 1, 5)
+                .method(base, "BaseStore.java", 2, 4)
+                .type("x.SqlStore", "SqlStore.java", 1, 5)
+                .method(SQL_SAVE, "SqlStore.java", 2, 4)
+                .type("x.MemStore", "MemStore.java", 1, 5)
+                .method(MEM_SAVE, "MemStore.java", 2, 4)
+                .override(SQL_SAVE, base)
+                .override(MEM_SAVE, base)
+                .superCall(SQL_SAVE, base, "SqlStore.java", 3)
+                .superCall(MEM_SAVE, base, "MemStore.java", 3);
+        CodeIntel withSuper = intel(facts);
+        assertThat(withSuper.callers(HEAD, s(MEM_SAVE), 3)).isEmpty();
+        assertThat(withSuper.callers(HEAD, s(base), 1))
+                .extracting(CallSite::caller, CallSite::kind, CallSite::confidence)
+                .containsExactly(
+                        tuple(s(MEM_SAVE), ReferenceKind.SUPER_CALL, Confidence.RESOLVED),
+                        tuple(s(SQL_SAVE), ReferenceKind.SUPER_CALL, Confidence.RESOLVED));
+    }
+
+    @Test
     void pathThroughLambdaToEntryPoint() {
         // Add a lambda that calls HELPER
         InMemoryCodeFacts facts = new InMemoryCodeFacts();

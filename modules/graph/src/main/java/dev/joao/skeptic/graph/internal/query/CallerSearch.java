@@ -23,7 +23,8 @@ import java.util.Set;
  *       wins, then the first by path and line.
  *   <li>Entry points are kept but not searched further. Every other symbol is searched at most once, so cycles
  *       end.
- *   <li>The search stops after {@code maxCallers} callers, and reports that it was truncated.
+ *   <li>The search keeps at most {@code maxCallers} callers and stops as soon as one more would not fit, so the
+ *       cap bounds the calls made to the facts as well as the output. It then reports that it was truncated.
  * </ul>
  */
 public final class CallerSearch {
@@ -46,11 +47,13 @@ public final class CallerSearch {
      * The outcome of a search.
      *
      * @param sites one call site per caller, by depth, then path, line and caller
-     * @param truncated true when the search stopped at its caller limit
+     * @param truncated true when the search stopped at its caller limit with more callers left
+     * @param frontier the callers found at the last depth searched, not yet searched themselves
      */
-    public record Result(SymbolId target, List<CallSite> sites, boolean truncated) {
+    public record Result(SymbolId target, List<CallSite> sites, boolean truncated, List<SymbolId> frontier) {
         public Result {
             sites = List.copyOf(sites);
+            frontier = List.copyOf(frontier);
         }
     }
 
@@ -60,43 +63,38 @@ public final class CallerSearch {
         Set<SymbolId> searched = new HashSet<>(Set.of(target));
         List<SymbolId> frontier = List.of(target);
         for (int d = 1; d <= depth && !frontier.isEmpty(); d++) {
-            Map<SymbolId, CallSite> level = new HashMap<>();
+            Level level = new Level(found, maxCallers - found.size());
             for (SymbolId node : frontier) {
-                for (CallSite site : graph.callsInto(node, d)) {
-                    offer(level, found, site);
+                if (!level.offerAll(graph.callsInto(node, d))) {
+                    break;
                 }
             }
-            if (d == 1) {
-                for (CallSite site : graph.containersOf(target, d)) {
-                    offer(level, found, site);
-                }
+            if (d == 1 && !level.truncated) {
+                level.offerAll(graph.containersOf(target, d));
             }
-            closeOverContainers(graph, level, found, entryPoints, d);
+            if (!level.truncated) {
+                closeOverContainers(graph, level, entryPoints, d);
+            }
 
-            List<CallSite> ordered = level.values().stream().sorted(ORDER).toList();
             List<SymbolId> next = new ArrayList<>();
-            for (CallSite site : ordered) {
-                if (found.size() >= maxCallers) {
-                    return new Result(target, List.copyOf(found.values()), true);
-                }
+            for (CallSite site : level.sites.values().stream().sorted(ORDER).toList()) {
                 found.put(site.caller(), site);
                 if (!entryPoints.contains(site.caller()) && searched.add(site.caller())) {
                     next.add(site.caller());
                 }
             }
+            if (level.truncated) {
+                return new Result(target, List.copyOf(found.values()), true, List.of());
+            }
             frontier = next;
         }
-        return new Result(target, List.copyOf(found.values()), false);
+        return new Result(target, List.copyOf(found.values()), false, frontier);
     }
 
-    /** Adds the containers of every caller in {@code level}, transitively, at the same depth. */
-    private static void closeOverContainers(
-            CallGraph graph,
-            Map<SymbolId, CallSite> level,
-            Map<SymbolId, CallSite> found,
-            Set<SymbolId> entryPoints,
-            int depth) {
-        Deque<SymbolId> work = new ArrayDeque<>(level.keySet().stream().sorted().toList());
+    /** Adds the containers of every caller in {@code level}, transitively, at the same depth, within its room. */
+    private static void closeOverContainers(CallGraph graph, Level level, Set<SymbolId> entryPoints, int depth) {
+        Deque<SymbolId> work =
+                new ArrayDeque<>(level.sites.keySet().stream().sorted().toList());
         Set<SymbolId> closed = new HashSet<>();
         while (!work.isEmpty()) {
             SymbolId caller = work.removeFirst();
@@ -104,26 +102,58 @@ public final class CallerSearch {
                 continue;
             }
             for (CallSite site : graph.containersOf(caller, depth)) {
-                if (offer(level, found, site)) {
+                boolean known = level.sites.containsKey(site.caller());
+                if (!level.offer(site)) {
+                    return;
+                }
+                if (!known && level.sites.containsKey(site.caller())) {
                     work.addLast(site.caller());
                 }
             }
         }
     }
 
-    /** Keeps {@code site} if its caller is new, or if it beats the caller's site at this level. */
-    private static boolean offer(Map<SymbolId, CallSite> level, Map<SymbolId, CallSite> found, CallSite site) {
-        if (found.containsKey(site.caller())) {
-            return false;
+    /** The callers found at one depth, at most {@code room} of them. */
+    private static final class Level {
+        final Map<SymbolId, CallSite> sites = new HashMap<>();
+        final Map<SymbolId, CallSite> found;
+        final int room;
+        boolean truncated;
+
+        Level(Map<SymbolId, CallSite> found, int room) {
+            this.found = found;
+            this.room = room;
         }
-        CallSite current = level.get(site.caller());
-        if (current == null) {
-            level.put(site.caller(), site);
+
+        /**
+         * Offers every site, keeping the best site per caller. A new caller beyond the room marks the level
+         * truncated, and the rest of the list only improves callers already kept. Returns false when truncated.
+         */
+        boolean offerAll(List<CallSite> candidates) {
+            for (CallSite site : candidates) {
+                offer(site);
+            }
+            return !truncated;
+        }
+
+        /** Keeps {@code site} if its caller is new and fits, or if it beats the caller's site. False when full. */
+        boolean offer(CallSite site) {
+            if (found.containsKey(site.caller())) {
+                return !truncated;
+            }
+            CallSite current = sites.get(site.caller());
+            if (current != null) {
+                if (PREFERENCE.compare(site, current) < 0) {
+                    sites.put(site.caller(), site);
+                }
+                return !truncated;
+            }
+            if (sites.size() >= room) {
+                truncated = true;
+                return false;
+            }
+            sites.put(site.caller(), site);
             return true;
         }
-        if (PREFERENCE.compare(site, current) < 0) {
-            level.put(site.caller(), site);
-        }
-        return false;
     }
 }

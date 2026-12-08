@@ -85,6 +85,42 @@ class NavigationTest {
     }
 
     @Test
+    void theDeclarationAroundHonoursTheColumnOnASharedLine() {
+        // Two lambdas on line 4 of run(): columns 10 to 19 and 25 to 39
+        SymbolFact first = lambda(RUN + "$lambda1");
+        SymbolFact second = lambda(RUN + "$lambda2");
+        at.symbol(first, 10, 20).symbol(second, 25, 40);
+
+        assertThat(intel.definition(C, DOC, 4, 9)).map(SymbolFact::id).contains(s(RUN));
+        assertThat(intel.definition(C, DOC, 4, 10)).map(SymbolFact::id).contains(first.id());
+        assertThat(intel.definition(C, DOC, 4, 19)).map(SymbolFact::id).contains(first.id());
+        assertThat(intel.definition(C, DOC, 4, 20)).map(SymbolFact::id).contains(s(RUN));
+        assertThat(intel.definition(C, DOC, 4, 30)).map(SymbolFact::id).contains(second.id());
+        assertThat(intel.definition(C, DOC, 4, 40)).map(SymbolFact::id).contains(s(RUN));
+    }
+
+    private static SymbolFact lambda(String id) {
+        return new SymbolFact(
+                s(id),
+                SymbolKind.LAMBDA,
+                "lambda",
+                "() ->",
+                Optional.empty(),
+                new SourceLocation(DOC, LineRange.of(4, 4)),
+                new NamePosition(4, 1, 2),
+                Optional.of(s(RUN)),
+                Set.of(),
+                List.of());
+    }
+
+    @Test
+    void anUnknownSymbolIsAbsentRatherThanNull() {
+        assertThat(facts.symbol(C, s("x.Nope"))).isEmpty();
+        assertThat(facts.symbol(D, s(RUN))).isEmpty();
+        assertThat(facts.symbol(C, s(RUN))).isPresent();
+    }
+
+    @Test
     void nothingOutsideAnyDeclarationOrCommit() {
         assertThat(intel.definition(C, DOC, 30, 1)).isEmpty();
         assertThat(intel.definition(C, RepoPath.of("Other.java"), 5, 9)).isEmpty();

@@ -21,9 +21,18 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The commit lifecycle in {@code index.db}: a run starts {@code INDEXING}, then becomes {@code READY} or
- * {@code FAILED}. Starting a commit again replaces whatever an earlier run left. Pruning keeps only the commits the
- * caller names (DESIGN §12: master's latest two, the overlay commit, and the heads and bases of open PRs).
+ * The commit lifecycle in {@code index.db}. Each run has its own row: it starts {@code INDEXING}, then becomes
+ * {@code READY} or {@code FAILED}.
+ *
+ * <ul>
+ *   <li>A re-index of a {@code READY} commit runs beside it, and replaces it only when the new run is
+ *       {@code READY}. A failed re-index keeps the earlier facts readable.
+ *   <li>A commit's status is its {@code READY} run if it has one, or else its latest run.
+ *   <li>Pruning keeps the commits the caller names (DESIGN §12: master's latest two, the overlay commit, and the
+ *       heads and bases of open PRs), and never touches a run that is indexing.
+ *   <li>Row ids are never reused, so a writer that outlives its row can never write into another commit.
+ *       {@link #ready} and {@link #failed} on a row that is gone drop the run's rows and return.
+ * </ul>
  *
  * <p>One run per commit at a time: the caller (the index job) serialises runs.
  */
@@ -31,6 +40,10 @@ public final class IndexStore {
 
     private static final List<String> COMMIT_TABLES =
             List.of("reference", "symbol", "override", "entry_point", "compile_error", "name", "file");
+
+    /** The run whose status a commit shows: its ready run, or else its latest. */
+    private static final String CURRENT_RUN =
+            "SELECT id FROM commit_index WHERE sha = ? ORDER BY status = 'READY' DESC, id DESC LIMIT 1";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
@@ -41,14 +54,21 @@ public final class IndexStore {
         this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
-    /** Starts a run: drops any earlier rows of the commit and records it as indexing. Returns its row id. */
+    /**
+     * Starts a run and records it as indexing. Drops the commit's earlier failed or unfinished runs, and keeps a
+     * ready one until this run is ready. Returns the run's row id.
+     */
     public long begin(CommitSha commit, Instant startedAt) {
         Long id = transactions.execute(status -> {
-            deleteCommit(commit);
+            jdbc.sql("SELECT id FROM commit_index WHERE sha = ? AND status <> 'READY'")
+                    .param(commit.hex())
+                    .query(Long.class)
+                    .list()
+                    .forEach(this::deleteRun);
             jdbc.sql("INSERT INTO commit_index (sha, status, started_at) VALUES (?, 'INDEXING', ?)")
                     .params(commit.hex(), startedAt.toString())
                     .update();
-            return jdbc.sql("SELECT id FROM commit_index WHERE sha = ?")
+            return jdbc.sql("SELECT max(id) FROM commit_index WHERE sha = ? AND status = 'INDEXING'")
                     .param(commit.hex())
                     .query(Long.class)
                     .single();
@@ -76,50 +96,69 @@ public final class IndexStore {
         }
     }
 
+    /** Marks a run ready, replacing every other run of its commit. A run whose row is gone only loses its rows. */
     public void ready(long id, Completion completion, Instant finishedAt) {
-        Instant started = startedAt(id);
-        jdbc.sql("""
-                        UPDATE commit_index SET status = 'READY', files = ?, generated_files = ?, resolution_rate = ?,
-                            call_sites = ?, unresolved_types = ?, missing_artifacts = ?, compile_errors = ?, error = ?,
-                            finished_at = ?, duration_ms = ?, heap_peak_bytes = ?
-                        WHERE id = ?""")
-                .param(1, completion.files())
-                .param(2, completion.generatedFiles())
-                .param(3, completion.resolutionRate())
-                .param(4, completion.callSites())
-                .param(5, json.writeValueAsString(completion.unresolvedTypes()))
-                .param(6, json.writeValueAsString(completion.missingArtifacts()))
-                .param(7, completion.compileErrors())
-                .param(8, completion.note().orElse(null))
-                .param(9, finishedAt.toString())
-                .param(10, Duration.between(started, finishedAt).toMillis())
-                .param(
-                        11,
-                        completion.heapPeakBytes().isPresent()
-                                ? completion.heapPeakBytes().getAsLong()
-                                : null)
-                .param(12, id)
-                .update();
+        transactions.executeWithoutResult(status -> {
+            Optional<Run> run = runRow(id);
+            if (run.isEmpty()) {
+                deleteRun(id);
+                return;
+            }
+            jdbc.sql("SELECT id FROM commit_index WHERE sha = ? AND id <> ?")
+                    .params(run.get().sha(), id)
+                    .query(Long.class)
+                    .list()
+                    .forEach(this::deleteRun);
+            jdbc.sql("""
+                            UPDATE commit_index SET status = 'READY', files = ?, generated_files = ?,
+                                resolution_rate = ?, call_sites = ?, unresolved_types = ?, missing_artifacts = ?,
+                                compile_errors = ?, error = ?, finished_at = ?, duration_ms = ?, heap_peak_bytes = ?
+                            WHERE id = ?""")
+                    .param(1, completion.files())
+                    .param(2, completion.generatedFiles())
+                    .param(3, completion.resolutionRate())
+                    .param(4, completion.callSites())
+                    .param(5, json.writeValueAsString(completion.unresolvedTypes()))
+                    .param(6, json.writeValueAsString(completion.missingArtifacts()))
+                    .param(7, completion.compileErrors())
+                    .param(8, completion.note().orElse(null))
+                    .param(9, finishedAt.toString())
+                    .param(
+                            10,
+                            Duration.between(run.get().startedAt(), finishedAt).toMillis())
+                    .param(
+                            11,
+                            completion.heapPeakBytes().isPresent()
+                                    ? completion.heapPeakBytes().getAsLong()
+                                    : null)
+                    .param(12, id)
+                    .update();
+        });
     }
 
-    /** Marks a run failed and drops its partial rows, keeping the reason. */
+    /**
+     * Marks a run failed and drops its partial rows, keeping the reason. A ready run of the same commit stays. A
+     * run whose row is gone only loses its rows.
+     */
     public void failed(long id, String error, Instant finishedAt) {
-        Instant started = startedAt(id);
         transactions.executeWithoutResult(status -> {
             for (String table : COMMIT_TABLES) {
                 jdbc.sql("DELETE FROM " + table + " WHERE commit_id = ?")
                         .param(id)
                         .update();
             }
-            jdbc.sql("""
-                            UPDATE commit_index SET status = 'FAILED', error = ?, finished_at = ?, duration_ms = ?
-                            WHERE id = ?""")
-                    .params(
-                            error,
-                            finishedAt.toString(),
-                            Duration.between(started, finishedAt).toMillis(),
-                            id)
-                    .update();
+            runRow(id)
+                    .ifPresent(run -> jdbc.sql("""
+                                    UPDATE commit_index SET status = 'FAILED', error = ?, finished_at = ?,
+                                        duration_ms = ?
+                                    WHERE id = ?""")
+                            .params(
+                                    error,
+                                    finishedAt.toString(),
+                                    Duration.between(run.startedAt(), finishedAt)
+                                            .toMillis(),
+                                    id)
+                            .update());
         });
     }
 
@@ -132,61 +171,79 @@ public final class IndexStore {
         return ids.size();
     }
 
+    /** The commit's status run: its ready run, or else its latest. */
     public Optional<IndexReport> report(CommitSha commit) {
-        return jdbc.sql("SELECT * FROM commit_index WHERE sha = ?")
-                .param(commit.hex())
+        return currentRun(commit).flatMap(this::run);
+    }
+
+    /** One run's report, by the row id {@link #begin} returned. */
+    public Optional<IndexReport> run(long id) {
+        return jdbc.sql("SELECT * FROM commit_index WHERE id = ?")
+                .param(id)
                 .query((rs, n) -> report(rs))
                 .optional();
     }
 
-    /** Every recorded commit, any state. */
+    /** Every recorded commit, any state, in the order first recorded. */
     public List<CommitSha> commits() {
-        return jdbc.sql("SELECT sha FROM commit_index ORDER BY id")
+        return jdbc.sql("SELECT sha FROM commit_index GROUP BY sha ORDER BY min(id)")
                 .query((rs, n) -> CommitSha.of(rs.getString(1)))
                 .list();
     }
 
-    /** Deletes every commit not in {@code keep}, with its rows. Returns the commits deleted. */
+    /**
+     * Deletes the runs of every commit not in {@code keep}, with their rows, except runs that are indexing. Returns
+     * the commits that lost a run.
+     */
     public List<CommitSha> prune(Set<CommitSha> keep) {
         Set<CommitSha> kept = new HashSet<>(keep);
-        List<CommitSha> doomed =
-                commits().stream().filter(c -> !kept.contains(c)).toList();
-        doomed.forEach(c -> transactions.executeWithoutResult(status -> deleteCommit(c)));
+        List<CommitSha> doomed = jdbc
+                .sql("SELECT sha FROM commit_index WHERE status <> 'INDEXING' GROUP BY sha ORDER BY min(id)")
+                .query((rs, n) -> CommitSha.of(rs.getString(1)))
+                .list()
+                .stream()
+                .filter(c -> !kept.contains(c))
+                .toList();
+        doomed.forEach(c -> transactions.executeWithoutResult(
+                status -> jdbc.sql("SELECT id FROM commit_index WHERE sha = ? AND status <> 'INDEXING'")
+                        .param(c.hex())
+                        .query(Long.class)
+                        .list()
+                        .forEach(this::deleteRun)));
         return doomed;
     }
 
-    /** The first {@code limit} compile errors of a commit, by path and line. */
+    /** The first {@code limit} compile errors of a commit's status run, by path and line. */
     public List<CompileError> compileErrors(CommitSha commit, int limit) {
-        return jdbc.sql("""
-                        SELECT f.path, e.line, e.message FROM compile_error e
-                        JOIN commit_index c ON c.id = e.commit_id
-                        JOIN file f ON f.commit_id = e.commit_id AND f.id = e.file_id
-                        WHERE c.sha = ? ORDER BY f.path, e.line LIMIT ?""")
-                .params(commit.hex(), limit)
-                .query((rs, n) -> new CompileError(RepoPath.of(rs.getString(1)), rs.getInt(2), rs.getString(3)))
-                .list();
+        return currentRun(commit)
+                .map(id -> jdbc.sql("""
+                                SELECT f.path, e.line, e.message FROM compile_error e
+                                JOIN file f ON f.commit_id = e.commit_id AND f.id = e.file_id
+                                WHERE e.commit_id = ? ORDER BY f.path, e.line LIMIT ?""")
+                        .params(id, limit)
+                        .query((rs, n) -> new CompileError(RepoPath.of(rs.getString(1)), rs.getInt(2), rs.getString(3)))
+                        .list())
+                .orElse(List.of());
     }
 
-    private void deleteCommit(CommitSha commit) {
-        Optional<Long> id = jdbc.sql("SELECT id FROM commit_index WHERE sha = ?")
-                .param(commit.hex())
-                .query(Long.class)
-                .optional();
-        id.ifPresent(i -> {
-            for (String table : COMMIT_TABLES) {
-                jdbc.sql("DELETE FROM " + table + " WHERE commit_id = ?")
-                        .param(i)
-                        .update();
-            }
-            jdbc.sql("DELETE FROM commit_index WHERE id = ?").param(i).update();
-        });
+    private Optional<Long> currentRun(CommitSha commit) {
+        return jdbc.sql(CURRENT_RUN).param(commit.hex()).query(Long.class).optional();
     }
 
-    private Instant startedAt(long id) {
-        return Instant.parse(jdbc.sql("SELECT started_at FROM commit_index WHERE id = ?")
+    private record Run(String sha, Instant startedAt) {}
+
+    private Optional<Run> runRow(long id) {
+        return jdbc.sql("SELECT sha, started_at FROM commit_index WHERE id = ?")
                 .param(id)
-                .query(String.class)
-                .single());
+                .query((rs, n) -> new Run(rs.getString(1), Instant.parse(rs.getString(2))))
+                .optional();
+    }
+
+    private void deleteRun(long id) {
+        for (String table : COMMIT_TABLES) {
+            jdbc.sql("DELETE FROM " + table + " WHERE commit_id = ?").param(id).update();
+        }
+        jdbc.sql("DELETE FROM commit_index WHERE id = ?").param(id).update();
     }
 
     private IndexReport report(ResultSet rs) throws SQLException {

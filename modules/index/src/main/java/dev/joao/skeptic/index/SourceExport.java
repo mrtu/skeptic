@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Writes the files an index run reads, every {@code .java} file and {@code maven_install.json}, from git objects into
@@ -17,11 +18,25 @@ public final class SourceExport {
 
     private SourceExport() {}
 
-    /** Returns the number of files written. */
+    /**
+     * Returns the number of files written.
+     *
+     * @throws IllegalStateException when the listing has no {@code .java} file, or a listed one cannot be read.
+     *     {@link GitObjects#files} answers an empty list when {@code git ls-tree} fails or times out, and an index
+     *     of nothing would read as a commit without callers (I-7)
+     */
     public static int export(GitObjects git, CommitSha commit, Path dir) {
+        List<RepoPath> sources = git.files(commit, "**/*.java");
+        if (sources.isEmpty()) {
+            throw new IllegalStateException("No .java files listed at " + commit.shortHex()
+                    + ": the listing failed, or the commit has no Java to index.");
+        }
         int written = 0;
-        for (RepoPath path : git.files(commit, "**/*.java")) {
-            written += write(git, commit, path, dir);
+        for (RepoPath path : sources) {
+            if (write(git, commit, path, dir) == 0) {
+                throw new IllegalStateException("Cannot read " + path + " at " + commit.shortHex() + ".");
+            }
+            written++;
         }
         written += write(git, commit, RepoPath.of("maven_install.json"), dir);
         return written;

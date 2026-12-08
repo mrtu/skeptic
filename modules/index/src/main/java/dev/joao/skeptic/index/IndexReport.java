@@ -20,7 +20,8 @@ import java.util.OptionalLong;
  * @param missingArtifacts {@code maven_install.json} artefacts whose jar the Bazel cache doesn't hold
  * @param compileErrors compile errors JDT reported, including generator gaps such as gRPC stubs
  * @param error why the run failed, or a note on a degraded run (no generation, no classpath)
- * @param heapPeakBytes the sum of heap pool peaks during the bind, as S1 measured it
+ * @param heapPeakBytes the highest heap in use sampled during the bind, uncollected garbage and other work in the JVM
+ *     included. Never above {@code -Xmx}, unlike S1's sum of pool peaks
  */
 public record IndexReport(
         CommitSha commit,

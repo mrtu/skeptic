@@ -3,6 +3,7 @@ package dev.joao.skeptic.graph.internal.paths;
 import dev.joao.skeptic.core.code.CallSite;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointFact;
+import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.graph.internal.query.CallerSearch;
@@ -30,7 +31,8 @@ public final class EntryPaths {
 
     private EntryPaths() {}
 
-    public static List<EntryPath> from(CallerSearch.Result search, List<EntryPointFact> entryPoints, int maxPaths) {
+    /** The paths, sorted shortest first and cut at {@code maxPaths}, truncated when cut or when the search was. */
+    public static PathResult from(CallerSearch.Result search, List<EntryPointFact> entryPoints, int maxPaths) {
         Map<SymbolId, CallSite> siteOf = new HashMap<>();
         for (CallSite site : search.sites()) {
             siteOf.put(site.caller(), site);
@@ -44,7 +46,8 @@ public final class EntryPaths {
                 paths.add(new EntryPath(entryPoint, stepsDown(symbol, search.target(), siteOf)));
             }
         }
-        return paths.stream().sorted(ORDER).limit(maxPaths).toList();
+        return new PathResult(
+                paths.stream().sorted(ORDER).limit(maxPaths).toList(), search.truncated() || paths.size() > maxPaths);
     }
 
     private static List<CallSite> stepsDown(SymbolId from, SymbolId target, Map<SymbolId, CallSite> siteOf) {

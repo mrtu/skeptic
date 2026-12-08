@@ -333,12 +333,13 @@ class JavaIndexerTest {
     }
 
     @Test
-    void indexesAnEmptyTree() throws IOException {
+    void failsATreeWithoutJavaFilesSoItNeverReadsAsAnIndexWithNoCallers() throws IOException {
         Path empty = Files.createDirectories(temp.resolve("empty"));
+        IndexFixture.write(empty.resolve("README.md"), "no code");
         IndexReport report = fixture.jdkOnly().index(ONE, empty);
-        assertThat(report.state()).isEqualTo(IndexStatus.State.READY);
+        assertThat(report.state()).isEqualTo(IndexStatus.State.FAILED);
+        assertThat(report.error()).hasValueSatisfying(e -> assertThat(e).contains("No .java files"));
         assertThat(report.files()).isZero();
-        assertThat(report.resolutionRate()).isEqualTo(1.0);
         try (Stream<SymbolFact> symbols = fixture.facts().symbols(ONE)) {
             assertThat(symbols).isEmpty();
         }

@@ -165,6 +165,109 @@ class IndexStoreTest {
     }
 
     @Test
+    void pruneNeverTouchesACommitThatIsIndexing() {
+        fixture.index(A, SOURCE);
+        long id = store.begin(B, Instant.EPOCH);
+        fixture.database
+                .jdbc()
+                .sql("INSERT INTO name (commit_id, id, value) VALUES (?, 1, 'x')")
+                .param(id)
+                .update();
+
+        assertThat(store.prune(Set.of())).containsExactly(A);
+
+        assertThat(store.commits()).containsExactly(B);
+        assertThat(rows("name")).isEqualTo(1);
+        store.ready(id, completion(), Instant.EPOCH.plusSeconds(1));
+        assertThat(store.report(B).orElseThrow().state()).isEqualTo(IndexStatus.State.READY);
+    }
+
+    @Test
+    void readyAndFailedTolerateARowDeletedUnderThem() {
+        long id = store.begin(A, Instant.EPOCH);
+        fixture.database
+                .jdbc()
+                .sql("INSERT INTO name (commit_id, id, value) VALUES (?, 1, 'x')")
+                .param(id)
+                .update();
+        fixture.database.jdbc().sql("DELETE FROM commit_index").update();
+
+        store.ready(id, completion(), Instant.EPOCH.plusSeconds(1));
+        store.failed(id, "late", Instant.EPOCH.plusSeconds(1));
+
+        assertThat(store.report(A)).isEmpty();
+        assertThat(rows("name")).as("the orphan rows go").isZero();
+    }
+
+    @Test
+    void rowIdsAreNeverReused() {
+        long first = store.begin(A, Instant.EPOCH);
+        store.prune(Set.of());
+        store.failed(first, "stopped", Instant.EPOCH);
+        store.prune(Set.of());
+        long second = store.begin(B, Instant.EPOCH);
+        assertThat(second).isGreaterThan(first);
+    }
+
+    @Test
+    void aReindexReplacesTheReadyCommitOnlyWhenItIsReady() {
+        fixture.index(A, SOURCE);
+        long id = store.begin(A, Instant.EPOCH.plusSeconds(10));
+
+        // The earlier facts stay readable while the new run indexes
+        assertThat(fixture.facts().status(A))
+                .hasValueSatisfying(s -> assertThat(s.state()).isEqualTo(IndexStatus.State.READY));
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()"))).isPresent();
+
+        store.failed(id, "boom", Instant.EPOCH.plusSeconds(11));
+
+        assertThat(fixture.facts().status(A))
+                .hasValueSatisfying(s -> assertThat(s.state()).isEqualTo(IndexStatus.State.READY));
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()"))).isPresent();
+        assertThat(store.commits()).containsExactly(A);
+
+        long again = store.begin(A, Instant.EPOCH.plusSeconds(20));
+        store.ready(again, completion(), Instant.EPOCH.plusSeconds(21));
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()")))
+                .as("the new run has no rows")
+                .isEmpty();
+        assertThat(store.report(A).orElseThrow().files()).isEqualTo(4);
+        assertThat(fixture.database
+                        .jdbc()
+                        .sql("SELECT count(*) FROM commit_index")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(1);
+        assertThat(rows("symbol")).isZero();
+    }
+
+    @Test
+    void aFailedReindexOfAGoodCommitKeepsItsFactsThroughTheIndexer() {
+        fixture.index(A, SOURCE);
+        Path bad = fixture.tree("bad", Map.of("maven_install.json", "{not json", "p/Q.java", "package p; class Q {}"));
+        IndexReport report = fixture.indexer(
+                        new IndexerConfig(
+                                temp.resolve("work"),
+                                Optional.of(temp.resolve("cache")),
+                                Optional.empty(),
+                                IndexerConfig.runningJavac(),
+                                "21",
+                                Duration.ofMinutes(5)),
+                        new dev.joao.skeptic.core.testing.ScriptedProcessRunner())
+                .index(A, bad);
+
+        assertThat(report.state()).isEqualTo(IndexStatus.State.FAILED);
+        assertThat(report.error()).hasValueSatisfying(e -> assertThat(e).contains("Malformed"));
+        assertThat(fixture.facts().status(A))
+                .hasValueSatisfying(s -> assertThat(s.state()).isEqualTo(IndexStatus.State.READY));
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()"))).isPresent();
+    }
+
+    private static IndexStore.Completion completion() {
+        return new IndexStore.Completion(4, 0, 1.0, 0, Map.of(), List.of(), 0, Optional.empty(), OptionalLong.empty());
+    }
+
+    @Test
     void compileErrorsAreListedByPathAndLine() {
         fixture.index(
                 A,

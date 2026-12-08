@@ -1,10 +1,12 @@
 package dev.joao.skeptic.core.testing;
 
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.Hover;
+import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -23,10 +25,10 @@ import java.util.Set;
 public final class StubCodeIntel implements CodeIntel {
     private final Map<String, SymbolFact> definitions = new HashMap<>();
     private final Map<SymbolId, List<ReferenceFact>> references = new HashMap<>();
-    private final Map<SymbolId, List<CallSite>> callers = new HashMap<>();
+    private final Map<SymbolId, CallerResult> callers = new HashMap<>();
     private final Map<SymbolId, List<CallSite>> callees = new HashMap<>();
     private final Map<SymbolId, List<SymbolFact>> overrides = new HashMap<>();
-    private final Map<SymbolId, List<EntryPath>> paths = new HashMap<>();
+    private final Map<SymbolId, PathResult> paths = new HashMap<>();
     private GraphDiff graphDiff = new GraphDiff(Set.of(), Set.of());
 
     public StubCodeIntel definitionAt(RepoPath path, int line, SymbolFact fact) {
@@ -40,6 +42,11 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     public StubCodeIntel callers(SymbolId symbol, List<CallSite> value) {
+        return callers(symbol, new CallerResult(value, false));
+    }
+
+    /** Canned callers that may be marked truncated. */
+    public StubCodeIntel callers(SymbolId symbol, CallerResult value) {
         callers.put(symbol, value);
         return this;
     }
@@ -55,6 +62,11 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     public StubCodeIntel paths(SymbolId symbol, List<EntryPath> value) {
+        return paths(symbol, new PathResult(value, false));
+    }
+
+    /** Canned paths that may be marked truncated. */
+    public StubCodeIntel paths(SymbolId symbol, PathResult value) {
         paths.put(symbol, value);
         return this;
     }
@@ -80,10 +92,10 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     @Override
-    public List<CallSite> callers(CommitSha commit, SymbolId symbol, int depth) {
-        return callers.getOrDefault(symbol, List.of()).stream()
-                .filter(c -> c.depth() <= depth)
-                .toList();
+    public CallerResult searchCallers(CommitSha commit, SymbolId symbol, int depth) {
+        CallerResult canned = callers.getOrDefault(symbol, new CallerResult(List.of(), false));
+        return new CallerResult(
+                canned.sites().stream().filter(c -> c.depth() <= depth).toList(), canned.truncated());
     }
 
     @Override
@@ -97,8 +109,8 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     @Override
-    public List<EntryPath> pathsToEntryPoints(CommitSha commit, SymbolId symbol, int maxDepth) {
-        return paths.getOrDefault(symbol, List.of());
+    public PathResult searchPaths(CommitSha commit, SymbolId symbol, int maxDepth) {
+        return paths.getOrDefault(symbol, new PathResult(List.of(), false));
     }
 
     @Override

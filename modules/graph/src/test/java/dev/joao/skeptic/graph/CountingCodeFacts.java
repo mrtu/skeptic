@@ -1,0 +1,126 @@
+package dev.joao.skeptic.graph;
+
+import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.EntryPointFact;
+import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.ReferenceFact;
+import dev.joao.skeptic.core.code.SymbolFact;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+
+/** {@link CodeFacts} that counts the calls made to it, to check how much work a query does. */
+final class CountingCodeFacts implements CodeFacts {
+    private final CodeFacts facts;
+    private final Map<String, Integer> calls = new ConcurrentHashMap<>();
+
+    CountingCodeFacts(CodeFacts facts) {
+        this.facts = facts;
+    }
+
+    int calls() {
+        return calls.values().stream().mapToInt(Integer::intValue).sum();
+    }
+
+    int calls(String method) {
+        return calls.getOrDefault(method, 0);
+    }
+
+    void reset() {
+        calls.clear();
+    }
+
+    private void count(String method) {
+        calls.merge(method, 1, Integer::sum);
+    }
+
+    @Override
+    public Optional<IndexStatus> status(CommitSha commit) {
+        count("status");
+        return facts.status(commit);
+    }
+
+    @Override
+    public Optional<SymbolFact> symbol(CommitSha commit, SymbolId id) {
+        count("symbol");
+        return facts.symbol(commit, id);
+    }
+
+    @Override
+    public Optional<SymbolId> symbolAt(CommitSha commit, RepoPath path, int line, int column) {
+        count("symbolAt");
+        return facts.symbolAt(commit, path, line, column);
+    }
+
+    @Override
+    public Optional<ReferenceFact> referenceAt(CommitSha commit, RepoPath path, int line, int column) {
+        count("referenceAt");
+        return facts.referenceAt(commit, path, line, column);
+    }
+
+    @Override
+    public List<ReferenceFact> referencesIn(CommitSha commit, RepoPath path) {
+        count("referencesIn");
+        return facts.referencesIn(commit, path);
+    }
+
+    @Override
+    public List<SymbolFact> symbolsIn(CommitSha commit, RepoPath path) {
+        count("symbolsIn");
+        return facts.symbolsIn(commit, path);
+    }
+
+    @Override
+    public Stream<SymbolFact> symbols(CommitSha commit) {
+        count("symbols");
+        return facts.symbols(commit);
+    }
+
+    @Override
+    public Stream<ReferenceFact> references(CommitSha commit) {
+        count("references");
+        return facts.references(commit);
+    }
+
+    @Override
+    public List<SymbolFact> search(CommitSha commit, String query, int limit) {
+        count("search");
+        return facts.search(commit, query, limit);
+    }
+
+    @Override
+    public List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id) {
+        count("referencesTo");
+        return facts.referencesTo(commit, id);
+    }
+
+    @Override
+    public List<ReferenceFact> referencesFrom(CommitSha commit, SymbolId id) {
+        count("referencesFrom");
+        return facts.referencesFrom(commit, id);
+    }
+
+    @Override
+    public Set<SymbolId> overriddenBy(CommitSha commit, SymbolId id) {
+        count("overriddenBy");
+        return facts.overriddenBy(commit, id);
+    }
+
+    @Override
+    public Set<SymbolId> overrides(CommitSha commit, SymbolId id) {
+        count("overrides");
+        return facts.overrides(commit, id);
+    }
+
+    @Override
+    public List<EntryPointFact> entryPoints(CommitSha commit) {
+        count("entryPoints");
+        return facts.entryPoints(commit);
+    }
+}

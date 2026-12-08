@@ -131,7 +131,9 @@ class PathsAndDiffTest {
     void diffAgainstACommitThatIsNotIndexedIsEmpty() {
         facts.at(BASE).call("x.A#a()", "x.B#b()", "A.java", 3);
         CommitSha missing = CommitSha.of("f".repeat(40));
-        assertThat(intel.graphDiff(BASE, missing, Optional.empty())).isEqualTo(new GraphDiff(Set.of(), Set.of()));
-        assertThat(intel.graphDiff(missing, BASE, Optional.empty())).isEqualTo(new GraphDiff(Set.of(), Set.of()));
+        assertThat(intel.graphDiff(BASE, missing, Optional.empty()))
+                .isEqualTo(new GraphDiff(Set.of(), Set.of(), false, Set.of(missing)));
+        assertThat(intel.graphDiff(missing, BASE, Optional.empty()))
+                .isEqualTo(new GraphDiff(Set.of(), Set.of(), false, Set.of(missing)));
     }
 }

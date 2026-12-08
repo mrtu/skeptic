@@ -24,9 +24,15 @@ public interface CodeIntel {
     /**
      * Callers breadth first up to {@code depth}, stopping at entry points. A call to {@code T.m} counts as
      * a possible call to every netspring override of {@code m} below {@code T}, with {@code via = T.m} and
-     * confidence {@code DISPATCH}. Each caller appears once, at its smallest depth.
+     * confidence {@code DISPATCH}. A {@code SUPER_CALL} is never expanded. Each caller appears once, at its smallest
+     * depth.
      */
-    List<CallSite> callers(CommitSha commit, SymbolId symbol, int depth);
+    default List<CallSite> callers(CommitSha commit, SymbolId symbol, int depth) {
+        return searchCallers(commit, symbol, depth).sites();
+    }
+
+    /** {@link #callers}, and whether the search stopped at its result limit before finding every caller. */
+    CallerResult searchCallers(CommitSha commit, SymbolId symbol, int depth);
 
     /** Direct callees, including method references, in source order. */
     List<CallSite> callees(CommitSha commit, SymbolId symbol);
@@ -35,10 +41,18 @@ public interface CodeIntel {
     List<SymbolFact> overrides(CommitSha commit, SymbolId symbol);
 
     /** One shortest path per reachable entry point, searching callers up to {@code maxDepth}. */
-    List<EntryPath> pathsToEntryPoints(CommitSha commit, SymbolId symbol, int maxDepth);
+    default List<EntryPath> pathsToEntryPoints(CommitSha commit, SymbolId symbol, int maxDepth) {
+        return searchPaths(commit, symbol, maxDepth).paths();
+    }
+
+    /** {@link #pathsToEntryPoints}, and whether the search stopped at a limit before it was exhaustive. */
+    PathResult searchPaths(CommitSha commit, SymbolId symbol, int maxDepth);
 
     /**
-     * Edges added and removed between two commits. With a symbol, only edges from or to that symbol.
+     * Edges added and removed between two commits. With a symbol, only edges from or to that symbol. An edge from
+     * a lambda or an anonymous class counts as from the nearest named method around it, so inserting a lambda
+     * does not renumber unchanged edges. When either commit is not {@code READY} the sets are empty and
+     * {@link GraphDiff#notReady} names it.
      */
     GraphDiff graphDiff(CommitSha base, CommitSha head, Optional<SymbolId> symbol);
 }

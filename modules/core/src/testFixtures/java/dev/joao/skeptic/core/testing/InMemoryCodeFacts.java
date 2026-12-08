@@ -66,16 +66,26 @@ public final class InMemoryCodeFacts implements CodeFacts {
 
     @Override
     public Optional<SymbolFact> symbol(CommitSha commit, SymbolId id) {
-        return facts(commit).map(f -> f.symbols.get(id));
+        return facts(commit).flatMap(f -> Optional.ofNullable(f.symbols.get(id)));
     }
 
+    /**
+     * The innermost symbol around the position: the fewest lines, then the latest start. A symbol added with
+     * columns ({@link CommitFacts#symbol(SymbolFact, int, int)}) contains a position on its first line from its
+     * start column, and on its last line before its end column. Others cover their lines whole.
+     */
     @Override
     public Optional<SymbolId> symbolAt(CommitSha commit, RepoPath path, int line, int column) {
         return facts(commit)
                 .flatMap(f -> f.symbols.values().stream()
-                        .filter(s -> s.location().path().equals(path)
-                                && s.location().lines().contains(line))
-                        .min(Comparator.comparingInt(s -> s.location().lines().length()))
+                        .filter(s -> s.location().path().equals(path) && f.contains(s, line, column))
+                        .min(Comparator.<SymbolFact>comparingInt(
+                                        s -> s.location().lines().length())
+                                .thenComparing(Comparator.<SymbolFact>comparingInt(
+                                                s -> s.location().lines().start())
+                                        .reversed())
+                                .thenComparing(Comparator.<SymbolFact>comparingInt(f::startColumn)
+                                        .reversed()))
                         .map(SymbolFact::id));
     }
 
@@ -183,6 +193,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
     public static final class CommitFacts {
         private final CommitSha commit;
         private final Map<SymbolId, SymbolFact> symbols = new LinkedHashMap<>();
+        private final Map<SymbolId, int[]> columns = new HashMap<>();
         private final List<ReferenceFact> references = new ArrayList<>();
         private final Map<SymbolId, List<SymbolId>> overrides = new HashMap<>();
         private final List<EntryPointFact> entryPoints = new ArrayList<>();
@@ -197,7 +208,35 @@ public final class InMemoryCodeFacts implements CodeFacts {
 
         public CommitFacts symbol(SymbolFact fact) {
             symbols.put(fact.id(), fact);
+            columns.remove(fact.id());
             return this;
+        }
+
+        /**
+         * A symbol whose declaration starts at {@code startColumn} on its first line and ends before
+         * {@code endColumn} on its last, as the index records it. Columns are 1-based.
+         */
+        public CommitFacts symbol(SymbolFact fact, int startColumn, int endColumn) {
+            symbols.put(fact.id(), fact);
+            columns.put(fact.id(), new int[] {startColumn, endColumn});
+            return this;
+        }
+
+        private int startColumn(SymbolFact fact) {
+            int[] range = columns.get(fact.id());
+            return range == null ? 1 : range[0];
+        }
+
+        private boolean contains(SymbolFact fact, int line, int column) {
+            LineRange lines = fact.location().lines();
+            if (!lines.contains(line)) {
+                return false;
+            }
+            int[] range = columns.get(fact.id());
+            if (range == null) {
+                return true;
+            }
+            return (line != lines.start() || column >= range[0]) && (line != lines.end() || column < range[1]);
         }
 
         public CommitFacts symbol(SymbolKind kind, String id, String path, int startLine, int endLine) {
@@ -256,6 +295,20 @@ public final class InMemoryCodeFacts implements CodeFacts {
                     SymbolId.of(from),
                     SymbolId.of(to),
                     ReferenceKind.CALL,
+                    RepoPath.of(path),
+                    line,
+                    1,
+                    line,
+                    10,
+                    Confidence.RESOLVED));
+        }
+
+        /** A {@code super.m()} call from {@code from} to {@code to}. */
+        public CommitFacts superCall(String from, String to, String path, int line) {
+            return reference(new ReferenceFact(
+                    SymbolId.of(from),
+                    SymbolId.of(to),
+                    ReferenceKind.SUPER_CALL,
                     RepoPath.of(path),
                     line,
                     1,

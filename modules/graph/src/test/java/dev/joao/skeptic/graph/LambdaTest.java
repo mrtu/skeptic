@@ -108,12 +108,12 @@ class LambdaTest {
     }
 
     @Test
-    void calleesListLambdasAndAnonymousClassesButNotWhatTheyCall() {
+    void calleesListLambdasAndTheMethodsOfAnonymousClassesButNotWhatTheyCall() {
         assertThat(intel.callees(C, s(RUN)))
                 .extracting(CallSite::caller, CallSite::callee, CallSite::kind, CallSite::line, CallSite::depth)
                 .containsExactly(
                         tuple(s(RUN), s(LAMBDA1), ReferenceKind.CONTAINS_LAMBDA, 4, 1),
-                        tuple(s(RUN), s(ANON), ReferenceKind.CONTAINS_CLASS, 9, 1));
+                        tuple(s(RUN), s(ANON_RUN), ReferenceKind.CONTAINS_CLASS, 9, 1));
         assertThat(intel.callees(C, s(LAMBDA2))).extracting(CallSite::callee).containsExactly(s(HELPER));
     }
 

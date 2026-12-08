@@ -2,27 +2,27 @@
   "entry_points": [
     {
       "kind": "graphql_query",
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(DataFetcherContext)",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
       "display_name": "Query.experiment"
     },
     {
       "kind": "graphql_query",
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#listExperiments(DataFetcherContext)",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#listExperiments(io.example.polymon.handlers.graphql.DataFetcherContext)",
       "display_name": "Query.experiments"
     },
     {
       "kind": "graphql_mutation",
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#createExperiment(DataFetcherContext)",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#createExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
       "display_name": "Mutation.createExperiment"
     },
     {
       "kind": "graphql_mutation",
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#updateExperiment(DataFetcherContext)",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#updateExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
       "display_name": "Mutation.updateExperiment"
     },
     {
       "kind": "graphql_type_field",
-      "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#org(Class)",
+      "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#org(java.lang.Class)",
       "display_name": "Experiment.org (via CommonFetchers#org)"
     },
     {
@@ -37,32 +37,32 @@
     },
     {
       "kind": "rest",
-      "symbol": "io.example.polymon.rest.ExperimentController#createExperiment(ExperimentCompilable)",
+      "symbol": "io.example.polymon.rest.ExperimentController#createExperiment(io.example.polymon.model.ExperimentCompilable)",
       "display_name": "POST /api/experiments"
     },
     {
       "kind": "rest",
-      "symbol": "io.example.polymon.rest.ExperimentController#updateExperiment(long,ExperimentCompilable)",
+      "symbol": "io.example.polymon.rest.ExperimentController#updateExperiment(long,io.example.polymon.model.ExperimentCompilable)",
       "display_name": "POST /api/experiments/{id}"
     },
     {
       "kind": "error_handler",
-      "symbol": "io.example.polymon.rest.GlobalExceptionHandler#handleIllegalArgument(IllegalArgumentException)",
+      "symbol": "io.example.polymon.rest.GlobalExceptionHandler#handleIllegalArgument(java.lang.IllegalArgumentException)",
       "display_name": "@ExceptionHandler IllegalArgumentException"
     },
     {
       "kind": "error_handler",
-      "symbol": "io.example.polymon.rest.ApiExceptionHandler#handleIllegalState(IllegalStateException)",
+      "symbol": "io.example.polymon.rest.ApiExceptionHandler#handleIllegalState(java.lang.IllegalStateException)",
       "display_name": "@ExceptionHandler IllegalStateException (REST)"
     },
     {
       "kind": "servlet_filter",
-      "symbol": "io.example.polymon.servlet.TenantFilter#doFilterInternal(ServletRequest,ServletResponse,FilterChain)",
+      "symbol": "io.example.polymon.servlet.TenantFilter#doFilterInternal(io.example.third_party.servlet.ServletRequest,io.example.third_party.servlet.ServletResponse,io.example.third_party.servlet.FilterChain)",
       "display_name": "TenantFilter (OncePerRequestFilter)"
     },
     {
       "kind": "migration",
-      "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate(Context)",
+      "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate(io.example.third_party.flyway.Context)",
       "display_name": "V001__CreateExperimentsTable"
     },
     {
@@ -87,7 +87,7 @@
     },
     {
       "kind": "main",
-      "symbol": "io.example.polymon.Main#main(String[])",
+      "symbol": "io.example.polymon.Main#main(java.lang.String[])",
       "display_name": "Main"
     },
     {
@@ -108,13 +108,13 @@
   ],
   "call_edges": [
     {
-      "caller": "io.example.polymon.handlers.graphql.ExperimentHandler#updateWiring(TypeRuntimeWiring.Builder,TypeRuntimeWiring.Builder)",
-      "callee": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(DataFetcherContext)",
+      "caller": "io.example.polymon.handlers.graphql.ExperimentHandler#updateWiring(io.example.third_party.graphql.TypeRuntimeWiring$Builder,io.example.third_party.graphql.TypeRuntimeWiring$Builder)",
+      "callee": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
       "kind": "method_reference"
     },
     {
-      "caller": "io.example.polymon.handlers.graphql.CommonFetchers#sync(DataFetcherFunction)",
-      "callee": "io.example.polymon.handlers.graphql.SyncDataFetcher#<init>(DataFetcherFunction)",
+      "caller": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)",
+      "callee": "io.example.polymon.handlers.graphql.SyncDataFetcher#SyncDataFetcher(io.example.polymon.handlers.graphql.DataFetcherFunction)",
       "kind": "constructor"
     },
     {
@@ -123,7 +123,7 @@
       "kind": "method_reference"
     },
     {
-      "caller": "io.example.polymon.interfaces.DataSourceUser#useDataSource(DataSource,long)",
+      "caller": "io.example.polymon.interfaces.DataSourceUser#useDataSource(io.example.polymon.interfaces.DataSource,long)",
       "callee": "io.example.polymon.interfaces.DataSource#load(long)",
       "kind": "interface_dispatch"
     }
@@ -142,17 +142,14 @@
     "overloads": "ExperimentController.java:42-46",
     "generics": "GenericRepository.java",
     "nested_types": "GenericRepository.java:28-42",
-    "method_reference": "ScheduledTasks.java:23",
+    "method_reference": "ScheduledTasks.java:29",
     "anonymous_class": "AnonymousExample.java:9-14",
     "interface_dispatch": "DataSourceUser.java:8",
-    "immutables": "Experiment.java (not compilable by design)"
+    "immutables": "Experiment.java, with ImmutableExperiment.java standing in for the generated class"
   },
   "compilation": {
-    "command": "javac --release 21 -d out -sourcepath . $(find . -name '*.java' ! -path '*/polymon/model/Experiment.java' ! -path '*/polymon/model/ImmutableExperiment.java')",
-    "excluded_files": [
-      "polymon/model/Experiment.java",
-      "polymon/model/ImmutableExperiment.java"
-    ],
-    "reason": "Experiment.java references generated ImmutableExperiment which does not exist in sources (Immutables @Value.Immutable example)"
+    "command": "javac --release 21 -d out $(find . -name '*.java')",
+    "excluded_files": [],
+    "reason": "Everything compiles: ImmutableExperiment.java is a hand-written stand-in for the class the Immutables processor would generate from Experiment.java"
   }
 }
