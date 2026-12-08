@@ -1,0 +1,205 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  DIFF_MOCK_BASE,
+  DIFF_MOCK_HEAD,
+  DIFF_MOCK_PR,
+  diffHandlers,
+  diffMockFile,
+  diffMockFindings,
+  diffMockHints,
+  diffMockThreads,
+} from '../../../mocks/diff'
+import { placeZones, targetsForPath } from '../model/zones'
+import { renderWithQueries } from '../testing'
+import type { DiffMode } from '../types'
+import FocusedDiff from './FocusedDiff'
+
+interface FakeZone {
+  afterLineNumber: number
+  heightInPx: number
+  domNode: HTMLElement
+}
+
+/** Records the view zones the component adds to each side of the diff editor. */
+class FakeCodeEditor {
+  zones = new Map<string, FakeZone>()
+  layouts: string[] = []
+  private next = 0
+  changeViewZones(callback: (accessor: unknown) => void) {
+    callback({
+      addZone: (zone: FakeZone) => {
+        const id = `z${this.next++}`
+        this.zones.set(id, zone)
+        return id
+      },
+      removeZone: (id: string) => this.zones.delete(id),
+      layoutZone: (id: string) => this.layouts.push(id),
+    })
+  }
+}
+
+const editors = vi.hoisted(() => ({
+  original: undefined as unknown,
+  modified: undefined as unknown,
+  props: undefined as Record<string, unknown> | undefined,
+}))
+
+vi.mock('@monaco-editor/react', async () => {
+  const { useEffect } = await import('react')
+  return {
+    DiffEditor: (props: Record<string, unknown> & { onMount: (editor: unknown) => void }) => {
+      editors.props = props
+      useEffect(() => {
+        props.onMount({
+          getOriginalEditor: () => editors.original,
+          getModifiedEditor: () => editors.modified,
+        })
+        // Monaco calls onMount once
+      }, [])
+      return <div data-testid="monaco" />
+    },
+  }
+})
+
+/** Resize callbacks run only when the test says so. */
+class ManualResizeObserver {
+  static callbacks: (() => void)[] = []
+  constructor(callback: () => void) {
+    ManualResizeObserver.callbacks.push(callback)
+  }
+  observe() {}
+  disconnect() {}
+}
+
+const server = setupServer(...diffHandlers)
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+beforeEach(() => {
+  editors.original = new FakeCodeEditor()
+  editors.modified = new FakeCodeEditor()
+  ManualResizeObserver.callbacks = []
+  vi.stubGlobal('ResizeObserver', ManualResizeObserver)
+})
+afterEach(() => {
+  server.resetHandlers()
+  vi.unstubAllGlobals()
+})
+afterAll(() => server.close())
+
+const original = () => editors.original as FakeCodeEditor
+const modified = () => editors.modified as FakeCodeEditor
+
+function renderFile(index: number, mode: DiffMode = 'split') {
+  const { diff } = diffMockFile(index)
+  const zones = placeZones(
+    diff.hunks,
+    targetsForPath(diff.path, diffMockFindings, diffMockHints, diffMockThreads),
+  )
+  return renderWithQueries(
+    <FocusedDiff
+      pr={DIFF_MOCK_PR}
+      head={DIFF_MOCK_HEAD}
+      mergeBase={DIFF_MOCK_BASE}
+      diff={diff}
+      zones={zones}
+      mode={mode}
+    />,
+  )
+}
+
+describe('FocusedDiff', () => {
+  it('loads both full files into the diff editor', async () => {
+    renderFile(0)
+    await screen.findByTestId('monaco')
+    const file = diffMockFile(0)
+    expect(editors.props?.original).toBe(file.base!.join('\n'))
+    expect(editors.props?.modified).toBe(file.head!.join('\n'))
+    expect(editors.props?.language).toBe('java')
+    expect(editors.props?.options).toMatchObject({
+      readOnly: true,
+      renderSideBySide: true,
+      hideUnchangedRegions: { enabled: true },
+    })
+  })
+
+  it('adds a view zone under the anchored line and fills it through React', async () => {
+    renderFile(0)
+    await waitFor(() => expect(modified().zones.size).toBeGreaterThan(0))
+    const blocker = diffMockFindings[0]
+    const zone = [...modified().zones.values()].find(
+      (z) => z.afterLineNumber === blocker.anchors[0].lines.end,
+    )!
+    await waitFor(() =>
+      expect(within(zone.domNode).getByRole('button', { name: blocker.title })).toBeTruthy(),
+    )
+    expect(within(zone.domNode).getByText('Hint · Risk')).toBeTruthy()
+    expect(original().zones.size).toBe(0)
+  })
+
+  it('puts base anchors in the original editor in split view', async () => {
+    renderFile(2, 'split')
+    await waitFor(() => expect(original().zones.size).toBe(1))
+    const [zone] = original().zones.values()
+    expect(zone.afterLineNumber).toBe(diffMockFindings[2].anchors[0].lines.end)
+  })
+
+  it('moves base anchors to the modified editor in unified view', async () => {
+    renderFile(2, 'unified')
+    await waitFor(() => expect(modified().zones.size).toBe(1))
+    expect(original().zones.size).toBe(0)
+    expect(editors.props?.options).toMatchObject({ renderSideBySide: false })
+  })
+
+  it('resizes a zone to its content', async () => {
+    renderFile(39)
+    await waitFor(() => expect(modified().zones.size).toBe(1))
+    const [[id, zone]] = modified().zones.entries()
+    expect(zone.heightInPx).toBe(48)
+    // happy-dom has no layout, so the content measures 0 and the zone keeps only its padding
+    ManualResizeObserver.callbacks.forEach((callback) => callback())
+    expect(zone.heightInPx).toBe(8)
+    expect(modified().layouts).toEqual([id])
+    // An unchanged height does not lay the zone out again
+    ManualResizeObserver.callbacks.forEach((callback) => callback())
+    expect(modified().layouts).toEqual([id])
+  })
+
+  it('removes its zones when it unmounts', async () => {
+    const { unmount } = renderFile(0)
+    await waitFor(() => expect(modified().zones.size).toBeGreaterThan(0))
+    unmount()
+    expect(modified().zones.size).toBe(0)
+  })
+
+  it('rebuilds the sides from the hunks when the files are not available', async () => {
+    server.use(http.get('/api/code/:sha/file', () => new HttpResponse(null, { status: 404 })))
+    renderFile(1)
+    await screen.findByTestId('monaco')
+    expect(screen.getByText(/Only the changed lines are available/)).toBeInTheDocument()
+    const modifiedLines = String(editors.props?.modified).split('\n')
+    const added = diffMockFile(1).diff.hunks[0].lines.find((l) => l.kind === 'ADDED')!
+    expect(modifiedLines[added.headLine! - 1]).toBe(added.text)
+    expect(modifiedLines[0]).toBe('')
+  })
+
+  it('uses an empty original for an added file without asking for it', async () => {
+    const requested: string[] = []
+    server.events.on('request:start', ({ request }) => {
+      requested.push(new URL(request.url).pathname)
+    })
+    renderFile(7)
+    await screen.findByTestId('monaco')
+    expect(editors.props?.original).toBe('')
+    expect(editors.props?.modified).toBe(diffMockFile(7).head!.join('\n'))
+    expect(requested.every((path) => path === `/api/code/${DIFF_MOCK_HEAD}/file`)).toBe(true)
+    server.events.removeAllListeners()
+  })
+
+  it('reads the base of a renamed file at its old path', async () => {
+    renderFile(21)
+    await screen.findByTestId('monaco')
+    expect(editors.props?.original).toBe(diffMockFile(21).base!.join('\n'))
+  })
+})

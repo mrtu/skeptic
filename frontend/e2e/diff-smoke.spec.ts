@@ -1,0 +1,79 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// The 40-file mock PR from src/mocks/diff.ts, served by MSW in the production build (`yarn e2e`)
+const PR = 18340
+const FILES = 40
+const BLOCKER_PATH =
+  'polymon/src/main/java/io/netspring/polymon/experiments/Experiment00Service.java'
+const FOCUS_PATH = 'polymon/src/test/java/io/netspring/polymon/experiments/Experiment12Service.java'
+
+async function collectViolations(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __violations: string[] }
+    w.__violations = []
+    document.addEventListener('securitypolicyviolation', (e) => {
+      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
+    })
+  })
+  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
+}
+
+test('the workspace diff loads, scrolls, focuses a file and shows finding zones', async ({
+  page,
+}) => {
+  const violations = await collectViolations(page)
+  const remote: string[] = []
+  page.on('request', (request) => {
+    if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
+  })
+
+  const response = await page.goto(`/prs/${PR}`)
+  expect(response?.headers()['content-security-policy']).toContain("script-src 'self'")
+  await expect(page.locator('.pr-header h1')).toContainText(`PR #${PR}`)
+
+  // Loads: the tree lists every file and the first file's light diff renders
+  const tree = page.getByRole('navigation', { name: 'Changed files' })
+  await expect(tree.getByRole('button')).toHaveCount(FILES)
+  await expect(page.locator('section.file-diff')).toHaveCount(FILES)
+  // The very first file is marked viewed, so it starts collapsed
+  const first = page.locator('section.file-diff').first()
+  await expect(first.getByRole('checkbox', { name: 'Viewed' })).toBeChecked()
+  await expect(first.locator('table.light-diff')).toHaveCount(0)
+  const second = page.locator('section.file-diff').nth(1)
+  await expect(second.locator('table.light-diff')).toBeVisible()
+
+  // Lazy mounting: far files have no diff until scrolled to
+  const last = page.locator('section.file-diff').last()
+  await expect(last.locator('table.light-diff')).toHaveCount(0)
+  await last.scrollIntoViewIfNeeded()
+  await expect(last.locator('table.light-diff')).toBeVisible()
+
+  // A finding zone sits in the light diff, and opens the finding panel
+  const blockerFile = page.locator(`section.file-diff[data-path="${BLOCKER_PATH}"]`)
+  await blockerFile.scrollIntoViewIfNeeded()
+  const blocker = blockerFile.locator('.light-diff-zone .diff-zone-blocker')
+  await expect(blocker).toContainText('Missing org scope on experiment lookup')
+  await blocker.getByRole('button', { name: 'Missing org scope on experiment lookup' }).click()
+  await expect(page.locator('.finding-panel h2')).toHaveText(
+    'Missing org scope on experiment lookup',
+  )
+
+  // Focus: picking a file in the tree opens it in Monaco with the finding as a view zone
+  await tree.getByTitle(FOCUS_PATH).click()
+  const focused = page.locator(`section.file-diff[data-path="${FOCUS_PATH}"]`)
+  await expect(focused).toHaveClass(/focused/)
+  await expect(focused.locator('.monaco-diff-editor')).toBeVisible()
+  await expect(focused.locator('.diff-zone-host .diff-zone-finding')).toContainText(
+    'Extract the retry policy',
+  )
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(1)
+
+  // Hostile strings stayed text
+  await expect(page.getByText('<b>Unescaped</b> title stays text').first()).toBeAttached()
+  expect(
+    await page.evaluate(() => (window as unknown as { __diffXss?: boolean }).__diffXss),
+  ).toBeUndefined()
+
+  expect(remote).toEqual([])
+  expect(await violations()).toEqual([])
+})

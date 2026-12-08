@@ -2,9 +2,17 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiClient } from '../api/client'
+import { DiffWorkspace } from '../features/diff'
 import { FindingsList, FindingPanel, ReviewFile } from '../features/review/components'
 
 export const Route = createFileRoute('/prs/$number')({
+  beforeLoad: async () => {
+    // The workspace mocks are not in the shared handler list yet (see mocks/diff.ts)
+    if (import.meta.env.VITE_USE_MOCK === '1') {
+      const { installDiffMocks } = await import('../mocks/diff')
+      await installDiffMocks()
+    }
+  },
   component: PrReviewPage,
 })
 
@@ -13,37 +21,35 @@ function PrReviewPage() {
   const prNumber = Number(number)
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | undefined>()
 
-  // Fetch PR detail
   const { data: pr, isLoading: prLoading } = useQuery({
     queryKey: ['pr', prNumber],
     queryFn: async () => {
       const { data } = await apiClient.GET('/api/prs/{n}', {
         params: { path: { n: prNumber } },
       })
-      return data
+      return data ?? null
     },
   })
 
-  // Fetch review file
-  const { data: reviewFile, isLoading: reviewLoading } = useQuery({
+  const { data: reviewFile } = useQuery({
     queryKey: ['reviewFile', prNumber],
     queryFn: async () => {
       const { data } = await apiClient.GET('/api/prs/{n}/review-file', {
         params: { path: { n: prNumber } },
       })
-      return data
+      return data ?? null
     },
     enabled: !!pr,
   })
 
-  // Fetch findings
   const { data: findings = [] } = useQuery({
     queryKey: ['findings', prNumber],
     queryFn: async () => {
-      const { data } = await apiClient.GET('/api/prs/{n}/findings', {
+      const { data, error } = await apiClient.GET('/api/prs/{n}/findings', {
         params: { path: { n: prNumber } },
       })
-      return data || []
+      if (error || !data) throw new Error('Could not load the findings')
+      return data
     },
     enabled: !!pr,
   })
@@ -58,6 +64,9 @@ function PrReviewPage() {
     return <div>PR not found</div>
   }
 
+  const head = pr.head ?? pr.heads[0]?.head
+  const mergeBase = pr.heads.find((h) => h.head === head)?.mergeBase ?? pr.mergeBase
+
   return (
     <div className="pr-review-page">
       <header className="pr-header">
@@ -65,50 +74,49 @@ function PrReviewPage() {
           PR #{pr.number}: {pr.title}
         </h1>
         <div className="pr-meta">
-          <span>Author: {pr.author}</span>
-          <span>State: {pr.state}</span>
+          <span>Author: {pr.author}</span> · <span>State: {pr.state}</span> ·{' '}
           <span>Review state: {pr.reviewState}</span>
-        </div>
-      </header>
-
-      <div className="pr-summary">
-        {pr.body && (
-          <div className="pr-body">
-            <h2>Description</h2>
-            <p>{pr.body}</p>
-          </div>
-        )}
-
-        {pr.findingCounts && Object.keys(pr.findingCounts).length > 0 && (
-          <div className="finding-counts">
-            <h3>Finding Summary</h3>
-            {Object.entries(pr.findingCounts).map(([severity, count]) => (
+          {pr.findingCounts &&
+            Object.entries(pr.findingCounts).map(([severity, count]) => (
               <span key={severity} className="count-badge">
-                {severity}: {count}
+                {' '}
+                · {severity}: {count}
               </span>
             ))}
-          </div>
-        )}
-      </div>
+        </div>
+        {pr.body && <p className="pr-body">{pr.body}</p>}
+      </header>
 
-      <div className="pr-content">
-        <div className="main-column">
-          {reviewLoading && <div>Loading review...</div>}
-          {reviewFile && <ReviewFile raw={reviewFile.raw} metadata={reviewFile.metadata} />}
+      {reviewFile && (
+        <details className="pr-review-file">
+          <summary>Review file</summary>
+          <ReviewFile raw={reviewFile.raw} metadata={reviewFile.metadata} />
+        </details>
+      )}
 
-          <div className="findings-section">
+      <div className={`pr-content${selectedFinding ? ' with-panel' : ''}`}>
+        <DiffWorkspace
+          pr={prNumber}
+          head={head}
+          mergeBase={mergeBase}
+          selectedFindingKey={selectedFindingKey}
+          onOpenFinding={setSelectedFindingKey}
+          sidebar={
             <FindingsList
               findings={findings}
               selectedKey={selectedFindingKey}
               onSelectFinding={setSelectedFindingKey}
             />
-          </div>
-        </div>
+          }
+        />
 
         {selectedFinding && (
-          <div className="side-panel">
+          <aside className="side-panel" aria-label="Finding">
+            <button type="button" onClick={() => setSelectedFindingKey(undefined)}>
+              Close
+            </button>
             <FindingPanel finding={selectedFinding} />
-          </div>
+          </aside>
         )}
       </div>
     </div>
