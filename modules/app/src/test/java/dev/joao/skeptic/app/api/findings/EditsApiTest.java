@@ -376,7 +376,7 @@ class EditsApiTest {
         Api.Response started = api.post("/api/prs/{n}/export", "/api/prs/7909/export", null);
         assertThat(started.status()).isEqualTo(202);
         JsonNode job = awaitJob(started.json().get("id").asString());
-        assertThat(job.get("status").asString()).isEqualTo("FAILED");
+        assertThat(job.get("status").asString()).isEqualTo("NEEDS_ATTENTION");
         assertThat(job.get("error").asString()).contains("failed the linter", "R041 line 9: exported badly");
         assertThat(Files.readAllBytes(file)).isEqualTo(before);
         assertThat(finding(7909, "7909-W2").get("pendingEdits").size()).isEqualTo(1);

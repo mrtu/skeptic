@@ -23,12 +23,14 @@ import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.LineMapper;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.overlay.ProposalSink;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
@@ -208,6 +210,8 @@ public class ReviewWiring {
             DataSource dataSource,
             UlidGenerator ids,
             Clock clock,
+            LineMapper lines,
+            ExportWiring.ReviewExport reviewExport,
             @org.springframework.beans.factory.annotation.Value("${server.port:7779}") int port,
             MigratedSchema migrated) {
         if (setup.claude().isEmpty()) {
@@ -256,7 +260,15 @@ public class ReviewWiring {
                         tokens,
                         // The user's own lint script, never the run's copy (DESIGN §14.2)
                         new ReviewLint(settings.skillDir(), processes),
-                        FindingsModule.merger(dataSource, ids),
+                        // FIN-2's anchoring for findings only in the file, and remapping on a re-review
+                        FindingsModule.merger(
+                                dataSource,
+                                ids,
+                                AnchorService.create(
+                                        git,
+                                        diffSource.orElseThrow(
+                                                () -> new IllegalStateException("no DiffSource for the merger")),
+                                        lines)),
                         findingQuery,
                         // The findings bean pair: FindingsWiring makes the sink with the query
                         submissionSink.orElseThrow(
@@ -270,7 +282,8 @@ public class ReviewWiring {
         // run is one the previous process never finished
         handler.markInterruptedRuns();
         log.info("REVIEW jobs registered: claude {}, settings schema {}", claude.executable(), claude.schemaSource());
-        return new JobHandlers.Registration(JobType.REVIEW, handler);
+        // Pending edits are exported first, under the PR writer lock the review holds (DESIGN §7.8 step 2, WF-3)
+        return new JobHandlers.Registration(JobType.REVIEW, reviewExport.wrap(handler));
     }
 
     /**

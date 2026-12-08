@@ -166,7 +166,12 @@ class ReviewWiringTest {
 
     @Test
     void reviewIsRegisteredAndSubmissionsAreRecorded() {
-        assertThat(handlers.handler(JobType.REVIEW)).containsInstanceOf(ReviewHandler.class);
+        // The review exports pending edits first (WF-3), then runs the review handler
+        assertThat(handlers.handler(JobType.REVIEW))
+                .get()
+                .isInstanceOfSatisfying(
+                        dev.joao.skeptic.workflows.export.ExportBeforeReview.class,
+                        wrapper -> assertThat(wrapper.review()).isInstanceOf(ReviewHandler.class));
         assertThat(handlers.stages(JobType.REVIEW)).containsExactlyElementsOf(ReviewHandler.STAGES);
         // The review's runner is closed with the app (FIX-5's ProcessOwner hook)
         assertThat(processOwners).isNotEmpty();
