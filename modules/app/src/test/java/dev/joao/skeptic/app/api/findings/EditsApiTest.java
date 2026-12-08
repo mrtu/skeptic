@@ -1,0 +1,482 @@
+package dev.joao.skeptic.app.api.findings;
+
+import static dev.joao.skeptic.app.api.jobs.GateHandler.await;
+import static dev.joao.skeptic.app.api.prs.WorkspaceFixture.HOSTILE;
+import static dev.joao.skeptic.app.api.prs.WorkspaceFixture.SERVICE;
+import static dev.joao.skeptic.app.api.prs.WorkspaceFixture.sha;
+import static dev.joao.skeptic.app.api.prs.WorkspaceFixture.snapshot;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.joao.skeptic.app.api.jobs.Api;
+import dev.joao.skeptic.app.api.jobs.GateHandlerConfig;
+import dev.joao.skeptic.app.api.prs.WorkspaceFixture;
+import dev.joao.skeptic.core.finding.SubmissionSink;
+import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.Side;
+import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.reviewfile.ReviewFileParser;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.stream.StreamSupport;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Human edits and export over the real findings module and exporter, with only the skill's linter faked
+ * ({@link WorkspaceFixture.FakeLint}). Each test seeds its own PR from {@code fixtures/findings/NO-ISSUE_pr_301_review.md}
+ * (301-W1, 301-W2 and 301-S1 open, 301-W3 fixed), renumbered, merged as a review would. Every response is checked
+ * against the contract.
+ */
+@SpringBootTest(properties = GateHandlerConfig.NO_GH)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(WorkspaceFixture.Beans.class)
+class EditsApiTest {
+
+    private static final Instant SYNCED = Instant.parse("2026-12-01T10:00:00Z");
+    private static final Path REVIEWS = tempDir();
+    private static final Path FIXTURE = Path.of("../../fixtures/findings/NO-ISSUE_pr_301_review.md");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("skeptic.review.reviews-dir", REVIEWS::toString);
+    }
+
+    @Autowired
+    MockMvcTester mvc;
+
+    @Autowired
+    PrSnapshots snapshots;
+
+    @Autowired
+    SubmissionSink sink;
+
+    @Autowired
+    UlidGenerator ids;
+
+    @Autowired
+    DataSource dataSource;
+
+    @Autowired
+    JobQueue queue;
+
+    Api api;
+
+    @BeforeEach
+    void setUp() {
+        api = new Api(mvc);
+    }
+
+    @Test
+    void voidSeverityAndTextArePendingWithTheirPayloadsAndExportWritesThem() throws IOException {
+        Path file = seed(7901, "");
+        String w1 = key(7901, "7901-W1");
+        String w2 = key(7901, "7901-W2");
+        String s1 = key(7901, "7901-S1");
+
+        String reason = "Wrong: <script>alert(1)</script> & <b>bold</b>";
+        JsonNode voided = patch(w1, "{\"void\":{\"reason\":\"" + reason + "\"}}", 200);
+        JsonNode edit = voided.get("pendingEdits").get(0);
+        assertThat(edit.get("kind").asString()).isEqualTo("void");
+        assertThat(edit.get("payload").get("reason").asString()).isEqualTo(reason);
+        assertThat(edit.get("by").asString()).isEqualTo(EditsController.BY);
+
+        JsonNode severity =
+                patch(w2, "{\"severity\":\"BLOCKER\"}", 200).get("pendingEdits").get(0);
+        assertThat(severity.get("kind").asString()).isEqualTo("severity");
+        assertThat(severity.get("payload").get("from").asString()).isEqualTo("WARNING");
+        assertThat(severity.get("payload").get("severity").asString()).isEqualTo("BLOCKER");
+
+        JsonNode text = patch(s1, "{\"text\":{\"what\":\"The key joins tenant and name.\",\"body\":\"ignored\"}}", 200)
+                .get("pendingEdits")
+                .get(0)
+                .get("payload");
+        assertThat(text.propertyNames()).containsExactly("what");
+
+        // The list shows the same pending edits
+        JsonNode listed = finding(7901, "7901-W2");
+        assertThat(listed.get("pendingEdits")
+                        .get(0)
+                        .get("payload")
+                        .get("severity")
+                        .asString())
+                .isEqualTo("BLOCKER");
+
+        assertThat(exportAndWait(7901)).isEqualTo("SUCCEEDED");
+
+        String written = Files.readString(file);
+        assertThat(written).contains("- human pass @ ").contains("The key joins tenant and name.");
+        assertThat(written).doesNotContain("##### 7901-W1 - ");
+        assertThat(written).contains("| 7901-W1 | Voided |");
+        assertThat(finding(7901, "7901-W2").get("pendingEdits").size()).isZero();
+
+        // Everything was written: a second export has nothing to do
+        JsonNode nothing = refusal(7901, "NOTHING_PENDING");
+        assertThat(nothing.get("detail").asString()).contains("no pending edits");
+    }
+
+    @Test
+    void anAddedFindingIsAHumanDraftUntilExportGivesItAnId() {
+        seed(7902, "");
+
+        Api.Response added = add(7902, newFinding("WARNING", "\"failure\":\"It breaks.\","), SERVICE, "HEAD", 5, 6);
+        assertThat(added.status()).as(added.body()).isEqualTo(201);
+        JsonNode finding = added.json();
+        assertThat(finding.get("origin").asString()).isEqualTo("HUMAN");
+        assertThat(finding.get("status").asString()).isEqualTo("DRAFT");
+        assertThat(finding.has("fileId")).isFalse();
+        JsonNode anchor = finding.get("anchors").get(0);
+        assertThat(anchor.get("commit").asString()).isEqualTo(sha("head").hex());
+        assertThat(anchor.get("lines").get("end").asInt()).isEqualTo(6);
+        JsonNode payload = finding.get("pendingEdits").get(0).get("payload");
+        assertThat(finding.get("pendingEdits").get(0).get("kind").asString()).isEqualTo("add");
+        assertThat(payload.get("where").asString()).isEqualTo("`" + SERVICE + ":5-6`");
+        assertThat(payload.get("failure").asString()).isEqualTo("It breaks.");
+        assertThat(payload.get("anchor").get("path").asString()).isEqualTo(SERVICE);
+
+        // A base-side finding is pinned at the merge-base
+        Api.Response base = add(7902, newFinding("NIT", ""), "src/main/java/a/Gone.java", "BASE", 2, 2);
+        assertThat(base.json().get("anchors").get(0).get("commit").asString())
+                .isEqualTo(sha("base").hex());
+        assertThat(base.json().get("pendingEdits").get(0).get("payload").has("failure"))
+                .isFalse();
+
+        assertThat(exportAndWait(7902)).isEqualTo("SUCCEEDED");
+        JsonNode exported = StreamSupport.stream(findings(7902).spliterator(), false)
+                .filter(f -> f.get("origin").asString().equals("HUMAN"))
+                .toList()
+                .getFirst();
+        assertThat(exported.get("fileId").asString()).isEqualTo("7902-W4");
+        assertThat(exported.get("status").asString()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void anAddWithMissingOrBadFieldsIsABadRequest() {
+        seed(7903, "");
+        int before = findings(7903).size();
+        String anchor =
+                ",\"anchor\":{\"path\":\"" + SERVICE + "\",\"side\":\"HEAD\",\"lines\":{\"start\":1,\"end\":1}}}";
+
+        Api.Response missing = api.post(
+                "/api/prs/{n}/findings",
+                "/api/prs/7903/findings",
+                "{\"severity\":\"WARNING\",\"title\":\"t\"" + anchor);
+        assertThat(missing.status()).isEqualTo(400);
+        assertThat(missing.json().get("errors").toString())
+                .contains("where is required", "what is required", "rule is required");
+
+        // Rules the findings module checks: Failure outside Nitpicks, one line, ids of this PR only, existing lines
+        assertThat(add(7903, newFinding("WARNING", ""), SERVICE, "HEAD", 1, 1).status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", "\"failure\":\"a\\nb\","), SERVICE, "HEAD", 1, 1)
+                        .status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", "\"failure\":\"Same as 17000-B2\","), SERVICE, "HEAD", 1, 1)
+                        .status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", ""), SERVICE, "HEAD", 900, 901).status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", ""), "../x", "HEAD", 1, 1).status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", ""), SERVICE, "LEFT", 1, 1).status())
+                .isEqualTo(400);
+        assertThat(add(7903, newFinding("NIT", ""), SERVICE, "HEAD", 3, 2).status())
+                .isEqualTo(400);
+        assertThat(add(7999, newFinding("NIT", ""), SERVICE, "HEAD", 1, 1).status())
+                .as("an unknown PR")
+                .isEqualTo(404);
+        assertThat(findings(7903).size()).as("nothing was added").isEqualTo(before);
+    }
+
+    @Test
+    void anAgentDraftIsAcceptedWithTheSkillsFields() {
+        seed(7904, "");
+        WorkspaceFixture.submit(sink, JobId.of(ids.next()), 7904, "head", "W9", SERVICE, Side.HEAD, 5);
+        String draft = key(7904, "7904-W9");
+
+        Api.Response bare = api.patch("/api/findings/{key}", "/api/findings/" + draft, "{\"accept\":true}");
+        assertThat(bare.status()).isEqualTo(400);
+        assertThat(bare.json().get("errors").get(0).asString()).contains("where");
+        assertThat(api.patch("/api/findings/{key}", "/api/findings/" + draft, "{\"accept\":{\"where\":\"w\"}}")
+                        .status())
+                .isEqualTo(400);
+
+        String fields = "\"where\":\"`" + SERVICE + ":5`\",\"what\":\"It is wrong.\",\"failure\":\"It fails.\","
+                + "\"rule\":\"Correctness\"";
+        // The draft's own title has a line separator in it, so it can't be written as it is
+        Api.Response ownTitle =
+                api.patch("/api/findings/{key}", "/api/findings/" + draft, "{\"accept\":{" + fields + "}}");
+        assertThat(ownTitle.status()).isEqualTo(400);
+        assertThat(ownTitle.json().get("errors").get(0).asString()).contains("title must be one line");
+
+        JsonNode accepted = patch(draft, "{\"accept\":{\"title\":\"Finding W9\"," + fields + "}}", 200);
+        JsonNode payload = accepted.get("pendingEdits").get(0).get("payload");
+        assertThat(accepted.get("pendingEdits").get(0).get("kind").asString()).isEqualTo("accept");
+        assertThat(payload.get("title").asString()).isEqualTo("Finding W9");
+        assertThat(payload.get("rule").asString()).isEqualTo("Correctness");
+
+        // A second accept, or a void of a draft, is not allowed
+        assertThat(api.patch(
+                                "/api/findings/{key}",
+                                "/api/findings/" + draft,
+                                "{\"accept\":{\"title\":\"t\",\"where\":\"w\","
+                                        + "\"what\":\"w\",\"failure\":\"f\",\"rule\":\"r\"}}")
+                        .status())
+                .isEqualTo(409);
+        assertThat(api.patch("/api/findings/{key}", "/api/findings/" + draft, "{\"void\":{\"reason\":\"no\"}}")
+                        .status())
+                .isEqualTo(409);
+
+        assertThat(exportAndWait(7904)).isEqualTo("SUCCEEDED");
+        // Written with the next free id for its letter: the agent's W9 was never in the file
+        JsonNode written = StreamSupport.stream(findings(7904).spliterator(), false)
+                .filter(f -> f.get("key").asString().equals(draft))
+                .findFirst()
+                .orElseThrow();
+        assertThat(written.get("status").asString()).isEqualTo("OPEN");
+        assertThat(written.get("fileId").asString()).isEqualTo("7904-W4");
+    }
+
+    @Test
+    void anEditIsOneActionOnAKnownFinding() {
+        seed(7905, "");
+        String w1 = key(7905, "7905-W1");
+
+        for (String body : List.of(
+                "{}",
+                "{\"severity\":\"BLOCKER\",\"void\":{\"reason\":\"x\"}}",
+                "{\"delete\":true}",
+                "{\"severity\":\"HUGE\"}",
+                "{\"text\":{}}",
+                "{\"text\":{\"body\":\"only the old body\"}}",
+                "{\"text\":{\"title\":7}}",
+                "{\"void\":{}}",
+                "[]")) {
+            assertThat(api.patch("/api/findings/{key}", "/api/findings/" + w1, body)
+                            .status())
+                    .as(body)
+                    .isEqualTo(400);
+        }
+        assertThat(api.patch(
+                                "/api/findings/{key}",
+                                "/api/findings/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                                "{\"severity\":\"NIT\"}")
+                        .status())
+                .isEqualTo(404);
+        assertThat(api.patch("/api/findings/{key}", "/api/findings/not-a-key", "{\"severity\":\"NIT\"}")
+                        .status())
+                .isEqualTo(404);
+
+        // A field marker in a line would read as a second field
+        assertThat(api.patch(
+                                "/api/findings/{key}",
+                                "/api/findings/" + w1,
+                                "{\"text\":{\"what\":\"x **Status:** Fixed\"}}")
+                        .status())
+                .isEqualTo(400);
+        assertThat(finding(7905, "7905-W1").get("pendingEdits").size()).isZero();
+    }
+
+    @Test
+    void undoRemovesAPendingEditAndAnUndoneAddRemovesTheFinding() {
+        seed(7906, "");
+        String w2 = key(7906, "7906-W2");
+        String edit = patch(w2, "{\"severity\":\"NIT\"}", 200)
+                .get("pendingEdits")
+                .get(0)
+                .get("id")
+                .asString();
+
+        Api.Response undone = api.post("/api/edits/{id}/undo", "/api/edits/" + edit + "/undo", null);
+        assertThat(undone.status()).isEqualTo(200);
+        assertThat(undone.json().get("kind").asString()).isEqualTo("severity");
+        assertThat(finding(7906, "7906-W2").get("pendingEdits").size()).isZero();
+        assertThat(api.post("/api/edits/{id}/undo", "/api/edits/" + edit + "/undo", null)
+                        .status())
+                .as("already undone")
+                .isEqualTo(409);
+        assertThat(api.post("/api/edits/{id}/undo", "/api/edits/01ARZ3NDEKTSV4RRFFQ69G5FAV/undo", null)
+                        .status())
+                .isEqualTo(404);
+        assertThat(api.post("/api/edits/{id}/undo", "/api/edits/nope/undo", null)
+                        .status())
+                .isEqualTo(404);
+
+        int before = findings(7906).size();
+        JsonNode added = add(7906, newFinding("NIT", ""), SERVICE, "HEAD", 1, 1).json();
+        String add = added.get("pendingEdits").get(0).get("id").asString();
+        assertThat(findings(7906).size()).isEqualTo(before + 1);
+        assertThat(api.post("/api/edits/{id}/undo", "/api/edits/" + add + "/undo", null)
+                        .status())
+                .isEqualTo(200);
+        assertThat(findings(7906).size()).isEqualTo(before);
+    }
+
+    @Test
+    void aLintFailingFileIsReadOnlyAndRefusesExportWithTheSameErrors() {
+        seed(7907, "LINT-FAIL");
+        patch(key(7907, "7907-W2"), "{\"severity\":\"NIT\"}", 200);
+
+        JsonNode file =
+                api.get("/api/prs/{n}/review-file", "/api/prs/7907/review-file").json();
+        assertThat(file.get("readOnly").asBoolean()).isTrue();
+        JsonNode refusal = refusal(7907, "LINT_FAILED");
+        assertThat(refusal.get("errors")).isEqualTo(file.get("lint").get("errors"));
+        assertThat(refusal.get("errors").get(0).asString()).isEqualTo("R022 line 3: " + HOSTILE);
+        assertThat(finding(7907, "7907-W2").get("pendingEdits").size())
+                .as("still pending")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void anExportThatCannotBeBuiltIsRefusedWithItsReasons() throws IOException {
+        seed(7908, "LINT-UNAVAILABLE");
+        patch(key(7908, "7908-W2"), "{\"severity\":\"NIT\"}", 200);
+        JsonNode unavailable = refusal(7908, "EXPORT_REFUSED");
+        assertThat(unavailable.get("errors").get(0).asString()).contains("linter could not run");
+        assertThat(api.get("/api/prs/{n}/review-file", "/api/prs/7908/review-file")
+                        .json()
+                        .get("readOnly")
+                        .asBoolean())
+                .as("a linter that can't run is no lint failure")
+                .isFalse();
+
+        // No review file at all
+        Files.delete(REVIEWS.resolve("NO-ISSUE_pr_7908_review.md"));
+        assertThat(refusal(7908, "EXPORT_REFUSED").get("errors").get(0).asString())
+                .contains("has no review file");
+        assertThat(api.post("/api/prs/{n}/export", "/api/prs/7999/export", null).status())
+                .isEqualTo(404);
+    }
+
+    @Test
+    void anExportWhoseResultFailsTheLintWritesNothingAndKeepsTheEdits() throws IOException {
+        Path file = seed(7909, "EXPORT-LINT-FAIL");
+        byte[] before = Files.readAllBytes(file);
+        patch(key(7909, "7909-W2"), "{\"severity\":\"NIT\"}", 200);
+
+        Api.Response started = api.post("/api/prs/{n}/export", "/api/prs/7909/export", null);
+        assertThat(started.status()).isEqualTo(202);
+        JsonNode job = awaitJob(started.json().get("id").asString());
+        assertThat(job.get("status").asString()).isEqualTo("FAILED");
+        assertThat(job.get("error").asString()).contains("failed the linter", "R041 line 9: exported badly");
+        assertThat(Files.readAllBytes(file)).isEqualTo(before);
+        assertThat(finding(7909, "7909-W2").get("pendingEdits").size()).isEqualTo(1);
+    }
+
+    @Test
+    void aWriterOfTheFileInTheQueueMakesTheExportWait() {
+        assertThat(EditsController.WRITERS)
+                .containsExactlyInAnyOrder(
+                        dev.joao.skeptic.core.job.JobType.EXPORT, dev.joao.skeptic.core.job.JobType.REVIEW);
+        assertThat(EditsController.busy(List.of(JobsForTest.job("EXPORT", "RUNNING"))))
+                .isTrue();
+        assertThat(EditsController.busy(List.of(JobsForTest.job("REVIEW", "QUEUED"))))
+                .isTrue();
+        assertThat(EditsController.busy(List.of(JobsForTest.job("EXPORT", "SUCCEEDED"))))
+                .isFalse();
+        assertThat(EditsController.busy(List.of(JobsForTest.job("SYNC", "RUNNING"))))
+                .isFalse();
+        assertThat(EditsController.busy(List.of())).isFalse();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** The 301 fixture renumbered as {@code pr}, with {@code marker} in its summary, merged as a review would. */
+    private Path seed(int pr, String marker) {
+        snapshots.save(snapshot(pr, "head", SYNCED));
+        try {
+            String text = Files.readString(FIXTURE)
+                    .replace("301", String.valueOf(pr))
+                    .replace("The PR caches tenant settings", marker + " The PR caches tenant settings");
+            Path file = WorkspaceFixture.writeReviewFile(REVIEWS, pr, text);
+            var view =
+                    ReviewFileParser.create().parse(file).file().orElseThrow().buildView();
+            FindingsModule.merger(dataSource, ids).mergeAndPersist(PrNumber.of(pr), view, JobId.of(ids.next()));
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private JsonNode findings(int pr) {
+        return api.get("/api/prs/{n}/findings", "/api/prs/" + pr + "/findings").json();
+    }
+
+    private JsonNode finding(int pr, String fileId) {
+        return StreamSupport.stream(findings(pr).spliterator(), false)
+                .filter(f -> f.path("fileId").asString("").equals(fileId))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no " + fileId));
+    }
+
+    private String key(int pr, String fileId) {
+        return finding(pr, fileId).get("key").asString();
+    }
+
+    private JsonNode patch(String key, String body, int status) {
+        Api.Response response = api.patch("/api/findings/{key}", "/api/findings/" + key, body);
+        assertThat(response.status()).as(response.body()).isEqualTo(status);
+        return response.json();
+    }
+
+    private static String newFinding(String severity, String failure) {
+        return "{\"severity\":\"" + severity + "\",\"title\":\"Human " + severity + "\",\"where\":\"`" + SERVICE
+                + ":5-6`\",\"what\":\"It does the wrong thing.\"," + failure + "\"rule\":\"Correctness\"";
+    }
+
+    private Api.Response add(int pr, String finding, String path, String side, int start, int end) {
+        String body = finding + ",\"anchor\":{\"path\":\"" + path + "\",\"side\":\"" + side + "\",\"lines\":{\"start\":"
+                + start + ",\"end\":" + end + "}}}";
+        return api.post("/api/prs/{n}/findings", "/api/prs/" + pr + "/findings", body);
+    }
+
+    private JsonNode refusal(int pr, String code) {
+        Api.Response response = api.post("/api/prs/{n}/export", "/api/prs/" + pr + "/export", null);
+        assertThat(response.status()).as(response.body()).isEqualTo(409);
+        assertThat(response.json().get("code").asString()).isEqualTo(code);
+        return response.json();
+    }
+
+    private String exportAndWait(int pr) {
+        Api.Response started = api.post("/api/prs/{n}/export", "/api/prs/" + pr + "/export", null);
+        assertThat(started.status()).as(started.body()).isEqualTo(202);
+        assertThat(started.json().get("type").asString()).isEqualTo("EXPORT");
+        JsonNode job = awaitJob(started.json().get("id").asString());
+        return job.get("status").asString() + job.path("error").asString("");
+    }
+
+    private JsonNode awaitJob(String id) {
+        JobId job = JobId.of(id);
+        await(
+                "the export to finish",
+                () -> queue.findById(job).orElseThrow().status().isTerminal());
+        return api.get("/api/jobs/{id}", "/api/jobs/" + id).json();
+    }
+
+    private static Path tempDir() {
+        try {
+            return Files.createTempDirectory("skeptic-edits").toRealPath();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

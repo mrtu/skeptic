@@ -176,12 +176,16 @@ paths:
       tags: [prs]
       operationId: getPrFileDiff
       summary: Diff of one file, merge-base to head
+      description: >
+        The three-dot diff of the head (merge-base to head) for one file, found by its head path or, for a rename,
+        its base path. Hunk starts and counts are as git prints them.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FileDiff' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/prs/{n}/units:
@@ -219,6 +223,10 @@ paths:
       tags: [findings]
       operationId: addFinding
       summary: Add a human finding. It becomes a pending edit until exported
+      description: >
+        The finding is a HUMAN draft with no file id until an export writes it. Its lines are at `anchor.head` (a
+        synced head of the PR, the latest by default) for the HEAD side, or at that head's merge-base for BASE, and
+        must exist there. 400 for a missing or invalid field, with `errors`
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -234,6 +242,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/prs/{n}/hints:
     parameters:
@@ -261,6 +270,7 @@ paths:
       tags: [prs]
       operationId: listThreads
       summary: Review threads from the sync snapshot
+      description: Threads on a file line only. A thread on the whole PR has no place in the diff and is left out
       responses:
         '200':
           description: OK
@@ -278,6 +288,10 @@ paths:
       tags: [findings]
       operationId: getReviewFile
       summary: Review file content, raw and rendered metadata. Text is sanitised on the client.
+      description: >
+        The PR's `<issue>_pr_<N>_review.md` in the reviews directory, with the skill linter's verdict. A file that
+        fails the linter is read-only (DESIGN §7.8): export is refused with the same errors until a review job or the
+        user fixes it. 409 when the PR has several review files, or one that is a link or too large.
       responses:
         '200':
           description: OK
@@ -285,17 +299,22 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [path, raw, metadata]
+                required: [path, raw, metadata, readOnly, lint]
                 properties:
                   path: { type: string }
-                  raw: { type: string, description: Raw markdown content }
+                  raw: { type: string, description: Raw markdown content. Untrusted }
                   metadata:
                     type: object
                     properties:
                       pr: { type: integer }
-                      reviewedAt: { type: string }
+                      reviewedAt: { type: string, description: The Review performed date }
                       verdict: { type: string }
+                  readOnly:
+                    type: boolean
+                    description: True when the file fails the linter, so edits can't be exported
+                  lint: { $ref: '#/components/schemas/LintVerdict' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/prs/{n}/viewed:
     parameters:
@@ -309,6 +328,9 @@ paths:
       tags: [prs]
       operationId: getViewed
       summary: Viewed state for a file at a head
+      description: >
+        A mark holds while the file's content at the head is what it was when marked, so it lapses when a later
+        head changes the file.
       responses:
         '200':
           description: OK
@@ -319,6 +341,7 @@ paths:
                 required: [viewed]
                 properties:
                   viewed: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [prs]
@@ -336,7 +359,8 @@ paths:
                 viewed: { type: boolean }
       responses:
         '200':
-          description: OK
+          description: OK, no body
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -346,6 +370,14 @@ paths:
       tags: [findings]
       operationId: exportPr
       summary: Enqueue an export job that writes pending edits into the review file
+      description: >
+        Checks the PR, then enqueues an EXPORT job, which writes the pending edits as a `human pass` log entry,
+        lints the result and promotes it with the byte check. Refusals are 409 problems with a `code`: LINT_FAILED
+        when the review file is read-only because it fails the linter (`errors` lists the lint errors, and the
+        edits stay pending for the next review), PR_BUSY when an export or a review of the PR is queued or running,
+        NOTHING_PENDING when there is nothing to export, EXPORT_REFUSED when the export can't be built (no review
+        file, several, a linter that could not run), with `errors` saying why. A job that runs and can't write
+        (the exported file fails the lint, the file changed on disk meanwhile) ends FAILED with the reason.
       security: [{ skepticSession: [] }]
       responses:
         '202':
@@ -355,6 +387,7 @@ paths:
               schema: { $ref: '#/components/schemas/Job' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/findings/{key}:
     parameters:
@@ -366,6 +399,11 @@ paths:
       tags: [findings]
       operationId: editFinding
       summary: Change severity or text, accept, or void. Stored as a pending edit
+      description: >
+        A finding in the review file takes void, severity and text. A draft the agent submitted takes accept,
+        severity and text. A finding the user added takes severity and text. A new severity or text edit replaces
+        the pending one. 409 for an action the finding's state does not allow, 400 for invalid input, both with
+        `errors`
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -381,6 +419,28 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/edits/{id}/undo:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Ulid' }
+    post:
+      tags: [findings]
+      operationId: undoEdit
+      summary: Undo a pending edit. Undoing an add removes the finding and its pending edits
+      security: [{ skepticSession: [] }]
+      responses:
+        '200':
+          description: The edit that was undone
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingEdit' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   # ---------------------------------------------------------------- jobs
   /api/jobs:
@@ -607,12 +667,16 @@ paths:
       tags: [code]
       operationId: getFile
       summary: File content at a commit
+      description: >
+        Only commits a synced PR head pinned (its head, merge-base and base tip) are read: any other commit is a 404.
+        A path that could leave the repository is a 400.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SourceFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/definition:
@@ -1002,7 +1066,11 @@ components:
           type: string
           description: >
             A stable code for problems clients act on. NO_HANDLER - this app has no handler for the job's type, so
-            the job can't be enqueued (400) or resumed (409)
+            the job can't be enqueued (400) or resumed (409). Export refusals (409 from /api/prs/{n}/export):
+            LINT_FAILED - the review file fails the linter and is read-only, `errors` lists the lint errors.
+            PR_BUSY - an export or a review of the PR is queued or running, so try again later.
+            NOTHING_PENDING - the PR has no pending edits to export.
+            EXPORT_REFUSED - the export can't be built, `errors` says why
         errors:
           type: array
           items: { type: string }
@@ -1093,6 +1161,11 @@ components:
       type: object
       required: [path, change, binary, hunks]
       properties:
+        tooLarge:
+          type: boolean
+          description: >
+            Present and true when the file's diff is over 3,000 changed lines or 1 MiB of line text. It is then sent
+            with no hunks, and the UI shows "Large diff not rendered".
         path: { $ref: '#/components/schemas/RepoPath' }
         basePath: { $ref: '#/components/schemas/RepoPath' }
         change: { type: string, enum: [ADDED, MODIFIED, DELETED, RENAMED, COPIED] }
@@ -1104,6 +1177,9 @@ components:
           items: { $ref: '#/components/schemas/Hunk' }
     Hunk:
       type: object
+      description: >
+        Starts and counts as in git's `@@ -a,b +c,d @@` line. A count of 0 means that side is empty, and its start is
+        then the line after which the change applies (`@@ -0,0 +1,3 @@` for an added file)
       required: [baseStart, baseCount, headStart, headCount, lines]
       properties:
         baseStart: { type: integer }
@@ -1140,7 +1216,9 @@ components:
             required: [author, body]
             properties:
               author: { type: string }
-              body: { type: string, description: Untrusted markdown. Render as text }
+              body:
+                type: string
+                description: Untrusted Markdown. Rendered only as sanitised Markdown with raw HTML off (DESIGN §11.4)
               createdAt: { type: string, format: date-time }
 
     # -------------------------------------------------- plan
@@ -1213,15 +1291,20 @@ components:
         computed: { type: boolean }
     Finding:
       type: object
-      required: [key, pr, severity, title, introduced, origin, status, anchors, flow, pendingEdits]
+      required: [key, pr, severity, title, origin, status, anchors, flow, pendingEdits]
       properties:
         key: { $ref: '#/components/schemas/Ulid' }
         pr: { type: integer }
         fileId: { $ref: '#/components/schemas/FindingFileId' }
         severity: { $ref: '#/components/schemas/Severity' }
         title: { type: string }
-        body: { type: string, description: Markdown from the review file. Untrusted }
-        introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING] }
+        body:
+          type: string
+          description: The finding's block in the review file, without its heading. Markdown. Untrusted
+        introduced:
+          type: string
+          enum: [INTRODUCED, PRE_EXISTING]
+          description: Absent when nothing said, as for a finding only in the review file
         origin: { type: string, enum: [FILE, SUBMISSION, HUMAN] }
         status: { type: string, enum: [DRAFT, OPEN, FIXED, NOT_RELEVANT, VOIDED, REGRESSED] }
         verdict: { type: string, enum: [CONFIRMED, REJECTED, UNCERTAIN] }
@@ -1241,19 +1324,56 @@ components:
           items: { $ref: '#/components/schemas/PendingEdit' }
     PendingEdit:
       type: object
-      required: [id, kind, createdAt]
+      required: [id, kind, payload, createdAt]
       properties:
-        id: { type: string }
+        id: { $ref: '#/components/schemas/Ulid' }
         kind: { type: string, enum: [add, severity, text, accept, void] }
-        payload: { type: object }
+        payload:
+          type: object
+          description: >
+            What the edit does, by kind. add - severity, introduced, title, where, what, failure (absent for a NIT),
+            rule and anchor. accept - title, where, what, failure, rule. void - reason. severity - from and severity
+            (the new one). text - the fields it changes. Text is untrusted
+          properties:
+            severity: { $ref: '#/components/schemas/Severity' }
+            from: { $ref: '#/components/schemas/Severity' }
+            introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING] }
+            reason: { type: string }
+            title: { type: string }
+            where: { type: string }
+            what: { type: string }
+            failure: { type: string }
+            rule: { type: string }
+            anchor:
+              type: object
+              required: [commit, path, side, lines]
+              properties:
+                commit: { $ref: '#/components/schemas/CommitSha' }
+                path: { $ref: '#/components/schemas/RepoPath' }
+                side: { $ref: '#/components/schemas/Side' }
+                lines: { $ref: '#/components/schemas/LineRange' }
+        by: { type: string, description: Who made the edit. Always sent by the app }
         createdAt: { type: string, format: date-time }
     NewFinding:
       type: object
-      required: [severity, title, body, anchor]
+      description: >
+        A human finding in the skill's fields (DESIGN §7.8), each one line. Export writes them as the finding's
+        Where, What, Failure and Rule lines. `where`, `what` and `rule` are required, and `failure` too unless the
+        severity is NIT: the app answers 400 when one is missing. They are not in `required` yet only so the UI's
+        current form, which still sends `body`, keeps compiling until it moves to these fields.
+      required: [severity, title, anchor]
       properties:
         severity: { $ref: '#/components/schemas/Severity' }
-        title: { type: string, minLength: 1, maxLength: 200 }
-        body: { type: string, maxLength: 20000 }
+        title: { $ref: '#/components/schemas/FindingLine200' }
+        where: { $ref: '#/components/schemas/FindingLine2000' }
+        what: { $ref: '#/components/schemas/FindingLine2000' }
+        failure: { $ref: '#/components/schemas/FindingLine2000' }
+        rule: { $ref: '#/components/schemas/FindingLine2000' }
+        body:
+          type: string
+          maxLength: 20000
+          deprecated: true
+          description: Ignored. Removed when the UI's form sends the skill's fields
         introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING], default: INTRODUCED }
         anchor:
           type: object
@@ -1272,15 +1392,69 @@ components:
         severity: { $ref: '#/components/schemas/Severity' }
         text:
           type: object
+          description: >
+            New values for some of the finding's lines, each one line. Export replaces those lines of the finding's
+            block. A blank `failure` is refused unless the finding is a NIT
+          minProperties: 1
           properties:
-            title: { type: string, minLength: 1, maxLength: 200 }
-            body: { type: string, maxLength: 20000 }
-        accept: { type: boolean, const: true }
+            title: { $ref: '#/components/schemas/FindingLine200' }
+            where: { $ref: '#/components/schemas/FindingLine2000' }
+            what: { $ref: '#/components/schemas/FindingLine2000' }
+            failure: { $ref: '#/components/schemas/FindingLine2000' }
+            rule: { $ref: '#/components/schemas/FindingLine2000' }
+            body:
+              type: string
+              maxLength: 20000
+              deprecated: true
+              description: Ignored. Removed when the UI's form sends the skill's fields
+        accept:
+          description: >
+            Accepts a draft the agent submitted, so the next export writes it with the next free id for its letter.
+            A draft carries no What, Failure or Rule, so the fields are required (`failure` unless the finding is a
+            NIT). `title` defaults to the draft's. The boolean form is deprecated and answered with 400
+          oneOf:
+            - { $ref: '#/components/schemas/AcceptDraft' }
+            - { type: boolean, const: true, deprecated: true }
         void:
           type: object
           required: [reason]
           properties:
             reason: { type: string, minLength: 1, maxLength: 1000 }
+    AcceptDraft:
+      type: object
+      required: [where, what, rule]
+      properties:
+        title: { $ref: '#/components/schemas/FindingLine200' }
+        where: { $ref: '#/components/schemas/FindingLine2000' }
+        what: { $ref: '#/components/schemas/FindingLine2000' }
+        failure: { $ref: '#/components/schemas/FindingLine2000' }
+        rule: { $ref: '#/components/schemas/FindingLine2000' }
+    FindingLine200:
+      type: string
+      description: One line of a finding in the review file, no line breaks
+      minLength: 1
+      maxLength: 200
+      pattern: '^[^\r\n]*$'
+    FindingLine2000:
+      type: string
+      description: >
+        One line of a finding in the review file. Refused (400) with a line break or another control character, a
+        field marker such as `**Status:**`, or a finding id of another PR or one this PR has no finding for
+      minLength: 1
+      maxLength: 2000
+      pattern: '^[^\r\n]*$'
+    LintVerdict:
+      type: object
+      required: [status, errors]
+      properties:
+        status:
+          type: string
+          enum: [PASSED, FAILED, UNAVAILABLE]
+          description: UNAVAILABLE when the skill's linter could not run. It is neither a pass nor a failure
+        errors:
+          type: array
+          description: One line per lint error, or why the linter could not run. Quotes the file, so untrusted
+          items: { type: string }
     Hint:
       type: object
       required: [id, kind, text, state]
@@ -1290,7 +1464,9 @@ components:
         kind: { type: string, enum: [INTENT, RISK, QUESTION, USE_CASE, TEST_GAP] }
         unit: { type: string }
         anchor: { $ref: '#/components/schemas/Anchor' }
-        text: { type: string, description: Untrusted. Render as text }
+        text:
+          type: string
+          description: Untrusted Markdown. Rendered only as sanitised Markdown with raw HTML off (DESIGN §11.4)
         state: { type: string, enum: [new, seen, dismissed] }
 
     # -------------------------------------------------- jobs
@@ -1387,8 +1563,9 @@ components:
       properties:
         commit: { $ref: '#/components/schemas/CommitSha' }
         path: { $ref: '#/components/schemas/RepoPath' }
-        binary: { type: boolean }
-        content: { type: string, description: Absent for binary files }
+        binary: { type: boolean, description: True for content with a NUL byte or that is not UTF-8 }
+        content: { type: string, description: Absent for binary and too large files. Untrusted }
+        tooLarge: { type: boolean, description: Present and true when the file is over 4 MiB and sent without content }
         language: { type: string }
         indexed: { type: boolean }
     Symbol:

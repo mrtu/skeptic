@@ -1,25 +1,40 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { apiClient } from '../api/client'
+import type { components, paths } from '../api/schema'
 import { DiffWorkspace } from '../features/diff'
+import {
+  AddFindingForm,
+  FindingActions,
+  PendingEditsBar,
+  type ReadOnlyReason,
+  type Selection,
+} from '../features/edits'
 import { FindingsList, FindingPanel, ReviewFile } from '../features/review/components'
 
+type ReviewFileJson =
+  paths['/api/prs/{n}/review-file']['get']['responses']['200']['content']['application/json']
+type ChangedFile = components['schemas']['ChangedFile']
+
 export const Route = createFileRoute('/prs/$number')({
-  beforeLoad: async () => {
-    // The workspace mocks are not in the shared handler list yet (see mocks/diff.ts)
-    if (import.meta.env.VITE_USE_MOCK === '1') {
-      const { installDiffMocks } = await import('../mocks/diff')
-      await installDiffMocks()
-    }
-  },
   component: PrReviewPage,
 })
+
+/** Why export is off for a lint-failing review file. The errors quote the file and stay text nodes. */
+function readOnlyReason(file: ReviewFileJson | null | undefined): ReadOnlyReason | undefined {
+  if (!file?.readOnly) return undefined
+  return {
+    reason: 'The review file fails the linter, so it is read-only until a review job fixes it',
+    errors: file.lint.errors,
+  }
+}
 
 function PrReviewPage() {
   const { number } = Route.useParams()
   const prNumber = Number(number)
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | undefined>()
+  const [adding, setAdding] = useState<Selection | undefined>()
 
   const { data: pr, isLoading: prLoading } = useQuery({
     queryKey: ['pr', prNumber],
@@ -87,12 +102,32 @@ function PrReviewPage() {
         {pr.body && <p className="pr-body">{pr.body}</p>}
       </header>
 
+      <PendingEditsBar pr={prNumber} findings={findings} readOnly={readOnlyReason(reviewFile)} />
+
       {reviewFile && (
         <details className="pr-review-file">
           <summary>Review file</summary>
           <ReviewFile raw={reviewFile.raw} metadata={reviewFile.metadata} />
         </details>
       )}
+
+      <details className="pr-add-finding" open={adding !== undefined}>
+        <summary>Add a finding</summary>
+        {adding ? (
+          <AddFindingForm
+            key={`${adding.path}:${adding.side}:${adding.lines.start}-${adding.lines.end}`}
+            pr={prNumber}
+            selection={adding}
+            onAdded={(finding) => {
+              setAdding(undefined)
+              setSelectedFindingKey(finding.key)
+            }}
+            onCancel={() => setAdding(undefined)}
+          />
+        ) : (
+          <SelectionPicker pr={prNumber} head={head} onPick={setAdding} />
+        )}
+      </details>
 
       <div className={`pr-content${selectedFinding ? ' with-panel' : ''}`}>
         <DiffWorkspace
@@ -116,9 +151,78 @@ function PrReviewPage() {
               Close
             </button>
             <FindingPanel finding={selectedFinding} />
+            <FindingActions pr={prNumber} finding={selectedFinding} />
           </aside>
         )}
       </div>
     </div>
+  )
+}
+
+interface SelectionPickerProps {
+  pr: number
+  head: string | undefined
+  onPick: (selection: Selection) => void
+}
+
+/** Picks the lines a new finding goes on: a changed file, a side and a line range. */
+function SelectionPicker({ pr, head, onPick }: SelectionPickerProps) {
+  const { data: files = [] } = useQuery({
+    queryKey: ['prFiles', pr, head ?? 'latest'],
+    queryFn: async (): Promise<ChangedFile[]> => {
+      const { data, error } = await apiClient.GET('/api/prs/{n}/files', {
+        params: { path: { n: pr }, query: head ? { head } : {} },
+      })
+      if (error || !data) throw new Error('Could not load the changed files')
+      return data
+    },
+  })
+  const [path, setPath] = useState('')
+  const [side, setSide] = useState<Selection['side']>('HEAD')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+
+  const chosen = path || files[0]?.path || ''
+  const from = Number(start)
+  const to = end === '' ? from : Number(end)
+  const valid =
+    chosen !== '' && Number.isInteger(from) && from >= 1 && Number.isInteger(to) && to >= from
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!valid) return
+    onPick({ path: chosen, side, lines: { start: from, end: to }, ...(head ? { head } : {}) })
+  }
+
+  return (
+    <form className="selection-picker" aria-label="Pick lines" onSubmit={submit}>
+      <label>
+        File{' '}
+        <select value={chosen} onChange={(e) => setPath(e.target.value)}>
+          {files.map((f) => (
+            <option key={f.path} value={f.path}>
+              {f.path}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Side{' '}
+        <select value={side} onChange={(e) => setSide(e.target.value as Selection['side'])}>
+          <option value="HEAD">head</option>
+          <option value="BASE">base</option>
+        </select>
+      </label>
+      <label>
+        From line{' '}
+        <input inputMode="numeric" value={start} onChange={(e) => setStart(e.target.value)} />
+      </label>
+      <label>
+        To line <input inputMode="numeric" value={end} onChange={(e) => setEnd(e.target.value)} />
+      </label>
+      <button type="submit" disabled={!valid}>
+        Continue
+      </button>
+    </form>
   )
 }

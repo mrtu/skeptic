@@ -1,12 +1,25 @@
 # Contract operations the app serves. ApiCoverageTest keeps this in step with the controllers.
+GET /api/code/{sha}/file
 GET /api/jobs
 GET /api/jobs/{id}
 GET /api/jobs/{id}/events
 GET /api/meta
 GET /api/prs
 GET /api/prs/{n}
+GET /api/prs/{n}/diff
+GET /api/prs/{n}/files
+GET /api/prs/{n}/findings
+GET /api/prs/{n}/hints
+GET /api/prs/{n}/review-file
+GET /api/prs/{n}/threads
+GET /api/prs/{n}/viewed
+PATCH /api/findings/{key}
+POST /api/edits/{id}/undo
 POST /api/jobs
 POST /api/jobs/{id}/cancel
 POST /api/jobs/{id}/resume
 POST /api/preflight
+POST /api/prs/{n}/export
+POST /api/prs/{n}/findings
 POST /api/session
+PUT /api/prs/{n}/viewed

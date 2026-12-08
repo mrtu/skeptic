@@ -1,0 +1,108 @@
+package dev.joao.skeptic.app.api.findings;
+
+import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.export.ExportResult;
+import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.reviewfile.lint.LintViolation;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Whether a review file can take an export, as the exporter itself decides ({@link Exporter#refusal}): a file that
+ * fails the linter is read-only (DESIGN §7.8), so {@code /review-file}'s flag and an export's refusal always agree.
+ * Verdicts are kept per PR and content hash, so a page load does not run the linter again for a file that did not
+ * change. A linter that could not run is not kept: it may be there on the next load.
+ */
+public final class ReviewFileLint {
+
+    /** What the workspace shows of a verdict. */
+    public enum Status {
+        PASSED,
+        FAILED,
+        /** The export can't be built: the linter could not run, or the file does not parse. Not a lint failure. */
+        UNAVAILABLE
+    }
+
+    /**
+     * A verdict.
+     *
+     * @param errors one line per lint error ({@code R014 line 12: ...}) for a failure, or why the export can't be
+     *     built. The text quotes the file, so it is untrusted
+     */
+    public record Result(Status status, List<String> errors) {
+        public Result {
+            errors = List.copyOf(errors);
+        }
+    }
+
+    /** How many verdicts are kept. */
+    static final int CACHED = 32;
+
+    private final Exporter exporter;
+    private final Map<String, Result> cache = new LinkedHashMap<>(CACHED, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Result> eldest) {
+            return size() > CACHED;
+        }
+    };
+
+    public ReviewFileLint(Exporter exporter) {
+        this.exporter = exporter;
+    }
+
+    /** The verdict for {@code file}, whose content is {@code bytes} as the caller read it. */
+    public Result lint(PrNumber pr, Path file, byte[] bytes) {
+        String key = pr.value() + ":" + sha256(bytes);
+        synchronized (cache) {
+            Result cached = cache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        Result result = of(exporter.refusal(pr, file));
+        if (result.status() != Status.UNAVAILABLE) {
+            synchronized (cache) {
+                cache.put(key, result);
+            }
+        }
+        return result;
+    }
+
+    static Result of(Optional<ExportResult> refusal) {
+        if (refusal.isEmpty()) {
+            return new Result(Status.PASSED, List.of());
+        }
+        return switch (refusal.get()) {
+            case ExportResult.ReadOnly readOnly ->
+                new Result(
+                        Status.FAILED,
+                        readOnly.errors().stream().map(ReviewFileLint::line).toList());
+            case ExportResult.Refused refused -> new Result(Status.UNAVAILABLE, refused.reasons());
+            default -> new Result(Status.UNAVAILABLE, List.of("The review file can't take an export"));
+        };
+    }
+
+    /** {@code R022 line 3: message}, or without the line when the linter gave none. */
+    static String line(LintViolation violation) {
+        return violation.ruleId()
+                + violation.line().map(line -> " line " + line).orElse("")
+                + ": "
+                + violation.message();
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

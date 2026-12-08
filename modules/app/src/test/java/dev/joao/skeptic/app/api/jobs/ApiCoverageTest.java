@@ -62,6 +62,25 @@ class ApiCoverageTest {
                         "GET /api/prs/{n}");
     }
 
+    @Test
+    void app3ServesTheWorkspace() {
+        assertThat(served())
+                .contains(
+                        "GET /api/prs/{n}/files",
+                        "GET /api/prs/{n}/diff",
+                        "GET /api/prs/{n}/findings",
+                        "GET /api/prs/{n}/hints",
+                        "GET /api/prs/{n}/threads",
+                        "GET /api/prs/{n}/review-file",
+                        "GET /api/prs/{n}/viewed",
+                        "PUT /api/prs/{n}/viewed",
+                        "GET /api/code/{sha}/file",
+                        "POST /api/prs/{n}/findings",
+                        "PATCH /api/findings/{key}",
+                        "POST /api/prs/{n}/export",
+                        "POST /api/edits/{id}/undo");
+    }
+
     private Set<String> served() {
         Set<String> served = new TreeSet<>();
         mappings.getHandlerMethods()

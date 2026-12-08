@@ -43,11 +43,13 @@ public class PrsController {
     private final PrSnapshots snapshots;
     private final JobQueue queue;
     private final ObjectProvider<ReviewRuns> reviewRuns;
+    private final PrHeads heads;
 
-    public PrsController(PrSnapshots snapshots, JobQueue queue, ObjectProvider<ReviewRuns> reviewRuns) {
+    public PrsController(PrSnapshots snapshots, JobQueue queue, ObjectProvider<ReviewRuns> reviewRuns, PrHeads heads) {
         this.snapshots = snapshots;
         this.queue = queue;
         this.reviewRuns = reviewRuns;
+        this.heads = heads;
     }
 
     /** The contract's {@code PrSummary}. */
@@ -105,7 +107,7 @@ public class PrsController {
 
     @GetMapping("/{n}")
     public PrDetail get(@PathVariable("n") String n) {
-        PrNumber pr = parse(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
+        PrNumber pr = PrHeads.number(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
         PrSnapshot latest = snapshots.latest(pr).orElseThrow(() -> ApiProblems.notFound("PR " + n + " is not synced"));
         PrSummary summary = summary(latest);
         return new PrDetail(
@@ -127,6 +129,33 @@ public class PrsController {
                 latest.context().linearIds(),
                 reviewFilePath(pr),
                 latest.context().body());
+    }
+
+    /** The contract's {@code ReviewThread}. Comment text is untrusted and leaves only as JSON strings. */
+    public record ThreadJson(String id, String path, int line, boolean resolved, List<CommentJson> comments) {}
+
+    /** One comment of a {@link ThreadJson}. */
+    public record CommentJson(String author, String body, Instant createdAt) {}
+
+    /**
+     * The review threads of the sync snapshot at {@code head} (the latest by default). A thread on the whole PR, or
+     * one GitHub no longer places on a line, has no place in the diff and is left out.
+     */
+    @GetMapping("/{n}/threads")
+    public List<ThreadJson> threads(@PathVariable("n") String n, @RequestParam("head") Optional<String> head) {
+        PrSnapshot snapshot = heads.snapshot(n, head);
+        return snapshot.context().threads().stream()
+                .filter(t -> t.path().isPresent()
+                        && t.line().filter(line -> line >= 1).isPresent())
+                .map(t -> new ThreadJson(
+                        t.id(),
+                        t.path().orElseThrow().value(),
+                        t.line().orElseThrow(),
+                        t.resolved(),
+                        t.comments().stream()
+                                .map(c -> new CommentJson(c.author(), c.body(), c.createdAt()))
+                                .toList()))
+                .toList();
     }
 
     /** Where the PR's newest succeeded review promoted its file (DESIGN §5.4, the path {@code skeptic review} prints). */
@@ -183,14 +212,5 @@ public class PrsController {
     static String state(String state) {
         String upper = state.toUpperCase(Locale.ROOT);
         return STATES.contains(upper) ? upper : "OPEN";
-    }
-
-    private static Optional<PrNumber> parse(String n) {
-        try {
-            int value = Integer.parseInt(n);
-            return value >= 1 ? Optional.of(PrNumber.of(value)) : Optional.empty();
-        } catch (NumberFormatException e) {
-            return Optional.empty();
-        }
     }
 }

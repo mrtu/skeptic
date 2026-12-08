@@ -64,7 +64,9 @@ class ReviewFilePathTest {
         if (withRuns) {
             beans.addBean("reviewRuns", new Runs());
         }
-        return new PrsController(new InMemoryPrSnapshots(), new Queue(), beans.getBeanProvider(ReviewRuns.class));
+        InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
+        return new PrsController(
+                snapshots, new Queue(), beans.getBeanProvider(ReviewRuns.class), new PrHeads(snapshots));
     }
 
     private void job(String id, JobType type, JobStatus status, @Nullable Path file) {
