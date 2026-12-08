@@ -5,12 +5,14 @@ import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.workflows.export.ExportBeforeReview;
 import dev.joao.skeptic.workflows.export.ExportHandler;
 import dev.joao.skeptic.workflows.export.ExportSettings;
+import dev.joao.skeptic.workflows.review.ResumableReviews;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import dev.joao.skeptic.workflows.review.ReviewSources;
 import lombok.extern.slf4j.Slf4j;
@@ -41,10 +43,13 @@ public class ExportWiring {
             ObjectProvider<JobQueue> queue,
             Exporter exporter,
             PendingEdits pendingEdits,
-            JobEventStream events) {
+            JobEventStream events,
+            LinterProbe probe,
+            ResumableReviews resumable) {
         ExportHandler handler = new ExportHandler(
                 exportSettings(skeptic),
-                new ExportHandler.Ports(ReviewSources.jobs(queue::getObject), exporter, pendingEdits, events));
+                new ExportHandler.Ports(
+                        ReviewSources.jobs(queue::getObject), exporter, pendingEdits, events, probe, resumable));
         log.info("EXPORT jobs registered: review files in {}", skeptic.reviewsDir());
         return new JobHandlers.Registration(JobType.EXPORT, handler);
     }
@@ -67,10 +72,11 @@ public class ExportWiring {
             ReviewRuns runs,
             Exporter exporter,
             PendingEdits pendingEdits,
-            JobEventStream events) {
+            JobEventStream events,
+            LinterProbe probe) {
         return new ReviewExport(
                 exportSettings(skeptic),
                 new ExportBeforeReview.Ports(
-                        ReviewSources.jobs(queue::getObject), runs, exporter, pendingEdits, events));
+                        ReviewSources.jobs(queue::getObject), runs, exporter, pendingEdits, events, probe));
     }
 }

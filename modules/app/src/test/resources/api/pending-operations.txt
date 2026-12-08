@@ -8,7 +8,6 @@ GET /api/code/{sha}/hover
 GET /api/code/{sha}/overrides
 GET /api/code/{sha}/references
 GET /api/jobs/{id}/canary
-GET /api/jobs/{id}/replay-misses
 GET /api/jobs/{id}/trace
 GET /api/overlay/proposals
 GET /api/prs/{n}/units

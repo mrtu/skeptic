@@ -8,6 +8,7 @@ import dev.joao.skeptic.app.wiring.GitWiring.MainCloneLocation;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
 import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.job.JobType;
@@ -94,21 +95,31 @@ public class WorkflowsWiring {
      * never slows the start-up (FIX-9 follow-up).
      */
     @Bean
-    DailyTask runDirectoryCleanup(
+    DailyTask runDirectoryCleanup(RunDirectoryCleanup cleanup) {
+        return new DailyTask("run-directory-cleanup", cleanup::sweep, Duration.ofMinutes(10), Duration.ofDays(1));
+    }
+
+    /**
+     * The cleanup with the drafts sink: deleting the run of a review that can no longer be resumed discards its live
+     * drafts (F9-5, N12-1).
+     */
+    @Bean
+    RunDirectoryCleanup runDirectoryCleanupSweep(
             SkepticProperties skeptic,
             ObjectProvider<JobQueue> queue,
             PrSnapshots snapshots,
             FindingQuery findings,
+            SubmissionSink drafts,
             DataSource dataSource,
             Clock clock) {
-        RunDirectoryCleanup cleanup = new RunDirectoryCleanup(new RunDirectoryCleanup.Ports(
+        return new RunDirectoryCleanup(new RunDirectoryCleanup.Ports(
                 skeptic.runRoot().toAbsolutePath().normalize(),
                 queue::getObject,
                 snapshots,
                 findings,
                 dataSource,
-                clock));
-        return new DailyTask("run-directory-cleanup", cleanup::sweep, Duration.ofMinutes(10), Duration.ofDays(1));
+                clock,
+                Optional.of(drafts)));
     }
 
     /** No bean ({@code null}) when {@code gh} can't be found. */

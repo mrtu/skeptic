@@ -29,11 +29,25 @@ public class WorkspaceProblems extends ApiProblems {
     public static final String NOTHING_PENDING = "NOTHING_PENDING";
     public static final String EXPORT_REFUSED = "EXPORT_REFUSED";
 
+    /** The linter does not accept a human pass yet, so edits and exports are off (W-1, {@link HumanPassGate}). */
+    public static final String HUMAN_PASS_UNSUPPORTED = "HUMAN_PASS_UNSUPPORTED";
+
+    /** The PR head's diff can't be read: too large for {@code git diff}, a timeout or a git failure (503). */
+    public static final String DIFF_UNAVAILABLE = "DIFF_UNAVAILABLE";
+
     /** A problem that lists why, one line per reason. */
     public static ErrorResponseException withErrors(HttpStatus status, String detail, List<String> errors) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setProperty(ERRORS, List.copyOf(errors));
         return new ErrorResponseException(status, problem, null);
+    }
+
+    /** A 503 with its {@code code} and reasons: something the app can't give now. */
+    public static ErrorResponseException unavailable(String code, String detail, List<String> errors) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, detail);
+        problem.setProperty(CODE, code);
+        problem.setProperty(ERRORS, List.copyOf(errors));
+        return new ErrorResponseException(HttpStatus.SERVICE_UNAVAILABLE, problem, null);
     }
 
     /** A 409 export refusal with its {@code code} and reasons. */

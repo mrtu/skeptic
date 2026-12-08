@@ -47,6 +47,9 @@ const editors = vi.hoisted(() => ({
   props: undefined as Record<string, unknown> | undefined,
 }))
 
+// Monaco itself cannot load in happy-dom
+vi.mock('../../../monaco/setup', () => ({}))
+
 vi.mock('@monaco-editor/react', async () => {
   const { useEffect } = await import('react')
   return {

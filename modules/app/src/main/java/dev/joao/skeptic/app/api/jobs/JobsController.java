@@ -225,7 +225,8 @@ public class JobsController {
             OptionalInt tokens,
             OptionalInt turns,
             List<Stage> stages,
-            List<JobJson.Event> recentEvents) {
+            List<JobJson.Event> recentEvents,
+            Optional<String> outcome) {
 
         static JobDetail of(Job job, Optional<JsonNode> params, List<Stage> stages, List<JobJson.Event> recentEvents) {
             JobJson summary = JobJson.of(job);
@@ -254,7 +255,19 @@ public class JobsController {
                     tokens,
                     job.turns(),
                     stages,
-                    recentEvents);
+                    recentEvents,
+                    outcome(recentEvents));
+        }
+
+        /**
+         * The handler's own account of how the job ended: the summary of its latest {@code export-outcome} or
+         * {@code review-outcome} event. For an export it says what was written and which edits lapsed (W-2).
+         */
+        static Optional<String> outcome(List<JobJson.Event> events) {
+            return events.reversed().stream()
+                    .filter(e -> e.type().endsWith("-outcome"))
+                    .map(JobJson.Event::summary)
+                    .findFirst();
         }
     }
 }

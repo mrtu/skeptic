@@ -8,23 +8,17 @@ import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.git.ChangeType;
 import dev.joao.skeptic.core.git.DiffLine;
 import dev.joao.skeptic.core.git.FileDiff;
-import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.Hunk;
 import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.model.Anchor;
-import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.pr.PrSnapshot;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,9 +39,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping(path = "/api/prs/{n}", produces = MediaType.APPLICATION_JSON_VALUE)
 public class DiffController {
 
-    /** Files above this size are fingerprinted by size, not read, when marked viewed. */
-    static final long FINGERPRINT_READ_LIMIT = 32L * 1024 * 1024;
-
     /** More changed lines than this and the diff is not sent ({@code tooLarge}). */
     static final int MAX_CHANGED_LINES = 3000;
 
@@ -56,14 +47,15 @@ public class DiffController {
 
     private final PrHeads heads;
     private final PrDiffs diffs;
-    private final GitObjects git;
+    private final Fingerprints fingerprints;
     private final FindingQuery findings;
     private final ViewedStore viewed;
 
-    public DiffController(PrHeads heads, PrDiffs diffs, GitObjects git, FindingQuery findings, ViewedStore viewed) {
+    public DiffController(
+            PrHeads heads, PrDiffs diffs, Fingerprints fingerprints, FindingQuery findings, ViewedStore viewed) {
         this.heads = heads;
         this.diffs = diffs;
-        this.git = git;
+        this.fingerprints = fingerprints;
         this.findings = findings;
         this.viewed = viewed;
     }
@@ -118,7 +110,7 @@ public class DiffController {
                 .map(file -> {
                     String path = file.path().value();
                     String mark = marks.get(path);
-                    boolean isViewed = mark != null && mark.equals(fingerprint(diff, file));
+                    boolean isViewed = mark != null && mark.equals(fingerprints.of(diff, file));
                     Integer count = counts.get(path);
                     return new ChangedFileJson(
                             path,
@@ -186,7 +178,7 @@ public class DiffController {
         PrDiff diff = diffs.of(snapshot);
         FileDiff file = file(diff, path);
         return new ViewedJson(viewed.fingerprint(snapshot.pr(), file.path())
-                .filter(mark -> mark.equals(fingerprint(diff, file)))
+                .filter(mark -> mark.equals(fingerprints.of(diff, file)))
                 .isPresent());
     }
 
@@ -205,7 +197,7 @@ public class DiffController {
         FileDiff file = file(diff, path);
         PrNumber pr = snapshot.pr();
         if (body.viewed()) {
-            viewed.mark(pr, file.path(), fingerprint(diff, file));
+            viewed.mark(pr, file.path(), fingerprints.of(diff, file));
         } else {
             viewed.unmark(pr, file.path());
         }
@@ -216,28 +208,6 @@ public class DiffController {
     static FileDiff file(PrDiff diff, String path) {
         return diff.file(PrHeads.repoPath(path))
                 .orElseThrow(() -> ApiProblems.notFound("The PR does not change " + path));
-    }
-
-    /**
-     * What the file is at the diff's head: a hash of its content there, or of its content at the merge-base for a
-     * deletion. Equal fingerprints mean the reviewer would see the same file.
-     */
-    String fingerprint(PrDiff diff, FileDiff file) {
-        if (file.headPath().isPresent()) {
-            return "head:" + contentHash(diff.head(), file.headPath().get());
-        }
-        return "deleted:" + contentHash(diff.mergeBase(), file.basePath().orElseThrow());
-    }
-
-    private String contentHash(CommitSha commit, RepoPath path) {
-        OptionalLong size = git.blobSize(commit, path);
-        if (size.isEmpty()) {
-            return "missing";
-        }
-        if (size.getAsLong() > FINGERPRINT_READ_LIMIT) {
-            return "size-" + size.getAsLong();
-        }
-        return git.blob(commit, path).map(DiffController::sha256).orElse("missing");
     }
 
     /** Findings not voided, per path any of their anchors is on. */
@@ -275,13 +245,5 @@ public class DiffController {
                                 line.text(),
                                 line.noNewlineAtEnd() ? Optional.of(true) : Optional.empty()))
                         .toList());
-    }
-
-    private static String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

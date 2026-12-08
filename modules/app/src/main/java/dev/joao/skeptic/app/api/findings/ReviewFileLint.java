@@ -4,6 +4,8 @@ import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.reviewfile.lint.LintViolation;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -12,12 +14,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Whether a review file can take an export, as the exporter itself decides ({@link Exporter#refusal}): a file that
  * fails the linter is read-only (DESIGN §7.8), so {@code /review-file}'s flag and an export's refusal always agree.
- * Verdicts are kept per PR and content hash, so a page load does not run the linter again for a file that did not
- * change. A linter that could not run is not kept: it may be there on the next load.
+ * Verdicts are kept per PR, content hash and linter version (the hash of {@code review_lint.py}), so a page load does
+ * not run the linter again for a file that did not change, and a new linter lints again (A-4). A verdict is kept only
+ * when the file still holds the caller's bytes after the exporter read it: a promotion in between would otherwise
+ * file the new content's verdict under the old hash. A linter that could not run is not kept: it may be there on
+ * the next load.
  */
 public final class ReviewFileLint {
 
@@ -44,7 +50,15 @@ public final class ReviewFileLint {
     /** How many verdicts are kept. */
     static final int CACHED = 32;
 
+    /** Reads the file again after the exporter did. */
+    @FunctionalInterface
+    public interface FileReader {
+        byte[] read(Path file) throws IOException;
+    }
+
     private final Exporter exporter;
+    private final Supplier<String> linterVersion;
+    private final FileReader reader;
     private final Map<String, Result> cache = new LinkedHashMap<>(CACHED, 0.75f, true) {
         private static final long serialVersionUID = 1L;
 
@@ -54,13 +68,29 @@ public final class ReviewFileLint {
         }
     };
 
-    public ReviewFileLint(Exporter exporter) {
+    /**
+     * @param linterVersion changes when the linter does, see {@link #scriptHash}
+     * @param reader reads the file again, to check the exporter linted the caller's bytes
+     */
+    public ReviewFileLint(Exporter exporter, Supplier<String> linterVersion, FileReader reader) {
         this.exporter = exporter;
+        this.linterVersion = linterVersion;
+        this.reader = reader;
+    }
+
+    /** The SHA-256 of the skill's {@code scripts/review_lint.py}, or {@code none} when it can't be read. */
+    public static String scriptHash(Path skillDir) {
+        try {
+            return sha256(Files.readAllBytes(skillDir.resolve("scripts/review_lint.py")));
+        } catch (IOException e) {
+            return "none";
+        }
     }
 
     /** The verdict for {@code file}, whose content is {@code bytes} as the caller read it. */
     public Result lint(PrNumber pr, Path file, byte[] bytes) {
-        String key = pr.value() + ":" + sha256(bytes);
+        String hash = sha256(bytes);
+        String key = pr.value() + ":" + hash + ":" + linterVersion.get();
         synchronized (cache) {
             Result cached = cache.get(key);
             if (cached != null) {
@@ -68,12 +98,20 @@ public final class ReviewFileLint {
             }
         }
         Result result = of(exporter.refusal(pr, file));
-        if (result.status() != Status.UNAVAILABLE) {
+        if (result.status() != Status.UNAVAILABLE && unchanged(file, hash)) {
             synchronized (cache) {
                 cache.put(key, result);
             }
         }
         return result;
+    }
+
+    private boolean unchanged(Path file, String hash) {
+        try {
+            return sha256(reader.read(file)).equals(hash);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     static Result of(Optional<ExportResult> refusal) {

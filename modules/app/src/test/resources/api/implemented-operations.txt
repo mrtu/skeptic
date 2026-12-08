@@ -3,6 +3,7 @@ GET /api/code/{sha}/file
 GET /api/jobs
 GET /api/jobs/{id}
 GET /api/jobs/{id}/events
+GET /api/jobs/{id}/replay-misses
 GET /api/meta
 GET /api/prs
 GET /api/prs/{n}

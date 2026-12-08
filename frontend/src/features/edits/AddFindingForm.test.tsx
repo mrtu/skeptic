@@ -15,6 +15,19 @@ const SELECTION: Selection = {
 
 const { server, mock } = useEditsServer()
 
+function fill(form: HTMLElement, values: Record<string, string>) {
+  for (const [label, value] of Object.entries(values)) {
+    fireEvent.change(within(form).getByLabelText(label), { target: { value } })
+  }
+}
+
+const FIELDS = {
+  Title: '  Cache key misses the org  ',
+  What: 'The key is the experiment id alone.',
+  Failure: 'Two orgs share one cache entry.',
+  Rule: 'Security - tenant isolation',
+}
+
 function renderForm(selection: Selection = SELECTION, onAdded = vi.fn(), onCancel?: () => void) {
   renderWithClient(
     <WithFindings pr={PR}>
@@ -47,20 +60,19 @@ describe('AddFindingForm', () => {
     expect(await screen.findByText('a/B.java:7 (base)')).toBeInTheDocument()
   })
 
-  it('adds a finding at the selection, pending until export', async () => {
+  it("adds a finding in the skill's fields at the selection, pending until export", async () => {
     const onAdded = renderForm()
     const form = await screen.findByRole('form', { name: 'Add finding' })
     const add = within(form).getByRole('button', { name: 'Add finding' })
     expect(add).toBeDisabled()
+    expect(within(form).queryByLabelText('Text')).toBeNull()
+    expect(within(form).getByLabelText('Where')).toHaveValue(
+      '`polymon/dao/ExperimentDao.java:41-43`',
+    )
 
     fireEvent.change(within(form).getByLabelText(/Severity/), { target: { value: 'BLOCKER' } })
     fireEvent.click(within(form).getByLabelText(/Introduced by this PR/))
-    fireEvent.change(within(form).getByLabelText('Title'), {
-      target: { value: '  Cache key misses the org  ' },
-    })
-    fireEvent.change(within(form).getByLabelText('Text'), {
-      target: { value: 'Two orgs share it.' },
-    })
+    fill(form, FIELDS)
     fireEvent.click(add)
 
     const titles = screen.getByRole('list', { name: 'Titles' })
@@ -74,7 +86,10 @@ describe('AddFindingForm', () => {
       severity: 'BLOCKER',
       introduced: 'PRE_EXISTING',
       title: 'Cache key misses the org',
-      body: 'Two orgs share it.',
+      where: '`polymon/dao/ExperimentDao.java:41-43`',
+      what: 'The key is the experiment id alone.',
+      failure: 'Two orgs share one cache entry.',
+      rule: 'Security - tenant isolation',
       anchor: SELECTION,
     })
     expect(onAdded).toHaveBeenCalledWith(
@@ -85,36 +100,40 @@ describe('AddFindingForm', () => {
   it('defaults to a warning introduced by the PR', async () => {
     renderForm()
     const form = await screen.findByRole('form', { name: 'Add finding' })
-    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'T' } })
+    fill(form, FIELDS)
     fireEvent.click(within(form).getByRole('button', { name: 'Add finding' }))
     await screen.findByText('1 pending edit on 1 finding')
     expect(mock().state.requests[0].body).toMatchObject({
       severity: 'WARNING',
       introduced: 'INTRODUCED',
-      body: '',
     })
+    expect(mock().state.requests[0].body).not.toHaveProperty('body')
+  })
+
+  it('needs every field but Failure, which a nitpick may leave blank', async () => {
+    renderForm()
+    const form = await screen.findByRole('form', { name: 'Add finding' })
+    const add = within(form).getByRole('button', { name: 'Add finding' })
+    fill(form, { ...FIELDS, Failure: '' })
+    expect(add).toBeDisabled()
+    fill(form, { Failure: 'It breaks.', Rule: '   ' })
+    expect(add).toBeDisabled()
+    fill(form, { Rule: 'Correctness', Failure: '' })
+    fireEvent.change(within(form).getByLabelText(/Severity/), { target: { value: 'NIT' } })
+    expect(add).toBeEnabled()
+    fireEvent.click(add)
+    await screen.findByText('1 pending edit on 1 finding')
+    expect(mock().state.requests[0].body).not.toHaveProperty('failure')
   })
 
   it('refuses a blank title and a range that ends before it starts', async () => {
     renderForm({ ...SELECTION, lines: { start: 9, end: 3 } })
     const form = await screen.findByRole('form', { name: 'Add finding' })
-    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Fine' } })
+    fill(form, FIELDS)
     expect(within(form).getByRole('alert')).toHaveTextContent('ends before it starts')
     expect(within(form).getByRole('button', { name: 'Add finding' })).toBeDisabled()
     fireEvent.submit(form)
     expect(mock().state.requests).toHaveLength(0)
-  })
-
-  it('previews the text through the sanitiser', async () => {
-    renderForm()
-    const form = await screen.findByRole('form', { name: 'Add finding' })
-    fireEvent.change(within(form).getByLabelText('Text'), {
-      target: { value: '<img src=x onerror=alert(1)> ![t](https://evil.example/t.gif)' },
-    })
-    const preview = within(form).getByLabelText('Preview')
-    expect(preview.querySelector('.safe-markdown')).not.toBeNull()
-    expect(preview.querySelector('img')).toBeNull()
-    expect(preview).toHaveTextContent('remote image blocked')
   })
 
   it('shows a refusal and keeps what was typed', async () => {
@@ -128,7 +147,7 @@ describe('AddFindingForm', () => {
     )
     const onAdded = renderForm()
     const form = await screen.findByRole('form', { name: 'Add finding' })
-    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Kept' } })
+    fill(form, { ...FIELDS, Title: 'Kept' })
     fireEvent.click(within(form).getByRole('button', { name: 'Add finding' }))
 
     expect(await within(form).findByRole('alert')).toHaveTextContent(

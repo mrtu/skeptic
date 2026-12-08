@@ -1,26 +1,36 @@
 package dev.joao.skeptic.app.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.joao.skeptic.app.api.findings.HumanPassGate;
 import dev.joao.skeptic.app.config.SkepticProperties;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** What the frontend and {@code bin/skeptic} need before anything else: the version and the feature flags. */
+/**
+ * What the frontend and {@code bin/skeptic} need before anything else: the version, the feature flags, and why
+ * human edits are off when they are (W-1).
+ */
 @RestController
 public class MetaController {
 
     private final SkepticProperties properties;
+    private final HumanPassGate gate;
 
-    public MetaController(SkepticProperties properties) {
+    public MetaController(SkepticProperties properties, HumanPassGate gate) {
         this.properties = properties;
+        this.gate = gate;
     }
 
-    public record Meta(String name, String version, Map<String, Boolean> features) {}
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record Meta(String name, String version, Map<String, Boolean> features, Optional<String> editsBlocked) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
         String version = MetaController.class.getPackage().getImplementationVersion();
-        return new Meta("skeptic", version == null ? "dev" : version, new TreeMap<>(properties.features()));
+        return new Meta(
+                "skeptic", version == null ? "dev" : version, new TreeMap<>(properties.features()), gate.refusal());
     }
 }

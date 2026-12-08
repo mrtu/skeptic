@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
 import { apiClient } from '../../api/client'
 import { createEditsHandlers, type EditsMockOptions, type EditsMockState } from '../../mocks/edits'
 import { findingsKey } from './hooks'
-import { forgetSessionToken } from './session'
+import { forgetSessionToken } from '../../api/client'
 import type { Finding } from './api'
 
 /**

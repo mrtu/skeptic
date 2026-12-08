@@ -21,22 +21,51 @@ function renderFinding(key: string) {
   )
 }
 
+function fill(form: HTMLElement, values: Record<string, string>) {
+  for (const [label, value] of Object.entries(values)) {
+    fireEvent.change(within(form).getByLabelText(label), { target: { value } })
+  }
+}
+
 function lastRequest() {
   const requests = mock().state.requests
   return requests[requests.length - 1]
 }
 
 describe('FindingActions', () => {
-  it('accepts a draft and shows the pending edit', async () => {
+  it("accepts a draft with the skill's fields and shows the pending edit", async () => {
     renderFinding(DRAFT)
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+
+    const form = screen.getByRole('form', { name: 'Accept draft' })
+    const confirm = within(form).getByRole('button', { name: 'Confirm accept' })
+    expect(within(form).getByLabelText('Title')).toHaveValue('Draft: retry loop has no back-off')
+    expect(confirm).toBeDisabled()
+    expect(within(form).getByRole('list', { name: 'Missing fields' })).toHaveTextContent(
+      'Where is required',
+    )
+    fill(form, {
+      Where: '`polymon/jobs/Retrier.java:12-20`',
+      What: 'The loop retries at once.',
+      Failure: 'A down service gets a burst of calls.',
+      Rule: 'Resilience - back-off',
+    })
+    fireEvent.click(confirm)
 
     const pending = await screen.findByRole('list', { name: 'Pending edits' })
     expect(within(pending).getByText('Accepted')).toBeInTheDocument()
     expect(lastRequest()).toMatchObject({
       method: 'PATCH',
       path: `/api/findings/${DRAFT}`,
-      body: { accept: true },
+      body: {
+        accept: {
+          title: 'Draft: retry loop has no back-off',
+          where: '`polymon/jobs/Retrier.java:12-20`',
+          what: 'The loop retries at once.',
+          failure: 'A down service gets a burst of calls.',
+          rule: 'Resilience - back-off',
+        },
+      },
       token: mock().state.token,
     })
     // Accepted, so no longer a draft
@@ -93,34 +122,48 @@ describe('FindingActions', () => {
     expect(mock().state.requests).toHaveLength(0)
   })
 
-  it('edits title and text', async () => {
+  it("edits the skill's fields, filled from the review file, and sends only the changed ones", async () => {
     renderFinding(OPEN)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
 
-    const save = screen.getByRole('button', { name: 'Save' })
+    const form = screen.getByRole('form', { name: 'Edit finding text' })
+    const save = within(form).getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
-    expect(screen.getByLabelText('Title')).toHaveValue('Experiment lookup skips the org scope')
+    expect(within(form).queryByLabelText('Text')).toBeNull()
+    expect(within(form).getByLabelText('Title')).toHaveValue(
+      'Experiment lookup skips the org scope',
+    )
+    expect(within(form).getByLabelText('Where')).toHaveValue(
+      '`polymon/dao/ExperimentDao.java:40-44`',
+    )
+    expect(within(form).getByLabelText('Failure')).toHaveValue(
+      'One org reads the experiments of another.',
+    )
 
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: '' } })
+    fill(form, { Title: '' })
     expect(save).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: ' New title ' } })
-    fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'New **text**' } })
+    fill(form, { Title: ' New title ', What: 'The DAO drops `orgId`.' })
     fireEvent.click(save)
 
     expect(await screen.findByText('Title or text edited')).toBeInTheDocument()
-    expect(lastRequest().body).toEqual({ text: { title: 'New title', body: 'New **text**' } })
+    expect(lastRequest().body).toEqual({
+      text: { title: 'New title', what: 'The DAO drops `orgId`.' },
+    })
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
-  it('shows the edit preview through the sanitiser', async () => {
-    renderFinding(DRAFT)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
-
-    const preview = screen.getByLabelText('Preview')
-    expect(preview.querySelector('script')).toBeNull()
-    expect(preview.querySelector('.safe-markdown')).not.toBeNull()
-    expect(within(preview).queryByRole('link')).toBeNull()
-    expect(within(preview).getByText(/blocked link/)).toBeInTheDocument()
+  it('disables every action and says why when the app takes no edits', async () => {
+    renderWithClient(
+      <WithFindings pr={PR}>
+        {(findings) => (
+          <FindingActions pr={PR} finding={findings[0]} blocked="Edits are off <b>now</b>" />
+        )}
+      </WithFindings>,
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Edits are off <b>now</b>')
+    expect(screen.getByLabelText('Severity')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Void' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled()
   })
 
   it('sends the session token, and asks for a new one after a 403', async () => {

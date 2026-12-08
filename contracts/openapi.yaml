@@ -163,6 +163,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/ChangedFile' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/prs/{n}/diff:
     parameters:
@@ -187,6 +188,7 @@ paths:
               schema: { $ref: '#/components/schemas/FileDiff' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/prs/{n}/units:
     parameters:
@@ -226,7 +228,8 @@ paths:
       description: >
         The finding is a HUMAN draft with no file id until an export writes it. Its lines are at `anchor.head` (a
         synced head of the PR, the latest by default) for the HEAD side, or at that head's merge-base for BASE, and
-        must exist there. 400 for a missing or invalid field, with `errors`
+        must exist there. 400 for a missing or invalid field, with `errors`. 409 HUMAN_PASS_UNSUPPORTED while the
+        linter does not accept a human pass
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -343,6 +346,7 @@ paths:
                   viewed: { type: boolean }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     put:
       tags: [prs]
       operationId: setViewed
@@ -363,6 +367,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/prs/{n}/export:
     parameters: [{ $ref: '#/components/parameters/PrNumber' }]
@@ -374,9 +379,11 @@ paths:
         Checks the PR, then enqueues an EXPORT job, which writes the pending edits as a `human pass` log entry,
         lints the result and promotes it with the byte check. Refusals are 409 problems with a `code`: LINT_FAILED
         when the review file is read-only because it fails the linter (`errors` lists the lint errors, and the
-        edits stay pending for the next review), PR_BUSY when an export or a review of the PR is queued or running,
-        NOTHING_PENDING when there is nothing to export, EXPORT_REFUSED when the export can't be built (no review
-        file, several, a linter that could not run), with `errors` saying why. A job that runs and can't write
+        edits stay pending for the next review), HUMAN_PASS_UNSUPPORTED while the linter does not accept a human
+        pass, PR_BUSY when an export or a review of the PR is queued or running,
+        NOTHING_PENDING when there is nothing to export, REVIEW_RESUMABLE while the PR's latest review can still be
+        resumed, EXPORT_REFUSED when the export can't be built (no review file, several, a linter that could not
+        run), with `errors` saying why. A job that runs and can't write
         (the exported file fails the lint, the file changed on disk meanwhile) ends FAILED with the reason.
       security: [{ skepticSession: [] }]
       responses:
@@ -403,7 +410,7 @@ paths:
         A finding in the review file takes void, severity and text. A draft the agent submitted takes accept,
         severity and text. A finding the user added takes severity and text. A new severity or text edit replaces
         the pending one. 409 for an action the finding's state does not allow, 400 for invalid input, both with
-        `errors`
+        `errors`. 409 HUMAN_PASS_UNSUPPORTED while the linter does not accept a human pass
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -635,7 +642,13 @@ paths:
     get:
       tags: [jobs]
       operationId: getReplayMisses
-      summary: Replay calls not recorded at sync
+      summary: Replay calls not recorded at sync, and calls made more often than recorded
+      description: >
+        The replay shim's logs in the job's run directory, `work/tmp/replay-misses.jsonl` and
+        `work/tmp/replay-repeats.jsonl`. A repeat replayed the last recorded answer of its call, so the agent may have
+        seen stale data. The agent can write these files, so every value is untrusted. At most 500 records and 1 MiB
+        are read from each file (`truncated`), and an argument is cut at 2,000 characters. Empty for a job with no run
+        directory, or one that expired
       responses:
         '200':
           description: OK
@@ -643,16 +656,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [misses]
+                required: [misses, repeats, truncated]
                 properties:
                   misses:
                     type: array
-                    items:
-                      type: object
-                      required: [cli, argv]
-                      properties:
-                        cli: { type: string }
-                        argv: { type: array, items: { type: string } }
+                    items: { $ref: '#/components/schemas/ReplayCall' }
+                  repeats:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReplayCall' }
+                  truncated: { type: boolean }
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------------------------------------------------------------- code
@@ -1070,7 +1082,15 @@ components:
             LINT_FAILED - the review file fails the linter and is read-only, `errors` lists the lint errors.
             PR_BUSY - an export or a review of the PR is queued or running, so try again later.
             NOTHING_PENDING - the PR has no pending edits to export.
-            EXPORT_REFUSED - the export can't be built, `errors` says why
+            EXPORT_REFUSED - the export can't be built, `errors` says why.
+            HUMAN_PASS_UNSUPPORTED (409 from the edit, add and export endpoints) - the skill's linter does not accept a
+            `human pass` yet, so no edit is taken and nothing is exported. `Meta.editsBlocked` says the same.
+            REVIEW_RESUMABLE - the PR's latest review ended BUDGET_EXCEEDED or INTERRUPTED and can still be resumed.
+            Its session read the review file before the export, so the resumed review's promotion would conflict:
+            resume it or start a new review first. `errors` names the job and its status.
+            DIFF_UNAVAILABLE (503 from /api/prs/{n}/files, /diff and /viewed) - git can't give the head's diff: over
+            16 MiB of `git diff` output, a timeout or a git failure, `errors` says which. Kept for ten minutes, then
+            git is asked again
         errors:
           type: array
           items: { type: string }
@@ -1088,6 +1108,11 @@ components:
           type: object
           additionalProperties:
             type: boolean
+        editsBlocked:
+          type: string
+          description: >
+            Present while the app takes no human edits and no export, saying why: the skill's linter does not accept a
+            `human pass` log entry yet. The edit and export endpoints then answer 409 HUMAN_PASS_UNSUPPORTED
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1358,10 +1383,10 @@ components:
       type: object
       description: >
         A human finding in the skill's fields (DESIGN §7.8), each one line. Export writes them as the finding's
-        Where, What, Failure and Rule lines. `where`, `what` and `rule` are required, and `failure` too unless the
-        severity is NIT: the app answers 400 when one is missing. They are not in `required` yet only so the UI's
-        current form, which still sends `body`, keeps compiling until it moves to these fields.
-      required: [severity, title, anchor]
+        Where, What, Failure and Rule lines. `failure` is required too unless the severity is NIT. Any other field
+        is answered with 400.
+      required: [severity, title, where, what, rule, anchor]
+      additionalProperties: false
       properties:
         severity: { $ref: '#/components/schemas/Severity' }
         title: { $ref: '#/components/schemas/FindingLine200' }
@@ -1369,15 +1394,11 @@ components:
         what: { $ref: '#/components/schemas/FindingLine2000' }
         failure: { $ref: '#/components/schemas/FindingLine2000' }
         rule: { $ref: '#/components/schemas/FindingLine2000' }
-        body:
-          type: string
-          maxLength: 20000
-          deprecated: true
-          description: Ignored. Removed when the UI's form sends the skill's fields
         introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING], default: INTRODUCED }
         anchor:
           type: object
           required: [path, side, lines]
+          additionalProperties: false
           properties:
             head: { $ref: '#/components/schemas/CommitSha' }
             path: { $ref: '#/components/schemas/RepoPath' }
@@ -1394,35 +1415,32 @@ components:
           type: object
           description: >
             New values for some of the finding's lines, each one line. Export replaces those lines of the finding's
-            block. A blank `failure` is refused unless the finding is a NIT
+            block. A blank `failure` is refused unless the finding is a NIT. Any other field is answered with 400
           minProperties: 1
+          additionalProperties: false
           properties:
             title: { $ref: '#/components/schemas/FindingLine200' }
             where: { $ref: '#/components/schemas/FindingLine2000' }
             what: { $ref: '#/components/schemas/FindingLine2000' }
             failure: { $ref: '#/components/schemas/FindingLine2000' }
             rule: { $ref: '#/components/schemas/FindingLine2000' }
-            body:
-              type: string
-              maxLength: 20000
-              deprecated: true
-              description: Ignored. Removed when the UI's form sends the skill's fields
         accept:
           description: >
             Accepts a draft the agent submitted, so the next export writes it with the next free id for its letter.
             A draft carries no What, Failure or Rule, so the fields are required (`failure` unless the finding is a
-            NIT). `title` defaults to the draft's. The boolean form is deprecated and answered with 400
-          oneOf:
+            NIT). `title` defaults to the draft's
+          allOf:
             - { $ref: '#/components/schemas/AcceptDraft' }
-            - { type: boolean, const: true, deprecated: true }
         void:
           type: object
           required: [reason]
+          additionalProperties: false
           properties:
             reason: { type: string, minLength: 1, maxLength: 1000 }
     AcceptDraft:
       type: object
       required: [where, what, rule]
+      additionalProperties: false
       properties:
         title: { $ref: '#/components/schemas/FindingLine200' }
         where: { $ref: '#/components/schemas/FindingLine2000' }
@@ -1443,6 +1461,14 @@ components:
       minLength: 1
       maxLength: 2000
       pattern: '^[^\r\n]*$'
+    ReplayCall:
+      type: object
+      required: [cli, argv]
+      properties:
+        cli: { type: string }
+        argv: { type: array, items: { type: string } }
+        call: { type: integer, description: 'For a repeat: which call of these arguments it was, from 0' }
+        replayed: { type: integer, description: 'For a repeat: the recorded duplicate it replayed' }
     LintVerdict:
       type: object
       required: [status, errors]
@@ -1537,6 +1563,13 @@ components:
               type: array
               description: The latest events, oldest first. The SSE stream carries the rest
               items: { $ref: '#/components/schemas/JobEvent' }
+            outcome:
+              type: string
+              description: >
+                How the job ended, in its handler's words: the summary of its latest `export-outcome` or
+                `review-outcome` event, such as `succeeded: EXPORTED: 2 edit(s) written into ... . 1 edit(s) lapsed:
+                ...`. An export says there which edits lapsed because the review file had closed their finding.
+                Quotes the review file, so untrusted
     StageResult:
       type: object
       required: [stage, status]

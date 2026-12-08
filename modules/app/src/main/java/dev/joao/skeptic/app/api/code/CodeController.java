@@ -50,7 +50,7 @@ public class CodeController {
     @GetMapping("/file")
     public SourceFileJson file(@PathVariable("sha") String sha, @RequestParam("path") String path) {
         CommitSha commit = PrHeads.sha(sha)
-                .filter(c -> heads.pinnedCommits().contains(c))
+                .filter(heads::isPinned)
                 .orElseThrow(() -> ApiProblems.notFound("Not a commit a synced PR pinned: " + sha));
         RepoPath repoPath = PrHeads.repoPath(path);
         OptionalLong size = git.blobSize(commit, repoPath);

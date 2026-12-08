@@ -157,6 +157,8 @@ export const jobsHandlers = [
           argv: ['api', 'repos/netspringio/netspring/unknown-endpoint'],
         },
       ],
+      repeats: [{ cli: 'gh', argv: ['pr', 'view', '18287', '<b>x</b>'], call: 2, replayed: 1 }],
+      truncated: false,
     })
   }),
 

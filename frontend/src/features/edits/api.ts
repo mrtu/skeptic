@@ -1,11 +1,11 @@
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
-import { withSession } from './session'
 
 export type Finding = components['schemas']['Finding']
 export type FindingEdit = components['schemas']['FindingEdit']
 export type NewFinding = components['schemas']['NewFinding']
 export type Job = components['schemas']['Job']
+export type JobDetail = components['schemas']['JobDetail']
 export type Problem = components['schemas']['Problem']
 export type Severity = components['schemas']['Severity']
 export type PendingEdit = components['schemas']['PendingEdit']
@@ -46,44 +46,35 @@ function fail(response: Response, error: unknown, fallback: string): never {
 
 /** PATCH `/api/findings/{key}`: one action, stored as a pending edit until export. */
 export async function editFinding(key: string, edit: FindingEdit): Promise<Finding> {
-  const { data, error, response } = await withSession((headers) =>
-    apiClient.PATCH('/api/findings/{key}', {
-      params: { path: { key } },
-      body: edit,
-      headers,
-    }),
-  )
+  const { data, error, response } = await apiClient.PATCH('/api/findings/{key}', {
+    params: { path: { key } },
+    body: edit,
+  })
   if (error !== undefined || !data) fail(response, error, 'The edit was not saved')
   return data
 }
 
 /** POST `/api/prs/{n}/findings`: a human finding, pending until export. */
 export async function addFinding(pr: number, finding: NewFinding): Promise<Finding> {
-  const { data, error, response } = await withSession((headers) =>
-    apiClient.POST('/api/prs/{n}/findings', {
-      params: { path: { n: pr } },
-      body: finding,
-      headers,
-    }),
-  )
+  const { data, error, response } = await apiClient.POST('/api/prs/{n}/findings', {
+    params: { path: { n: pr } },
+    body: finding,
+  })
   if (error !== undefined || !data) fail(response, error, 'The finding was not added')
   return data
 }
 
 /** POST `/api/prs/{n}/export`: enqueues an export job that writes the pending edits into the review file. */
 export async function exportPr(pr: number): Promise<Job> {
-  const { data, error, response } = await withSession((headers) =>
-    apiClient.POST('/api/prs/{n}/export', {
-      params: { path: { n: pr } },
-      headers,
-    }),
-  )
+  const { data, error, response } = await apiClient.POST('/api/prs/{n}/export', {
+    params: { path: { n: pr } },
+  })
   if (error !== undefined || !data) fail(response, error, 'The export was not started')
   return data
 }
 
 /** GET `/api/jobs/{id}`, to follow an export job to its end. */
-export async function getJob(id: string): Promise<Job> {
+export async function getJob(id: string): Promise<JobDetail> {
   const { data, error, response } = await apiClient.GET('/api/jobs/{id}', {
     params: { path: { id } },
   })

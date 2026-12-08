@@ -42,18 +42,27 @@ export class FakeIntersectionObserver {
     return []
   }
 
-  private fire(elements: Element[]) {
+  private fire(elements: Element[], isIntersecting = true) {
     const entries = elements.map(
-      (target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry,
+      (target) => ({ target, isIntersecting }) as unknown as IntersectionObserverEntry,
     )
     this.callback(entries, this as unknown as IntersectionObserver)
   }
 
   static reveal(match: (element: Element) => boolean = () => true) {
+    FakeIntersectionObserver.report(match, true)
+  }
+
+  /** Reports the matching observed elements as far from the viewport again. */
+  static hide(match: (element: Element) => boolean = () => true) {
+    FakeIntersectionObserver.report(match, false)
+  }
+
+  private static report(match: (element: Element) => boolean, isIntersecting: boolean) {
     // A copy: firing can disconnect an observer, which removes it from the set
     for (const observer of Array.from(FakeIntersectionObserver.instances)) {
       const hits = [...observer.observed].filter(match)
-      if (hits.length > 0) observer.fire(hits)
+      if (hits.length > 0) observer.fire(hits, isIntersecting)
     }
   }
 

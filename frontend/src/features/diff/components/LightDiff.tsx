@@ -8,15 +8,47 @@ interface LightDiffProps {
   hunks: readonly Hunk[]
   zones: PlacedZones
   mode: DiffMode
+  /** Past this many added and removed lines the diff waits for "Load diff". */
+  lineLimit?: number
 }
+
+/** The changed lines past which a diff is not rendered until asked, as the contract's `tooLarge`. */
+export const LARGE_DIFF_LINES = 3000
 
 const MARKERS: Record<DiffLine['kind'], string> = { CONTEXT: ' ', ADDED: '+', REMOVED: '-' }
 
+function changedLines(hunks: readonly Hunk[]): number {
+  return hunks.reduce(
+    (sum, hunk) => sum + hunk.lines.filter((line) => line.kind !== 'CONTEXT').length,
+    0,
+  )
+}
+
 /**
  * The plain stacked diff (S2 option B): line numbers, markers and text, no syntax highlighting and no
- * editor. Zones sit under their anchored lines. Diff text is only ever a text node.
+ * editor. Zones sit under their anchored lines. Diff text is only ever a text node. A diff with more
+ * changed lines than the limit (a lock file, generated code) is not rendered until asked, as on GitHub.
  */
-export function LightDiff({ hunks, zones, mode }: LightDiffProps) {
+export function LightDiff({ lineLimit = LARGE_DIFF_LINES, ...props }: LightDiffProps) {
+  const changed = useMemo(() => changedLines(props.hunks), [props.hunks])
+  const [load, setLoad] = useState(false)
+  if (changed > lineLimit && !load) {
+    return (
+      <div className="diff-large">
+        <p className="diff-note">Large diff not rendered</p>
+        <p className="diff-note">
+          {changed} changed lines. Rendering them all can slow the page down.
+        </p>
+        <button type="button" onClick={() => setLoad(true)}>
+          Load diff
+        </button>
+      </div>
+    )
+  }
+  return <DiffTable {...props} />
+}
+
+function DiffTable({ hunks, zones, mode }: Omit<LightDiffProps, 'lineLimit'>) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const occupied = useMemo(() => new Set(zones.bySlot.keys()), [zones])
   const rows = useMemo(() => unifiedRows(hunks, occupied, expanded), [hunks, occupied, expanded])

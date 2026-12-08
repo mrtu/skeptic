@@ -1,4 +1,6 @@
 import { DiffEditor, type MonacoDiffEditor } from '@monaco-editor/react'
+// Monaco and its workers load with this lazy chunk, not with the entry bundle (U3-2)
+import '../../../monaco/setup'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSourceTexts } from '../api'

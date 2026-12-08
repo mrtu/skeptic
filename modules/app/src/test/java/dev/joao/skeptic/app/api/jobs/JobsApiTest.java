@@ -3,6 +3,7 @@ package dev.joao.skeptic.app.api.jobs;
 import static dev.joao.skeptic.app.api.jobs.GateHandler.await;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
@@ -11,6 +12,9 @@ import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -48,6 +52,9 @@ class JobsApiTest {
 
     @Autowired
     JobQueue queue;
+
+    @Autowired
+    SkepticProperties skeptic;
 
     Api api;
 
@@ -170,6 +177,37 @@ class JobsApiTest {
         assertThat(stages(done)).containsExactly("first=succeeded", "second=succeeded", "third=skipped");
         assertThat(eventTypes(done)).containsExactly("queued", "started", "gate-waiting", "succeeded");
         assertThat(done.has("finishedAt")).isTrue();
+    }
+
+    @Test
+    void theReplayLogsOfAJobRunAreServedAsText() throws IOException {
+        String id = enqueue(1261);
+        Api.Response empty = api.get("/api/jobs/{id}/replay-misses", "/api/jobs/" + id + "/replay-misses");
+        assertThat(empty.status()).isEqualTo(200);
+        assertThat(empty.json().get("misses").size()).isZero();
+        assertThat(empty.json().get("repeats").size()).isZero();
+
+        Path tmp = Files.createDirectories(
+                skeptic.runRoot().toAbsolutePath().normalize().resolve(id).resolve("work/tmp"));
+        Files.writeString(
+                tmp.resolve("replay-misses.jsonl"),
+                "{\"cli\":\"gh\",\"argv\":[\"<script>x</script>\"],\"key\":\"k\"}\n");
+        Files.writeString(
+                tmp.resolve("replay-repeats.jsonl"),
+                "{\"cli\":\"gh\",\"argv\":[\"api\"],\"key\":\"k\",\"call\":2,\"replayedDupIndex\":1}\n");
+        JsonNode logs = api.get("/api/jobs/{id}/replay-misses", "/api/jobs/" + id + "/replay-misses")
+                .json();
+        assertThat(logs.get("misses").get(0).get("argv").get(0).asString()).isEqualTo("<script>x</script>");
+        assertThat(logs.get("repeats").get(0).get("call").asInt()).isEqualTo(2);
+        assertThat(logs.get("repeats").get(0).get("replayed").asInt()).isEqualTo(1);
+        assertThat(logs.get("truncated").asBoolean()).isFalse();
+
+        for (String unknown : List.of(UNKNOWN_ID, "not-a-ulid")) {
+            assertThat(api.get("/api/jobs/{id}/replay-misses", "/api/jobs/" + unknown + "/replay-misses")
+                            .status())
+                    .isEqualTo(404);
+        }
+        gates.open(1261);
     }
 
     @Test

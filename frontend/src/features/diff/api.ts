@@ -3,6 +3,23 @@ import { apiClient } from '../../api/client'
 import type { ChangedFile, FileDiff, Finding, Hint, ReviewThread } from './types'
 import { textFromHunks, type TextPair } from './model/text'
 
+/** A failed read with the code and reasons of the app's problem, when it sent one. Text is untrusted. */
+export class ProblemError extends Error {
+  readonly code: string | undefined
+  readonly errors: string[]
+
+  constructor(message: string, problem: unknown) {
+    const body =
+      problem !== null && typeof problem === 'object' ? (problem as Record<string, unknown>) : {}
+    super(message)
+    this.name = 'ProblemError'
+    this.code = typeof body.code === 'string' ? body.code : undefined
+    this.errors = Array.isArray(body.errors)
+      ? body.errors.filter((e): e is string => typeof e === 'string')
+      : []
+  }
+}
+
 /** `head` is optional everywhere: the server falls back to the latest synced head. */
 const headQuery = (head: string | undefined) => (head ? { head } : {})
 
@@ -24,7 +41,7 @@ export function usePrFiles(pr: number, head: string | undefined) {
       const { data, error } = await apiClient.GET('/api/prs/{n}/files', {
         params: { path: { n: pr }, query: headQuery(head) },
       })
-      if (error || !data) throw new Error('Could not load the changed files')
+      if (error || !data) throw new ProblemError('Could not load the changed files', error)
       return data
     },
   })

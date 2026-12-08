@@ -23,6 +23,7 @@ import dev.joao.skeptic.core.pr.ThreadComment;
 import dev.joao.skeptic.core.testing.InMemoryGit;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.findings.export.ExportLint;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.reviewfile.lint.LintResult;
 import dev.joao.skeptic.reviewfile.lint.LintViolation;
 import java.io.IOException;
@@ -65,7 +66,10 @@ public final class WorkspaceFixture {
 
     private WorkspaceFixture() {}
 
-    /** Replaces the clone's git with the repository in memory, and the skill's linter with {@link FakeLint}. */
+    /**
+     * Replaces the clone's git with the repository in memory, the skill's linter with {@link FakeLint}, and the linter
+     * probe with one that accepts a human pass.
+     */
     @TestConfiguration(proxyBeanMethods = false)
     public static class Beans {
         @Bean
@@ -78,6 +82,13 @@ public final class WorkspaceFixture {
         @Primary
         FakeLint workspaceLint() {
             return new FakeLint();
+        }
+
+        /** The fake linter takes a human pass, so edits and exports are open (W-1). */
+        @Bean
+        @Primary
+        LinterProbe workspaceLinterProbe() {
+            return LinterProbe.accepting();
         }
     }
 

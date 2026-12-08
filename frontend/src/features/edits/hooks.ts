@@ -9,16 +9,13 @@ import {
   type Finding,
   type FindingEdit,
   type Job,
+  type JobDetail,
   type NewFinding,
 } from './api'
 
 /** The query key the PR route uses for `/api/prs/{n}/findings`. Edits update it in place. */
 export function findingsKey(pr: number) {
   return ['findings', pr] as const
-}
-
-function exportRefusalKey(pr: number) {
-  return ['edits', 'exportRefusal', pr] as const
 }
 
 function exportJobKey(pr: number) {
@@ -67,6 +64,42 @@ export interface ReadOnlyReason {
   errors: string[]
 }
 
+/**
+ * The export refusal codes of the contract's `Problem.code` (409 from `/api/prs/{n}/export`). The bar acts on
+ * the code, never on the status alone.
+ */
+export type RefusalCode =
+  | 'LINT_FAILED'
+  | 'PR_BUSY'
+  | 'NOTHING_PENDING'
+  | 'EXPORT_REFUSED'
+  | 'HUMAN_PASS_UNSUPPORTED'
+  | 'REVIEW_RESUMABLE'
+
+const REFUSAL_CODES = new Set<string>([
+  'LINT_FAILED',
+  'PR_BUSY',
+  'NOTHING_PENDING',
+  'EXPORT_REFUSED',
+  'HUMAN_PASS_UNSUPPORTED',
+  'REVIEW_RESUMABLE',
+])
+
+/** An export refusal: its code when the app sent a known one, its detail and its reasons. Text is untrusted. */
+export interface Refusal extends ReadOnlyReason {
+  code: RefusalCode | undefined
+}
+
+export function refusalOf(error: unknown): Refusal | undefined {
+  if (!(error instanceof EditError) || !error.conflict) return undefined
+  const code = error.problem.code
+  return {
+    code: code !== undefined && REFUSAL_CODES.has(code) ? (code as RefusalCode) : undefined,
+    reason: error.message,
+    errors: error.errors,
+  }
+}
+
 const TERMINAL = new Set<Job['status']>([
   'SUCCEEDED',
   'FAILED',
@@ -82,19 +115,22 @@ export function isTerminal(status: Job['status']): boolean {
 }
 
 /**
- * Starts an export and follows its job to the end. A 409 refusal (a lint-failing review file) is remembered
- * for the PR, so the export stays disabled and says why. When the job succeeds, the findings and the review
- * file are fetched again.
+ * Whether an export job has ended for good. An export is deterministic: one the app's restart left
+ * `INTERRUPTED` is queued again by the recovery and runs to its end, so it is still followed (U6-3).
+ */
+export function exportEnded(job: Job): boolean {
+  if (job.status === 'INTERRUPTED' && job.type === 'EXPORT') return false
+  return isTerminal(job.status)
+}
+
+/**
+ * Starts an export and follows its job to the end. A refusal is the last attempt's error, with its code, so
+ * the next attempt clears it (U6-1). A lint failure makes the route fetch the review file again, whose
+ * read-only flag then holds the export. When the job succeeds, the findings and the review file are fetched
+ * again.
  */
 export function useExport(pr: number, pollMs = 1000) {
   const client = useQueryClient()
-
-  const refusal = useQuery<ReadOnlyReason | null>({
-    queryKey: exportRefusalKey(pr),
-    queryFn: () => null,
-    enabled: false,
-    initialData: null,
-  }).data
 
   const jobId = useQuery<string | null>({
     queryKey: exportJobKey(pr),
@@ -103,31 +139,31 @@ export function useExport(pr: number, pollMs = 1000) {
     initialData: null,
   }).data
 
-  const job = useQuery<Job, EditError | Error>({
+  // The export response is a Job, each poll a JobDetail with the handler's outcome
+  const job = useQuery<Job & Pick<JobDetail, 'outcome'>, EditError | Error>({
     queryKey: jobKey(jobId ?? ''),
     queryFn: () => getJob(jobId ?? ''),
     enabled: Boolean(jobId),
     // Stops at the end of the job, or when the job can't be read: the bar then shows the error.
     refetchInterval: (query) => {
-      const status = query.state.data?.status
+      const data = query.state.data
       if (query.state.status === 'error') return false
-      return status && isTerminal(status) ? false : pollMs
+      return data && exportEnded(data) ? false : pollMs
     },
   })
 
   const mutation = useMutation<Job, EditError | Error, void>({
     mutationFn: () => exportPr(pr),
     onSuccess: (started) => {
-      client.setQueryData(exportRefusalKey(pr), null)
       client.setQueryData(jobKey(started.id), started)
       client.setQueryData(exportJobKey(pr), started.id)
     },
     onError: (error) => {
-      if (error instanceof EditError && error.conflict) {
-        client.setQueryData<ReadOnlyReason>(exportRefusalKey(pr), {
-          reason: error.message,
-          errors: error.errors,
-        })
+      const code = refusalOf(error)?.code
+      // The app's view changed: a lint failure or work on the PR the page has not seen yet
+      if (code === 'LINT_FAILED' || code === 'NOTHING_PENDING') {
+        void client.invalidateQueries({ queryKey: ['reviewFile', pr] })
+        void client.invalidateQueries({ queryKey: findingsKey(pr) })
       }
     },
   })
@@ -143,6 +179,6 @@ export function useExport(pr: number, pollMs = 1000) {
     mutation,
     job: jobId ? job.data : undefined,
     jobError: jobId ? job.error : null,
-    refusal: refusal ?? undefined,
+    refusal: refusalOf(mutation.error),
   }
 }

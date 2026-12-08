@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -105,7 +106,7 @@ class EditsApiTest {
         assertThat(severity.get("payload").get("from").asString()).isEqualTo("WARNING");
         assertThat(severity.get("payload").get("severity").asString()).isEqualTo("BLOCKER");
 
-        JsonNode text = patch(s1, "{\"text\":{\"what\":\"The key joins tenant and name.\",\"body\":\"ignored\"}}", 200)
+        JsonNode text = patch(s1, "{\"text\":{\"what\":\"The key joins tenant and name.\"}}", 200)
                 .get("pendingEdits")
                 .get(0)
                 .get("payload");
@@ -204,6 +205,40 @@ class EditsApiTest {
                 .as("an unknown PR")
                 .isEqualTo(404);
         assertThat(findings(7903).size()).as("nothing was added").isEqualTo(before);
+    }
+
+    @Test
+    void aBodyOrAnUnknownFieldIsRefusedAndNothingIsRecorded() {
+        seed(7911, "");
+        WorkspaceFixture.submit(sink, JobId.of(ids.next()), 7911, "head", "W9", SERVICE, Side.HEAD, 5);
+        String w1 = key(7911, "7911-W1");
+        String draft = key(7911, "7911-W9");
+        int before = findings(7911).size();
+
+        // A title edit with a body was recorded with the body dropped (A-1)
+        Api.Response text = api.patch(
+                "/api/findings/{key}", "/api/findings/" + w1, "{\"text\":{\"title\":\"New\",\"body\":\"Lost\"}}");
+        assertThat(text.status()).as(text.body()).isEqualTo(400);
+        assertThat(text.json().get("errors").toString()).contains("body");
+
+        Api.Response added = add(7911, newFinding("NIT", "\"body\":\"Lost\","), SERVICE, "HEAD", 1, 1);
+        assertThat(added.status()).as(added.body()).isEqualTo(400);
+        assertThat(added.json().get("errors").toString()).contains("body");
+
+        String fields = "\"where\":\"`" + SERVICE + ":5`\",\"what\":\"It is wrong.\",\"failure\":\"It fails.\","
+                + "\"rule\":\"Correctness\",\"title\":\"Finding W9\"";
+        Api.Response accepted = api.patch(
+                "/api/findings/{key}", "/api/findings/" + draft, "{\"accept\":{" + fields + ",\"body\":\"x\"}}");
+        assertThat(accepted.status()).as(accepted.body()).isEqualTo(400);
+        assertThat(api.patch(
+                                "/api/findings/{key}",
+                                "/api/findings/" + w1,
+                                "{\"void\":{\"reason\":\"r\",\"why\":\"x\"}}")
+                        .status())
+                .isEqualTo(400);
+
+        assertThat(finding(7911, "7911-W1").get("pendingEdits").size()).isZero();
+        assertThat(findings(7911).size()).as("nothing was added").isEqualTo(before);
     }
 
     @Test
@@ -398,7 +433,78 @@ class EditsApiTest {
         assertThat(EditsController.busy(List.of())).isFalse();
     }
 
+    @Test
+    void aReviewThatCanStillBeResumedHoldsTheExport() throws IOException {
+        seed(7912, "");
+        patch(key(7912, "7912-W2"), "{\"severity\":\"NIT\"}", 200);
+        Instant then = Instant.parse("2026-12-02T10:00:00Z");
+        String review = insertReview(7912, "BUDGET_EXCEEDED", then);
+
+        // The same check and code as the export job (ResumableReviews)
+        JsonNode refused = refusal(7912, "REVIEW_RESUMABLE");
+        assertThat(refused.get("detail").asString()).contains("can still be resumed");
+        assertThat(refused.get("errors").get(0).asString()).contains(review, "BUDGET_EXCEEDED", "PROMOTION_CONFLICT");
+
+        // A newer review supersedes it: resuming the old one is no longer the way on
+        insertReview(7912, "SUCCEEDED", then.plusSeconds(60));
+        assertThat(exportAndWait(7912)).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void anExportSaysWhichEditsLapsedBecauseTheFileClosedTheirFinding() throws IOException {
+        Path file = seed(7913, "");
+        patch(key(7913, "7913-W2"), "{\"severity\":\"NIT\"}", 200);
+        patch(key(7913, "7913-S1"), "{\"void\":{\"reason\":\"Strings are fine\"}}", 200);
+        // A re-review took 7913-W2 out of Findings after the edit was made
+        String text = Files.readString(file);
+        int from = text.indexOf("##### 7913-W2");
+        int to = text.indexOf("#### Suggestions");
+        String closed = (text.substring(0, from) + text.substring(to))
+                .replace("| 7913-W2 | Open | The size check only logs |", "| 7913-W2 | Fixed | Now bounded |");
+        Files.writeString(file, closed);
+
+        Api.Response started = api.post("/api/prs/{n}/export", "/api/prs/7913/export", null);
+        assertThat(started.status()).as(started.body()).isEqualTo(202);
+        JsonNode job = awaitJob(started.json().get("id").asString());
+
+        assertThat(job.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(job.get("outcome").asString())
+                .contains("EXPORTED", "1 edit(s) written", "1 edit(s) lapsed", "7913-W2 is no longer in the Findings");
+        assertThat(Files.readString(file)).contains("| 7913-S1 | Voided |");
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** A review job and its run as they would be left, with a run directory, without running anything. */
+    private String insertReview(int pr, String status, Instant created) throws IOException {
+        String id = ids.next();
+        Path run = Files.createDirectories(
+                REVIEWS.resolveSibling(REVIEWS.getFileName() + "-runs").resolve(id));
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        jdbc.sql("""
+                        INSERT INTO job (id, type, pr_number, head_sha, params_json, params_hash, status, priority,
+                                         created_at, finished_at)
+                        VALUES (?, 'REVIEW', ?, ?, '{}', 'h', ?, 1, ?, ?)
+                        """)
+                .params(id, pr, sha("head").hex(), status, created.toString(), created.toString())
+                .update();
+        jdbc.sql("""
+                        INSERT INTO review_run (job_id, pr, head_sha, merge_base, run_dir, status, started_at,
+                                                finished_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """)
+                .params(
+                        id,
+                        pr,
+                        sha("head").hex(),
+                        sha("base").hex(),
+                        run.toString(),
+                        status,
+                        created.toString(),
+                        created.toString())
+                .update();
+        return id;
+    }
 
     /** The 301 fixture renumbered as {@code pr}, with {@code marker} in its summary, merged as a review would. */
     private Path seed(int pr, String marker) {

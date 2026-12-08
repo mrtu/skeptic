@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { SafeMarkdown } from '../review/markdown'
 import { SEVERITIES, type Finding, type NewFinding, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
+import { EMPTY_FIELDS, payload, problems, whereOf, type SkillFields } from './fields'
 import { useAddFinding } from './hooks'
-import { BODY_MAX, TITLE_MAX } from './limits'
+import { SkillFieldInputs } from './SkillFieldInputs'
 
 /** Where the new finding goes: a selection in the diff. */
 export type Selection = NewFinding['anchor']
@@ -22,24 +22,25 @@ function where(selection: Selection): string {
 }
 
 /**
- * Adds a human finding at a selection ("Add finding here", DESIGN §11.3). It stays pending until export,
- * which gives it the next free ID for its letter.
+ * Adds a human finding at a selection ("Add finding here", DESIGN §11.3), in the skill's fields. It stays
+ * pending until export, which gives it the next free ID for its letter.
  */
 export function AddFindingForm({ pr, selection, onAdded, onCancel }: AddFindingFormProps) {
   const add = useAddFinding(pr)
   const [severity, setSeverity] = useState<Severity>('WARNING')
   const [introduced, setIntroduced] = useState<NonNullable<NewFinding['introduced']>>('INTRODUCED')
-  const [title, setTitle] = useState('')
-  const [body, setBody] = useState('')
-  const trimmed = title.trim()
-  const valid = trimmed.length > 0 && trimmed.length <= TITLE_MAX && body.length <= BODY_MAX
+  const [fields, setFields] = useState<SkillFields>({
+    ...EMPTY_FIELDS,
+    where: whereOf(selection.path, selection.lines.start, selection.lines.end),
+  })
+  const missing = problems(fields, severity)
   const badRange = selection.lines.end < selection.lines.start
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!valid || badRange) return
+    if (missing.length > 0 || badRange) return
     add.mutate(
-      { severity, introduced, title: trimmed, body, anchor: selection },
+      { severity, introduced, ...payload(fields), anchor: selection },
       { onSuccess: (finding) => onAdded?.(finding) },
     )
   }
@@ -68,20 +69,8 @@ export function AddFindingForm({ pr, selection, onAdded, onCancel }: AddFindingF
           onChange={(e) => setIntroduced(e.target.checked ? 'INTRODUCED' : 'PRE_EXISTING')}
         />
       </label>
-      <label>
-        Title
-        <input value={title} maxLength={TITLE_MAX} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label>
-        Text
-        <textarea value={body} maxLength={BODY_MAX} onChange={(e) => setBody(e.target.value)} />
-      </label>
-      {body && (
-        <div className="text-preview" aria-label="Preview">
-          <SafeMarkdown>{body}</SafeMarkdown>
-        </div>
-      )}
-      <button type="submit" disabled={!valid || badRange || add.isPending}>
+      <SkillFieldInputs value={fields} onChange={setFields} failureOptional={severity === 'NIT'} />
+      <button type="submit" disabled={missing.length > 0 || badRange || add.isPending}>
         Add finding
       </button>
       {onCancel && (

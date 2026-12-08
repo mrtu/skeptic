@@ -1,5 +1,12 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
-import { usePrFiles, usePrFindings, usePrHints, usePrThreads, useSetViewed } from '../api'
+import {
+  ProblemError,
+  usePrFiles,
+  usePrFindings,
+  usePrHints,
+  usePrThreads,
+  useSetViewed,
+} from '../api'
 import { buildTree, filesInTreeOrder } from '../model/tree'
 import { findingSummaryByPath, targetsForPath, type ZoneTarget } from '../model/zones'
 import type { DiffMode } from '../types'
@@ -75,7 +82,26 @@ export function DiffWorkspace({
   }
 
   if (files.isPending) return <div className="diff-note">Loading files...</div>
-  if (files.isError) return <div className="diff-error">Could not load the changed files</div>
+  if (files.isError) {
+    const problem = files.error instanceof ProblemError ? files.error : undefined
+    if (problem?.code === 'DIFF_UNAVAILABLE') {
+      // A-2: git can't give this head's diff, most often because it is over 16 MiB
+      return (
+        <div className="diff-error" role="alert">
+          <strong>This PR&apos;s diff can&apos;t be shown.</strong> Git could not produce it: it is
+          over 16 MiB, or git timed out or failed. The app asks git again in ten minutes.
+          {problem.errors.length > 0 && (
+            <ul aria-label="Why">
+              {problem.errors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )
+    }
+    return <div className="diff-error">Could not load the changed files</div>
+  }
 
   const viewedCount = ordered.filter((file) => file.viewed).length
   const unavailable = [

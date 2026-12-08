@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useFileDiff } from '../api'
 import { placeZones, type FindingSummary, type ZoneTarget } from '../model/zones'
 import type { ChangedFile, DiffMode } from '../types'
@@ -46,11 +46,25 @@ export function FileDiffCard({
   onViewed,
 }: FileDiffCardProps) {
   const ref = useRef<HTMLElement>(null)
-  const near = useNearViewport(ref)
-  // Viewed files start collapsed, like GitHub. An explicit toggle wins until the page reloads.
-  const [openOverride, setOpenOverride] = useState<boolean>()
-  const open = focused || (openOverride ?? !file.viewed)
-  const diff = useFileDiff(pr, head, file.path, near && open && !file.binary)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const shown = useRef(false)
+  // The body's height when it last unmounted, so the page does not jump when it scrolls away
+  const [reserved, setReserved] = useState<number>()
+  const near = useNearViewport(ref, undefined, undefined, () => {
+    const height = bodyRef.current?.offsetHeight ?? 0
+    if (shown.current && height > 0) setReserved(height)
+  })
+  // Viewed files start collapsed, like GitHub. An explicit toggle wins while the head stays the same: a new
+  // head may change the file, so it follows its viewed mark again (U3-5).
+  const [openOverride, setOpenOverride] = useState<{ head?: string; open: boolean }>()
+  const explicit = openOverride?.head === head ? openOverride?.open : undefined
+  const open = focused || (explicit ?? !file.viewed)
+  // The focused file keeps its editor wherever it scrolls. Any other body unmounts once far away (U3-1).
+  const mounted = open && (near || focused)
+  useEffect(() => {
+    shown.current = mounted
+  })
+  const diff = useFileDiff(pr, head, file.path, mounted && !file.binary)
   const zones = useMemo(() => placeZones(diff.data?.hunks ?? [], targets), [diff.data, targets])
   const bodyId = `diff-body-${file.path}`
 
@@ -74,7 +88,7 @@ export function FileDiffCard({
           aria-expanded={open}
           aria-controls={bodyId}
           aria-label={open ? 'Collapse file' : 'Expand file'}
-          onClick={() => setOpenOverride(!open)}
+          onClick={() => setOpenOverride({ head, open: !open })}
           disabled={focused}
         >
           {open ? '▾' : '▸'}
@@ -118,15 +132,19 @@ export function FileDiffCard({
         </label>
       </header>
       <div
+        ref={bodyRef}
         id={bodyId}
         className="file-diff-body"
         hidden={!open}
         style={
-          !near && open ? { minHeight: `${estimateLines(file) * ESTIMATED_LINE_PX}px` } : undefined
+          open && !mounted
+            ? { minHeight: `${reserved ?? estimateLines(file) * ESTIMATED_LINE_PX}px` }
+            : undefined
         }
       >
-        {open && near && (
+        {mounted && (
           <FileBody
+            onFocus={() => onFocus(file.path)}
             pr={pr}
             head={head}
             mergeBase={mergeBase}
@@ -151,7 +169,9 @@ function FileBody({
   zones,
   mode,
   focused,
+  onFocus,
 }: {
+  onFocus: () => void
   pr: number
   head?: string
   mergeBase?: string
@@ -183,6 +203,16 @@ function FileBody({
             mode={mode}
           />
         </Suspense>
+      ) : diff.data.tooLarge ? (
+        <div className="diff-large">
+          <p className="diff-note">Large diff not rendered</p>
+          <p className="diff-note">
+            The app does not send diffs this large. The editor reads the whole file.
+          </p>
+          <button type="button" onClick={onFocus}>
+            Show in the editor
+          </button>
+        </div>
       ) : diff.data.hunks.length === 0 ? (
         <p className="diff-note">No changed lines</p>
       ) : (

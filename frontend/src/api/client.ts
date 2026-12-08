@@ -9,8 +9,11 @@ export const SESSION_HEADER = 'X-Skeptic-Session'
 let cached: { token: string; expiresAt: number } | undefined
 let inFlight: Promise<string> | undefined
 
-/** The session token, kept in memory only. Fetched once and again after `expiresAt`. Concurrent callers share one request. */
-export async function clientSessionToken(now: () => number = Date.now): Promise<string> {
+/**
+ * The session token, kept in memory only. Fetched once and again after `expiresAt`. Concurrent callers share
+ * one request. This is the app's one token path: every mutating call goes through {@link apiClient}.
+ */
+export async function sessionToken(now: () => number = Date.now): Promise<string> {
   if (cached && cached.expiresAt > now()) return cached.token
   if (!inFlight) {
     inFlight = (async () => {
@@ -34,7 +37,7 @@ export async function clientSessionToken(now: () => number = Date.now): Promise<
 }
 
 /** Forgets the token, so the next mutating call asks for a new one (after an app restart, and in tests). */
-export function forgetClientSessionToken(): void {
+export function forgetSessionToken(): void {
   cached = undefined
 }
 
@@ -42,19 +45,28 @@ function isMutating(method: string): boolean {
   return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
 }
 
+/** A copy of each mutating request as sent, so a 403 can send it once more with a new token. */
+const unsent = new WeakMap<Request, Request>()
+
 apiClient.use({
   async onRequest({ request }) {
     if (!isMutating(request.method)) return request
     request.headers.set('X-Skeptic', '1')
     const path = new URL(request.url, 'http://localhost').pathname
-    if (path !== '/api/session' && !request.headers.has(SESSION_HEADER)) {
-      request.headers.set(SESSION_HEADER, await clientSessionToken())
+    if (path === '/api/session') return request
+    if (!request.headers.has(SESSION_HEADER)) {
+      request.headers.set(SESSION_HEADER, await sessionToken())
     }
+    unsent.set(request, request.clone())
     return request
   },
   async onResponse({ request, response }) {
-    // An app restart issues a new token: forget the old one so the next call fetches it
-    if (response.status === 403 && isMutating(request.method)) forgetClientSessionToken()
-    return response
+    const retry = unsent.get(request)
+    unsent.delete(request)
+    if (response.status !== 403 || !retry) return response
+    // An app restart issues a new token: ask for it and try once more. A second 403 is the answer.
+    forgetSessionToken()
+    retry.headers.set(SESSION_HEADER, await sessionToken())
+    return fetch(retry)
   },
 })

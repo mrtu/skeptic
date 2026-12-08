@@ -48,7 +48,7 @@ describe('PendingEditsBar', () => {
     expect(await screen.findByText('1 pending edit on 1 finding')).toBeInTheDocument()
     await changeSeverity(0, 'WARNING')
     expect(await screen.findByText('2 pending edits on 1 finding')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    await changeSeverity(1, 'NIT')
     expect(await screen.findByText('3 pending edits on 2 findings')).toBeInTheDocument()
     expect(within(bar()).getByRole('button', { name: 'Export' })).toBeEnabled()
   })
@@ -73,6 +73,25 @@ describe('PendingEditsBar', () => {
     expect(link).toHaveAttribute('href', '/jobs/01JDEXP0000000000000000002')
   })
 
+  it('says which edits lapsed when the export ends', async () => {
+    configure({
+      runningPolls: 1,
+      jobOutcome: {
+        status: 'SUCCEEDED',
+        outcome:
+          'succeeded: EXPORTED: 1 edit(s) written. 1 edit(s) lapsed: 18287-B1 is no longer in the <b>Findings</b> section',
+      },
+    })
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+
+    const outcome = await within(bar()).findByText(/1 edit\(s\) lapsed: 18287-B1/)
+    expect(outcome).toHaveTextContent('<b>Findings</b>')
+    expect(outcome.querySelector('b')).toBeNull()
+  })
+
   it('shows a failed export job and its error as text', async () => {
     configure({
       runningPolls: 0,
@@ -91,7 +110,7 @@ describe('PendingEditsBar', () => {
     expect(within(bar()).getByRole('button', { name: 'Export' })).toBeEnabled()
   })
 
-  it('makes a lint-failing file read-only after a refused export, and says why', async () => {
+  it('says why a lint-failing file refused the export, and keeps export possible', async () => {
     configure({
       lintFailing: { [LINT_FAILING_PR]: ['Findings: <i>18300-S1</i> has no Where line'] },
     })
@@ -113,12 +132,115 @@ describe('PendingEditsBar', () => {
     expect(errors).toHaveTextContent('Findings: <i>18300-S1</i> has no Where line')
     expect(errors.querySelector('i')).toBeNull()
 
-    expect(within(bar()).getByRole('button', { name: 'Export' })).toBeDisabled()
     // Shown once, in the notice, not again as an error
     expect(within(bar()).queryByRole('alert')).toBeNull()
     // Edits stay possible: they reach the agent through the next review
     await changeSeverity(0, 'WARNING')
     expect(await screen.findByText('2 pending edits on 1 finding')).toBeInTheDocument()
+    // The refusal does not hold the button: once a review job fixes the file, export works again (U6-1)
+    expect(within(bar()).getByRole('button', { name: 'Export' })).toBeEnabled()
+    configure({ lintFailing: {} })
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+    await waitFor(() => expect(screen.queryByText(/Read-only review file/)).toBeNull())
+  })
+
+  it('says what a refusal code means, not that the file fails the linter', async () => {
+    server.use(
+      http.post('/api/prs/:n/export', () =>
+        HttpResponse.json(
+          {
+            title: 'Conflict',
+            status: 409,
+            code: 'PR_BUSY',
+            detail: 'An export or a review of PR 18287 is queued or running',
+            errors: [],
+          },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+
+    expect(
+      await within(bar()).findByText(/queued or running. Export again once it ends/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Read-only review file/)).toBeNull()
+    expect(screen.queryByText(/fails the linter/)).toBeNull()
+    expect(within(bar()).getByRole('button', { name: 'Export' })).toBeEnabled()
+  })
+
+  it('says a resumable review holds the export, and a 409 without a code is no lint failure', async () => {
+    let answer: Record<string, unknown> = {
+      title: 'Conflict',
+      status: 409,
+      code: 'REVIEW_RESUMABLE',
+      detail: 'Review 01JD can still be resumed',
+      errors: ['<b>01JD</b> BUDGET_EXCEEDED'],
+    }
+    server.use(
+      http.post('/api/prs/:n/export', () =>
+        HttpResponse.json(answer, {
+          status: 409,
+          headers: { 'Content-Type': 'application/problem+json' },
+        }),
+      ),
+    )
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+
+    const reasons = await within(bar()).findByRole('list', { name: 'Reasons' })
+    expect(reasons).toHaveTextContent('<b>01JD</b> BUDGET_EXCEEDED')
+    expect(reasons.querySelector('b')).toBeNull()
+    expect(
+      within(bar()).getByText(/can still be resumed. Resuming it after an export/),
+    ).toBeInTheDocument()
+
+    answer = { title: 'Conflict', status: 409, detail: 'Something else' }
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+    expect(await within(bar()).findByText('The export was refused.')).toBeInTheDocument()
+    expect(screen.queryByText(/Read-only review file/)).toBeNull()
+  })
+
+  it('keeps following an export a restart interrupted until it ends', async () => {
+    configure({ runningPolls: 1, interruptedPolls: 2 })
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+
+    expect(await screen.findByText(/Export interrupted by a restart/)).toBeInTheDocument()
+    expect(within(bar()).getByRole('button', { name: 'Export' })).toBeDisabled()
+    expect(await screen.findByText('Exported to the review file')).toBeInTheDocument()
+    expect(await screen.findByText('No pending edits')).toBeInTheDocument()
+  })
+
+  it('holds export and says why when the app takes no edits', async () => {
+    renderWithClient(
+      <WithFindings pr={PR}>
+        {(findings) => (
+          <PendingEditsBar
+            pr={PR}
+            findings={[
+              {
+                ...findings[0],
+                pendingEdits: [
+                  { id: 'e', kind: 'severity', payload: {}, createdAt: '2026-12-07T10:00:00Z' },
+                ],
+              },
+            ]}
+            blocked="The linter does not accept a human pass yet"
+          />
+        )}
+      </WithFindings>,
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'The linter does not accept a human pass yet',
+    )
     expect(within(bar()).getByRole('button', { name: 'Export' })).toBeDisabled()
   })
 

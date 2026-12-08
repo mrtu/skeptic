@@ -1,26 +1,50 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 
 /**
- * True once the element has come within `margin` of the viewport, and true from then on: a file's
- * light diff stays mounted after it is first shown (S2: memory stays flat without Monaco). Without
- * IntersectionObserver everything counts as near.
+ * Whether the element is near the viewport, following it as the page scrolls, so a file's light diff mounts
+ * as it comes near and unmounts once it is far again (U3-1: the DOM holds only the files around the viewport).
+ * It turns true within `margin` of the viewport and false only beyond `keepMargin`, so a file that mounting
+ * its neighbours pushes a little way off does not flip back and forth. `onLeave` runs just before it turns
+ * false, while the content is still mounted, so the caller can measure it. Without IntersectionObserver
+ * everything counts as near.
  */
-export function useNearViewport(ref: RefObject<Element | null>, margin = '800px'): boolean {
+export function useNearViewport(
+  ref: RefObject<Element | null>,
+  margin = '800px',
+  keepMargin = '3200px',
+  onLeave?: () => void,
+): boolean {
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined')
+  const leave = useRef(onLeave)
+  useEffect(() => {
+    leave.current = onLeave
+  })
   useEffect(() => {
     const element = ref.current
-    if (near || !element || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
+    if (!element || typeof IntersectionObserver === 'undefined') return
+    const latest = (entries: IntersectionObserverEntry[]) =>
+      entries.filter((e) => e.target === element).at(-1)
+    const enter = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setNear(true)
-          observer.disconnect()
-        }
+        if (latest(entries)?.isIntersecting) setNear(true)
       },
       { rootMargin: margin },
     )
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [ref, margin, near])
+    const exit = new IntersectionObserver(
+      (entries) => {
+        const entry = latest(entries)
+        if (!entry || entry.isIntersecting) return
+        leave.current?.()
+        setNear(false)
+      },
+      { rootMargin: keepMargin },
+    )
+    enter.observe(element)
+    exit.observe(element)
+    return () => {
+      enter.disconnect()
+      exit.disconnect()
+    }
+  }, [ref, margin, keepMargin])
   return near
 }

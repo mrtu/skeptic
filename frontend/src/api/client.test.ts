@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
-import { apiClient, forgetClientSessionToken, SESSION_HEADER } from './client'
+import { apiClient, forgetSessionToken, SESSION_HEADER } from './client'
 
 const seen: Record<string, string | null> = {}
 // The global MSW server in test-setup also intercepts, so a request can reach a handler twice: count ids
@@ -24,7 +24,7 @@ const server = setupServer(
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterAll(() => server.close())
 beforeEach(() => {
-  forgetClientSessionToken()
+  forgetSessionToken()
   sessionCalls.clear()
 })
 afterEach(() => server.resetHandlers())

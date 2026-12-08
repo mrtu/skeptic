@@ -9,6 +9,7 @@ import dev.joao.skeptic.core.pr.PrSnapshots;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,6 +20,9 @@ import org.springframework.stereotype.Component;
 public class PrHeads {
 
     private final PrSnapshots snapshots;
+
+    /** Commits known to be pinned. Snapshots are only ever added, so the set only grows. */
+    private final Set<CommitSha> pinned = ConcurrentHashMap.newKeySet();
 
     public PrHeads(PrSnapshots snapshots) {
         this.snapshots = snapshots;
@@ -54,19 +58,24 @@ public class PrHeads {
     }
 
     /**
-     * Every commit a synced PR head pinned: its head, merge-base and base tip. These are the only commits the code
-     * endpoints read.
+     * Whether a synced PR head pinned the commit: as its head, merge-base or base tip. These are the only commits the
+     * code endpoints read. Snapshots are never removed, so a commit found once stays pinned, and only a commit not
+     * seen yet reads the snapshot history again (A-3).
      */
-    public Set<CommitSha> pinnedCommits() {
-        Set<CommitSha> pinned = new HashSet<>();
+    public boolean isPinned(CommitSha commit) {
+        if (pinned.contains(commit)) {
+            return true;
+        }
+        Set<CommitSha> all = new HashSet<>();
         for (PrNumber pr : snapshots.list()) {
             for (PrSnapshot snapshot : snapshots.history(pr)) {
-                pinned.add(snapshot.head());
-                pinned.add(snapshot.mergeBase());
-                pinned.add(snapshot.baseTip());
+                all.add(snapshot.head());
+                all.add(snapshot.mergeBase());
+                all.add(snapshot.baseTip());
             }
         }
-        return pinned;
+        pinned.addAll(all);
+        return all.contains(commit);
     }
 
     /** A repository path, or a 400 problem for one that could leave the repository. */

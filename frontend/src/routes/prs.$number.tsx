@@ -11,6 +11,7 @@ import {
   type ReadOnlyReason,
   type Selection,
 } from '../features/edits'
+import { useEditsBlocked } from '../features/flags/useFeatures'
 import { FindingsList, FindingPanel, ReviewFile } from '../features/review/components'
 
 type ReviewFileJson =
@@ -35,6 +36,8 @@ function PrReviewPage() {
   const prNumber = Number(number)
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | undefined>()
   const [adding, setAdding] = useState<Selection | undefined>()
+  // W-1: while the linter refuses a human pass, no edit is taken and nothing is exported
+  const editsBlocked = useEditsBlocked()
 
   const { data: pr, isLoading: prLoading } = useQuery({
     queryKey: ['pr', prNumber],
@@ -102,7 +105,12 @@ function PrReviewPage() {
         {pr.body && <p className="pr-body">{pr.body}</p>}
       </header>
 
-      <PendingEditsBar pr={prNumber} findings={findings} readOnly={readOnlyReason(reviewFile)} />
+      <PendingEditsBar
+        pr={prNumber}
+        findings={findings}
+        readOnly={readOnlyReason(reviewFile)}
+        blocked={editsBlocked}
+      />
 
       {reviewFile && (
         <details className="pr-review-file">
@@ -111,23 +119,25 @@ function PrReviewPage() {
         </details>
       )}
 
-      <details className="pr-add-finding" open={adding !== undefined}>
-        <summary>Add a finding</summary>
-        {adding ? (
-          <AddFindingForm
-            key={`${adding.path}:${adding.side}:${adding.lines.start}-${adding.lines.end}`}
-            pr={prNumber}
-            selection={adding}
-            onAdded={(finding) => {
-              setAdding(undefined)
-              setSelectedFindingKey(finding.key)
-            }}
-            onCancel={() => setAdding(undefined)}
-          />
-        ) : (
-          <SelectionPicker pr={prNumber} head={head} onPick={setAdding} />
-        )}
-      </details>
+      {editsBlocked === undefined && (
+        <details className="pr-add-finding" open={adding !== undefined}>
+          <summary>Add a finding</summary>
+          {adding ? (
+            <AddFindingForm
+              key={`${adding.path}:${adding.side}:${adding.lines.start}-${adding.lines.end}`}
+              pr={prNumber}
+              selection={adding}
+              onAdded={(finding) => {
+                setAdding(undefined)
+                setSelectedFindingKey(finding.key)
+              }}
+              onCancel={() => setAdding(undefined)}
+            />
+          ) : (
+            <SelectionPicker pr={prNumber} head={head} onPick={setAdding} />
+          )}
+        </details>
+      )}
 
       <div className={`pr-content${selectedFinding ? ' with-panel' : ''}`}>
         <DiffWorkspace
@@ -151,7 +161,7 @@ function PrReviewPage() {
               Close
             </button>
             <FindingPanel finding={selectedFinding} />
-            <FindingActions pr={prNumber} finding={selectedFinding} />
+            <FindingActions pr={prNumber} finding={selectedFinding} blocked={editsBlocked} />
           </aside>
         )}
       </div>

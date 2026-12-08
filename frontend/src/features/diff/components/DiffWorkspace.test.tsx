@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { sessionHandlers } from '../../../mocks/session'
 import { setupServer } from 'msw/node'
-import type { QueryClient } from '@tanstack/react-query'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -19,6 +19,7 @@ import {
   diffMockThreads,
   resetDiffMocks,
 } from '../../../mocks/diff'
+import { diffKeys } from '../api'
 import { FakeIntersectionObserver, renderWithQueries } from '../testing'
 import type { FocusedDiffProps } from './FocusedDiff'
 import { DiffWorkspace } from './DiffWorkspace'
@@ -76,6 +77,8 @@ afterEach(async () => {
 afterAll(() => server.close())
 
 const pathOf = (index: number) => diffMockFile(index).changed.path
+// A later head of the mock PR: the mocks answer the same files for any head
+const NEW_HEAD = 'c0ffee0000000000000000000000000000018341'
 
 function setup(sidebar?: ReactNode) {
   const onOpenFinding = vi.fn()
@@ -177,6 +180,31 @@ describe('file tree', () => {
     setup()
     expect(await screen.findByText('Could not load the changed files')).toBeInTheDocument()
   })
+
+  it('says why when git cannot give the diff of the head', async () => {
+    server.use(
+      http.get('/api/prs/:n/files', () =>
+        HttpResponse.json(
+          {
+            title: 'Service Unavailable',
+            status: 503,
+            code: 'DIFF_UNAVAILABLE',
+            detail: 'The diff of this head cannot be read',
+            errors: ['git diff output is over the cap: <b>a...b</b>'],
+          },
+          { status: 503, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    setup()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("This PR's diff can't be shown.")
+    expect(alert).toHaveTextContent('over 16 MiB')
+    expect(within(alert).getByRole('list', { name: 'Why' })).toHaveTextContent(
+      'git diff output is over the cap: <b>a...b</b>',
+    )
+    expect(alert.querySelector('b')).toBeNull()
+  })
 })
 
 describe('lazy mounting', () => {
@@ -199,6 +227,49 @@ describe('lazy mounting', () => {
     await screen.findByRole('navigation', { name: 'Changed files' })
     const body = card(0).querySelector<HTMLElement>('.file-diff-body')!
     expect(body.style.minHeight).not.toBe('')
+  })
+
+  it('unmounts a file far from the viewport and keeps its height', async () => {
+    setup()
+    await waitForDiff(1)
+    const body = card(1).querySelector<HTMLElement>('.file-diff-body')!
+    Object.defineProperty(body, 'offsetHeight', { configurable: true, value: 1234 })
+
+    FakeIntersectionObserver.hide((el) => el.getAttribute('data-path') === pathOf(1))
+
+    await waitFor(() => expect(card(1).querySelector('table.light-diff')).toBeNull())
+    expect(body.style.minHeight).toBe('1234px')
+
+    FakeIntersectionObserver.reveal((el) => el.getAttribute('data-path') === pathOf(1))
+    await waitForDiff(1)
+  })
+
+  it('keeps the focused file mounted when it scrolls away', async () => {
+    setup()
+    await waitForDiff(0)
+    fireEvent.click(within(card(0)).getByRole('button', { name: 'Open in editor' }))
+    await within(card(0)).findByTestId('focused-diff')
+
+    FakeIntersectionObserver.hide((el) => el.getAttribute('data-path') === pathOf(0))
+
+    expect(within(card(0)).getByTestId('focused-diff')).toBeInTheDocument()
+  })
+
+  it('says a diff the server sent as too large is not rendered and offers the editor', async () => {
+    server.use(
+      http.get('/api/prs/:n/diff', ({ request }) => {
+        if (new URL(request.url).searchParams.get('path') !== pathOf(1)) return undefined
+        return HttpResponse.json({ ...diffMockFile(1).diff, hunks: [], tooLarge: true })
+      }),
+    )
+    setup()
+    await screen.findByRole('navigation', { name: 'Changed files' })
+    expect(await within(card(1)).findByText('Large diff not rendered')).toBeInTheDocument()
+    expect(card(1).querySelector('table.light-diff')).toBeNull()
+    expect(within(card(1)).queryByText('No changed lines')).toBeNull()
+
+    fireEvent.click(within(card(1)).getByRole('button', { name: 'Show in the editor' }))
+    expect(await within(card(1)).findByTestId('focused-diff')).toBeInTheDocument()
   })
 
   it('does not fetch the diff of a binary file', async () => {
@@ -386,6 +457,29 @@ describe('viewed state', () => {
 
     expect(await screen.findByText('Could not save the viewed state')).toBeInTheDocument()
     expect(within(card(0)).getByRole('checkbox', { name: 'Viewed' })).not.toBeChecked()
+  })
+
+  it('opens a file the user collapsed again when a new head arrives', async () => {
+    const { rerender } = setup()
+    await waitForDiff(0)
+    fireEvent.click(within(card(0)).getByRole('button', { name: 'Collapse file' }))
+    expect(card(0).querySelector('.file-diff-body')).toHaveAttribute('hidden')
+
+    // The new head's file list is already cached (a head seen before), so the cards stay mounted
+    client!.setQueryData(
+      diffKeys.files(DIFF_MOCK_PR, NEW_HEAD),
+      client!.getQueryData(diffKeys.files(DIFF_MOCK_PR, DIFF_MOCK_HEAD)),
+    )
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace pr={DIFF_MOCK_PR} head={NEW_HEAD} onOpenFinding={vi.fn()} />
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() =>
+      expect(card(0).querySelector('.file-diff-body')).not.toHaveAttribute('hidden'),
+    )
+    await waitForDiff(0)
   })
 
   it('does not fetch a viewed file until it is opened', async () => {

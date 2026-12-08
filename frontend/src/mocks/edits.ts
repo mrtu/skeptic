@@ -24,8 +24,10 @@ export interface EditsMockOptions {
   lintFailing?: Record<number, string[]>
   /** How many polls an export job stays RUNNING before it succeeds. */
   runningPolls?: number
+  /** How many polls an export job then stays INTERRUPTED, as after an app restart, before it ends. */
+  interruptedPolls?: number
   /** Ends export jobs with this status instead of SUCCEEDED. */
-  jobOutcome?: { status: Job['status']; error?: string }
+  jobOutcome?: { status: Job['status']; error?: string; outcome?: string }
 }
 
 export interface EditsMockState {
@@ -43,9 +45,10 @@ const SEVERITIES: Severity[] = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
 const LETTER: Record<Severity, string> = { BLOCKER: 'B', WARNING: 'W', SUGGESTION: 'S', NIT: 'N' }
 const HEAD = 'a3b79471234567890abcdef1234567890abcdef1'
 
-function problem(status: number, title: string, detail: string, errors?: string[]) {
+function problem(status: number, title: string, detail: string, errors?: string[], code?: string) {
   const body: Problem = { type: 'about:blank', title, status, detail }
   if (errors) body.errors = errors
+  if (code) body.code = code
   return HttpResponse.json(body, {
     status,
     headers: { 'Content-Type': 'application/problem+json' },
@@ -72,7 +75,13 @@ export function seedFindings(): Finding[] {
       fileId: '18287-B1',
       severity: 'BLOCKER',
       title: 'Experiment lookup skips the org scope',
-      body: 'The DAO call drops the `orgId` filter.\n\nSee [the guide](https://example.com/guide).',
+      body: [
+        '- **Where:** `polymon/dao/ExperimentDao.java:40-44`',
+        '- **Raised:** 2026-12-01 · **Status:** Open',
+        '- **What:** The DAO call drops the `orgId` filter.',
+        '- **Failure:** One org reads the experiments of another.',
+        '- **Rule:** Security - tenant isolation. See [the guide](https://example.com/guide)',
+      ].join('\n'),
       introduced: 'INTRODUCED',
       origin: 'FILE',
       status: 'OPEN',
@@ -110,6 +119,27 @@ export function seedFindings(): Finding[] {
   ]
 }
 
+const TEXT_FIELDS = ['title', 'where', 'what', 'failure', 'rule']
+
+/** Why the skill's fields are refused, as the app answers: unknown fields, then missing or bad values. */
+function fieldErrors(
+  value: Record<string, unknown>,
+  allowed: string[],
+  required: string[],
+): string | undefined {
+  const unknown = Object.keys(value).filter((k) => !allowed.includes(k))
+  if (unknown.length > 0) return unknown.map((k) => `unknown field ${k}`).join('; ')
+  const missing = required.filter((k) => typeof value[k] !== 'string' || value[k] === '')
+  if (missing.length > 0) return missing.map((k) => `${k} is required`).join('; ')
+  for (const k of TEXT_FIELDS) {
+    const v = value[k]
+    if (v === undefined) continue
+    if (typeof v !== 'string' || v.length < 1 || /[\r\n]/.test(v)) return `${k} must be one line`
+    if (v.length > (k === 'title' ? 200 : 2000)) return `${k} is too long`
+  }
+  return undefined
+}
+
 /** Applies one action and records it as a pending edit. Returns an error message for an invalid edit. */
 function apply(finding: Finding, edit: FindingEdit, pendingId: string): string | undefined {
   const keys = Object.keys(edit)
@@ -126,17 +156,23 @@ function apply(finding: Finding, edit: FindingEdit, pendingId: string): string |
     finding.severity = edit.severity
     pending('severity', { severity: edit.severity })
   } else if (edit.text !== undefined) {
-    const { title, body } = edit.text
-    if (title !== undefined && (title.length < 1 || title.length > 200)) return 'Bad title'
-    if (body !== undefined && body.length > 20000) return 'Text too long'
-    if (title !== undefined) finding.title = title
-    if (body !== undefined) finding.body = body
+    const text = edit.text as Record<string, unknown>
+    if (Object.keys(text).length === 0) return 'A text edit changes at least one field'
+    const error = fieldErrors(text, TEXT_FIELDS, [])
+    if (error) return error
+    if (edit.text.title !== undefined) finding.title = edit.text.title
     pending('text', { ...edit.text })
   } else if (edit.accept !== undefined) {
-    if (edit.accept !== true) return 'accept must be true'
+    if (typeof edit.accept !== 'object' || edit.accept === null)
+      return 'accept must carry the fields'
+    const required =
+      finding.severity === 'NIT' ? ['where', 'what', 'rule'] : ['where', 'what', 'failure', 'rule']
+    const error = fieldErrors(edit.accept as Record<string, unknown>, TEXT_FIELDS, required)
+    if (error) return error
     if (finding.status !== 'DRAFT') return 'Only a draft can be accepted'
     finding.status = 'OPEN'
-    pending('accept', {})
+    if (edit.accept.title !== undefined) finding.title = edit.accept.title
+    pending('accept', { ...edit.accept })
   } else if (edit.void !== undefined) {
     const reason = edit.void.reason
     if (typeof reason !== 'string' || reason.length < 1 || reason.length > 1000) return 'Bad reason'
@@ -175,6 +211,7 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
   }
   const lintFailing = options.lintFailing ?? { 18300: ['Findings: 18300-S1 has no Where line'] }
   const runningPolls = options.runningPolls ?? 1
+  const interruptedPolls = options.interruptedPolls ?? 0
   let counter = 0
 
   const authorised = (request: Request, path: string, body: unknown) => {
@@ -218,24 +255,23 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
         const body = (await request.json()) as NewFinding
         if (!authorised(request, `/api/prs/${params.n}/findings`, body)) return forbidden()
         const pr = Number(params.n)
-        if (
-          !body ||
-          !SEVERITIES.includes(body.severity) ||
-          typeof body.title !== 'string' ||
-          body.title.length < 1 ||
-          body.title.length > 200 ||
-          typeof body.body !== 'string' ||
-          !body.anchor?.path
-        ) {
+        if (!body || !SEVERITIES.includes(body.severity) || !body.anchor?.path) {
           return problem(400, 'Bad Request', 'Invalid finding')
         }
+        const required = ['title', 'where', 'what', 'rule']
+        if (body.severity !== 'NIT') required.push('failure')
+        const error = fieldErrors(
+          body as unknown as Record<string, unknown>,
+          [...TEXT_FIELDS, 'severity', 'introduced', 'anchor'],
+          required,
+        )
+        if (error) return problem(400, 'Bad Request', error, [error])
         counter += 1
         const finding: Finding = {
           key: ulid('01JDHMN', counter),
           pr,
           severity: body.severity,
           title: body.title,
-          body: body.body,
           introduced: body.introduced ?? 'INTRODUCED',
           origin: 'HUMAN',
           status: 'OPEN',
@@ -285,6 +321,7 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
             'Conflict',
             'The review file fails the linter, so it is read-only until a review job fixes it',
             errors,
+            'LINT_FAILED',
           )
         }
         counter += 1
@@ -310,10 +347,14 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
         entry.polls += 1
         if (entry.polls <= runningPolls) {
           entry.job = { ...entry.job, status: 'RUNNING' }
+        } else if (entry.polls <= runningPolls + interruptedPolls) {
+          // The app restarted: the recovery queues the export again
+          entry.job = { ...entry.job, status: 'INTERRUPTED' }
         } else if (!['SUCCEEDED', 'FAILED', 'NEEDS_ATTENTION'].includes(entry.job.status)) {
           const outcome = options.jobOutcome ?? { status: 'SUCCEEDED' as const }
           entry.job = { ...entry.job, status: outcome.status }
           if (outcome.error) entry.job.error = outcome.error
+          if (outcome.outcome) (entry.job as Job & { outcome?: string }).outcome = outcome.outcome
           if (outcome.status === 'SUCCEEDED') finishExport(state, entry.job.pr ?? 0)
         }
         return HttpResponse.json(entry.job)

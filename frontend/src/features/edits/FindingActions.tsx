@@ -1,26 +1,29 @@
 import { useState, type FormEvent } from 'react'
-import { SafeMarkdown } from '../review/markdown'
 import { SEVERITIES, type Finding, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
+import { changed, fieldsOf, payload, problems, type SkillFields } from './fields'
 import { useEditFinding } from './hooks'
 import { canAccept, canVoid, describePendingEdit } from './pending'
-import { BODY_MAX, REASON_MAX, TITLE_MAX } from './limits'
+import { REASON_MAX } from './limits'
+import { SkillFieldInputs } from './SkillFieldInputs'
 
 interface FindingActionsProps {
   pr: number
   finding: Finding
+  /** Set when the app takes no edits (the linter can't check a human pass yet). Says why, as text. */
+  blocked?: string
 }
 
-type Mode = 'idle' | 'void' | 'edit'
+type Mode = 'idle' | 'void' | 'edit' | 'accept'
 
 /**
  * Human edits of one finding (DESIGN §7.8, §11.2): accept a draft, void with a reason, change severity, edit
- * title and text. Each is stored as a pending edit until export, and the pending edits are listed here.
+ * the skill's fields. Each is stored as a pending edit until export, and the pending edits are listed here.
  */
-export function FindingActions({ pr, finding }: FindingActionsProps) {
+export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
   const edit = useEditFinding(pr, finding.key)
   const [mode, setMode] = useState<Mode>('idle')
-  const busy = edit.isPending
+  const busy = edit.isPending || blocked !== undefined
 
   const run = (body: Parameters<typeof edit.mutate>[0]) =>
     edit.mutate(body, { onSuccess: () => setMode('idle') })
@@ -29,9 +32,15 @@ export function FindingActions({ pr, finding }: FindingActionsProps) {
     <section className="finding-actions" aria-label="Edit finding">
       <PendingList finding={finding} />
 
+      {blocked !== undefined && (
+        <div role="status" className="edits-blocked">
+          {blocked}
+        </div>
+      )}
+
       <div className="finding-actions-row">
-        {canAccept(finding) && (
-          <button type="button" disabled={busy} onClick={() => run({ accept: true })}>
+        {canAccept(finding) && mode !== 'accept' && (
+          <button type="button" disabled={busy} onClick={() => setMode('accept')}>
             Accept
           </button>
         )}
@@ -74,11 +83,27 @@ export function FindingActions({ pr, finding }: FindingActionsProps) {
         />
       )}
       {mode === 'edit' && (
-        <TextForm
+        <FieldsForm
+          label="Edit finding text"
+          submit="Save"
           finding={finding}
           busy={busy}
           onCancel={() => setMode('idle')}
-          onSubmit={(title, body) => run({ text: { title, body } })}
+          onSubmit={(before, after) => {
+            const text = changed(before, after)
+            if (Object.keys(text).length > 0) run({ text })
+          }}
+          unchangedDisabled
+        />
+      )}
+      {mode === 'accept' && (
+        <FieldsForm
+          label="Accept draft"
+          submit="Confirm accept"
+          finding={finding}
+          busy={busy}
+          onCancel={() => setMode('idle')}
+          onSubmit={(_, after) => run({ accept: payload(after) })}
         />
       )}
 
@@ -135,38 +160,47 @@ function VoidForm(props: {
   )
 }
 
-function TextForm(props: {
+/**
+ * The skill's fields of the finding, filled from its block in the review file. A draft has no block yet, so
+ * only its title is filled.
+ */
+function FieldsForm(props: {
+  label: string
+  submit: string
   finding: Finding
   busy: boolean
+  unchangedDisabled?: boolean
   onCancel: () => void
-  onSubmit: (title: string, body: string) => void
+  onSubmit: (before: SkillFields, after: SkillFields) => void
 }) {
-  const [title, setTitle] = useState(props.finding.title)
-  const [body, setBody] = useState(props.finding.body ?? '')
-  const trimmed = title.trim()
-  const valid = trimmed.length > 0 && trimmed.length <= TITLE_MAX && body.length <= BODY_MAX
-  const unchanged = trimmed === props.finding.title && body === (props.finding.body ?? '')
+  const [before] = useState(() => fieldsOf(props.finding.title, props.finding.body))
+  const [fields, setFields] = useState(before)
+  const missing = problems(fields, props.finding.severity)
+  const unchanged = Object.keys(changed(before, fields)).length === 0
+  const disabled =
+    missing.length > 0 || props.busy || (props.unchangedDisabled === true && unchanged)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (valid && !unchanged) props.onSubmit(trimmed, body)
+    if (!disabled) props.onSubmit(before, fields)
   }
 
   return (
-    <form className="text-form" onSubmit={submit}>
-      <label>
-        Title
-        <input value={title} maxLength={TITLE_MAX} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label>
-        Text
-        <textarea value={body} maxLength={BODY_MAX} onChange={(e) => setBody(e.target.value)} />
-      </label>
-      <div className="text-preview" aria-label="Preview">
-        <SafeMarkdown>{body}</SafeMarkdown>
-      </div>
-      <button type="submit" disabled={!valid || unchanged || props.busy}>
-        Save
+    <form className="fields-form" aria-label={props.label} onSubmit={submit}>
+      <SkillFieldInputs
+        value={fields}
+        onChange={setFields}
+        failureOptional={props.finding.severity === 'NIT'}
+      />
+      {missing.length > 0 && (
+        <ul className="fields-missing" aria-label="Missing fields">
+          {missing.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+      )}
+      <button type="submit" disabled={disabled}>
+        {props.submit}
       </button>
       <button type="button" onClick={props.onCancel}>
         Cancel

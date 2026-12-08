@@ -26,6 +26,7 @@ import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.workflows.review.ResumableReviews;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,9 @@ public class EditsController {
 
     private static final Set<String> ACTIONS = Set.of("severity", "text", "accept", "void");
     private static final List<String> TEXT_FIELDS = List.of("title", "where", "what", "failure", "rule");
+    private static final Set<String> NEW_FINDING_FIELDS =
+            Set.of("severity", "introduced", "anchor", "title", "where", "what", "failure", "rule");
+    private static final Set<String> ANCHOR_FIELDS = Set.of("head", "path", "side", "lines");
 
     private final PrHeads heads;
     private final FindingQuery findings;
@@ -67,6 +71,8 @@ public class EditsController {
     private final WorkspaceReviewFiles reviewFiles;
     private final ReviewFileLint lint;
     private final JobQueue queue;
+    private final HumanPassGate gate;
+    private final ResumableReviews resumable;
 
     public EditsController(
             PrHeads heads,
@@ -74,13 +80,26 @@ public class EditsController {
             PendingEdits edits,
             WorkspaceReviewFiles reviewFiles,
             ReviewFileLint lint,
-            JobQueue queue) {
+            JobQueue queue,
+            HumanPassGate gate,
+            ResumableReviews resumable) {
         this.heads = heads;
         this.findings = findings;
         this.edits = edits;
         this.reviewFiles = reviewFiles;
         this.lint = lint;
         this.queue = queue;
+        this.gate = gate;
+        this.resumable = resumable;
+    }
+
+    /** A 409 {@code HUMAN_PASS_UNSUPPORTED} while the linter refuses a human pass (W-1). Undo stays open. */
+    private void open() {
+        Optional<String> refusal = gate.refusal();
+        if (refusal.isPresent()) {
+            throw WorkspaceProblems.refusal(
+                    WorkspaceProblems.HUMAN_PASS_UNSUPPORTED, refusal.get(), List.of(refusal.get()));
+        }
     }
 
     /** One action of the contract's {@code FindingEdit}, stored as a pending edit. */
@@ -90,6 +109,7 @@ public class EditsController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     public FindingJson edit(@PathVariable("key") String key, @RequestBody JsonNode body) {
         FindingView finding = finding(key);
+        open();
         if (!body.isObject()
                 || body.size() != 1
                 || !ACTIONS.contains(body.propertyNames().iterator().next())) {
@@ -101,7 +121,8 @@ public class EditsController {
             case "severity" -> edits.changeSeverity(finding.key(), severity(value), BY);
             case "text" -> edits.editText(finding.key(), text(value), BY);
             case "accept" -> edits.accept(finding.key(), accepted(value, finding), BY);
-            default -> edits.voidFinding(finding.key(), required(object(value, "void"), "reason"), BY);
+            default ->
+                edits.voidFinding(finding.key(), required(only(object(value, "void"), Set.of("reason")), "reason"), BY);
         };
         recorded(outcome);
         return json(finding.key());
@@ -114,10 +135,12 @@ public class EditsController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<FindingJson> add(@PathVariable("n") String n, @RequestBody JsonNode body) {
         PrNumber pr = heads.pr(n);
+        open();
         if (!body.isObject()) {
             throw ApiProblems.badRequest("A finding is an object");
         }
-        JsonNode anchor = object(body.get("anchor"), "anchor");
+        only(body, NEW_FINDING_FIELDS);
+        JsonNode anchor = only(object(body.get("anchor"), "anchor"), ANCHOR_FIELDS);
         PrSnapshot snapshot = heads.snapshot(n, optional(anchor, "head"));
         Side side = enumValue(Side.class, required(anchor, "side"), "side");
         CommitSha commit = side == Side.HEAD ? snapshot.head() : snapshot.mergeBase();
@@ -151,11 +174,20 @@ public class EditsController {
     public ResponseEntity<JobJson> export(@PathVariable("n") String n) {
         PrSnapshot snapshot = heads.snapshot(n, Optional.empty());
         PrNumber pr = snapshot.pr();
+        open();
         if (busy(queue.list(JobFilter.forPr(pr.value())))) {
             throw WorkspaceProblems.refusal(
                     WorkspaceProblems.PR_BUSY,
                     "An export or a review of PR " + pr.value() + " is queued or running",
                     List.of());
+        }
+        Optional<ResumableReviews.Resumable> resumable = this.resumable.of(pr);
+        if (resumable.isPresent()) {
+            // The export job refuses with the same check and code (W-3)
+            throw WorkspaceProblems.refusal(
+                    ResumableReviews.CODE,
+                    "A review of PR " + pr.value() + " can still be resumed, so it can't be exported now",
+                    List.of(resumable.get().reason()));
         }
         if (edits.pending(pr).isEmpty()) {
             throw WorkspaceProblems.refusal(
@@ -234,7 +266,7 @@ public class EditsController {
     }
 
     private static EditPayload.Text text(JsonNode value) {
-        JsonNode text = object(value, "text");
+        JsonNode text = only(object(value, "text"), Set.copyOf(TEXT_FIELDS));
         EditPayload.Text fields;
         try {
             fields = new EditPayload.Text(
@@ -256,7 +288,7 @@ public class EditsController {
                     "Accepting a draft needs its where, what, failure and rule",
                     List.of("accept must carry where, what, rule and, unless the finding is a NIT, failure"));
         }
-        return findingText(object(value, "accept"), Optional.of(draft.title()));
+        return findingText(only(object(value, "accept"), Set.copyOf(TEXT_FIELDS)), Optional.of(draft.title()));
     }
 
     /** The skill's fields: {@code where}, {@code what} and {@code rule} required, {@code title} too unless given. */
@@ -316,6 +348,22 @@ public class EditsController {
             throw ApiProblems.badRequest(name + " must be an object");
         }
         return value;
+    }
+
+    /**
+     * The object, when it has no field but {@code allowed}. Anything else is a 400 naming the fields, so a client
+     * that still sends {@code body} (the free text the skill's fields replaced, A-1) is told, not silently dropped.
+     */
+    private static JsonNode only(JsonNode node, Set<String> allowed) {
+        List<String> unknown = node.propertyNames().stream()
+                .filter(name -> !allowed.contains(name))
+                .sorted()
+                .map(name -> "unknown field " + name)
+                .toList();
+        if (!unknown.isEmpty()) {
+            throw WorkspaceProblems.withErrors(HttpStatus.BAD_REQUEST, String.join("; ", unknown), unknown);
+        }
+        return node;
     }
 
     private static String required(JsonNode node, String name) {

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { DiffLine, Hunk } from '../types'
 import { placeZones } from '../model/zones'
-import { LightDiff } from './LightDiff'
+import { LARGE_DIFF_LINES, LightDiff } from './LightDiff'
 
 function hunkWithLongContext(): Hunk {
   const lines: DiffLine[] = []
@@ -70,5 +70,41 @@ describe('LightDiff', () => {
     }
     render(<LightDiff hunks={[hunk]} zones={noZones} mode="unified" />)
     expect(screen.getByText('40 unchanged lines')).toBeInTheDocument()
+  })
+})
+
+function hunkWithChanges(count: number): Hunk {
+  const lines: DiffLine[] = []
+  for (let n = 1; n <= count; n++) lines.push({ kind: 'ADDED', headLine: n, text: `added ${n}` })
+  return { baseStart: 0, baseCount: 0, headStart: 1, headCount: count, lines }
+}
+
+describe('LightDiff over the line limit', () => {
+  it('renders nothing past 3,000 changed lines by default', () => {
+    expect(LARGE_DIFF_LINES).toBe(3000)
+    const { container } = render(
+      <LightDiff hunks={[hunkWithChanges(3001)]} zones={noZones} mode="unified" />,
+    )
+    expect(screen.getByText('Large diff not rendered')).toBeInTheDocument()
+    expect(container.querySelectorAll('tr.light-diff-line')).toHaveLength(0)
+  })
+
+  it('renders a diff at the limit', () => {
+    render(<LightDiff hunks={[hunkWithChanges(5)]} zones={noZones} mode="unified" lineLimit={5} />)
+    expect(screen.queryByText('Large diff not rendered')).toBeNull()
+    expect(screen.getByText('added 5')).toBeInTheDocument()
+  })
+
+  it('renders a large diff once asked to, in either layout', () => {
+    const { container } = render(
+      <LightDiff hunks={[hunkWithChanges(6)]} zones={noZones} mode="split" lineLimit={5} />,
+    )
+    expect(screen.queryByText('added 1')).toBeNull()
+    expect(screen.getByText(/6 changed lines/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load diff' }))
+
+    expect(screen.queryByText('Large diff not rendered')).toBeNull()
+    expect(container.querySelectorAll('tr.light-diff-line')).toHaveLength(6)
   })
 })
