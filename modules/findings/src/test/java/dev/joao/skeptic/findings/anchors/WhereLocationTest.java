@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.joao.skeptic.core.model.LineRange;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Every {@code Where} form the skill and the corpus use. */
@@ -177,6 +180,53 @@ class WhereLocationTest {
     void emptyWhere() {
         assertThat(WhereLocation.parse("")).isEmpty();
         assertThat(WhereLocation.parse("PR description")).isEmpty();
+    }
+
+    @Test
+    void aLongLineListIsReadWithoutOverflowingTheStack() {
+        // 7,000 ranges in 14,000 characters overflowed java.util.regex's recursion for a repeated group (N2-1)
+        String where = "src/A.java:" + String.join(",", Collections.nCopies(7_000, "1")) + ", src/B.java:3";
+
+        assertThat(WhereLocation.parse(where))
+                .containsExactly(loc("src/A.java", LineRange.line(1)), loc("src/B.java", LineRange.line(3)));
+    }
+
+    @Test
+    void aLongContinuationIsReadWithoutOverflowingTheStack() {
+        String where = "src/A.java:5, :" + String.join(",", Collections.nCopies(7_000, "1"));
+
+        assertThat(WhereLocation.parse(where)).containsExactly(loc("src/A.java", LineRange.line(5), LineRange.line(1)));
+    }
+
+    @Test
+    void theRangesOfAWhereAreCapped() {
+        String where = "src/A.java:"
+                + IntStream.rangeClosed(1, 150).mapToObj(Integer::toString).collect(Collectors.joining(","))
+                + ", src/B.java:3, src/C.java";
+
+        List<WhereLocation> parsed = WhereLocation.parse(where);
+
+        assertThat(parsed.getFirst().lines())
+                .hasSize(WhereLocation.MAX_RANGES)
+                .endsWith(LineRange.line(WhereLocation.MAX_RANGES));
+        // The cap is per location
+        assertThat(parsed.subList(1, 3)).containsExactly(loc("src/B.java", LineRange.line(3)), loc("src/C.java"));
+    }
+
+    @Test
+    void anOverlongWhereHasNoLocations() {
+        String where = "src/A.java:1 " + "x".repeat(WhereLocation.MAX_LENGTH);
+
+        assertThat(WhereLocation.parse(where)).isEmpty();
+        assertThat(WhereLocation.parse("src/A.java:1 " + "x".repeat(WhereLocation.MAX_LENGTH - 13)))
+                .containsExactly(loc("src/A.java", LineRange.line(1)));
+    }
+
+    @Test
+    void aRangeListStopsAtAWordCharacter() {
+        assertThat(WhereLocation.parse("a/X.java:1,2x and a/Y.java:4, 5-6 lines"))
+                .containsExactly(
+                        loc("a/X.java", LineRange.line(1)), loc("a/Y.java", LineRange.line(4), LineRange.of(5, 6)));
     }
 
     @Test

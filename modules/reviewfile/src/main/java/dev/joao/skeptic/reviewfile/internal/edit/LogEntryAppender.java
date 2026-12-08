@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  * Appends a Review log entry, newest first, after checking the rules {@code review_lint.py} applies to the
  * newest entry: a row for every id (R022), a rationale for every row (R025), the Findings section agreeing
  * with the Open and Regressed rows (R024), dates newest first (R021) and ids that keep their letter
- * (R041). Severity changes carried by rows are applied to their finding blocks.
+ * (R041). Severity changes carried by rows are applied to their finding blocks, and so is each Open or
+ * Regressed row's status.
  */
 public final class LogEntryAppender {
 
@@ -81,6 +82,7 @@ public final class LogEntryAppender {
 
         Map<FindingFileId, Integer> findings = findingIndexes(blocks, problems);
         checkFindingsAgree(findings, entry, problems);
+        applyStatuses(blocks, findings, entry, problems);
         Map<FindingFileId, Severity> previousSeverity = new HashMap<>();
         applySeverityChanges(blocks, findings, entry, previousSeverity, problems);
         if (!problems.isEmpty()) {
@@ -142,6 +144,30 @@ public final class LogEntryAppender {
             } else if (!open && listed) {
                 problems.add("R024: " + row.id() + " is " + row.disposition().label()
                         + " but is still in the Findings section; remove its block first");
+            }
+        }
+    }
+
+    /**
+     * A listed finding's {@code Status} line says what its newest row says: a Regressed row on an Open block,
+     * or the reverse, would leave the view and the log disagreeing. A block that already agrees is untouched.
+     */
+    private static void applyStatuses(
+            List<Block> blocks, Map<FindingFileId, Integer> findings, NewLogEntry entry, List<String> problems) {
+        for (LogRow row : entry.rows()) {
+            Integer index = findings.get(row.id());
+            if (index == null || !row.disposition().keepsFindingOpen()) {
+                continue;
+            }
+            FindingBlock block = (FindingBlock) blocks.get(index);
+            if (FindingEditor.currentStatus(block).equals(Optional.of(row.disposition()))) {
+                continue;
+            }
+            EditResult<FindingBlock> edited = FindingEditor.withStatus(block, row.disposition());
+            if (edited instanceof EditResult.Applied<FindingBlock>(FindingBlock set)) {
+                blocks.set(index, set);
+            } else {
+                problems.addAll(edited.reasons());
             }
         }
     }

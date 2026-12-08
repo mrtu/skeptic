@@ -291,19 +291,38 @@ public final class JobQueueImpl implements JobQueue {
 
     @Override
     public boolean cancel(JobId id) {
+        boolean neverRan;
         queueLock.lock();
         try {
             if (!transition(id, LIVE, JobStatus.CANCELLED, Optional.empty(), "Job cancelled")) {
                 return false;
             }
+            // A claim marks the job RUNNING and registers its context under this lock, so no context means queued
             JobContextImpl context = runningContexts.get(id);
             if (context != null) {
                 context.cancel();
             }
+            neverRan = context == null;
             log.info("Cancelled job {}", id);
-            return true;
         } finally {
             queueLock.unlock();
+        }
+        if (neverRan) {
+            abandoned(id);
+        }
+        return true;
+    }
+
+    /** Tells the job's handler it ended without running, outside the lock: the cleanup may take a while. */
+    private void abandoned(JobId id) {
+        Optional<JobHandler> handler = findById(id).map(job -> handlers.get(job.type()));
+        if (handler.isEmpty()) {
+            return;
+        }
+        try {
+            handler.get().abandoned(id);
+        } catch (RuntimeException e) {
+            log.warn("Cleanup of abandoned job {} failed", id, e);
         }
     }
 

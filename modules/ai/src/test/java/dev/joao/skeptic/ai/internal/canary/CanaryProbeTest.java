@@ -209,6 +209,20 @@ class CanaryProbeTest {
                 .isTrue();
     }
 
+    /** F11-3: only the time limit counts towards recording a stopped run, never Skeptic stopping or a cancel. */
+    @Test
+    void onlyTheTimeLimitIsATimeout() throws IOException {
+        assertThat(CanaryProbe.timedOut(clean(b -> b.reasonCode = Optional.of("TIMEOUT"))))
+                .isTrue();
+        for (String code : List.of("RUNNER_CLOSED", "CANCELLED", "NO_RESULT")) {
+            assertThat(CanaryProbe.timedOut(clean(b -> b.reasonCode = Optional.of(code))))
+                    .as(code)
+                    .isFalse();
+        }
+        assertThat(CanaryProbe.timedOut(clean(b -> b.reasonCode = Optional.empty())))
+                .isFalse();
+    }
+
     @Test
     void anEscapeSeenBeforeTheStopOrARunThatEndedIsRecorded() throws IOException {
         RunOutcome escaped = clean(b -> {

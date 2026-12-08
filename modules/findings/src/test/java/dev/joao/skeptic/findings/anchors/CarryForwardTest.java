@@ -283,19 +283,22 @@ class CarryForwardTest {
     }
 
     @Test
-    void anUnknownEntryHeadFallsBackToTheCurrentHead() {
+    void anUnknownEntryHeadGivesNoAnchor() {
+        // The lines were written for a head the clone no longer has (a force-push): line 5 at h2 is not what was
+        // cited, so no anchor is guessed (N2-3)
         List<LogEntry> log = List.of(entry(10, "abcdef1", row(W1, Disposition.OPEN)));
 
         WhereAnchors result = service.anchorFromFile(where("User.java:5"), log, Optional.empty(), h2);
 
         assertThat(result.basis()).isEqualTo(WhereAnchors.Basis.ENTRY_NOT_FOUND);
         assertThat(result.writtenAt()).isEqualTo(git.sha("h2"));
-        assertThat(placements(result)).containsExactly(Placement.AT_HEAD);
-        assertThat(result.anchors().getFirst().quotedText()).isEqualTo("user2");
+        assertThat(result.locations().getFirst().resolution()).isInstanceOf(PathResolution.Resolved.class);
+        assertThat(placements(result)).containsExactly(Placement.LOST);
+        assertThat(result.anchors()).isEmpty();
     }
 
     @Test
-    void anEntryHeadWithNoHistoryInCommonFallsBackToTheCurrentHead() {
+    void anEntryHeadWithNoHistoryInCommonGivesNoAnchor() {
         InMemoryGit withOrphan = InMemoryGit.of(AnchorRepo.spec()
                 .commit("orphan", List.of(), java.util.Map.of(USER, "x\n"))
                 .build());
@@ -307,7 +310,8 @@ class CarryForwardTest {
 
         assertThat(result.basis()).isEqualTo(WhereAnchors.Basis.ENTRY_NOT_FOUND);
         assertThat(result.writtenAt()).isEqualTo(withOrphan.sha("h2"));
-        assertThat(placements(result)).containsExactly(Placement.AT_HEAD);
+        assertThat(placements(result)).containsExactly(Placement.LOST);
+        assertThat(result.anchors()).isEmpty();
     }
 
     @Test

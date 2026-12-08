@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Skeptic's main clone at {@code ~/.skeptic/repo}. Never used as an agent working directory.
@@ -42,10 +41,10 @@ public final class MainClone {
     }
 
     /**
-     * Fetches master, the PR head, stack parents if any, and a previous head if given.
-     * Returns the pinned SHAs for head and base.
+     * Fetches master, the PR head and stack parents if any. Returns the pinned SHAs for head and base. A previous
+     * head, which may be gone after a force-push, is fetched on its own so its failure doesn't fail this fetch.
      */
-    public FetchResult fetch(PrNumber pr, List<PrNumber> stackParents, Optional<CommitSha> previousHead) {
+    public FetchResult fetch(PrNumber pr, List<PrNumber> stackParents) {
         ensureClone();
 
         List<String> refspecs = new ArrayList<>();
@@ -55,8 +54,6 @@ public final class MainClone {
         for (PrNumber parent : stackParents) {
             refspecs.add("+refs/pull/" + parent.value() + "/head:refs/pull/" + parent.value() + "/head");
         }
-
-        previousHead.ifPresent(sha -> refspecs.add("+" + sha.hex() + ":refs/heads/previous-" + pr.value()));
 
         List<String> cmd = new ArrayList<>();
         cmd.add("git");

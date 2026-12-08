@@ -3,6 +3,7 @@ package dev.joao.skeptic.reviewfile.internal;
 import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.reviewfile.*;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -10,6 +11,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Builds a {@link ReviewFileView} from a {@link ReviewFile}. */
@@ -18,6 +20,11 @@ public final class ReviewFileViewBuilder {
     private static final Pattern SHA40 = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern SEPARATOR_ROW = Pattern.compile("^\\|[\\s:|-]+\\|$");
     private static final Pattern LABEL_NOTE = Pattern.compile("\\s*\\(.*$");
+    private static final Pattern FIRST_WORD = Pattern.compile("\\s*([A-Za-z]+)");
+    private static final Pattern LOGGED_CHANGE =
+            Pattern.compile("\\s*Severity changed from [A-Za-z]+ to ([A-Za-z]+)", Pattern.CASE_INSENSITIVE);
+    // "#201", or "201 (stack 2 of 3)": the PR number is the number the row starts with
+    private static final Pattern PR_NUMBER = Pattern.compile("^#?(\\d{1,9})(?!\\d)");
     private static final Pattern LEADING_DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}");
     // The skill writes "2026-01-09 10:00:00 +00:00"
     private static final DateTimeFormatter HEAD_COMMITTED = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss xxx");
@@ -31,11 +38,17 @@ public final class ReviewFileViewBuilder {
         List<Finding> findings = new ArrayList<>();
         List<LogEntry> logEntries = new ArrayList<>();
         Optional<String> verdict = Optional.empty();
+        Set<FindingFileId> withLine = new HashSet<>();
 
         for (Block block : file.blocks()) {
             switch (block) {
                 case MetadataBlock m -> metadata = parseMetadata(m, problems);
-                case FindingBlock f -> parseFinding(f, problems).ifPresent(findings::add);
+                case FindingBlock f -> {
+                    parseFinding(f, problems).ifPresent(findings::add);
+                    if (severityLine(f.fields()).isPresent()) {
+                        withLine.add(f.id());
+                    }
+                }
                 case LogEntryBlock l -> parseLogEntry(l, problems).ifPresent(logEntries::add);
                 case SectionBlock s -> {
                     if (s.heading().toLowerCase(Locale.ROOT).contains("verdict")) {
@@ -46,7 +59,52 @@ public final class ReviewFileViewBuilder {
             }
         }
 
-        return new ReviewFileView(metadata, findings, logEntries, verdict, problems);
+        return new ReviewFileView(
+                metadata, currentSeverities(findings, withLine, logEntries), logEntries, verdict, problems);
+    }
+
+    /**
+     * Each finding with the severity it has now. An id keeps its letter for life, so a change is read from
+     * the {@code Severity} line the editor writes, or else from the newest log row that records one, as the
+     * skill does ({@code Severity changed from Warning to Blocker: ...}).
+     */
+    private static List<Finding> currentSeverities(
+            List<Finding> findings, Set<FindingFileId> withLine, List<LogEntry> newestFirst) {
+        Map<FindingFileId, Severity> fromLog = new HashMap<>();
+        for (LogEntry entry : newestFirst) {
+            for (DispositionRow row : entry.dispositions()) {
+                if (!fromLog.containsKey(row.id())) {
+                    Matcher m = LOGGED_CHANGE.matcher(row.rationale());
+                    if (m.lookingAt()) {
+                        severityNamed(m.group(1)).ifPresent(s -> fromLog.put(row.id(), s));
+                    }
+                }
+            }
+        }
+        return findings.stream()
+                .map(f -> withLine.contains(f.id()) || !fromLog.containsKey(f.id())
+                        ? f
+                        : new Finding(
+                                f.id(),
+                                fromLog.get(f.id()),
+                                f.title(),
+                                f.where(),
+                                f.raised(),
+                                f.status(),
+                                f.what(),
+                                f.failure(),
+                                f.rule()))
+                .toList();
+    }
+
+    private static Optional<Severity> severityNamed(String word) {
+        return switch (word.toLowerCase(Locale.ROOT)) {
+            case "blocker" -> Optional.of(Severity.BLOCKER);
+            case "warning" -> Optional.of(Severity.WARNING);
+            case "suggestion" -> Optional.of(Severity.SUGGESTION);
+            case "nitpick", "nit" -> Optional.of(Severity.NIT);
+            default -> Optional.empty();
+        };
     }
 
     private static Optional<Metadata> parseMetadata(MetadataBlock block, List<ParseProblem> problems) {
@@ -59,11 +117,13 @@ public final class ReviewFileViewBuilder {
             return Optional.empty();
         }
 
-        // Extract PR number from "#123" or "123"
-        String prNum = prStr.replaceAll("^#", "").replaceAll("[^0-9]", "");
+        Matcher prNum = PR_NUMBER.matcher(prStr.strip());
         PrNumber pr;
         try {
-            pr = PrNumber.of(Integer.parseInt(prNum));
+            if (!prNum.find()) {
+                throw new IllegalArgumentException("no leading number");
+            }
+            pr = PrNumber.of(Integer.parseInt(prNum.group(1)));
         } catch (IllegalArgumentException e) {
             problems.add(new ParseProblem(1, "Invalid PR number: " + prStr));
             return Optional.empty();
@@ -104,7 +164,7 @@ public final class ReviewFileViewBuilder {
 
         return Optional.of(new Finding(
                 block.id(),
-                block.id().letter(),
+                severityLine(fields).orElse(block.id().letter()),
                 block.title(),
                 Optional.ofNullable(fields.get("Where")),
                 raised,
@@ -112,6 +172,14 @@ public final class ReviewFileViewBuilder {
                 Optional.ofNullable(fields.get("What")),
                 Optional.ofNullable(fields.get("Failure")),
                 Optional.ofNullable(fields.get("Rule"))));
+    }
+
+    /** The severity a {@code - **Severity:** Blocker (changed from Warning on ...)} line names. */
+    private static Optional<Severity> severityLine(Map<String, String> fields) {
+        return Optional.ofNullable(fields.get("Severity"))
+                .map(FIRST_WORD::matcher)
+                .filter(Matcher::lookingAt)
+                .flatMap(m -> severityNamed(m.group(1)));
     }
 
     private static Optional<LogEntry> parseLogEntry(LogEntryBlock block, List<ParseProblem> problems) {

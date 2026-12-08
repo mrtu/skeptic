@@ -31,7 +31,16 @@ final class Blocks {
     // review_lint.py ID_RE: every id-shaped token anywhere in the file counts, whatever its PR number
     private static final Pattern ID = Pattern.compile("\\b(\\d{3,6})-([BWSN])(\\d+)\\b");
     private static final Pattern LINK = Pattern.compile("\\[([^\\]]*)\\]\\([^)]*\\)");
-    private static final Pattern NON_DIGIT = Pattern.compile("\\D");
+    // "#201", "[#201](...)" once the parser strips the link, "201 (stack 2 of 3)": the first number leads
+    private static final Pattern PR_NUMBER = Pattern.compile("^#?(\\d{1,9})(?!\\d)");
+    // A line break of any kind (U+2028 too, where the parser's heading pattern stops) or a control
+    // character other than a tab
+    private static final Pattern NOT_ONE_LINE = Pattern.compile("\\R|[\\p{Cc}&&[^\\t]]");
+    // The parser starts a field at "**Word:**", the lint at "**Where**" with or without the colon
+    private static final Pattern FIELD_MARKER = Pattern.compile("\\*\\*[A-Za-z][A-Za-z ]*:\\*\\*"
+            + "|\\*\\*(?:Where|Raised|Status|What|Failure|Rule|Fix|Evidence|Severity)\\*\\*");
+    // Finding numbers stay well inside an int
+    private static final int MAX_NUMBER_DIGITS = 6;
     // The lint matches a severity section by the start of its heading, at level 3 or deeper
     private static final Map<String, Severity> SEVERITY_HEADINGS = Map.of(
             "blockers", Severity.BLOCKER,
@@ -99,7 +108,8 @@ final class Blocks {
     }
 
     static boolean isReviewLog(Block block) {
-        return block instanceof SectionBlock s && flatHeading(s).equals("review log");
+        // By prefix, as the other sections: "## Review log (newest first)" is the same section
+        return block instanceof SectionBlock s && flatHeading(s).startsWith("review log");
     }
 
     static boolean isFindingsHeading(Block block) {
@@ -162,7 +172,7 @@ final class Blocks {
     /**
      * The highest number used with a letter anywhere in the text. The lint's R042 compares new ids with
      * the previous maximum per letter across every id-shaped token, so the next free number has to as
-     * well.
+     * well. Callers check {@link #tooLargeId} first.
      */
     static OptionalInt maxNumber(String text, Severity letter) {
         Matcher m = ID.matcher(text);
@@ -178,16 +188,30 @@ final class Blocks {
         return max;
     }
 
-    /** The PR number in the metadata table's {@code PR} row. */
+    /**
+     * The first id-shaped token with the letter whose number is too long to follow, if any. No next free
+     * number can be chosen above it, so an insert with that letter is refused rather than guessed.
+     */
+    static Optional<String> tooLargeId(String text, Severity letter) {
+        Matcher m = ID.matcher(text);
+        while (m.find()) {
+            if (m.group(2).charAt(0) == letter.letter() && m.group(3).length() > MAX_NUMBER_DIGITS) {
+                return Optional.of(m.group());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The PR number in the metadata table's {@code PR} row: the number the value starts with. */
     static Optional<PrNumber> pr(ReviewFile file) {
         return file.blocks().stream()
                 .filter(MetadataBlock.class::isInstance)
                 .map(MetadataBlock.class::cast)
                 .findFirst()
                 .flatMap(m -> Optional.ofNullable(m.rows().get("PR")))
-                .map(value -> NON_DIGIT.matcher(value).replaceAll(""))
-                .filter(digits -> !digits.isEmpty() && digits.length() < 10)
-                .map(Integer::parseInt)
+                .map(value -> PR_NUMBER.matcher(value.strip()))
+                .filter(Matcher::find)
+                .map(m -> Integer.parseInt(m.group(1)))
                 .filter(n -> n > 0)
                 .map(PrNumber::of);
     }
@@ -212,15 +236,41 @@ final class Blocks {
         return type.cast(blocks.get(1));
     }
 
+    /**
+     * Parses a whole edited file. Used where an edit moves text across a block boundary, so the blocks
+     * around it are what a fresh parse of the written file gives.
+     *
+     * @throws IllegalStateException if the text does not parse, which is a bug in the editor
+     */
+    static ReviewFile reparseFile(String text) {
+        return ReviewFileParser.create()
+                .parse(text.getBytes(StandardCharsets.UTF_8))
+                .file()
+                .orElseThrow(() -> new IllegalStateException("edited file does not parse"));
+    }
+
+    static boolean isVerdict(Block block) {
+        return block instanceof SectionBlock s && flatHeading(s).startsWith("verdict");
+    }
+
     /** A problem with a value that must be one non-blank line, or empty if it is fine. */
     static Optional<String> singleLineProblem(String field, String value) {
         if (value.isBlank()) {
             return Optional.of(field + " is blank");
         }
-        if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
-            return Optional.of(field + " must be one line");
+        if (NOT_ONE_LINE.matcher(value).find()) {
+            return Optional.of(field + " must be one line without control characters");
         }
         return Optional.empty();
+    }
+
+    /**
+     * A problem with a field value that holds a field marker such as {@code **Status:**}. The parser keeps
+     * the first occurrence of a field, so a marker inside an earlier value would be read as that field.
+     */
+    static Optional<String> fieldMarkerProblem(String field, String value) {
+        Matcher m = FIELD_MARKER.matcher(value);
+        return m.find() ? Optional.of(field + " must not contain the field marker " + m.group()) : Optional.empty();
     }
 
     /** The singular name used in prose, for example {@code Warning}. */

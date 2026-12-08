@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,25 +40,37 @@ public final class JdkProcessRunner implements ProcessRunner {
     /**
      * Runs to completion. Stdin is written and both streams are read concurrently, each into a buffer capped at
      * {@link ProcessSpec#maxOutputBytes()}. A stream that would exceed the cap stops being read and the process
-     * tree is terminated, and the result is marked truncated. On timeout the tree is terminated too.
+     * tree is terminated, and the result is marked truncated. Stdout written to a file is read the same way into the
+     * file, capped at {@link ProcessSpec#maxFileBytes()}. On timeout the tree is terminated too.
      */
     @Override
     public ProcessResult run(ProcessSpec spec) {
         // Elapsed time is a duration, not a wall-clock reading, so it uses the monotonic clock
         long start = System.nanoTime();
         ProcessBuilder pb = buildProcess(spec);
-        spec.stdoutFile().ifPresent(file -> pb.redirectOutput(file.toFile()));
+        Optional<OutputStream> file = Optional.empty();
+        if (spec.stdoutFile().isPresent()) {
+            try {
+                file = Optional.of(Files.newOutputStream(spec.stdoutFile().get()));
+            } catch (IOException e) {
+                throw new InfrastructureException(
+                        "cannot write " + spec.stdoutFile().get(), e);
+            }
+        }
         Process process;
         try {
             process = startProcess(pb, spec.executable());
-        } catch (IOException e) {
-            throw new InfrastructureException("cannot run " + spec.executable(), e);
+        } catch (IOException | RuntimeException e) {
+            file.ifPresent(JdkProcessRunner::closeQuietly);
+            throw e instanceof InfrastructureException infra
+                    ? infra
+                    : new InfrastructureException("cannot run " + spec.executable(), e);
         }
 
         CompletableFuture<Void> overflow = new CompletableFuture<>();
-        Optional<CappedReader> stdout = spec.stdoutFile().isPresent()
-                ? Optional.empty()
-                : Optional.of(CappedReader.start(process.getInputStream(), spec.maxOutputBytes(), overflow));
+        CappedReader stdout = file.isPresent()
+                ? CappedReader.start(process.getInputStream(), file.get(), spec.maxFileBytes(), overflow)
+                : CappedReader.start(process.getInputStream(), spec.maxOutputBytes(), overflow);
         CappedReader stderr = CappedReader.start(process.getErrorStream(), spec.maxOutputBytes(), overflow);
         writeStdin(process, spec.stdin());
 
@@ -77,11 +90,11 @@ public final class JdkProcessRunner implements ProcessRunner {
             }
             // After a kill, a reader can be stuck behind a grandchild that escaped the tree, so wait only so long
             Optional<Duration> readerWait = killed ? Optional.of(GRACE) : Optional.empty();
-            byte[] out = stdout.isPresent() ? stdout.get().finish(readerWait) : new byte[0];
+            byte[] out = stdout.finish(readerWait);
             byte[] err = stderr.finish(readerWait);
             boolean truncated = overflow.isDone();
             if (!killed && !truncated) {
-                stdout.ifPresent(CappedReader::rethrow);
+                stdout.rethrow();
                 stderr.rethrow();
             }
             Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
@@ -120,24 +133,36 @@ public final class JdkProcessRunner implements ProcessRunner {
     }
 
     /**
-     * Reads one stream on a virtual thread into a buffer of at most {@code max} bytes. When more arrives it keeps
-     * the first {@code max}, stops reading and completes {@code overflow}.
+     * Reads one stream on a virtual thread into a buffer, or a file, of at most {@code max} bytes. When more arrives
+     * it keeps the first {@code max}, stops reading and completes {@code overflow}.
      */
     static final class CappedReader {
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private final OutputStream sink;
+        private final boolean toFile;
         private final long max;
         private final CompletableFuture<Void> overflow;
         private final Thread thread;
+        private long written;
         private volatile @Nullable IOException failure;
 
-        private CappedReader(InputStream in, long max, CompletableFuture<Void> overflow) {
+        private CappedReader(InputStream in, Optional<OutputStream> file, long max, CompletableFuture<Void> overflow) {
+            this.sink = file.isPresent() ? file.get() : buffer;
+            this.toFile = file.isPresent();
             this.max = max;
             this.overflow = overflow;
             this.thread = Thread.ofVirtual().unstarted(() -> read(in));
         }
 
         static CappedReader start(InputStream in, long max, CompletableFuture<Void> overflow) {
-            CappedReader reader = new CappedReader(in, max, overflow);
+            CappedReader reader = new CappedReader(in, Optional.empty(), max, overflow);
+            reader.thread.start();
+            return reader;
+        }
+
+        /** Writes the stream to {@code file}, which the reader closes when the stream ends or the cap is reached. */
+        static CappedReader start(InputStream in, OutputStream file, long max, CompletableFuture<Void> overflow) {
+            CappedReader reader = new CappedReader(in, Optional.of(file), max, overflow);
             reader.thread.start();
             return reader;
         }
@@ -148,21 +173,40 @@ public final class JdkProcessRunner implements ProcessRunner {
                 int n;
                 while ((n = in.read(chunk)) != -1) {
                     synchronized (buffer) {
-                        long room = max - buffer.size();
+                        long room = max - written;
                         if (n > room) {
-                            buffer.write(chunk, 0, (int) room);
+                            sink.write(chunk, 0, (int) room);
+                            written = max;
                             overflow.complete(null);
                             return;
                         }
-                        buffer.write(chunk, 0, n);
+                        sink.write(chunk, 0, n);
+                        written += n;
                     }
                 }
             } catch (IOException e) {
                 failure = e;
+            } finally {
+                if (toFile) {
+                    closeFile();
+                }
             }
         }
 
-        /** Waits for the stream to end, at most {@code wait} if given, then returns what was read. */
+        private void closeFile() {
+            try {
+                sink.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                }
+            }
+        }
+
+        /**
+         * Waits for the stream to end, at most {@code wait} if given, then returns what was read: nothing for a
+         * stream written to a file.
+         */
         byte[] finish(Optional<Duration> wait) throws InterruptedException {
             if (wait.isPresent()) {
                 thread.join(wait.get());

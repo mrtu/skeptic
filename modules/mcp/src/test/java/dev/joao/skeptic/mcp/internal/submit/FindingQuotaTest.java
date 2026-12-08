@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +23,7 @@ class FindingQuotaTest {
 
     @Test
     void distinctIdsTakeSlotsAndAResubmissionDoesNot() {
-        FindingQuota quota = new FindingQuota(2, j -> 0);
+        FindingQuota quota = new FindingQuota(2, j -> Set.of());
 
         assertThat(quota.admit(job(1), id(1))).isEqualTo(FindingQuota.Admission.NEW);
         assertThat(quota.admit(job(1), id(1))).isEqualTo(FindingQuota.Admission.KNOWN);
@@ -36,7 +37,7 @@ class FindingQuotaTest {
 
     @Test
     void aForgottenIdGivesItsSlotBack() {
-        FindingQuota quota = new FindingQuota(1, j -> 0);
+        FindingQuota quota = new FindingQuota(1, j -> Set.of());
 
         assertThat(quota.admit(job(1), id(1))).isEqualTo(FindingQuota.Admission.NEW);
         quota.forget(job(1), id(1));
@@ -50,13 +51,34 @@ class FindingQuotaTest {
         AtomicInteger reads = new AtomicInteger();
         FindingQuota quota = new FindingQuota(3, j -> {
             reads.incrementAndGet();
-            return 2;
+            return Set.of(id(8), id(9));
         });
 
         assertThat(quota.admit(job(1), id(1))).isEqualTo(FindingQuota.Admission.NEW);
         assertThat(quota.admit(job(1), id(2))).isEqualTo(FindingQuota.Admission.FULL);
         assertThat(reads).hasValue(1);
-        assertThat(new FindingQuota(3, j -> 3).admit(job(1), id(1))).isEqualTo(FindingQuota.Admission.FULL);
+        assertThat(new FindingQuota(3, j -> Set.of(id(7), id(8), id(9))).admit(job(1), id(1)))
+                .isEqualTo(FindingQuota.Admission.FULL);
+    }
+
+    @Test
+    void anIdStoredBeforeTheRestartIsKnown() {
+        // F7-4: 150 stored, 50 of them resubmitted after a restart, then 50 new ones fill the job to 200
+        java.util.Set<FindingFileId> stored = new java.util.HashSet<>();
+        for (int n = 1; n <= 150; n++) {
+            stored.add(id(n));
+        }
+        FindingQuota quota = new FindingQuota(200, j -> stored);
+
+        for (int n = 1; n <= 50; n++) {
+            assertThat(quota.admit(job(1), id(n))).isEqualTo(FindingQuota.Admission.KNOWN);
+        }
+        for (int n = 151; n <= 200; n++) {
+            assertThat(quota.admit(job(1), id(n))).as("id %s", n).isEqualTo(FindingQuota.Admission.NEW);
+        }
+        assertThat(quota.admit(job(1), id(201))).isEqualTo(FindingQuota.Admission.FULL);
+        // A stored id is never forgotten: the handler only gives back slots of new ids
+        assertThat(stored).hasSize(150);
     }
 
     @Test
@@ -64,7 +86,7 @@ class FindingQuotaTest {
         AtomicInteger reads = new AtomicInteger();
         FindingQuota quota = new FindingQuota(1, j -> {
             reads.incrementAndGet();
-            return 0;
+            return Set.of();
         });
         for (int i = 0; i <= FindingQuota.JOBS; i++) {
             assertThat(quota.admit(job(i), id(1))).isEqualTo(FindingQuota.Admission.NEW);
@@ -80,7 +102,7 @@ class FindingQuotaTest {
     @Test
     void theDefaultCapIs200AndACapBelowOneIsRefused() {
         assertThat(FindingQuota.DEFAULT_MAX_PER_JOB).isEqualTo(200);
-        assertThat(new FindingQuota(7, j -> 0).max()).isEqualTo(7);
-        assertThatThrownBy(() -> new FindingQuota(0, j -> 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(new FindingQuota(7, j -> Set.of()).max()).isEqualTo(7);
+        assertThatThrownBy(() -> new FindingQuota(0, j -> Set.of())).isInstanceOf(IllegalArgumentException.class);
     }
 }

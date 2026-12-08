@@ -112,7 +112,7 @@ public final class SyncHandler implements JobHandler {
                     .map(PreviousReview::head)
                     .or(() -> prSnapshots.latest(pr).map(PrSnapshot::head));
 
-            MainClone.FetchResult fetch = mainClone.fetch(pr, syncParams.stackParents(), Optional.empty());
+            MainClone.FetchResult fetch = mainClone.fetch(pr, syncParams.stackParents());
             // On its own, and a failure is no failure of the sync: GitHub may no longer serve it (F2-1)
             previousHead.ifPresent(sha -> PreviousHead.fetch(processRunner, mainClone.path(), gitEnvironment, pr, sha));
             CommitSha baseTip = BaseBranch.pin(

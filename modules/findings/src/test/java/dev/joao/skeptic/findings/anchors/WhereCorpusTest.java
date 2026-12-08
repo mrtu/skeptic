@@ -82,8 +82,11 @@ class WhereCorpusTest {
             List<Finding> findings = parsed.get().buildView().findings();
             List<List<WhereLocation>> perFinding = new ArrayList<>();
             Set<RepoPath> changed = new LinkedHashSet<>();
-            // Every full path the review names anywhere stands in for the PR's changed files
-            WhereLocation.parse(Files.readString(file)).stream()
+            // Every full path the review names anywhere stands in for the PR's changed files. Read line by
+            // line, as a whole file is longer than a Where may be
+            Files.readString(file)
+                    .lines()
+                    .flatMap(line -> WhereLocation.parse(line).stream())
                     .filter(l -> l.path().contains("/"))
                     .forEach(l -> changed.add(RepoPath.of(l.path())));
             for (Finding f : findings) {

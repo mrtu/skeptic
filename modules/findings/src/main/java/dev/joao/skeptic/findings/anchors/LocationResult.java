@@ -46,7 +46,11 @@ public record LocationResult(WhereLocation location, PathResolution resolution, 
         MAPPED,
         /** Written for an older head and found at other lines, or under a renamed path, at the current head. */
         MOVED,
-        /** Written for an older head, and a line changed or was removed since. */
+        /**
+         * Written for an older head, and a line changed or was removed since. Also every range of a {@code Where}
+         * whose head is not in the clone ({@link WhereAnchors.Basis#ENTRY_NOT_FOUND}), or of a file git could not
+         * read: what is at those lines now would be a guess.
+         */
         LOST,
         /**
          * The range runs past the end of the file at the commit it was written for, or the file has no text there

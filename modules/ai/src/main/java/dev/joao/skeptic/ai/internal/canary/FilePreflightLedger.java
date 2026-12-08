@@ -72,6 +72,47 @@ public final class FilePreflightLedger implements PreflightLedger {
         return found;
     }
 
+    /** Timeout notes go beside the ledger, so a reader of results never sees one. */
+    @Override
+    public synchronized int noteTimeout(PreflightResult timedOut) throws IOException {
+        Path notes = notes();
+        ObjectNode node = JSON.createObjectNode();
+        node.put("cliVersion", timedOut.cliVersion());
+        node.put("templateHash", timedOut.templateHash());
+        node.put("at", timedOut.at().toString());
+        Path parent = notes.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.writeString(
+                notes,
+                JSON.writeValueAsString(node) + "\n",
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND);
+        Optional<Instant> since =
+                latest(timedOut.cliVersion(), timedOut.templateHash()).map(PreflightResult::at);
+        int count = 0;
+        for (String line : Files.readAllLines(notes, StandardCharsets.UTF_8)) {
+            try {
+                JsonNode note = JSON.readTree(line);
+                Instant at = Instant.parse(note.path("at").asString(""));
+                if (note.path("cliVersion").asString("").equals(timedOut.cliVersion())
+                        && note.path("templateHash").asString("").equals(timedOut.templateHash())
+                        && since.map(at::isAfter).orElse(true)) {
+                    count++;
+                }
+            } catch (JacksonException | java.time.format.DateTimeParseException unreadable) {
+                // Skipped, as an unreadable ledger line is
+            }
+        }
+        return count;
+    }
+
+    private Path notes() {
+        return file.resolveSibling(file.getFileName() + ".timeouts");
+    }
+
     private static Optional<PreflightResult> parse(String line) {
         try {
             JsonNode node = JSON.readTree(line);

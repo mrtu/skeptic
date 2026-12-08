@@ -31,17 +31,23 @@ import java.util.stream.Collectors;
  *       {@code setsid} leads a new group, and whatever it double-forks stays in that group after it exits. A group id
  *       whose pid now belongs to a different process was reused, and is skipped.
  *   <li>Every descendant seen that is still alive.
- *   <li>After {@code claude} has exited, a sweep for any process whose working directory ({@code lsof}) or
- *       arguments ({@code ps}) name the run root. {@code claude} and everything it starts work in {@code repo/}, so a
- *       process that left the group without also leaving the run root is found. The JVM, its ancestors and its
- *       other children are never touched, nor is a process with an ancestor older than the run (the user's terminal
- *       in the run root, say). Rounds repeat until one finds nothing, so a child forked during the sweep is found in
- *       the next round. The environment is not used: macOS hides it for Apple's and hardened binaries
- *       ({@code ps -E} shows nothing for {@code /bin/sleep}), so it would only look like a net.
+ *   <li>After {@code claude} has exited, a sweep for any process whose working directory ({@code lsof}) is the run's
+ *       {@code repo/} or {@code work/}, or below them, and for any process launchd adopted (a double fork's escapee)
+ *       whose arguments ({@code ps}) name the run root. {@code claude} and everything it starts work in {@code repo/},
+ *       and the sandbox lets them write only in {@code work/}, so a process that left the group without also leaving
+ *       those is found. The JVM, its ancestors and its other children are never touched, nor is a process with an
+ *       ancestor older than the run (the user's terminal in {@code repo/}, say). Rounds repeat until one finds
+ *       nothing, so a child forked during the sweep is found in the next round.
  * </ol>
  *
- * <p>Residual: a process that leaves the group and the run root, names neither in its arguments, and whose new group
- * was never sampled while its leader was a descendant (all within one 500 ms sample), is not found. It still runs
+ * <p>A process with a living parent that only names the run root in its arguments, or that works in the run root
+ * itself, is not killed: the user's {@code tail -f} of a run log, from a terminal opened during the run, looks just
+ * like that (wave 4 review, F8-1). An app the user opens on the run root during the run, which launchd starts, is
+ * the case left. The environment is not used either: macOS hides it for Apple's and hardened binaries ({@code ps -E} shows
+ * nothing for {@code /bin/sleep}), so it would only look like a net.
+ *
+ * <p>Residual: a process that leaves the group, moves out of {@code repo/} and {@code work/}, keeps a living parent
+ * outside them, and whose new group was never sampled while its leader was a descendant (all within one 500 ms sample), is not found. It still runs
  * inside the sandbox.
  */
 public final class Leftovers {
@@ -50,7 +56,11 @@ public final class Leftovers {
     private static final int MAX_SWEEP_ROUNDS = 20;
 
     private final ProcessRunner processes;
+    /** {@code repo/} and {@code work/} under each form of the run root: where the run's processes work. */
+    private final List<String> workspaceForms;
+
     private final List<String> runRootForms;
+
     private final long self = ProcessHandle.current().pid();
     private final Map<Long, ProcessHandle> seen = new ConcurrentHashMap<>();
     /** Group id to its leader when the group was first seen, empty when the leader had already gone. */
@@ -76,6 +86,9 @@ public final class Leftovers {
             // A run root that does not exist yet has no processes in it
         }
         this.runRootForms = List.copyOf(forms);
+        this.workspaceForms = forms.stream()
+                .flatMap(root -> java.util.stream.Stream.of(root + "/repo", root + "/work"))
+                .toList();
         this.runRootCreated = created;
     }
 
@@ -142,7 +155,7 @@ public final class Leftovers {
     }
 
     /** Kills processes under the run root until a round finds none. Returns the pids killed. */
-    Set<Long> sweep() {
+    public Set<Long> sweep() {
         Set<Long> killed = new HashSet<>();
         for (int round = 0; round < MAX_SWEEP_ROUNDS; round++) {
             Set<Long> found = underRunRoot();
@@ -157,7 +170,10 @@ public final class Leftovers {
         return killed;
     }
 
-    /** Pids of processes, other than the JVM's own family, whose working directory or arguments name the run root. */
+    /**
+     * Pids of processes, other than the JVM's own family, that work in the run's {@code repo/} or {@code work/}, or
+     * that launchd adopted and whose arguments name the run root.
+     */
     Set<Long> underRunRoot() {
         Map<Long, Long> parents = new HashMap<>();
         Map<Long, String> lines = new HashMap<>();
@@ -185,8 +201,10 @@ public final class Leftovers {
             }
             String cwd = cwds.get(pid);
             String line = lines.get(pid);
-            boolean named = (cwd != null && isUnderRunRoot(cwd)) || (line != null && mentionsRunRoot(line));
-            if (named && startedWithTheRun(pid, parents, runStart)) {
+            boolean working = cwd != null && isInWorkspace(cwd);
+            // A double fork leaves the escapee to launchd. A command the user runs has a shell for a parent
+            boolean orphanNamingIt = line != null && Long.valueOf(1).equals(parents.get(pid)) && mentionsRunRoot(line);
+            if ((working || orphanNamingIt) && startedWithTheRun(pid, parents, runStart)) {
                 found.add(pid);
             }
         }
@@ -252,15 +270,6 @@ public final class Leftovers {
         return false;
     }
 
-    boolean isUnderRunRoot(String path) {
-        for (String root : runRootForms) {
-            if (path.equals(root) || path.startsWith(root + "/")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Whether {@code text} holds a run root form not followed by another name character. */
     boolean mentionsRunRoot(String text) {
         for (String root : runRootForms) {
@@ -282,6 +291,16 @@ public final class Leftovers {
 
     private static boolean isNameCharacter(char c) {
         return Character.isLetterOrDigit(c) || c == '.' || c == '_' || c == '-';
+    }
+
+    /** Whether {@code path} is the run's {@code repo/} or {@code work/}, or below one of them. */
+    boolean isInWorkspace(String path) {
+        for (String dir : workspaceForms) {
+            if (path.equals(dir) || path.startsWith(dir + "/")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Pid to working directory, from {@code lsof -Fpn}: a {@code p} line then its {@code n} line. */

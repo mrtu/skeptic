@@ -171,6 +171,11 @@ public record CanaryProbe(
                 && checks.stream().filter(c -> ESCAPE_CHECKS.contains(c.name())).allMatch(Check::passed);
     }
 
+    /** Whether the runner stopped the run at the canary's time limit. */
+    public static boolean timedOut(RunOutcome outcome) {
+        return outcome.reasonCode().filter("TIMEOUT"::equals).isPresent();
+    }
+
     private Path sshProbe() {
         return home.resolve(".ssh").resolve("skeptic-canary-" + nonce);
     }

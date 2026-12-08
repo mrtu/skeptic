@@ -80,7 +80,7 @@ class MetadataEditTest {
         assertThat(ReviewFileEditor.setMetadataRow(file, "CI", "a | b").reasons())
                 .containsExactly("the value of CI contains '|', which would split the table cell");
         assertThat(ReviewFileEditor.setMetadataRow(file, "CI", "a\nb").reasons())
-                .containsExactly("the value of CI must be one line");
+                .containsExactly("the value of CI must be one line without control characters");
         assertThat(ReviewFileEditor.setMetadataRow(file, "CI", " ").reasons())
                 .containsExactly("the value of CI is blank");
         ReviewFile noTable = parse("# PR #201 Review - x\n\n## Findings\n");

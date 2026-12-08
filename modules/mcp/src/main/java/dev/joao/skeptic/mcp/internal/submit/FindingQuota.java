@@ -6,12 +6,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.ToIntFunction;
+import java.util.function.Function;
 
 /**
  * Caps the distinct findings one review job may store (wave 3 review, F3-5). Resubmitting an id replaces the stored
- * finding, so it never counts twice. A job's count starts from what is already stored, given by {@code stored}, the
- * first time this process sees the job, so a restart does not reset it. Counts are kept for the most recent
+ * finding, so it never counts twice. A job's ids start from those already stored, given by {@code stored}, the first
+ * time this process sees the job, so a restart does not reset the count, and an id stored before it is a replacement
+ * after it (F7-4). Counts are kept for the most recent
  * {@link #JOBS} jobs only. A job forgotten and seen again starts from {@code stored} again.
  */
 public final class FindingQuota {
@@ -30,20 +31,18 @@ public final class FindingQuota {
         FULL
     }
 
-    private record Count(int stored, Set<FindingFileId> ids) {}
-
     private final int maxPerJob;
-    private final ToIntFunction<JobId> stored;
-    private final Map<JobId, Count> counts = new LinkedHashMap<>(16, 0.75f, true) {
+    private final Function<JobId, Set<FindingFileId>> stored;
+    private final Map<JobId, Set<FindingFileId>> counts = new LinkedHashMap<>(16, 0.75f, true) {
         private static final long serialVersionUID = 1L;
 
         @Override
-        protected boolean removeEldestEntry(Map.Entry<JobId, Count> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<JobId, Set<FindingFileId>> eldest) {
             return size() > JOBS;
         }
     };
 
-    public FindingQuota(int maxPerJob, ToIntFunction<JobId> stored) {
+    public FindingQuota(int maxPerJob, Function<JobId, Set<FindingFileId>> stored) {
         if (maxPerJob < 1) {
             throw new IllegalArgumentException("maxPerJob must be at least 1");
         }
@@ -56,22 +55,22 @@ public final class FindingQuota {
     }
 
     synchronized Admission admit(JobId job, FindingFileId id) {
-        Count count = counts.computeIfAbsent(job, j -> new Count(stored.applyAsInt(j), new HashSet<>()));
-        if (count.ids().contains(id)) {
+        Set<FindingFileId> ids = counts.computeIfAbsent(job, j -> new HashSet<>(stored.apply(j)));
+        if (ids.contains(id)) {
             return Admission.KNOWN;
         }
-        if (count.stored() + count.ids().size() >= maxPerJob) {
+        if (ids.size() >= maxPerJob) {
             return Admission.FULL;
         }
-        count.ids().add(id);
+        ids.add(id);
         return Admission.NEW;
     }
 
     /** Gives back the slot of a new id the sink did not store. */
     synchronized void forget(JobId job, FindingFileId id) {
-        Count count = counts.get(job);
-        if (count != null) {
-            count.ids().remove(id);
+        Set<FindingFileId> ids = counts.get(job);
+        if (ids != null) {
+            ids.remove(id);
         }
     }
 }

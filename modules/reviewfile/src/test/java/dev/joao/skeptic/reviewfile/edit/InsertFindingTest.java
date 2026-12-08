@@ -194,7 +194,10 @@ class InsertFindingTest {
         EditResult<InsertedFinding> result = ReviewFileEditor.insertFinding(load(PR_201), bad);
 
         assertThat(result.reasons())
-                .containsExactlyInAnyOrder("title must be one line", "Where is blank", "Failure must be one line");
+                .containsExactlyInAnyOrder(
+                        "title must be one line without control characters",
+                        "Where is blank",
+                        "Failure must be one line without control characters");
     }
 
     @Test

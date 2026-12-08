@@ -158,19 +158,100 @@ class LeftoversTest {
     }
 
     @Test
+    void aTerminalOpenedDuringTheRunThatTailsARunLogIsSpared() throws Exception {
+        // F8-1: the user opens a terminal during the run and tails a log in the run root. Every ancestor below
+        // launchd is younger than claude, and the command names the run root, but it works outside the run
+        Path runRoot = Files.createDirectories(temp.resolve("runs/01RUN"));
+        Path repo = Files.createDirectories(runRoot.resolve("repo"));
+        Path log = Files.createDirectories(runRoot.resolve("work/tmp")).resolve("claude-stderr.log");
+        Files.writeString(log, "x\n");
+        RunningProcess claude = start(repo, "/bin/sleep", "300");
+        Leftovers leftovers = new Leftovers(jdk, runRoot);
+        leftovers.observe(claude.pid());
+        Path tailPid = temp.resolve("tail.pid");
+        // The terminal, an orphan here, reads the log's path from a file: its own arguments don't name the run
+        Path target = temp.resolve("target");
+        Files.writeString(target, log.toString());
+        start(
+                temp,
+                "/usr/bin/perl",
+                "-e",
+                "my $c = fork; exit 0 if $c; open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null');"
+                        + " open(my $t, '<', $ARGV[0]); my $log = <$t>; close $t;"
+                        + " my $k = fork; if ($k == 0) { exec '/usr/bin/tail', '-f', $log }"
+                        + " open(my $f, '>', $ARGV[1]); print $f \"$k\\n\"; close $f; sleep 300;",
+                target.toString(),
+                tailPid.toString());
+        long tail = awaitPid(tailPid);
+        started.add(tail);
+        ProcessHandle.of(tail).flatMap(ProcessHandle::parent).ifPresent(p -> started.add(p.pid()));
+
+        java.util.Set<Long> killed = leftovers.sweep();
+
+        assertThat(killed).doesNotContain(tail);
+        assertThat(ProcessHandle.of(tail).map(ProcessHandle::isAlive)).contains(true);
+    }
+
+    @Test
+    void anOrphanInTheWorkDirectoryIsKilledButOneInTheRunRootItselfIsNot() throws Exception {
+        Path runRoot = Files.createDirectories(temp.resolve("runs/01RUN"));
+        Path work = Files.createDirectories(runRoot.resolve("work"));
+        long inWork = orphanIn(work, "work.pid");
+        long inRoot = orphanIn(runRoot, "root.pid");
+
+        java.util.Set<Long> killed = new Leftovers(jdk, runRoot).sweep();
+
+        assertThat(killed).contains(inWork).doesNotContain(inRoot);
+        awaitExit(inWork);
+        assertThat(ProcessHandle.of(inRoot).map(ProcessHandle::isAlive)).contains(true);
+    }
+
+    @Test
+    void theSweepOfAnInterruptedRunKillsWhatItLeftInItsRoot() throws Exception {
+        // F8-2: after the JVM died, the run's escapee works on in repo/. The start-up sweep finds it with the run
+        // root's creation as the run's start
+        Path runRoot = Files.createDirectories(temp.resolve("runs/01RUN"));
+        long escapee = orphanIn(Files.createDirectories(runRoot.resolve("repo")), "escapee.pid");
+
+        int killed = dev.joao.skeptic.ai.runner.RunLeftovers.sweep(jdk, runRoot);
+
+        assertThat(killed).isEqualTo(1);
+        awaitExit(escapee);
+        assertThat(dev.joao.skeptic.ai.runner.RunLeftovers.sweep(jdk, temp.resolve("runs/none")))
+                .isZero();
+    }
+
+    /** A sleep reparented to launchd, working in {@code dir}. */
+    private long orphanIn(Path dir, String pidFile) throws Exception {
+        Path file = temp.resolve(pidFile);
+        start(
+                dir,
+                "/usr/bin/perl",
+                "-e",
+                "my $c = fork; if ($c) { open(my $f, '>', $ARGV[0]); print $f \"$c\\n\"; close $f; exit 0 }"
+                        + " open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); exec '/bin/sleep', '300';",
+                file.toString());
+        long pid = awaitPid(file);
+        started.add(pid);
+        return pid;
+    }
+
+    @Test
     void theRunRootIsMatchedOnlyAsAWholeName() {
         Leftovers leftovers = new Leftovers(jdk, Path.of("/u/.skeptic/runs/01RUN"));
 
-        assertThat(leftovers.isUnderRunRoot("/u/.skeptic/runs/01RUN")).isTrue();
-        assertThat(leftovers.isUnderRunRoot("/u/.skeptic/runs/01RUN/repo/src")).isTrue();
-        assertThat(leftovers.isUnderRunRoot("/u/.skeptic/runs/01RUNX")).isFalse();
-        assertThat(leftovers.isUnderRunRoot("/u/.skeptic/runs")).isFalse();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN/repo")).isTrue();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN/repo/src")).isTrue();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN/work/tmp")).isTrue();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN")).isFalse();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN/control")).isFalse();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUN/repository")).isFalse();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs/01RUNX/repo")).isFalse();
+        assertThat(leftovers.isInWorkspace("/u/.skeptic/runs")).isFalse();
 
         assertThat(leftovers.mentionsRunRoot("/usr/bin/tail -f /u/.skeptic/runs/01RUN/work/tmp/x"))
                 .isTrue();
         assertThat(leftovers.mentionsRunRoot("node x --dir=/u/.skeptic/runs/01RUN"))
-                .isTrue();
-        assertThat(leftovers.mentionsRunRoot("PATH=/u/.skeptic/runs/01RUN:/bin"))
                 .isTrue();
         assertThat(leftovers.mentionsRunRoot("/u/.skeptic/runs/01RUNX/work /u/.skeptic/runs/01RUN-2"))
                 .isFalse();

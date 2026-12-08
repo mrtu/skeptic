@@ -92,7 +92,7 @@ public final class CliIdentity {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    /** The bytes of a keyed resource, for tests. */
+    /** The bytes of a keyed resource: for tests, and for the canary to check its settings are the template. */
     static byte[] keyedResource(String name) throws IOException {
         return resource(name);
     }

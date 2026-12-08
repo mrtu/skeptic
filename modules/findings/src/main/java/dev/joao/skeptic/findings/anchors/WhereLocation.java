@@ -12,6 +12,13 @@ import java.util.List;
  * @param lines the ranges cited, in the order written. Empty when the location names a whole file
  */
 public record WhereLocation(String path, List<LineRange> lines) {
+
+    /** A longer {@code Where} has no locations: no finding cites that much, and the field comes from the agent. */
+    public static final int MAX_LENGTH = 16_384;
+
+    /** The ranges kept for one location. Later ones are dropped. */
+    public static final int MAX_RANGES = 100;
+
     public WhereLocation {
         if (path.isBlank()) {
             throw new IllegalArgumentException("blank Where path");

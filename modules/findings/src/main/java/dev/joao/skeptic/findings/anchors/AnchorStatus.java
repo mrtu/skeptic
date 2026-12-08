@@ -6,6 +6,9 @@ public enum AnchorStatus {
     MAPPED,
     /** Same text at the target, at other lines or under a renamed path. */
     MOVED,
-    /** A line changed or was removed, the file was deleted, or a commit is unknown. The old anchor is kept. */
+    /**
+     * A line changed or was removed, the file was deleted, a commit is unknown, or git could not map or read it. The
+     * old anchor is kept.
+     */
     LOST
 }

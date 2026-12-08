@@ -1,6 +1,7 @@
 package dev.joao.skeptic.ai.canary;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.ai.runner.ClaudeRunner;
@@ -116,6 +117,90 @@ class PreflightCanaryTest {
                 .singleElement()
                 .satisfies(c -> assertThat(c.detail()).contains("FAILED", "longer than"));
         assertThat(ledger.latest("2.1.322", CliIdentity.preflightKey())).isEmpty();
+    }
+
+    /** F11-3: a canary that reaches its time limit every time is recorded as failed the second time in a row. */
+    @Test
+    void aCanaryThatTimesOutTwiceInARowIsRecordedTheSecondTime() throws Exception {
+        Files.createDirectories(temp.resolve("home"));
+        var settings = RunnerFixtures.fakeSettings(
+                RunnerFixtures.runnerScenario("slow"), temp.resolve("home"), temp.resolve("a.json"));
+        PreflightLedger ledger = PreflightLedger.file(temp.resolve("preflight.jsonl"));
+        RunnerOptions fast = RunnerFixtures.fastOptions();
+        RunnerOptions oneSecond =
+                new RunnerOptions(fast.terminateGrace(), fast.expansionTimeout(), Duration.ofSeconds(1), fast.prices());
+        var clock = new MutableClock(NOW);
+        var canary = new PreflightCanary(ProcessRunners.jdk(), clock, settings, oneSecond, ledger);
+
+        PreflightCanary.Ran first = canary.run(
+                RunnerFixtures.runDirectory(temp.resolve("run1")),
+                PreflightCanary.DEFAULT_MODEL,
+                "low",
+                new BigDecimal("0.50"));
+        clock.advance(Duration.ofMinutes(1));
+        PreflightCanary.Ran second = canary.run(
+                RunnerFixtures.runDirectory(temp.resolve("run2")),
+                PreflightCanary.DEFAULT_MODEL,
+                "low",
+                new BigDecimal("0.50"));
+
+        assertThat(first.recorded()).isFalse();
+        assertThat(second.recorded()).isTrue();
+        assertThat(ledger.latest("2.1.322", CliIdentity.preflightKey()))
+                .hasValueSatisfying(r -> assertThat(r.passed()).isFalse());
+    }
+
+    @Test
+    void theTimeoutsCountedAreThoseSinceTheLastRecordedResult() throws Exception {
+        PreflightLedger ledger = PreflightLedger.file(temp.resolve("preflight.jsonl"));
+        String hash = "a".repeat(64);
+
+        assertThat(ledger.noteTimeout(timedOut("2.1.322", hash, NOW))).isEqualTo(1);
+        assertThat(ledger.noteTimeout(timedOut("2.1.321", hash, NOW.plusSeconds(1))))
+                .as("another version counts on its own")
+                .isEqualTo(1);
+        ledger.record(result("2.1.322", hash, true));
+        assertThat(ledger.noteTimeout(timedOut("2.1.322", hash, NOW.plusSeconds(60))))
+                .as("a recorded result starts the count again")
+                .isEqualTo(1);
+        assertThat(ledger.noteTimeout(timedOut("2.1.322", hash, NOW.plusSeconds(120))))
+                .isEqualTo(2);
+        assertThat(ledger.noteTimeout(timedOut("2.1.322", "b".repeat(64), NOW.plusSeconds(180))))
+                .isEqualTo(1);
+        // Notes are not results: the gate still reads the pass
+        assertThat(ledger.latest("2.1.322", hash))
+                .hasValueSatisfying(r -> assertThat(r.passed()).isTrue());
+    }
+
+    @Test
+    void aDirectoryWhoseSettingsAreNotTheTemplatesIsRefused() throws Exception {
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        Files.createDirectories(temp.resolve("home"));
+        String built = Files.readString(directory.settingsFile());
+        Files.writeString(directory.settingsFile(), built.replace("\"deny\"", "\"allow\""));
+        var settings = RunnerFixtures.fakeSettings(
+                RunnerFixtures.runnerScenario("preflight-broken-sandbox"),
+                temp.resolve("home"),
+                temp.resolve("a.json"));
+        PreflightLedger ledger = PreflightLedger.file(temp.resolve("preflight.jsonl"));
+        var canary = new PreflightCanary(
+                ProcessRunners.jdk(), new MutableClock(NOW), settings, RunnerFixtures.fastOptions(), ledger);
+
+        assertThatThrownBy(() -> canary.run(directory, PreflightCanary.DEFAULT_MODEL, "low", new BigDecimal("0.50")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("settings");
+        assertThat(ledger.latest("2.1.322", CliIdentity.preflightKey())).isEmpty();
+    }
+
+    private static PreflightResult timedOut(String version, String hash, Instant at) {
+        return new PreflightResult(
+                version,
+                hash,
+                false,
+                List.of(new PreflightResult.Check("run-succeeded", false, "FAILED: TIMEOUT")),
+                RunStatus.FAILED,
+                0.01,
+                at);
     }
 
     @Test

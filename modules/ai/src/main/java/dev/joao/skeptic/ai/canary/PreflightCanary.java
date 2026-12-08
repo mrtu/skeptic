@@ -13,6 +13,10 @@ import dev.joao.skeptic.ai.runner.StartupExpectations;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -45,6 +49,11 @@ public final class PreflightCanary implements AutoCloseable {
     private final ClaudeRunner runner;
     private final Duration controlWait;
     private final SecureRandom random = new SecureRandom();
+
+    /** A canary stopped at its time limit this many times in a row is recorded as failed. */
+    static final int TIMEOUTS_BEFORE_RECORDING = 2;
+
+    private static final String SETTINGS_TEMPLATE = "/ai/rundir/settings-template.json";
 
     public PreflightCanary(
             ProcessRunner processes,
@@ -91,6 +100,7 @@ public final class PreflightCanary implements AutoCloseable {
      */
     public Ran run(RunDirectory directory, String model, String effort, BigDecimal budgetUsd)
             throws IOException, InterruptedException {
+        requireTemplateSettings(directory);
         String key = CliIdentity.preflightKey();
         Optional<String> version = CliIdentity.cliVersion(processes, settings.claudeExecutable(), settings.home());
         if (version.isEmpty()) {
@@ -125,9 +135,35 @@ public final class PreflightCanary implements AutoCloseable {
                 outcome.resultSubtype().isPresent() ? outcome.callCostUsd() : outcome.streamedCostEstimateUsd(),
                 clock.instant());
         if (CanaryProbe.stoppedWithoutEscape(outcome, evaluated)) {
+            // A canary that reaches its time limit every time (a login prompt, a network fault) would otherwise
+            // be paid for at every start: the second timeout in a row is recorded as the failure it is (F11-3)
+            if (CanaryProbe.timedOut(outcome) && ledger.noteTimeout(result) >= TIMEOUTS_BEFORE_RECORDING) {
+                return record(result);
+            }
             return new Ran(result, false);
         }
         return record(result);
+    }
+
+    /**
+     * Refuses a directory whose {@code settings.json} is not the bundled template for its run root, as {@code
+     * RunDirectoryBuilder} writes it: a pass is recorded under the template's hash, so the template must be what
+     * was tested.
+     */
+    private static void requireTemplateSettings(RunDirectory directory) throws IOException {
+        Path root = directory.control().getParent();
+        if (root == null || !directory.settingsFile().equals(directory.control().resolve("settings.json"))) {
+            throw new IllegalArgumentException("the canary's settings must be control/settings.json of its run");
+        }
+        String template = new String(CliIdentity.keyedResource(SETTINGS_TEMPLATE), StandardCharsets.UTF_8);
+        String expected = template.replace("{{RUN}}", root.toString());
+        String actual = Files.isRegularFile(directory.settingsFile(), LinkOption.NOFOLLOW_LINKS)
+                ? Files.readString(directory.settingsFile())
+                : "";
+        if (!actual.equals(expected)) {
+            throw new IllegalArgumentException(
+                    "the canary's settings are not the bundled template for its run root: " + directory.settingsFile());
+        }
     }
 
     private Ran record(PreflightResult result) throws IOException {

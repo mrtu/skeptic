@@ -15,15 +15,17 @@ import java.util.regex.Pattern;
 /** Parses a {@code Where} field into locations. See {@link WhereLocation#parse}. */
 public final class WhereGrammar {
     private static final String RANGE = "\\d++(?:\\s*+[-–]\\s*+\\d++)?+";
-    private static final String RANGES = RANGE + "(?:\\s*,\\s*" + RANGE + ")*";
+    // A repeated group recurses once per repetition in java.util.regex, so a long list such as
+    // "A.java:1,2,3,..." overflowed the stack. The token takes the first range, and MORE reads the rest in a loop
+    private static final Pattern MORE = Pattern.compile("\\G\\s*+,\\s*+(" + RANGE + ")(?!\\w)");
     private static final Pattern URL = Pattern.compile("[a-z][a-z0-9+.-]*://\\S*", Pattern.CASE_INSENSITIVE);
     private static final Pattern TOKEN = Pattern.compile(
             // A continuation such as ":20-24" after a location reuses its path
-            "(?<![\\w./$@+~-]):(?<cont>" + RANGES + ")(?!\\w)"
+            "(?<![\\w./$@+~-]):(?<cont>" + RANGE + ")(?!\\w)"
                     + "|(?<path>[\\w$@+~-][\\w.$@+~/-]*)"
                     + "(?:"
-                    + ":(?<lines>" + RANGES + ")(?!\\w)"
-                    + "|\\s+lines?\\s+(?<words>" + RANGES + ")(?!\\w)"
+                    + ":(?<lines>" + RANGE + ")(?!\\w)"
+                    + "|\\s+lines?\\s+(?<words>" + RANGE + ")(?!\\w)"
                     + "|#L(?<gs>\\d+)(?:-L(?<ge>\\d+))?"
                     + ")?"
                     + "(?<call>\\()?");
@@ -96,16 +98,22 @@ public final class WhereGrammar {
     private WhereGrammar() {}
 
     public static List<WhereLocation> parse(String where) {
+        if (where.length() > WhereLocation.MAX_LENGTH) {
+            return List.of();
+        }
         String text = URL.matcher(where.replace("`", "")).replaceAll(" ");
         Map<String, List<LineRange>> byPath = new LinkedHashMap<>();
         Optional<List<LineRange>> last = Optional.empty();
-        Matcher m = TOKEN.matcher(text);
+        Matcher m = TOKEN.matcher(text).useTransparentBounds(true).useAnchoringBounds(false);
         while (m.find()) {
             String cont = m.group("cont");
             if (cont != null) {
+                List<LineRange> more = new ArrayList<>();
+                int end = rangeList(text, m, "cont", more);
                 if (last.isPresent()) {
-                    addAll(last.get(), ranges(cont));
+                    addAll(last.get(), more);
                 }
+                m.region(end, text.length());
                 continue;
             }
             String raw = m.group("path");
@@ -113,15 +121,19 @@ public final class WhereGrammar {
                 continue;
             }
             List<LineRange> lines = new ArrayList<>();
-            String written = firstNonNull(m.group("lines"), m.group("words"));
-            if (written != null) {
-                lines.addAll(ranges(written));
+            String group = m.group("lines") != null ? "lines" : "words";
+            boolean written = m.group(group) != null;
+            int end = m.end();
+            if (written) {
+                end = rangeList(text, m, group, lines);
             } else if (m.group("gs") != null) {
                 range(m.group("gs"), m.group("ge")).ifPresent(lines::add);
             }
-            boolean hasLines = written != null || m.group("gs") != null;
+            boolean hasLines = written || m.group("gs") != null;
             Optional<String> path = normalise(raw);
-            if (path.isEmpty() || (!hasLines && (m.group("call") != null || !looksLikeFile(path.get())))) {
+            boolean call = m.group("call") != null;
+            m.region(end, text.length());
+            if (path.isEmpty() || (!hasLines && (call || !looksLikeFile(path.get())))) {
                 continue;
             }
             List<LineRange> known = byPath.computeIfAbsent(path.get(), unused -> new ArrayList<>());
@@ -135,19 +147,30 @@ public final class WhereGrammar {
 
     private static void addAll(List<LineRange> into, List<LineRange> ranges) {
         for (LineRange r : ranges) {
-            if (!into.contains(r)) {
+            if (into.size() < WhereLocation.MAX_RANGES && !into.contains(r)) {
                 into.add(r);
             }
         }
     }
 
-    private static List<LineRange> ranges(String text) {
-        List<LineRange> out = new ArrayList<>();
-        Matcher m = ONE_RANGE.matcher(text);
-        while (m.find()) {
-            range(m.group(1), m.group(2)).ifPresent(out::add);
+    /**
+     * Adds the range the token matched in {@code group}, then each {@code , range} that follows it, read one
+     * at a time, and returns where the next token may start.
+     */
+    private static int rangeList(String text, Matcher token, String group, List<LineRange> out) {
+        addAll(out, ranges(token.group(group)));
+        int at = token.end(group);
+        Matcher more = MORE.matcher(text).useTransparentBounds(true).region(at, text.length());
+        while (more.find()) {
+            addAll(out, ranges(more.group(1)));
+            at = more.end();
         }
-        return out;
+        return Math.max(at, token.end());
+    }
+
+    private static List<LineRange> ranges(String text) {
+        Matcher m = ONE_RANGE.matcher(text);
+        return m.matches() ? range(m.group(1), m.group(2)).stream().toList() : List.of();
     }
 
     private static Optional<LineRange> range(String start, String end) {
@@ -191,10 +214,5 @@ public final class WhereGrammar {
         }
         Matcher ext = EXTENSION.matcher(path);
         return ext.find() && EXTENSIONS.contains(ext.group(1));
-    }
-
-    private static @org.jspecify.annotations.Nullable String firstNonNull(
-            @org.jspecify.annotations.Nullable String a, @org.jspecify.annotations.Nullable String b) {
-        return a != null ? a : b;
     }
 }

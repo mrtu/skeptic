@@ -1,6 +1,8 @@
 package dev.joao.skeptic.mcp.submit;
 
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.FindingFileId;
+import java.util.Set;
 
 /**
  * How many hints and findings a review job has already stored, as the store holds them. The submission tools cap
@@ -8,8 +10,9 @@ import dev.joao.skeptic.core.job.JobId;
  * fresh allowance (wave 3 review, F3-5).
  *
  * <p>The app passes {@link #NONE}: the {@code findings} store counts both per job in the database and refuses past
- * {@code SubmissionSink.MAX_FINDINGS_PER_JOB}, which is the cap that survives a restart. Don't pass a real count: the
- * finding quota would count an id the job stored before the restart and submits again as a new one (F7-4).
+ * {@code SubmissionSink.MAX_FINDINGS_PER_JOB}, which is the cap that survives a restart. Findings are given as the ids
+ * stored, not a count, so an id the job stored before a restart and submits again replaces it and takes no slot
+ * (F7-4).
  */
 public interface StoredCounts {
     /** Nothing stored: each job's counts start at zero in this process. */
@@ -20,14 +23,14 @@ public interface StoredCounts {
         }
 
         @Override
-        public int findings(JobId job) {
-            return 0;
+        public Set<FindingFileId> findings(JobId job) {
+            return Set.of();
         }
     };
 
     /** Hints the job has stored. */
     int hints(JobId job);
 
-    /** Distinct findings the job has stored. A resubmitted id counts once. */
-    int findings(JobId job);
+    /** The distinct finding ids the job has stored. */
+    Set<FindingFileId> findings(JobId job);
 }

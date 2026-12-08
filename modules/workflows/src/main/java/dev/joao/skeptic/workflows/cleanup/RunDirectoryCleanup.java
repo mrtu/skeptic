@@ -2,6 +2,7 @@ package dev.joao.skeptic.workflows.cleanup;
 
 import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.FindingView;
+import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.id.Ulid;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
@@ -47,6 +48,9 @@ import javax.sql.DataSource;
  *       of the head of a review that is queued or running.
  * </ul>
  *
+ * <p>Deleting the run of a review that ended budget-exceeded or interrupted also discards its live drafts, as it can
+ * no longer be resumed.
+ *
  * <p>Deleting removes the tree without following links. Safe to run while jobs run: it only deletes the directories
  * of jobs that ended. FIX-10 schedules it daily.
  */
@@ -56,6 +60,7 @@ public final class RunDirectoryCleanup {
 
     private static final System.Logger log = System.getLogger(RunDirectoryCleanup.class.getName());
     private static final Set<JobStatus> LIVE = Set.of(JobStatus.QUEUED, JobStatus.RUNNING);
+    private static final Set<JobStatus> RESUMABLE = Set.of(JobStatus.BUDGET_EXCEEDED, JobStatus.INTERRUPTED);
 
     /**
      * What the cleanup reads.
@@ -65,6 +70,7 @@ public final class RunDirectoryCleanup {
      * @param snapshots the PR snapshots, for the recordings they use
      * @param findings the findings, for the commits their anchors use
      * @param dataSource {@code skeptic.db}, for the review runs
+     * @param drafts the sink whose live drafts a review that can no longer be resumed leaves, when given
      */
     public record Ports(
             Path runBaseDir,
@@ -72,7 +78,20 @@ public final class RunDirectoryCleanup {
             PrSnapshots snapshots,
             FindingQuery findings,
             DataSource dataSource,
-            Clock clock) {}
+            Clock clock,
+            Optional<SubmissionSink> drafts) {
+
+        /** Ports without a sink: drafts are not discarded. */
+        public Ports(
+                Path runBaseDir,
+                Supplier<JobQueue> queue,
+                PrSnapshots snapshots,
+                FindingQuery findings,
+                DataSource dataSource,
+                Clock clock) {
+            this(runBaseDir, queue, snapshots, findings, dataSource, clock, Optional.empty());
+        }
+    }
 
     /** What one sweep did: the directories it deleted and the job directories it kept. */
     public record Swept(List<Path> deleted, List<Path> kept) {
@@ -135,12 +154,31 @@ public final class RunDirectoryCleanup {
                 ReviewFiles.deleteTree(dir);
                 deleted.add(dir);
                 log.log(System.Logger.Level.INFO, "Deleted the expired run directory " + dir);
+                discardDraftsOfResumable(job.get());
             } catch (IOException e) {
                 log.log(System.Logger.Level.WARNING, "Could not delete the expired run directory " + dir, e);
                 kept.add(dir);
             }
         }
         return new Swept(deleted, kept);
+    }
+
+    /**
+     * A review that ended budget-exceeded or interrupted could be resumed until now, so its live drafts were kept.
+     * Without its run directory it never will be (F9-5), so they go, as they do for a review that ends for good.
+     */
+    private void discardDraftsOfResumable(Job job) {
+        if (job.type() != JobType.REVIEW
+                || !RESUMABLE.contains(job.status())
+                || ports.drafts().isEmpty()) {
+            return;
+        }
+        try {
+            int discarded = ports.drafts().get().discardDrafts(job.id());
+            log.log(System.Logger.Level.INFO, "Discarded " + discarded + " drafts of the expired review " + job.id());
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not discard the drafts of the expired review " + job.id(), e);
+        }
     }
 
     private boolean inUse(Job job, Instant cutoff, Set<JobId> unmerged, Set<Path> recordingsInUse, Path dir) {

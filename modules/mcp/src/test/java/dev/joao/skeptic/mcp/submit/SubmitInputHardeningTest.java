@@ -14,7 +14,9 @@ import dev.joao.skeptic.core.finding.SubmissionResult;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.mcp.internal.read.ToolRegistryImpl;
 import dev.joao.skeptic.mcp.internal.submit.FindingQuota;
 import dev.joao.skeptic.mcp.internal.submit.HintQuota;
@@ -23,6 +25,7 @@ import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -281,8 +284,8 @@ class SubmitInputHardeningTest {
             }
 
             @Override
-            public int findings(dev.joao.skeptic.core.job.JobId job) {
-                return 0;
+            public Set<FindingFileId> findings(dev.joao.skeptic.core.job.JobId job) {
+                return Set.of();
             }
         });
 
@@ -304,8 +307,8 @@ class SubmitInputHardeningTest {
             }
 
             @Override
-            public int findings(dev.joao.skeptic.core.job.JobId job) {
-                return FindingQuota.DEFAULT_MAX_PER_JOB - 1;
+            public Set<FindingFileId> findings(dev.joao.skeptic.core.job.JobId job) {
+                return storedIds(FindingQuota.DEFAULT_MAX_PER_JOB - 1);
             }
         });
 
@@ -323,6 +326,43 @@ class SubmitInputHardeningTest {
                 .singleElement()
                 .satisfies(e -> assertThat(e).contains("already stored 200 findings"));
         assertThat(f.submissions.calls).hasSize(2);
+    }
+
+    @Test
+    void anIdStoredBeforeARestartIsAReplacementNotANewFinding() {
+        // F7-4: with a stored count, every id the job resubmitted after a restart counted as new on top of it
+        Set<FindingFileId> stored = new java.util.HashSet<>(storedIds(FindingQuota.DEFAULT_MAX_PER_JOB - 1));
+        stored.add(SubmitFixture.W1_NEW);
+        ToolRegistry r = new ToolRegistryImpl();
+        SubmitTools.register(r, f.submissions, f.proposals, f.git, f.git, f.mapper, false, new StoredCounts() {
+            @Override
+            public int hints(dev.joao.skeptic.core.job.JobId job) {
+                return 0;
+            }
+
+            @Override
+            public Set<FindingFileId> findings(dev.joao.skeptic.core.job.JobId job) {
+                return stored;
+            }
+        });
+
+        assertThat(out(r.call(f.scope, "submit_finding", f.finding()))
+                        .path("status")
+                        .asString())
+                .as("the job stored 101-W1 before the restart: resubmitting it replaces it")
+                .isEqualTo("accepted");
+        assertThat(errors(r.call(f.scope, "submit_finding", f.finding().put("id", "101-W7"))))
+                .singleElement()
+                .satisfies(e -> assertThat(e).contains("already stored 200 findings"));
+    }
+
+    /** {@code n} ids the job stored, none of them the fixture's. */
+    private static Set<FindingFileId> storedIds(int n) {
+        Set<FindingFileId> ids = new java.util.HashSet<>();
+        for (int i = 0; i < n; i++) {
+            ids.add(new FindingFileId(SubmitFixture.PR, Severity.SUGGESTION, 1000 + i));
+        }
+        return ids;
     }
 
     @Test
@@ -359,8 +399,8 @@ class SubmitInputHardeningTest {
             }
 
             @Override
-            public int findings(dev.joao.skeptic.core.job.JobId job) {
-                return FindingQuota.DEFAULT_MAX_PER_JOB - 1;
+            public Set<FindingFileId> findings(dev.joao.skeptic.core.job.JobId job) {
+                return storedIds(FindingQuota.DEFAULT_MAX_PER_JOB - 1);
             }
         });
 

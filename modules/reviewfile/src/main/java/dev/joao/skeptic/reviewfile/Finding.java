@@ -9,7 +9,8 @@ import java.util.Optional;
  * A typed finding extracted from the Findings section.
  *
  * @param id the finding ID
- * @param severity the severity (from the section heading or the ID letter)
+ * @param severity the current severity: the {@code Severity} line a pass wrote, else the newest log row that
+ *     records a change, else the id letter, which never changes
  * @param title the finding title
  * @param where the Where field content (path:line, range, or bare basename)
  * @param raised the date the finding was raised

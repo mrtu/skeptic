@@ -1,5 +1,6 @@
 package dev.joao.skeptic.findings.internal.anchors;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.FileDiff;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -29,6 +30,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,16 +77,17 @@ public final class AnchorServiceImpl implements AnchorService {
         if (basis == Basis.LOG_ENTRY) {
             try {
                 older = Optional.of(diffs.diff(current.mergeBase(), writtenAt));
-            } catch (IllegalArgumentException unrelated) {
-                // The entry's head shares no history with the merge-base: read at the current head
+            } catch (IllegalArgumentException | InfrastructureException unreadable) {
+                // The entry's head shares no history with the merge-base, or its diff is over the cap
                 basis = Basis.ENTRY_NOT_FOUND;
                 writtenAt = current.head();
             }
         }
         PrDiff diff = older.isPresent() ? older.get() : diffs.diff(current.mergeBase(), current.head());
+        Reads reads = new Reads();
         List<LocationResult> results = new ArrayList<>();
         for (WhereLocation location : locations) {
-            results.add(place(location, diff, writtenAt, basis == Basis.LOG_ENTRY, current));
+            results.add(place(location, diff, writtenAt, basis, current, reads));
         }
         return new WhereAnchors(basis, writtenAt, withPrimary(results));
     }
@@ -97,7 +101,7 @@ public final class AnchorServiceImpl implements AnchorService {
     }
 
     private LocationResult place(
-            WhereLocation location, PrDiff diff, CommitSha writtenAt, boolean carried, Heads current) {
+            WhereLocation location, PrDiff diff, CommitSha writtenAt, Basis basis, Heads current, Reads reads) {
         List<RepoPath> changed = diff.files().stream().map(FileDiff::path).toList();
         Set<RepoPath> deleted = diff.files().stream()
                 .filter(f -> f.headPath().isEmpty())
@@ -107,7 +111,7 @@ public final class AnchorServiceImpl implements AnchorService {
         if (resolution instanceof PathResolution.Absent && location.path().contains("/")) {
             // A full path to a file the PR does not change, cited as context
             RepoPath path = RepoPath.of(location.path());
-            if (git.blobSize(writtenAt, path).isPresent()) {
+            if (exists(writtenAt, path)) {
                 resolution = new PathResolution.Resolved(path);
             }
         }
@@ -116,7 +120,18 @@ public final class AnchorServiceImpl implements AnchorService {
         }
         Side side = deleted.contains(path) ? Side.BASE : Side.HEAD;
         CommitSha commit = side == Side.HEAD ? writtenAt : diff.mergeBase();
-        List<String> text = git.blob(commit, path).map(AnchorServiceImpl::lines).orElse(List.of());
+        boolean guess = basis == Basis.ENTRY_NOT_FOUND;
+        Optional<List<String>> read = guess ? Optional.empty() : reads.lines(commit, path);
+        if (guess || reads.failed(commit, path)) {
+            // The lines were written for a head the clone does not have, or git could not read the file: what
+            // is at those lines now would be a guess, so no anchor is given
+            List<Placed> lost = location.lines().stream()
+                    .map(range -> new Placed(range, Placement.LOST, Optional.empty()))
+                    .toList();
+            return new LocationResult(location, resolution, lost);
+        }
+        List<String> text = read.orElse(List.of());
+        boolean carried = basis == Basis.LOG_ENTRY;
         List<Placed> placed = new ArrayList<>();
         for (LineRange range : location.lines()) {
             Optional<String> quoted = quote(text, range);
@@ -129,7 +144,7 @@ public final class AnchorServiceImpl implements AnchorService {
                 placed.add(new Placed(range, Placement.AT_HEAD, Optional.of(new DerivedAnchor(anchor, quoted.get()))));
                 continue;
             }
-            RemappedAnchor moved = remap(anchor, current);
+            RemappedAnchor moved = remap(anchor, current, reads);
             Placement placement = switch (moved.status()) {
                 case MAPPED -> Placement.MAPPED;
                 case MOVED -> Placement.MOVED;
@@ -164,8 +179,26 @@ public final class AnchorServiceImpl implements AnchorService {
         return out;
     }
 
+    private boolean exists(CommitSha commit, RepoPath path) {
+        try {
+            return git.blobSize(commit, path).isPresent();
+        } catch (InfrastructureException unreadable) {
+            return false;
+        }
+    }
+
     @Override
     public RemappedAnchor remap(Anchor anchor, Heads to) {
+        return remap(anchor, to, new Reads());
+    }
+
+    @Override
+    public List<RemappedAnchor> remap(List<Anchor> anchors, Heads to) {
+        Reads reads = new Reads();
+        return anchors.stream().map(a -> remap(a, to, reads)).toList();
+    }
+
+    private RemappedAnchor remap(Anchor anchor, Heads to, Reads reads) {
         CommitSha target = anchor.side() == Side.HEAD ? to.head() : to.mergeBase();
         Optional<LineMapper.MappedRange> mapped;
         if (anchor.commit().equals(target)) {
@@ -173,7 +206,8 @@ public final class AnchorServiceImpl implements AnchorService {
         } else {
             try {
                 mapped = mapper.map(anchor.path(), anchor.lines(), anchor.commit(), target);
-            } catch (IllegalArgumentException unknownCommit) {
+            } catch (IllegalArgumentException | InfrastructureException unmappable) {
+                // An unknown commit, or a diff that timed out or is over the cap: only this anchor is lost
                 mapped = Optional.empty();
             }
         }
@@ -182,7 +216,7 @@ public final class AnchorServiceImpl implements AnchorService {
         }
         RepoPath path = mapped.get().path();
         LineRange range = mapped.get().lines();
-        Optional<String> quoted = git.blob(target, path).flatMap(b -> quote(lines(b), range));
+        Optional<String> quoted = reads.lines(target, path).flatMap(ls -> quote(ls, range));
         if (quoted.isEmpty() || !sha256(quoted.get()).equals(anchor.quotedSha256())) {
             return lost(anchor);
         }
@@ -201,9 +235,40 @@ public final class AnchorServiceImpl implements AnchorService {
 
     @Override
     public <K> Map<K, List<RemappedAnchor>> remapAll(Map<K, List<Anchor>> anchors, Heads to) {
+        Reads reads = new Reads();
         Map<K, List<RemappedAnchor>> out = new LinkedHashMap<>();
-        anchors.forEach((key, list) -> out.put(key, remap(list, to)));
+        anchors.forEach((key, list) ->
+                out.put(key, list.stream().map(a -> remap(a, to, reads)).toList()));
         return out;
+    }
+
+    /**
+     * The files one call reads, each once: a {@code Where} with many ranges, or a PR's anchors, would read the
+     * same file again and again otherwise. A read git could not do is empty and remembered as failed.
+     */
+    private final class Reads {
+        private final Map<String, Optional<List<String>>> files = new HashMap<>();
+        private final Set<String> failed = new HashSet<>();
+
+        Optional<List<String>> lines(CommitSha commit, RepoPath path) {
+            String key = key(commit, path);
+            return files.computeIfAbsent(key, unused -> {
+                try {
+                    return git.blob(commit, path).map(AnchorServiceImpl::lines);
+                } catch (InfrastructureException unreadable) {
+                    failed.add(key);
+                    return Optional.empty();
+                }
+            });
+        }
+
+        boolean failed(CommitSha commit, RepoPath path) {
+            return failed.contains(key(commit, path));
+        }
+
+        private static String key(CommitSha commit, RepoPath path) {
+            return commit.hex() + ":" + path.value();
+        }
     }
 
     /** A file's lines. A final newline ends the last line rather than starting an empty one. */

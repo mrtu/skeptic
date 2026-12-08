@@ -150,6 +150,55 @@ final class JdkProcessRunnerOutputTest {
     }
 
     @Test
+    void stdoutRedirectedToAFileIsCappedAtTheFileCap() throws Exception {
+        // `yes` writes for ever: without a cap the file grows until the timeout
+        Path file = tempDir.resolve("yes.txt");
+        ProcessResult result = runner.run(ProcessSpec.of("yes")
+                .in(tempDir)
+                .stdoutToFile(file)
+                .maxFileBytes(10_000)
+                .timeout(Duration.ofMinutes(1))
+                .build());
+
+        assertThat(result.truncated()).isTrue();
+        assertThat(result.timedOut()).isFalse();
+        assertThat(result.stdout()).isEmpty();
+        assertThat(Files.size(file)).isEqualTo(10_000);
+        assertThat(Files.readString(file)).startsWith("y\ny\n");
+    }
+
+    @Test
+    void aFileOfExactlyTheCapIsNotTruncated() throws Exception {
+        Path file = tempDir.resolve("exact.txt");
+        ProcessResult result = runner.run(ProcessSpec.of("printf", "12345")
+                .in(tempDir)
+                .stdoutToFile(file)
+                .maxFileBytes(5)
+                .maxOutputBytes(1)
+                .build());
+
+        assertThat(result.truncated()).isFalse();
+        assertThat(result.succeeded()).isTrue();
+        assertThat(Files.readString(file)).isEqualTo("12345");
+    }
+
+    @Test
+    void theFileReplacesWhatWasThere() throws Exception {
+        Path file = tempDir.resolve("old.txt");
+        Files.writeString(file, "an older and longer content");
+        ProcessResult result = runner.run(
+                ProcessSpec.of("printf", "new").in(tempDir).stdoutToFile(file).build());
+
+        assertThat(result.succeeded()).isTrue();
+        assertThat(Files.readString(file)).isEqualTo("new");
+    }
+
+    @Test
+    void theFileCapDefaultsTo1GiB() {
+        assertThat(ProcessSpec.of("printf", "x").build().maxFileBytes()).isEqualTo(1L << 30);
+    }
+
+    @Test
     void largeStdinIsWrittenWhileOutputIsRead() {
         // 1 MB in and out: writing all of stdin before reading stdout would fill both pipes and deadlock
         byte[] input = "z".repeat(1_000_000).getBytes(java.nio.charset.StandardCharsets.UTF_8);

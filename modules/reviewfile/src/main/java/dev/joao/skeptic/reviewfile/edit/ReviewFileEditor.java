@@ -9,6 +9,7 @@ import dev.joao.skeptic.reviewfile.ReviewFile;
 import dev.joao.skeptic.reviewfile.internal.edit.FindingEditor;
 import dev.joao.skeptic.reviewfile.internal.edit.LogEntryAppender;
 import dev.joao.skeptic.reviewfile.internal.edit.MetadataEditor;
+import dev.joao.skeptic.reviewfile.internal.edit.VerdictEditor;
 import java.util.List;
 import java.util.NavigableSet;
 import java.util.Optional;
@@ -26,9 +27,10 @@ import java.util.Optional;
  * <ol>
  *   <li>{@link #insertFinding} for each new finding, {@link #removeFinding} for each finding whose new
  *       disposition is Fixed, Not relevant or Voided, {@link #setStatus} for each Regressed one
- *   <li>{@link #setReviewedAtHead}, {@link #setBaseSha} and {@link #setMetadataRow} for the metadata
+ *   <li>{@link #setReviewedAtHead}, {@link #setBaseSha} and {@link #setMetadataRow} for the metadata, and
+ *       {@link #setVerdict} if the verdict changes
  *   <li>{@link #appendLogEntry} with one row for each of {@link #idsNeedingRows}, which also applies
- *       severity changes
+ *       severity changes and sets each listed finding's {@code Status} to its row
  * </ol>
  */
 public final class ReviewFileEditor {
@@ -82,6 +84,16 @@ public final class ReviewFileEditor {
      */
     public static EditResult<ReviewFile> setMetadataRow(ReviewFile file, String key, String value) {
         return MetadataEditor.setRow(file, key, value);
+    }
+
+    /**
+     * Sets the verdict: the metadata {@code Verdict} row and the {@code Verdict} section together, the
+     * section as {@code **Approve.** <justification>}. The newest log entry carries its own verdict in its
+     * heading. Refused unless the file has exactly one Verdict section and a Verdict row, and the
+     * justification is one line.
+     */
+    public static EditResult<ReviewFile> setVerdict(ReviewFile file, Verdict verdict, String justification) {
+        return VerdictEditor.set(file, verdict, justification);
     }
 
     /** Sets the {@code Reviewed at head} row to the full SHA in backticks. */

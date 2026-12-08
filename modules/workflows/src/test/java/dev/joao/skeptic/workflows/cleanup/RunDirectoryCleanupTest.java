@@ -95,6 +95,47 @@ class RunDirectoryCleanupTest {
     }
 
     @Test
+    void deletingTheRunOfAResumableReviewDiscardsItsDrafts() throws Exception {
+        // Without its run directory the review can't be resumed, so its live drafts would stay for good (F11-1)
+        RunDirectoryCleanup withDrafts = new RunDirectoryCleanup(new RunDirectoryCleanup.Ports(
+                base,
+                () -> queue,
+                snapshots,
+                findings.query(),
+                db.dataSource(),
+                clock,
+                Optional.of(findings.submissions())));
+        JobId interrupted = job(JobType.REVIEW, JobStatus.INTERRUPTED, OLD_HEAD, LONG_AGO);
+        JobId overBudget = job(JobType.REVIEW, JobStatus.BUDGET_EXCEEDED, OLD_HEAD, LONG_AGO);
+        JobId recent = job(JobType.REVIEW, JobStatus.INTERRUPTED, OLD_HEAD, NOW.minus(Duration.ofDays(1)));
+        JobId succeeded = job(JobType.REVIEW, JobStatus.SUCCEEDED, NEW_HEAD, LONG_AGO);
+        for (JobId job : List.of(interrupted, overBudget, recent, succeeded)) {
+            run(job);
+        }
+        String interruptedDraft = draft(interrupted, 1);
+        String overBudgetDraft = draft(overBudget, 2);
+        String recentDraft = draft(recent, 3);
+        String succeededRow = draft(succeeded, 4);
+
+        assertThat(withDrafts.sweep().deleted()).hasSize(3);
+
+        assertThat(findingKeys()).doesNotContain(interruptedDraft, overBudgetDraft);
+        // A run that can still be resumed keeps its drafts. A job that ended for good was discarded when it ended
+        assertThat(findingKeys()).contains(recentDraft, succeededRow);
+    }
+
+    @Test
+    void withoutASinkTheCleanupDeletesAndDiscardsNothing() throws Exception {
+        JobId interrupted = job(JobType.REVIEW, JobStatus.INTERRUPTED, OLD_HEAD, LONG_AGO);
+        Path dir = run(interrupted);
+        String draft = draft(interrupted, 1);
+
+        assertThat(cleanup.sweep().deleted()).containsExactly(dir);
+
+        assertThat(findingKeys()).contains(draft);
+    }
+
+    @Test
     void aRunWhoseJobIsQueuedOrRunningIsKeptWhateverItsAge() throws Exception {
         Path queued = run(job(JobType.REVIEW, JobStatus.QUEUED, OLD_HEAD, LONG_AGO));
         Path running = run(job(JobType.SYNC, JobStatus.RUNNING, OLD_HEAD, LONG_AGO));
@@ -254,6 +295,25 @@ class RunDirectoryCleanupTest {
                 new PrContext(PR, "t", "a", "", "open", "master", BASE, List.of(), List.of(), List.of(), List.of());
         snapshots.save(
                 new PrSnapshot(PR, "t", "a", "https://example/pull/101", "master", head, BASE, BASE, at, context));
+    }
+
+    /** A live draft the sink wrote for one of the job's submissions, as {@code submitFinding} leaves it. */
+    private String draft(JobId job, int n) {
+        String key = ids.next();
+        String fileId = "101-W" + n;
+        db.jdbc().sql("""
+                        INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, origin, status)
+                        VALUES (?, 101, ?, 'W', 'WARNING', 't', 'SUBMISSION', 'DRAFT')
+                        """).param(key).param(fileId).update();
+        db.jdbc().sql("""
+                        INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json)
+                        VALUES (?, ?, 0, ?, '{}')
+                        """).param(job.value()).param(fileId).param(key).update();
+        return key;
+    }
+
+    private List<String> findingKeys() {
+        return db.jdbc().sql("SELECT key FROM finding").query(String.class).list();
     }
 
     private void anchorAt(CommitSha commit) {

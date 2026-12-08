@@ -30,4 +30,14 @@ public interface JobHandler {
     default List<String> stages() {
         return List.of();
     }
+
+    /**
+     * The job ended for good without its handler running: it was cancelled while queued, a resumed job included.
+     * The handler cleans up what an earlier attempt left, such as a review's live drafts. A job cancelled while
+     * its handler runs is not abandoned: the handler sees the cancel and ends it itself.
+     *
+     * <p>Called once, on the cancelling thread, after the cancel is committed. An exception is logged and the
+     * job stays cancelled.
+     */
+    default void abandoned(JobId job) {}
 }

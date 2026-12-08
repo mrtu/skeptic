@@ -32,8 +32,15 @@ public interface AnchorService {
      *       PathResolution#within}). A path with a {@code /} that is not changed but exists at that head resolves to
      *       itself, so a related anchor in unchanged code still counts. A bare name never resolves outside the
      *       changed files.
-     *   <li>Each range is anchored at that head, then remapped to {@code current} when that head is older.
+     *   <li>Each range is anchored at that head, then remapped to {@code current} when that head is older. When that
+     *       head cannot be read ({@link WhereAnchors.Basis#ENTRY_NOT_FOUND}), or git fails on a file, the ranges are
+     *       {@code LOST} with no anchor rather than guessed at the current head.
      * </ol>
+     *
+     * <p>The log does not record a {@code Where} rewritten by a re-review, only {@code previous} does. A {@code Where}
+     * rewritten two or more passes ago is therefore read at the head where the finding was raised, regressed or
+     * reopened, which can be wrong. A caller that stored anchors for the finding when its {@code Where} last changed
+     * should {@link #remap} those instead, and derive anew only when {@code previous} has another {@code Where}.
      *
      * @param finding the finding as the current file has it
      * @param log the current file's log entries, newest first, as {@link ReviewFileView#logEntries()} lists them
@@ -65,18 +72,20 @@ public interface AnchorService {
     /**
      * Carries one anchor to {@code to} with {@link LineMapper}: a {@code HEAD} anchor from its commit to {@code
      * to.head()}, a {@code BASE} anchor to {@code to.mergeBase()}. The text at the target must hash to the anchor's
-     * {@link Anchor#quotedSha256()}, or it is lost.
+     * {@link Anchor#quotedSha256()}, or it is lost. A git failure (a timeout, a diff over the cap) loses this anchor
+     * only, and never throws.
      */
     RemappedAnchor remap(Anchor anchor, Heads to);
 
-    /** {@link #remap(Anchor, Heads)} for each anchor, in order. */
+    /** {@link #remap(Anchor, Heads)} for each anchor, in order. The service reads each target file once. */
     default List<RemappedAnchor> remap(List<Anchor> anchors, Heads to) {
         return anchors.stream().map(a -> remap(a, to)).toList();
     }
 
     /**
      * Remaps every anchor of a PR to a new head, for example keyed by finding. Keeps the map's iteration order. Roles
-     * are kept: when a primary anchor is lost the caller decides whether a related one takes its place.
+     * are kept: when a primary anchor is lost the caller decides whether a related one takes its place. Each target
+     * file is read once, and a git failure loses only the anchors it touches.
      */
     <K> Map<K, List<RemappedAnchor>> remapAll(Map<K, List<Anchor>> anchors, Heads to);
 

@@ -49,7 +49,11 @@ public record WhereAnchors(Basis basis, CommitSha writtenAt, List<LocationResult
         CURRENT_HEAD,
         /** Carried forward: read at an older log entry's head, then remapped to the current head. */
         LOG_ENTRY,
-        /** The log entry's head is not in the clone, so the {@code Where} was read at the current head instead. */
+        /**
+         * The log entry's head is not in the clone, shares no history with the merge-base, or its diff could not be
+         * read. Paths are resolved at the current head, and every range is {@code LOST}, as its line numbers refer
+         * to a head that cannot be checked.
+         */
         ENTRY_NOT_FOUND
     }
 }

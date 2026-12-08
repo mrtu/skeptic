@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.reviewfile.Block;
+import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.FindingBlock;
 import dev.joao.skeptic.reviewfile.ReviewFile;
 import dev.joao.skeptic.reviewfile.SectionBlock;
@@ -84,9 +85,78 @@ class SeverityChangeTest {
                 .orElseThrow();
 
         String text = text(demoted);
-        assertThat(text).contains(W2_BLOCK + "- **Severity:** Suggestion (changed from Blocker on 2026-02-10)\n\n");
+        // The Regressed row sets the Status line as well
+        assertThat(text)
+                .contains(W2_BLOCK.replace("**Status:** Open", "**Status:** Regressed")
+                        + "- **Severity:** Suggestion (changed from Blocker on 2026-02-10)\n\n");
         assertThat(text).doesNotContain("- **Severity:** Blocker");
         assertThat(text).contains("| 201-W2 | Regressed | Severity changed from Blocker to Suggestion: milder |");
+    }
+
+    @Test
+    void theViewOfTheWrittenFileReportsTheCurrentSeverity() {
+        ReviewFile file = load(PR_201);
+        LogRow change = LogRow.severityChange(id("201-W2"), Disposition.OPEN, Severity.BLOCKER, "worse");
+
+        ReviewFile edited = ReviewFileEditor.appendLogEntry(file, entry(LogEntryKind.HUMAN_PASS, rows(file, change)))
+                .orElseThrow();
+
+        Finding w2 = view(parse(text(edited)), "201-W2");
+        assertThat(w2.severity()).isEqualTo(Severity.BLOCKER);
+        assertThat(w2.id().letter()).isEqualTo(Severity.WARNING);
+        assertThat(view(parse(text(edited)), "201-W1").severity()).isEqualTo(Severity.WARNING);
+    }
+
+    @Test
+    void aChangeTheSkillRecordedOnlyInTheLogIsReadFromTheNewestRow() {
+        // The skill records a change in the log and leaves the block alone (SKILL.md "Finding IDs are permanent")
+        String older = "| 201-W2 | Open | Raised: `ExportLimiter.java:61` refills from the wall clock |";
+        String source = source(PR_201)
+                .replace(
+                        "## Review log\n\n",
+                        "## Review log\n\n### 2026-02-05 - re-review @ `3333333333` (skill 2026-09-09) - Request Changes\n\n"
+                                + "Second pass.\n\n| ID | Disposition | Rationale |\n|---|---|---|\n"
+                                + "| 201-W1 | Open | still there |\n"
+                                + "| 201-W2 | Open | Severity changed from Warning to Suggestion: only on a clock step |\n"
+                                + "| 201-S1 | Open | still there |\n| 201-N1 | Open | still there |\n\n")
+                .replace(
+                        older,
+                        "| 201-W2 | Open | Severity changed from Warning to Blocker: first pass thought worse |");
+
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.SUGGESTION);
+        assertThat(view(parse(source), "201-S1").severity()).isEqualTo(Severity.SUGGESTION);
+    }
+
+    @Test
+    void theSeverityLineWinsOverAnOlderLogRow() {
+        String source = source(PR_201)
+                .replace(
+                        "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n",
+                        "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n"
+                                + "- **Severity:** Nitpick (changed from Blocker on 2026-02-09)\n")
+                .replace(
+                        "| 201-W2 | Open | Raised: `ExportLimiter.java:61` refills from the wall clock |",
+                        "| 201-W2 | Open | Severity changed from Warning to Blocker: worse |");
+
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.NIT);
+    }
+
+    @Test
+    void anUnreadableSeverityLineFallsBackToTheIdLetter() {
+        ReviewFile file = parse(
+                source(PR_201)
+                        .replace(
+                                "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n",
+                                "- **Rule:** Concurrency & Performance - monotonic clocks for intervals\n- **Severity:** urgent\n"));
+
+        assertThat(view(file, "201-W2").severity()).isEqualTo(Severity.WARNING);
+    }
+
+    private static Finding view(ReviewFile file, String id) {
+        return file.buildView().findings().stream()
+                .filter(f -> f.id().toString().equals(id))
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test

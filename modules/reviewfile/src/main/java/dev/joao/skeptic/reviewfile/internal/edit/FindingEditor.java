@@ -28,10 +28,19 @@ public final class FindingEditor {
             Pattern.compile("(\\*\\*Status:\\*\\*[ \\t]*)([^·\\n]*?)([ \\t]*(?:·|\\n|$))");
     private static final Pattern SEVERITY_LINE = Pattern.compile("(?m)^[ \\t]*[-*][ \\t]+\\*\\*Severity:\\*\\*.*$");
     private static final Pattern FIRST_WORD = Pattern.compile("^\\s*([A-Za-z]+)");
+    private static final Pattern LINE = Pattern.compile("(?<=\n)");
+    private static final Pattern STATUS_NOTE = Pattern.compile("\\s*\\(.*$");
+    private static final Pattern FENCE = Pattern.compile("[ \\t]{0,3}(?:```|~~~)");
+    private static final Pattern FIELD_LINE = Pattern.compile("[ \\t]*[-*][ \\t]+\\*\\*[^*\\n]+\\*\\*");
+    // An indented line continues the list item above it
+    private static final Pattern CONTINUATION = Pattern.compile("[ \\t]+\\S");
 
     private FindingEditor() {}
 
     public static Optional<FindingFileId> nextFreeId(ReviewFile file, Severity severity) {
+        if (Blocks.tooLargeId(Blocks.text(file), severity).isPresent()) {
+            return Optional.empty();
+        }
         return Blocks.pr(file).map(pr -> nextFreeId(file, pr, severity));
     }
 
@@ -49,6 +58,13 @@ public final class FindingEditor {
         finding.failure()
                 .flatMap(failure -> Blocks.singleLineProblem("Failure", failure))
                 .ifPresent(problems::add);
+        // Where is written before Raised and Status, so a marker in it would become the finding's Status
+        Blocks.fieldMarkerProblem("Where", finding.where()).ifPresent(problems::add);
+        Blocks.fieldMarkerProblem("What", finding.what()).ifPresent(problems::add);
+        finding.failure()
+                .flatMap(failure -> Blocks.fieldMarkerProblem("Failure", failure))
+                .ifPresent(problems::add);
+        Blocks.fieldMarkerProblem("Rule", finding.rule()).ifPresent(problems::add);
         if (finding.failure().isEmpty() && finding.severity() != Severity.NIT) {
             problems.add("R012: a " + Blocks.singular(finding.severity()) + " needs a Failure line");
         }
@@ -56,6 +72,12 @@ public final class FindingEditor {
         if (pr.isEmpty()) {
             problems.add("the metadata table has no PR row, so the new id has no PR number");
         }
+        pr.flatMap(number -> otherPr(file, number))
+                .ifPresent(other -> problems.add("the PR row says #" + pr.get() + ", but the file's findings use "
+                        + other + "; fix the PR row first"));
+        Blocks.tooLargeId(Blocks.text(file), finding.severity())
+                .ifPresent(token -> problems.add(token + " has a number too large to follow, so no new "
+                        + finding.severity().letter() + " id can be chosen"));
         List<Block> blocks = new ArrayList<>(file.blocks());
         Optional<Blocks.Area> area = Blocks.findingsArea(blocks);
         if (area.isEmpty()) {
@@ -129,6 +151,8 @@ public final class FindingEditor {
             return EditResult.rejected(found.reasons());
         }
         int i = index;
+        // A block runs to the next heading, so text a reviewer wrote after the finding is in it: keep that
+        String tail = tail(((FindingBlock) blocks.get(i)).rawText());
         blocks.remove(i);
         // A severity section left with nothing in it goes too, as the skill drops an empty heading
         if (i > 0
@@ -137,8 +161,51 @@ public final class FindingEditor {
                 && section.body().isBlank()
                 && (i == blocks.size() || !Blocks.inSection(blocks.get(i)))) {
             blocks.remove(i - 1);
+            i--;
         }
-        return EditResult.applied(new ReviewFile(blocks));
+        if (tail.isEmpty()) {
+            return EditResult.applied(new ReviewFile(blocks));
+        }
+        // The kept text joins the block before it, as a fresh parse of the written file would join them
+        StringBuilder text = new StringBuilder();
+        blocks.subList(0, i).forEach(b -> text.append(Blocks.text(b)));
+        text.append(tail);
+        blocks.subList(i, blocks.size()).forEach(b -> text.append(Blocks.text(b)));
+        return EditResult.applied(Blocks.reparseFile(text.toString()));
+    }
+
+    /**
+     * The part of a finding block after its last field line or closing code fence, from the first non-blank
+     * line on: text that was written after the finding rather than as part of it.
+     */
+    private static String tail(String raw) {
+        List<String> lines = LINE.splitAsStream(raw).toList();
+        int last = 0;
+        boolean inFence = false;
+        for (int n = 1; n < lines.size(); n++) {
+            String line = lines.get(n);
+            if (FENCE.matcher(line).lookingAt()) {
+                inFence = !inFence;
+                last = n;
+            } else if (inFence
+                    || FIELD_LINE.matcher(line).lookingAt()
+                    || CONTINUATION.matcher(line).lookingAt()) {
+                last = n;
+            }
+        }
+        int start = last + 1;
+        while (start < lines.size() && lines.get(start).isBlank()) {
+            start++;
+        }
+        return String.join("", lines.subList(start, lines.size()));
+    }
+
+    private static Optional<PrNumber> otherPr(ReviewFile file, PrNumber pr) {
+        return file.blocks().stream()
+                .filter(FindingBlock.class::isInstance)
+                .map(b -> ((FindingBlock) b).id().pr())
+                .filter(other -> !other.equals(pr))
+                .findFirst();
     }
 
     public static EditResult<ReviewFile> setStatus(ReviewFile file, FindingFileId id, Disposition status) {
@@ -151,16 +218,31 @@ public final class FindingEditor {
         if (!(found instanceof EditResult.Applied<Integer>(Integer index))) {
             return EditResult.rejected(found.reasons());
         }
-        FindingBlock block = (FindingBlock) blocks.get(index);
+        EditResult<FindingBlock> edited = withStatus((FindingBlock) blocks.get(index), status);
+        if (!(edited instanceof EditResult.Applied<FindingBlock>(FindingBlock block))) {
+            return EditResult.rejected(edited.reasons());
+        }
+        blocks.set(index, block);
+        return EditResult.applied(new ReviewFile(blocks));
+    }
+
+    /** The block with its {@code Status} value set to the status's label. */
+    static EditResult<FindingBlock> withStatus(FindingBlock block, Disposition status) {
         Matcher m = STATUS.matcher(block.rawText());
         if (!m.find()) {
-            return EditResult.rejected("finding " + id + " has no Status field to update");
+            return EditResult.rejected("finding " + block.id() + " has no Status field to update");
         }
         String text = block.rawText().substring(0, m.start(2))
                 + status.label()
                 + block.rawText().substring(m.end(2));
-        blocks.set(index, Blocks.reparse(text, FindingBlock.class));
-        return EditResult.applied(new ReviewFile(blocks));
+        return EditResult.applied(Blocks.reparse(text, FindingBlock.class));
+    }
+
+    /** The finding's status as a disposition, ignoring a note such as {@code Open (reduced)}. */
+    static Optional<Disposition> currentStatus(FindingBlock block) {
+        return Optional.ofNullable(block.fields().get("Status"))
+                .map(s -> STATUS_NOTE.matcher(s.replace("*", "")).replaceAll("").strip())
+                .flatMap(Disposition::fromLabel);
     }
 
     /** The severity a finding has now: its {@code Severity} line if a pass changed it, else its id letter. */
