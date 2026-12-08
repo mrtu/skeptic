@@ -1,0 +1,502 @@
+package dev.joao.skeptic.findings.internal.export;
+
+import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.Disposition;
+import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.findings.edits.EditId;
+import dev.joao.skeptic.findings.edits.EditPayload;
+import dev.joao.skeptic.findings.edits.FindingText;
+import dev.joao.skeptic.findings.edits.PendingEdit;
+import dev.joao.skeptic.reviewfile.Block;
+import dev.joao.skeptic.reviewfile.DispositionRow;
+import dev.joao.skeptic.reviewfile.Finding;
+import dev.joao.skeptic.reviewfile.FindingBlock;
+import dev.joao.skeptic.reviewfile.LogEntry;
+import dev.joao.skeptic.reviewfile.Metadata;
+import dev.joao.skeptic.reviewfile.ReviewFile;
+import dev.joao.skeptic.reviewfile.ReviewFileView;
+import dev.joao.skeptic.reviewfile.edit.EditResult;
+import dev.joao.skeptic.reviewfile.edit.InsertedFinding;
+import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
+import dev.joao.skeptic.reviewfile.edit.LogRow;
+import dev.joao.skeptic.reviewfile.edit.NewFinding;
+import dev.joao.skeptic.reviewfile.edit.NewLogEntry;
+import dev.joao.skeptic.reviewfile.edit.ReviewFileEditor;
+import dev.joao.skeptic.reviewfile.edit.Verdict;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Builds the review file an export writes, from the file as read and the pending edits, through {@code
+ * ReviewFileEditor} in its documented order. Pure: it reads no git, no database and no disk.
+ */
+final class ExportPass {
+    private static final Pattern FIRST_WORD = Pattern.compile("^\\s*([A-Za-z]+)");
+    private static final Pattern DISPOSITION_WORD = Pattern.compile("[(\\[;–—]|\\s-\\s");
+
+    private ExportPass() {}
+
+    /** A finding with pending edits, as the store has it. */
+    record Subject(
+            FindingKey key,
+            Optional<FindingFileId> fileId,
+            FindingStatus status,
+            String origin,
+            Severity severity,
+            String title) {
+        boolean inFile() {
+            return fileId.isPresent() && (status == FindingStatus.OPEN || status == FindingStatus.REGRESSED);
+        }
+    }
+
+    /**
+     * What the export changes in the store for one finding.
+     *
+     * @param fileId the finding's id in the written file
+     * @param inserted whether the export gave it that id
+     * @param logged the disposition and rationale its log row records
+     */
+    record Change(
+            FindingKey key,
+            FindingFileId fileId,
+            boolean inserted,
+            FindingStatus status,
+            Severity severity,
+            String title,
+            Disposition logged,
+            String rationale) {}
+
+    sealed interface Outcome {}
+
+    /** The edited file, and what it means for the store. */
+    record Built(ReviewFile file, List<EditId> applied, Map<FindingKey, FindingFileId> newIds, List<Change> changes)
+            implements Outcome {}
+
+    /** No edit can be written now. */
+    record Nothing(int waiting) implements Outcome {}
+
+    record Refused(List<String> reasons) implements Outcome {}
+
+    /** The edits of one finding, folded: the latest of each kind. */
+    private record Folded(
+            Subject subject,
+            List<EditId> ids,
+            Optional<EditPayload.Add> add,
+            Optional<EditPayload.Accept> accept,
+            Optional<EditPayload.VoidFinding> voided,
+            Optional<EditPayload.SeverityChange> severity,
+            Optional<EditPayload.Text> text) {
+
+        Severity effectiveSeverity() {
+            return severity.map(EditPayload.SeverityChange::to).orElse(subject.severity());
+        }
+
+        boolean exportable() {
+            return subject.inFile()
+                    || (subject.status() == FindingStatus.DRAFT && (add.isPresent() || accept.isPresent()));
+        }
+    }
+
+    static Outcome build(
+            ReviewFile file,
+            List<PendingEdit> pending,
+            Map<FindingKey, Subject> subjects,
+            LocalDate today,
+            LogEntryKind kind) {
+        Map<FindingKey, Folded> byKey = new LinkedHashMap<>();
+        int waiting = 0;
+        for (PendingEdit e : pending) {
+            Subject s = subjects.get(e.finding());
+            if (s == null) {
+                waiting++;
+                continue;
+            }
+            Folded f = byKey.getOrDefault(
+                    e.finding(),
+                    new Folded(
+                            s,
+                            List.of(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty()));
+            List<EditId> ids = new ArrayList<>(f.ids());
+            ids.add(e.id());
+            byKey.put(e.finding(), fold(f, ids, e.payload()));
+        }
+        List<Folded> exportable = new ArrayList<>();
+        for (Folded f : byKey.values()) {
+            if (f.exportable()) {
+                exportable.add(f);
+            } else {
+                waiting += f.ids().size();
+            }
+        }
+        if (exportable.isEmpty()) {
+            return new Nothing(waiting);
+        }
+
+        ReviewFileView view = file.buildView();
+        List<String> problems = new ArrayList<>();
+        Optional<Metadata> metadata = view.metadata();
+        if (metadata.isEmpty()) {
+            return new Refused(List.of("the review file has no readable metadata table"));
+        }
+
+        Map<FindingFileId, FindingBlock> blocks = new LinkedHashMap<>();
+        for (Block b : file.blocks()) {
+            if (b instanceof FindingBlock fb) {
+                blocks.put(fb.id(), fb);
+            }
+        }
+        for (Folded f : exportable) {
+            Optional<FindingFileId> id = f.subject().fileId();
+            if (f.subject().inFile() && id.isPresent() && !blocks.containsKey(id.get())) {
+                problems.add(id.get() + " is no longer in the Findings section of the review file: undo its edits");
+            }
+        }
+        if (!problems.isEmpty()) {
+            return new Refused(problems);
+        }
+
+        // 1. Text edits of findings in the file, unless they are voided
+        ReviewFile edited = file;
+        for (Folded f : exportable) {
+            if (!f.subject().inFile() || f.voided().isPresent() || f.text().isEmpty()) {
+                continue;
+            }
+            EditPayload.Text t = f.text().get();
+            Map<String, String> fields = new LinkedHashMap<>();
+            t.where().ifPresent(v -> fields.put("Where", v));
+            t.what().ifPresent(v -> fields.put("What", v));
+            t.failure().ifPresent(v -> fields.put("Failure", v));
+            t.rule().ifPresent(v -> fields.put("Rule", v));
+            edited = apply(
+                    FieldEditor.replace(edited, f.subject().fileId().orElseThrow(), t.title(), fields),
+                    edited,
+                    problems);
+        }
+
+        // 2. Added and accepted findings, with the next free id for their letter, in the order the user made them
+        Map<FindingKey, FindingFileId> newIds = new LinkedHashMap<>();
+        for (Folded f : exportable) {
+            if (f.subject().inFile()) {
+                continue;
+            }
+            Optional<NewFinding> finding = newFinding(f, today, problems);
+            if (finding.isEmpty()) {
+                continue;
+            }
+            EditResult<InsertedFinding> inserted = ReviewFileEditor.insertFinding(edited, finding.get());
+            if (inserted instanceof EditResult.Applied<InsertedFinding>(InsertedFinding value)) {
+                edited = value.file();
+                newIds.put(f.subject().key(), value.id());
+            } else {
+                problems.addAll(inserted.reasons());
+            }
+        }
+
+        // 3. Voided findings leave the Findings section (R024)
+        for (Folded f : exportable) {
+            if (f.subject().inFile() && f.voided().isPresent()) {
+                edited = apply(
+                        ReviewFileEditor.removeFinding(
+                                edited, f.subject().fileId().orElseThrow()),
+                        edited,
+                        problems);
+            }
+        }
+        if (!problems.isEmpty()) {
+            return new Refused(problems);
+        }
+
+        // 4. One log entry, with a row for every id in the file (R022)
+        Map<FindingFileId, Folded> byId = new LinkedHashMap<>();
+        for (Folded f : exportable) {
+            Optional<FindingFileId> id = f.subject().inFile()
+                    ? f.subject().fileId()
+                    : Optional.ofNullable(newIds.get(f.subject().key()));
+            id.ifPresent(i -> byId.put(i, f));
+        }
+        Map<FindingFileId, Finding> inFindings = new LinkedHashMap<>();
+        view.findings().forEach(f -> inFindings.put(f.id(), f));
+
+        List<LogRow> rows = new ArrayList<>();
+        List<Change> changes = new ArrayList<>();
+        for (FindingFileId id : ReviewFileEditor.idsNeedingRows(edited)) {
+            Folded f = byId.get(id);
+            if (f == null) {
+                Optional<Disposition> unchanged = inFindings.containsKey(id)
+                        ? Optional.of(status(inFindings.get(id)))
+                        : latest(view.logEntries(), id);
+                if (unchanged.isEmpty()) {
+                    problems.add("no earlier disposition for " + id + " to carry into the new log entry");
+                    continue;
+                }
+                rows.add(LogRow.of(id, unchanged.get(), "No change in this pass"));
+                continue;
+            }
+            boolean inserted = newIds.containsKey(f.subject().key());
+            String title = f.text()
+                    .flatMap(EditPayload.Text::title)
+                    .or(() -> f.add().map(a -> a.finding().text().title()))
+                    .or(() -> f.accept().map(a -> a.text().title()))
+                    .orElse(f.subject().title());
+            if (f.voided().isPresent()) {
+                String rationale =
+                        "Voided by the reviewer: " + oneCell(f.voided().get().reason());
+                rows.add(LogRow.of(id, Disposition.VOIDED, rationale));
+                changes.add(new Change(
+                        f.subject().key(),
+                        id,
+                        false,
+                        FindingStatus.VOIDED,
+                        f.subject().severity(),
+                        title,
+                        Disposition.VOIDED,
+                        rationale));
+                continue;
+            }
+            if (inserted) {
+                String rationale = f.add().isPresent()
+                        ? "Raised by the reviewer in Skeptic"
+                        : "Accepted by the reviewer from the agent's draft";
+                rows.add(LogRow.of(id, Disposition.OPEN, rationale));
+                changes.add(new Change(
+                        f.subject().key(),
+                        id,
+                        true,
+                        FindingStatus.OPEN,
+                        f.effectiveSeverity(),
+                        title,
+                        Disposition.OPEN,
+                        rationale));
+                continue;
+            }
+            Finding inFile = inFindings.get(id);
+            FindingBlock block = blocks.get(id);
+            if (inFile == null || block == null) {
+                problems.add(id + " is no longer in the Findings section of the review file: undo its edits");
+                continue;
+            }
+            Disposition disposition = status(inFile);
+            Severity current = currentSeverity(block);
+            boolean changesSeverity = f.severity().isPresent() && f.effectiveSeverity() != current;
+            String rationale = f.text().isPresent() ? "Text edited by the reviewer" : "Changed by the reviewer";
+            rows.add(
+                    changesSeverity
+                            ? LogRow.severityChange(id, disposition, f.effectiveSeverity(), rationale)
+                            : LogRow.of(id, disposition, rationale));
+            changes.add(new Change(
+                    f.subject().key(),
+                    id,
+                    false,
+                    disposition == Disposition.REGRESSED ? FindingStatus.REGRESSED : FindingStatus.OPEN,
+                    changesSeverity ? f.effectiveSeverity() : current,
+                    title,
+                    disposition,
+                    rationale));
+        }
+
+        Optional<CommitSha> head = sha(metadata.get().reviewedAtHead());
+        Optional<Verdict> verdict = metadata.get().verdict().flatMap(ExportPass::verdict);
+        Optional<LocalDate> skill = metadata.get()
+                .skillVersion()
+                .or(() -> view.logEntries().stream().findFirst().map(LogEntry::skillVersion));
+        if (head.isEmpty()) {
+            problems.add("the metadata has no full Reviewed at head sha");
+        }
+        if (verdict.isEmpty()) {
+            problems.add("the metadata Verdict is not one of Approve, Request Changes, Needs Discussion");
+        }
+        if (skill.isEmpty()) {
+            problems.add("the metadata has no Skill version");
+        }
+        if (!problems.isEmpty() || head.isEmpty() || verdict.isEmpty() || skill.isEmpty()) {
+            return new Refused(problems);
+        }
+        // Entries are newest first (R021): a pass is never dated before the newest one
+        LocalDate date = view.logEntries().stream()
+                .map(LogEntry::date)
+                .filter(d -> d.isAfter(today))
+                .findFirst()
+                .orElse(today);
+        NewLogEntry entry =
+                new NewLogEntry(date, kind, head.get(), skill.get(), verdict.get(), opening(exportable, newIds), rows);
+        EditResult<ReviewFile> logged = ReviewFileEditor.appendLogEntry(edited, entry);
+        if (!(logged instanceof EditResult.Applied<ReviewFile>(ReviewFile done))) {
+            return new Refused(logged.reasons());
+        }
+        List<EditId> applied = exportable.stream()
+                .flatMap(f -> f.ids().stream())
+                .sorted((a, b) -> a.value().compareTo(b.value()))
+                .toList();
+        return new Built(done, applied, newIds, changes);
+    }
+
+    private static Folded fold(Folded f, List<EditId> ids, EditPayload payload) {
+        return switch (payload) {
+            case EditPayload.Add a ->
+                new Folded(f.subject(), ids, Optional.of(a), f.accept(), f.voided(), f.severity(), f.text());
+            case EditPayload.Accept a ->
+                new Folded(f.subject(), ids, f.add(), Optional.of(a), f.voided(), f.severity(), f.text());
+            case EditPayload.VoidFinding v ->
+                new Folded(f.subject(), ids, f.add(), f.accept(), Optional.of(v), f.severity(), f.text());
+            case EditPayload.SeverityChange s ->
+                new Folded(f.subject(), ids, f.add(), f.accept(), f.voided(), Optional.of(s), f.text());
+            case EditPayload.Text t ->
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        f.accept(),
+                        f.voided(),
+                        f.severity(),
+                        Optional.of(f.text().map(t::over).orElse(t)));
+        };
+    }
+
+    /** The finding an added or accepted draft is written as, its text edits applied. */
+    private static Optional<NewFinding> newFinding(Folded f, LocalDate today, List<String> problems) {
+        Optional<FindingText> base =
+                f.add().map(a -> a.finding().text()).or(() -> f.accept().map(EditPayload.Accept::text));
+        if (base.isEmpty()) {
+            problems.add("finding " + f.subject().key() + " has nothing to write");
+            return Optional.empty();
+        }
+        FindingText t = base.get();
+        Optional<EditPayload.Text> edit = f.text();
+        return Optional.of(new NewFinding(
+                f.effectiveSeverity(),
+                edit.flatMap(EditPayload.Text::title).orElse(t.title()),
+                edit.flatMap(EditPayload.Text::where).orElse(t.where()),
+                today,
+                edit.flatMap(EditPayload.Text::what).orElse(t.what()),
+                edit.flatMap(EditPayload.Text::failure).or(t::failure),
+                edit.flatMap(EditPayload.Text::rule).orElse(t.rule())));
+    }
+
+    private static ReviewFile apply(EditResult<ReviewFile> result, ReviewFile before, List<String> problems) {
+        if (result instanceof EditResult.Applied<ReviewFile>(ReviewFile value)) {
+            return value;
+        }
+        problems.addAll(result.reasons());
+        return before;
+    }
+
+    /** The finding's status in the Findings section: Open or Regressed, qualifiers dropped as the lint does. */
+    private static Disposition status(Finding finding) {
+        String word = finding.status()
+                .map(s -> DISPOSITION_WORD.split(s.replace("*", "").replace("`", ""), 2)[0].strip())
+                .orElse("Open");
+        return Disposition.fromLabel(word).filter(Disposition::keepsFindingOpen).orElse(Disposition.OPEN);
+    }
+
+    /** The newest disposition the log gives the id, for an id no longer in the Findings section. */
+    private static Optional<Disposition> latest(List<LogEntry> newestFirst, FindingFileId id) {
+        for (LogEntry entry : newestFirst) {
+            for (DispositionRow row : entry.dispositions()) {
+                if (row.id().equals(id)) {
+                    return Optional.of(row.disposition());
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The severity a finding has now: its {@code Severity} line if a pass changed it (R3-1), else its id letter. */
+    static Severity currentSeverity(FindingBlock block) {
+        String line = block.fields().get("Severity");
+        if (line != null) {
+            Matcher m = FIRST_WORD.matcher(line);
+            if (m.find()) {
+                Optional<Severity> named = severityNamed(m.group(1));
+                if (named.isPresent()) {
+                    return named.get();
+                }
+            }
+        }
+        return block.id().letter();
+    }
+
+    /** {@code Blocker}, {@code Warning}, {@code Suggestion} or {@code Nitpick}, as the editor writes them. */
+    static Optional<Severity> severityNamed(String word) {
+        String w = word.toLowerCase(Locale.ROOT);
+        return switch (w) {
+            case "blocker" -> Optional.of(Severity.BLOCKER);
+            case "warning" -> Optional.of(Severity.WARNING);
+            case "suggestion" -> Optional.of(Severity.SUGGESTION);
+            case "nitpick", "nit" -> Optional.of(Severity.NIT);
+            default -> Optional.empty();
+        };
+    }
+
+    private static Optional<CommitSha> sha(String text) {
+        try {
+            return Optional.of(CommitSha.of(text.replace("`", "").strip()));
+        } catch (IllegalArgumentException notASha) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Verdict> verdict(String text) {
+        String flat = text.replace("*", "").replace("`", "").strip();
+        return Arrays.stream(Verdict.values())
+                .filter(v -> v.label().equals(flat))
+                .findFirst();
+    }
+
+    /** A table cell: one line, no {@code |}. */
+    private static String oneCell(String text) {
+        return text.replace('|', '/').strip();
+    }
+
+    private static String opening(List<Folded> exportable, Map<FindingKey, FindingFileId> newIds) {
+        long added = exportable.stream()
+                .filter(f ->
+                        f.add().isPresent() && newIds.containsKey(f.subject().key()))
+                .count();
+        long accepted = exportable.stream()
+                .filter(f ->
+                        f.accept().isPresent() && newIds.containsKey(f.subject().key()))
+                .count();
+        long voided = exportable.stream()
+                .filter(f -> f.subject().inFile() && f.voided().isPresent())
+                .count();
+        long severity = exportable.stream()
+                .filter(f -> f.subject().inFile()
+                        && f.voided().isEmpty()
+                        && f.severity().isPresent())
+                .count();
+        long text = exportable.stream()
+                .filter(f ->
+                        f.subject().inFile() && f.voided().isEmpty() && f.text().isPresent())
+                .count();
+        List<String> parts = new ArrayList<>();
+        part(parts, added, "finding added", "findings added");
+        part(parts, accepted, "draft accepted", "drafts accepted");
+        part(parts, voided, "finding voided", "findings voided");
+        part(parts, severity, "severity changed", "severities changed");
+        part(parts, text, "finding's text edited", "findings' text edited");
+        return "Edits the reviewer made in Skeptic: " + String.join(", ", parts)
+                + ". No code was reviewed in this pass.";
+    }
+
+    private static void part(List<String> parts, long n, String one, String many) {
+        if (n > 0) {
+            parts.add(n + " " + (n == 1 ? one : many));
+        }
+    }
+}

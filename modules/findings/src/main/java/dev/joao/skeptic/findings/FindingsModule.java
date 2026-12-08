@@ -5,10 +5,23 @@ import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.findings.anchors.AnchorService;
+import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.export.ExportLint;
+import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.internal.AnchorRows;
 import dev.joao.skeptic.findings.internal.FindingMergerImpl;
 import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
+import dev.joao.skeptic.findings.internal.edits.SqlitePendingEdits;
+import dev.joao.skeptic.findings.internal.export.ExporterImpl;
+import dev.joao.skeptic.findings.internal.export.PrLocks;
 import dev.joao.skeptic.store.ModuleSchema;
+import java.time.Clock;
+import java.util.List;
+import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -35,12 +48,62 @@ public final class FindingsModule {
         return new Store(findings, findings);
     }
 
-    /** Merges a parsed review file with the job's submissions (DESIGN §7.7, step 5). */
+    /**
+     * Merges a parsed review file with the job's submissions (DESIGN §7.7, step 5), leaving the anchors of findings
+     * only in the file as they are. The app should move to {@link #merger(DataSource, UlidGenerator, AnchorService)},
+     * which anchors them.
+     */
     public static FindingMerger merger(DataSource dataSource, UlidGenerator ids) {
         return new FindingMergerImpl(
                 JdbcClient.create(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
                 ids);
+    }
+
+    /**
+     * Merges a parsed review file with the job's submissions (DESIGN §7.7, step 5). Findings only in the file are
+     * anchored with {@code anchors} at the file's head: from their {@code Where}, or by carrying the anchors they had.
+     */
+    public static FindingMerger merger(DataSource dataSource, UlidGenerator ids, AnchorService anchors) {
+        return new FindingMergerImpl(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                ids,
+                Optional.of(anchors));
+    }
+
+    /** The user's pending edits of findings (DESIGN §7.8). {@code git} reads the lines of an added finding. */
+    public static PendingEdits pendingEdits(DataSource dataSource, GitObjects git, UlidGenerator ids, Clock clock) {
+        return new SqlitePendingEdits(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                git,
+                ids,
+                clock);
+    }
+
+    /**
+     * Writes pending edits into the review file (DESIGN §7.8). {@code lint} is {@code ReviewLint::lint} in the app.
+     * Use one exporter per app: its per-PR lock is held in the instance.
+     */
+    public static Exporter exporter(DataSource dataSource, PendingEdits edits, ExportLint lint, Clock clock) {
+        return new ExporterImpl(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                edits,
+                lint,
+                promoter(),
+                clock,
+                new PrLocks());
+    }
+
+    /**
+     * What a re-review did to each of a finding's anchors, in the order of {@code FindingView.anchors()}: empty for an
+     * anchor as stated or placed at its own head, else {@code MAPPED}, {@code MOVED} or {@code LOST}. A lost anchor
+     * is kept at its old commit, so the UI can show it as drifted (OpenAPI {@code Anchor.drifted}).
+     */
+    public static List<Optional<AnchorStatus>> anchorStatuses(DataSource dataSource, FindingKey finding) {
+        return AnchorRows.statuses(JdbcClient.create(dataSource), finding);
     }
 
     /** Writes a staged review file over its target only if the target still has the expected bytes (step 6). */

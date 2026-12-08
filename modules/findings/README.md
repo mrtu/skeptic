@@ -8,7 +8,7 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 ## Factory
 
-`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids)` and `promoter()`.
+`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids, anchorService)` (the two-argument form leaves file-only anchors alone, the app should move off it), `promoter()`, `pendingEdits(dataSource, git, ids, clock)`, `exporter(dataSource, pendingEdits, lint, clock)` (`lint` is `ReviewLint::lint`, one exporter per app) and `anchorStatuses(dataSource, key)`.
 
 ## Submissions (FIX-9)
 
@@ -28,3 +28,48 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 - **One finding per file id per PR:** a resubmission, or a later review's submission of an earlier finding, keeps the key, origin and status.
 - **Merge:** reads the job's submissions from `finding_submission`, upserts by key and replaces each submitted finding's anchors and flow with the submission's. In the file means `OPEN` unless the user already decided. Submitted only stays a `DRAFT`. The `origin` column keeps the merge origin (`BOTH`, `FILE_ONLY`, `NOT_IN_FILE`), which `FindingQuery` reads as `FILE` or `SUBMISSION`.
 - **Introduced:** `FindingView.introduced` is empty when nothing said, as for a finding only in the file.
+
+## Pending edits (FIN-3, DESIGN §7.8)
+
+API in `dev.joao.skeptic.findings.edits`, start at `PendingEdits`. For APP-3:
+
+| Endpoint | Call | Refusal → status |
+|---|---|---|
+| `PATCH /api/findings/{key}` `accept` | `accept(key, FindingText, by)` | `EditOutcome.Refused.refusal()`: `NOT_FOUND` 404, `INVALID` 400, `CONFLICT` 409 |
+| `PATCH` `void` | `voidFinding(key, reason, by)` | as above |
+| `PATCH` `severity` | `changeSeverity(key, to, by)` | as above |
+| `PATCH` `text` | `editText(key, EditPayload.Text, by)` | as above |
+| `POST /api/prs/{n}/findings` | `add(pr, HumanFinding, by)` | as above |
+| undo | `undo(EditId, by)` | as above |
+| `Finding.pendingEdits` | `pending(pr)` or `pending(key)`, oldest first | |
+
+- **Text is the skill's fields (wave M2a review, X-1):** a human finding and an accepted draft carry `FindingText` (title, `Where`, `What`, `Failure`, `Rule`). A text edit carries any of those. `Failure` is required outside Nitpicks (R012). Each value is one line: refused with a line break (`\R`), a control character, a field marker such as `**Status:**` or `**Rule**`, an id of another PR, or an id this PR has no finding for (X-3, R3-4, R3-5). Limits: title 200, fields 2,000, void reason 1,000.
+- **Who takes what:** a finding in the file (`OPEN`, `REGRESSED`) takes void, severity and text. A draft the agent did not write takes accept, severity and text, and its edits wait until it is accepted. A human draft takes severity and text, and undoing its add removes it. A closed finding takes nothing.
+- **One pending edit per kind:** a new severity or text edit replaces the pending one (`REPLACED`, a text edit keeps the fields it does not change). A second accept or void is a conflict.
+- **Who and when:** every edit stores `by` and `createdAt`. Undo stores who and when it was closed. States: `PENDING`, `EXPORTED` (with the job), `UNDONE`, `REPLACED` (V5).
+- **An added finding** is a `HUMAN` `DRAFT` row with no file id, and its lines as a stated `PRIMARY` anchor at the commit given (the lines are read from git to hash the quoted text).
+
+## Export (FIN-3)
+
+API in `dev.joao.skeptic.findings.export`: `Exporter.export(ExportRequest.humanPass(pr, reviewFile, job))` → `ExportResult`, and `Exporter.refusal(pr, reviewFile)` for the UI's read-only flag.
+
+| Result | Meaning | Suggested status |
+|---|---|---|
+| `Exported(edits, newIds)` | promoted, edits marked exported by the job | 200 or job success |
+| `NothingPending(waiting)` | nothing to write. `waiting` counts edits of drafts nobody accepted | 409 or no-op |
+| `ReadOnly(errors)` | the file as it is fails the lint, so export is refused (DESIGN §7.8) | 409 with the lint errors |
+| `LintFailed(errors, raw)` | the exported file failed the lint, nothing written | 409 |
+| `Conflict(threeWayDiff)` | the file changed on disk during the export, nothing written | 409 |
+| `Refused(reasons)` | no file, a file for another PR, an edit the file no longer allows, a linter that could not run | 409 or 500 |
+
+- **Order:** under a per-PR lock held in the exporter, read the file once, lint it as it is, then apply text edits (`FieldEditor`, which replaces only the named fields, continuation lines included, and adds a missing one after the last field line), `insertFinding` for each added or accepted finding (ids allocated now from the file as read), `removeFinding` for each void, and `appendLogEntry` with a row for every id in `idsNeedingRows`. Closed ids keep their newest disposition, untouched open ones their status. Severity changes go through the log row, which writes the `Severity` line. Then lint against the file as read (`--previous`) and promote.
+- **Entry:** `### <today> - human pass @ <Reviewed at head> (skill <Skill version>) - <Verdict>`, never dated before the newest entry. Metadata is not changed.
+- **Store, in the promotion's transaction:** edits `EXPORTED` with the job, new file ids (a draft the agent numbered with the same id, which no file has, gives it up), statuses, severities and titles, and a merged `human` disposition per edited id. A refused promotion rolls it all back. An edit undone while the export ran makes it refuse.
+- **`human pass` and the real lint:** `review_lint.py` accepts the kind only after SKL-2. Unit tests lint with `DocumentedRulesLint`, the skill test proves the same export lints clean as a `re-review`, and the `human pass` real-lint case is `@Disabled("SKL-2")`.
+
+## Merge anchoring (FIN-3)
+
+- **Findings only in the file** are anchored before the transaction at the heads the metadata names (`Reviewed at head`, `Base SHA`): from their `Where` (derived anchors), or, when the `Where` is the one the last merge stored (`finding.merged_where`, V5, N2-2), by carrying the stored anchors with `remapAll`. A carried anchor that is lost is kept at its old commit with `finding_anchor.status = LOST`, read with `FindingsModule.anchorStatuses` (for OpenAPI `Anchor.drifted`).
+- **No guesses:** a `Where` longer than 2,000 characters or one that overflows the grammar gives no anchors (N2-1), as does a log entry head that is not in the clone (N2-3). An `InfrastructureException` from git loses that finding's anchors rather than failing the merge (N2-4).
+- **Current severity (R3-1):** the newest log row `Severity changed from X to Y` gives the severity, else the id letter, because `ReviewFileView` does not carry the `Severity` line.
+- **Origin:** a `HUMAN` finding stays `HUMAN` through later merges.

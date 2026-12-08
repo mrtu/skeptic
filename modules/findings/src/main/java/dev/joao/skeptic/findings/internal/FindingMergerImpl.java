@@ -1,11 +1,13 @@
 package dev.joao.skeptic.findings.internal;
 
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.AnchorInput;
 import dev.joao.skeptic.core.finding.FindingOrigin;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingFileId;
@@ -13,8 +15,21 @@ import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Introduced;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.findings.FindingMerger;
+import dev.joao.skeptic.findings.anchors.AnchorService;
+import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.anchors.DerivedAnchor;
+import dev.joao.skeptic.findings.anchors.Heads;
+import dev.joao.skeptic.findings.anchors.LocationResult;
+import dev.joao.skeptic.findings.anchors.RemappedAnchor;
+import dev.joao.skeptic.findings.anchors.WhereAnchors;
+import dev.joao.skeptic.reviewfile.DispositionRow;
 import dev.joao.skeptic.reviewfile.Finding;
+import dev.joao.skeptic.reviewfile.LogEntry;
+import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -28,25 +43,53 @@ import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Merges findings from review file and agent submissions per DESIGN §7.7 table. */
+/**
+ * Merges findings from review file and agent submissions per DESIGN §7.7 table.
+ *
+ * <p>With an {@link AnchorService}, a finding only in the file is anchored before the transaction, at the heads the
+ * file's metadata names ({@code Reviewed at head}, {@code Base SHA}): from its {@code Where} first, and when that gives
+ * nothing, by carrying the anchors it already had to those heads ({@link AnchorService#remapAll}), as a re-review does.
+ * A carried anchor that is lost is kept at its old commit with the status {@code LOST}. Git is read outside the
+ * transaction, so a diff never holds the app's only database connection (F5-2).
+ */
 public final class FindingMergerImpl implements FindingMerger {
+    /** A longer {@code Where} is not parsed: the grammar recurses per range (wave M2a review, N2-1). */
+    static final int MAX_WHERE = 2_000;
+
+    private static final Pattern SEVERITY_CHANGE = Pattern.compile("^\\s*Severity changed from \\w+ to (\\w+)");
     private static final Pattern WHERE_ENTRY = Pattern.compile("`?([^`:]+\\.java):(?:(\\d+)-(\\d+)|(\\d+))`?");
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final UlidGenerator ids;
+    private final Optional<AnchorService> anchoring;
 
+    /** A merger that leaves the anchors of findings only in the file as they are. */
     public FindingMergerImpl(JdbcClient jdbc, TransactionTemplate tx, UlidGenerator ids) {
+        this(jdbc, tx, ids, Optional.empty());
+    }
+
+    public FindingMergerImpl(
+            JdbcClient jdbc, TransactionTemplate tx, UlidGenerator ids, Optional<AnchorService> anchoring) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.ids = ids;
+        this.anchoring = anchoring;
     }
+
+    /**
+     * An anchor placed for a finding only in the file.
+     *
+     * @param quotedText the text of its lines, empty for a lost anchor kept at its old commit
+     */
+    private record Placed(AnchorRows.Stored stored, Optional<String> quotedText) {}
 
     /** A stored submission and the commits its anchors were checked at, absent on rows from before V3. */
     private record Stored(FindingSubmission submission, Optional<CommitSha> head, Optional<CommitSha> mergeBase) {}
 
     @Override
     public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job) {
+        Map<FindingFileId, List<Placed>> placed = anchorFileOnly(pr, file, job);
         return tx.execute(status -> {
             List<Stored> stored = jdbc
                     .sql("""
@@ -88,8 +131,10 @@ public final class FindingMergerImpl implements FindingMerger {
                     .forEach(e -> existingKeys.put(e.getKey(), e.getValue()));
 
             Map<FindingFileId, Finding> fileFindings = new LinkedHashMap<>();
+            Map<FindingFileId, String> wheres = new LinkedHashMap<>();
             for (Finding f : file.findings()) {
                 fileFindings.put(f.id(), f);
+                f.where().ifPresent(w -> wheres.put(f.id(), w));
             }
 
             Map<FindingFileId, FindingSubmission> submittedFindings = new LinkedHashMap<>();
@@ -102,6 +147,7 @@ public final class FindingMergerImpl implements FindingMerger {
             // Process findings in file order
             for (Finding fileFinding : file.findings()) {
                 FindingFileId id = fileFinding.id();
+                Severity severity = currentSeverity(fileFinding, file.logEntries());
                 FindingSubmission submission = submittedFindings.get(id);
                 FindingKey key = existingKeys.computeIfAbsent(id, unused -> FindingKey.of(ids.next()));
 
@@ -109,7 +155,7 @@ public final class FindingMergerImpl implements FindingMerger {
                     // BOTH: file text wins, submission anchors/flow, check mismatches
                     List<MismatchFlag> mismatches = new ArrayList<>();
 
-                    if (!fileFinding.severity().equals(submission.severity())) {
+                    if (severity != submission.severity()) {
                         mismatches.add(MismatchFlag.SEVERITY);
                     }
 
@@ -126,7 +172,7 @@ public final class FindingMergerImpl implements FindingMerger {
                             key,
                             id,
                             fileFinding.title(), // File wins
-                            fileFinding.severity(), // File wins
+                            severity, // File wins
                             Optional.of(submission.introduced()),
                             MergeOrigin.BOTH,
                             submission.anchors(), // Submission anchors
@@ -134,20 +180,18 @@ public final class FindingMergerImpl implements FindingMerger {
                             submission.flow(), // Submission flow
                             mismatches));
                 } else {
-                    // FILE_ONLY: no anchors yet, flow marked absent
-                    // Try to extract introduced from file if marked (future: parse What field)
-                    Optional<Introduced> introduced = Optional.empty(); // Unknown from file alone
-
+                    // FILE_ONLY: anchors placed before the transaction, flow absent, introduced unknown from the
+                    // file alone
                     results.add(new MergedFinding(
                             key,
                             id,
                             fileFinding.title(),
-                            fileFinding.severity(),
-                            introduced, // Unknown
+                            severity,
+                            Optional.empty(),
                             MergeOrigin.FILE_ONLY,
-                            List.of(), // No anchors
+                            inputs(placed.getOrDefault(id, List.of())),
                             FlowStatus.ABSENT,
-                            List.of(), // Flow absent
+                            List.of(),
                             List.of()));
                 }
             }
@@ -180,16 +224,18 @@ public final class FindingMergerImpl implements FindingMerger {
                 FindingStatus initial = inFile ? FindingStatus.OPEN : FindingStatus.DRAFT;
                 jdbc.sql("""
                                 INSERT INTO finding (
-                                    key, pr_number, file_id, letter, current_severity, title, introduced, origin, status
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    key, pr_number, file_id, letter, current_severity, title, introduced, origin, status,
+                                    merged_where
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 ON CONFLICT (key) DO UPDATE SET
                                     file_id = excluded.file_id,
                                     letter = excluded.letter,
                                     current_severity = excluded.current_severity,
                                     title = excluded.title,
                                     introduced = COALESCE(excluded.introduced, finding.introduced),
-                                    origin = excluded.origin,
-                                    status = CASE WHEN finding.status = 'DRAFT' THEN excluded.status ELSE finding.status END
+                                    origin = CASE WHEN finding.origin = 'HUMAN' THEN 'HUMAN' ELSE excluded.origin END,
+                                    status = CASE WHEN finding.status = 'DRAFT' THEN excluded.status ELSE finding.status END,
+                                    merged_where = excluded.merged_where
                                 """)
                         .param(merged.key().value())
                         .param(pr.value())
@@ -200,6 +246,7 @@ public final class FindingMergerImpl implements FindingMerger {
                         .param(merged.introduced().map(Introduced::name).orElse(null))
                         .param(merged.origin().name())
                         .param(initial.name())
+                        .param(inFile ? wheres.get(merged.fileId()) : null)
                         .update();
                 Stored submitted = byId.get(merged.fileId());
                 if (submitted != null
@@ -225,6 +272,13 @@ public final class FindingMergerImpl implements FindingMerger {
                             .param(merged.key().value())
                             .update();
                 }
+                List<Placed> anchors = placed.get(merged.fileId());
+                if (merged.origin() == MergeOrigin.FILE_ONLY && anchors != null) {
+                    AnchorRows.replaceAnchors(
+                            jdbc,
+                            merged.key(),
+                            anchors.stream().map(Placed::stored).toList());
+                }
             }
 
             // The job's dispositions count from now on: latestDispositions reads merged ones only (F9-4)
@@ -234,6 +288,195 @@ public final class FindingMergerImpl implements FindingMerger {
 
             return results;
         });
+    }
+
+    /**
+     * Anchors for the findings only in the file, keyed by file id, read from git before the transaction. A finding
+     * missing from the map keeps the anchors it has. Empty without an anchor service, or when the metadata does not
+     * name the head and base as full shas.
+     */
+    private Map<FindingFileId, List<Placed>> anchorFileOnly(PrNumber pr, ReviewFileView file, JobId job) {
+        Optional<Heads> heads = file.metadata().flatMap(FindingMergerImpl::heads);
+        if (anchoring.isEmpty() || heads.isEmpty()) {
+            return Map.of();
+        }
+        AnchorService service = anchoring.get();
+        Set<String> submitted = new HashSet<>(jdbc.sql("SELECT file_id FROM finding_submission WHERE job_id = ?")
+                .param(job.value())
+                .query(String.class)
+                .list());
+        Map<FindingFileId, List<Placed>> placed = new LinkedHashMap<>();
+        for (Finding finding : file.findings()) {
+            if (submitted.contains(finding.id().toString())) {
+                continue;
+            }
+            List<Anchor> had = storedAnchors(pr, finding.id());
+            // N2-2: a Where the last merge already anchored is carried, not read again at an older entry's head
+            boolean sameWhere = !had.isEmpty()
+                    && finding.where().isPresent()
+                    && finding.where().equals(mergedWhere(pr, finding.id()));
+            List<Placed> derived = sameWhere ? List.of() : derive(service, finding, file, heads.get());
+            if (!derived.isEmpty()) {
+                placed.put(finding.id(), derived);
+            } else if (!had.isEmpty()) {
+                placed.put(finding.id(), carry(service, finding.id(), had, heads.get()));
+            }
+        }
+        return placed;
+    }
+
+    /**
+     * Anchors from the finding's {@code Where}. None when the {@code Where} is too long to parse safely (N2-1), when
+     * its log entry's head is unknown, so old line numbers would land on the current head (N2-3), or when git fails
+     * (N2-4).
+     */
+    private static List<Placed> derive(AnchorService service, Finding finding, ReviewFileView file, Heads heads) {
+        if (finding.where().map(String::length).orElse(0) > MAX_WHERE) {
+            return List.of();
+        }
+        WhereAnchors where;
+        try {
+            where = service.anchorFromFile(finding, file, Optional.empty(), heads);
+        } catch (InfrastructureException | StackOverflowError gitOrGrammar) {
+            return List.of();
+        }
+        if (where.basis() == WhereAnchors.Basis.ENTRY_NOT_FOUND) {
+            return List.of();
+        }
+        return derived(where);
+    }
+
+    /** The finding's anchors carried to {@code heads}. A git failure loses them all, kept where they were (N2-4). */
+    private static List<Placed> carry(AnchorService service, FindingFileId id, List<Anchor> had, Heads heads) {
+        try {
+            return carried(service.remapAll(Map.of(id, had), heads).getOrDefault(id, List.of()));
+        } catch (InfrastructureException git) {
+            return had.stream()
+                    .map(a -> new Placed(new AnchorRows.Stored(a, Optional.of(AnchorStatus.LOST)), Optional.empty()))
+                    .toList();
+        }
+    }
+
+    private Optional<String> mergedWhere(PrNumber pr, FindingFileId id) {
+        return jdbc.sql("SELECT merged_where FROM finding WHERE pr_number = ? AND file_id = ?")
+                .param(pr.value())
+                .param(id.toString())
+                .query((rs, row) -> Optional.ofNullable(rs.getString("merged_where")))
+                .optional()
+                .flatMap(w -> w);
+    }
+
+    /**
+     * The severity the file gives a finding now: the newest log row that says {@code Severity changed from X to Y},
+     * which is how {@code ReviewFileEditor} records a change, else the id letter (wave M2a review, R3-1). The view
+     * does not carry the {@code Severity} line the editor also writes, and the two always agree.
+     */
+    static Severity currentSeverity(Finding finding, List<LogEntry> newestFirst) {
+        for (LogEntry entry : newestFirst) {
+            for (DispositionRow row : entry.dispositions()) {
+                if (!row.id().equals(finding.id())) {
+                    continue;
+                }
+                Matcher m = SEVERITY_CHANGE.matcher(row.rationale());
+                if (m.find()) {
+                    Optional<Severity> to = severityNamed(m.group(1));
+                    if (to.isPresent()) {
+                        return to.get();
+                    }
+                }
+            }
+        }
+        return finding.severity();
+    }
+
+    private static Optional<Severity> severityNamed(String word) {
+        return switch (word.toLowerCase(java.util.Locale.ROOT)) {
+            case "blocker" -> Optional.of(Severity.BLOCKER);
+            case "warning" -> Optional.of(Severity.WARNING);
+            case "suggestion" -> Optional.of(Severity.SUGGESTION);
+            case "nitpick", "nit" -> Optional.of(Severity.NIT);
+            default -> Optional.empty();
+        };
+    }
+
+    /** The heads the file was reviewed at, when its metadata names both as full shas. */
+    private static Optional<Heads> heads(Metadata metadata) {
+        try {
+            return metadata.baseSha()
+                    .map(base -> new Heads(CommitSha.of(metadata.reviewedAtHead()), CommitSha.of(base)));
+        } catch (IllegalArgumentException notASha) {
+            return Optional.empty();
+        }
+    }
+
+    /** The anchors {@code Where} placed at the current heads, marked with how they got there. */
+    private static List<Placed> derived(WhereAnchors where) {
+        List<Placed> out = new ArrayList<>();
+        for (LocationResult location : where.locations()) {
+            for (LocationResult.Placed p : location.lines()) {
+                Optional<AnchorStatus> status = switch (p.placement()) {
+                    case MAPPED -> Optional.of(AnchorStatus.MAPPED);
+                    case MOVED -> Optional.of(AnchorStatus.MOVED);
+                    case AT_HEAD, LOST, PAST_END -> Optional.empty();
+                };
+                p.anchor().ifPresent(a -> out.add(placed(a, status)));
+            }
+        }
+        return out;
+    }
+
+    /** Carried anchors at their new place, and lost ones kept where they were, marked lost. */
+    private static List<Placed> carried(List<RemappedAnchor> remapped) {
+        List<Placed> out = new ArrayList<>();
+        for (RemappedAnchor r : remapped) {
+            if (r.after().isPresent()) {
+                DerivedAnchor after = r.after().get();
+                boolean unmoved =
+                        after.anchor().commit().equals(r.before().commit()) && r.status() == AnchorStatus.MAPPED;
+                out.add(placed(after, unmoved ? Optional.empty() : Optional.of(r.status())));
+            } else {
+                out.add(new Placed(
+                        new AnchorRows.Stored(r.before(), Optional.of(AnchorStatus.LOST)), Optional.empty()));
+            }
+        }
+        return out;
+    }
+
+    private static Placed placed(DerivedAnchor anchor, Optional<AnchorStatus> status) {
+        return new Placed(new AnchorRows.Stored(anchor.anchor(), status), Optional.of(anchor.quotedText()));
+    }
+
+    /** The anchors a merged finding reports: those placed at the current heads, lost ones left out. */
+    private static List<AnchorInput> inputs(List<Placed> placed) {
+        List<AnchorInput> out = new ArrayList<>();
+        for (Placed p : placed) {
+            Anchor a = p.stored().anchor();
+            p.quotedText().ifPresent(text -> out.add(new AnchorInput(a.side(), a.path(), a.lines(), text, a.role())));
+        }
+        return out;
+    }
+
+    /** The anchors a finding of the PR already has, unless it is another job's live draft (F9-1). */
+    private List<Anchor> storedAnchors(PrNumber pr, FindingFileId id) {
+        return jdbc.sql("""
+                        SELECT a.commit_sha, a.path, a.side, a.line_start, a.line_end, a.quoted_sha256, a.role,
+                            a.derived
+                        FROM finding_anchor a JOIN finding f ON f.key = a.finding_key
+                        WHERE f.pr_number = ? AND f.file_id = ?
+                            AND NOT (f.origin = 'SUBMISSION' AND f.status = 'DRAFT')
+                        ORDER BY a.position
+                        """)
+                .param(pr.value())
+                .param(id.toString())
+                .query((rs, row) -> new Anchor(
+                        CommitSha.of(rs.getString("commit_sha")),
+                        RepoPath.of(rs.getString("path")),
+                        Side.valueOf(rs.getString("side")),
+                        LineRange.of(rs.getInt("line_start"), rs.getInt("line_end")),
+                        rs.getString("quoted_sha256"),
+                        AnchorRole.valueOf(rs.getString("role")),
+                        rs.getBoolean("derived")))
+                .list();
     }
 
     private boolean isPrimaryAnchorOutsideWhere(Finding fileFinding, FindingSubmission submission) {
