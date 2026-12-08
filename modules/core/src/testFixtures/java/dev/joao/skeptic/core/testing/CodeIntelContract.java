@@ -203,6 +203,7 @@ public abstract class CodeIntelContract {
         EntryPath path = intelWithLambda.pathsToEntryPoints(HEAD, s(HELPER), 5).getFirst();
         assertThat(path.steps())
                 .extracting(CallSite::caller, CallSite::callee)
-                .containsExactly(tuple(s(lambda), s(HELPER)), tuple(s(API), s(RUN)));
+                // From the entry point down, as EntryPath documents and oneShortestPathPerEntryPoint checks
+                .containsExactly(tuple(s(API), s(RUN)), tuple(s(lambda), s(HELPER)));
     }
 }
