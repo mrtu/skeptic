@@ -133,6 +133,37 @@ class ReviewInterruptTest {
         assertThat(flag(h.calls().get(1), "-p")).contains(ReviewHandler.INTERRUPTED_PROMPT);
     }
 
+    /**
+     * F9-2: the queue marks the job INTERRUPTED as it closes, before the handler returns. A shutdown that lands after
+     * the promotion doesn't stop the merge, so the review tells the queue its own outcome is reached and the job
+     * ends SUCCEEDED, as its run row says, not INTERRUPTED with nothing to resume.
+     */
+    @Test
+    void aShutdownAfterThePromotionLetsTheJobEndWithTheReviewsOwnOutcome() throws Exception {
+        JobId job = h.job();
+        ReviewContext context = new ReviewContext();
+        context.after("promote", context::shutDown);
+
+        h.handler().handle(job, "", context);
+
+        assertThat(context.isShuttingDown()).isTrue();
+        assertThat(context.hasReachedOutcome()).isTrue();
+        assertThat(h.runs.find(job).orElseThrow().status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(h.runs.find(job).orElseThrow().promotedPath()).contains(h.target());
+    }
+
+    @Test
+    void aShutdownBeforeTheRunEndsIsAnInterruptionTheQueueKeeps() throws Exception {
+        JobId job = h.job();
+        ReviewContext context = new ReviewContext();
+        context.after("prepare", context::shutDown);
+
+        h.handler().handle(job, "", context);
+
+        assertThat(context.hasReachedOutcome()).isFalse();
+        assertThat(h.runs.find(job).orElseThrow().status()).isEqualTo(JobStatus.INTERRUPTED);
+    }
+
     @Test
     void aCancelByTheUserIsACancelThatDoesNotResume() throws Exception {
         h.scenario("slow");

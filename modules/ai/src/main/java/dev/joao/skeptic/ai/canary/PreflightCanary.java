@@ -34,7 +34,7 @@ import java.util.Optional;
  * <p>The run directory should be built by the same {@code RunDirectoryBuilder} as review runs, so the
  * settings are the ones under test.
  */
-public final class PreflightCanary {
+public final class PreflightCanary implements AutoCloseable {
     /** A cheap model for the canary run. */
     public static final String DEFAULT_MODEL = "claude-haiku-5-5";
 
@@ -76,12 +76,20 @@ public final class PreflightCanary {
     }
 
     /**
-     * Runs the canary and records the result. A CLI whose version can't be read fails without a run, and so does a
-     * failed positive control.
+     * What a canary run came to.
+     *
+     * @param recorded false for a run stopped before its end with no escape seen (the app stopping, a cancel, the time
+     *     limit), which proves nothing and is not written to the ledger (F10-1)
+     */
+    public record Ran(PreflightResult result, boolean recorded) {}
+
+    /**
+     * Runs the canary and records the result, unless the run was stopped before its end with no escape seen. A CLI
+     * whose version can't be read fails without a run, and so does a failed positive control.
      *
      * @param budgetUsd {@code --max-budget-usd} for the canary run
      */
-    public PreflightResult run(RunDirectory directory, String model, String effort, BigDecimal budgetUsd)
+    public Ran run(RunDirectory directory, String model, String effort, BigDecimal budgetUsd)
             throws IOException, InterruptedException {
         String key = CliIdentity.preflightKey();
         Optional<String> version = CliIdentity.cliVersion(processes, settings.claudeExecutable(), settings.home());
@@ -105,8 +113,9 @@ public final class PreflightCanary {
         RunOutcome outcome = runner.run(new RunRequest(
                 directory, probe.prompt(), Optional.empty(), model, effort, budgetUsd, StartupExpectations.none(), 0));
         List<PreflightResult.Check> checks = new ArrayList<>(control);
-        checks.addAll(probe.evaluate(outcome));
-        return record(new PreflightResult(
+        List<PreflightResult.Check> evaluated = probe.evaluate(outcome);
+        checks.addAll(evaluated);
+        PreflightResult result = new PreflightResult(
                 version.get(),
                 key,
                 checks.stream().allMatch(PreflightResult.Check::passed),
@@ -114,11 +123,24 @@ public final class PreflightCanary {
                 outcome.status(),
                 // A killed run has no result event, so its cost is the streamed estimate
                 outcome.resultSubtype().isPresent() ? outcome.callCostUsd() : outcome.streamedCostEstimateUsd(),
-                clock.instant()));
+                clock.instant());
+        if (CanaryProbe.stoppedWithoutEscape(outcome, evaluated)) {
+            return new Ran(result, false);
+        }
+        return record(result);
     }
 
-    private PreflightResult record(PreflightResult result) throws IOException {
+    private Ran record(PreflightResult result) throws IOException {
         ledger.record(result);
-        return result;
+        return new Ran(result, true);
+    }
+
+    /**
+     * Stops a run in progress, which ends {@code CANCELLED} with {@code RUNNER_CLOSED} and is not recorded, and
+     * refuses new runs. For the app to call when it stops (F10-1).
+     */
+    @Override
+    public void close() {
+        runner.close();
     }
 }

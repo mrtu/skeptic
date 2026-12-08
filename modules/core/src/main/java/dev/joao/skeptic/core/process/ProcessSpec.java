@@ -17,10 +17,10 @@ import java.util.Optional;
  * @param openStdin for {@link ProcessRunner#start} only: leave stdin open so the caller can write to it,
  *     for long-lived request and response processes such as {@code git cat-file --batch}
  * @param stdoutFile if present, redirect stdout to this file instead of capturing it
- * @param timeout for {@link ProcessRunner#run}: the process group is terminated when it expires
+ * @param timeout for {@link ProcessRunner#run}: the process and its descendants are terminated when it expires
  * @param maxOutputBytes for {@link ProcessRunner#run}: the most bytes captured from each of stdout and stderr,
  *     {@link #DEFAULT_MAX_OUTPUT_BYTES} unless set. Once a stream would exceed it, the runner stops reading,
- *     terminates the process group and returns a result with {@link ProcessResult#truncated()} set, holding the
+ *     terminates the process and its descendants and returns a result with {@link ProcessResult#truncated()} set, holding the
  *     first {@code maxOutputBytes} bytes of each stream. Output of exactly this size is not truncated. Stdout
  *     redirected to a file is not capped. {@link ProcessRunner#start} ignores it: the caller reads the streams
  */

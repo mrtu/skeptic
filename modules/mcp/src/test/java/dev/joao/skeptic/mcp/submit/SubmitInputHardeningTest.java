@@ -346,6 +346,11 @@ class SubmitInputHardeningTest {
             public SubmissionResult submitHint(ReviewScope scope, HintSubmission submission) {
                 throw new AssertionError();
             }
+
+            @Override
+            public int discardDrafts(dev.joao.skeptic.core.job.JobId job) {
+                throw new AssertionError();
+            }
         };
         SubmitTools.register(r, rejectsFirst, f.proposals, f.git, f.git, f.mapper, false, new StoredCounts() {
             @Override
@@ -387,6 +392,11 @@ class SubmitInputHardeningTest {
                 return hints.incrementAndGet() == 1
                         ? new SubmissionResult.Rejected(java.util.List.of("sink says no"))
                         : new SubmissionResult.Accepted("k" + hints.get());
+            }
+
+            @Override
+            public int discardDrafts(dev.joao.skeptic.core.job.JobId job) {
+                throw new AssertionError();
             }
         };
         ToolRegistry r = new ToolRegistryImpl();

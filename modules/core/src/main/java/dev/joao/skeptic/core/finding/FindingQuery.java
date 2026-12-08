@@ -34,8 +34,9 @@ public interface FindingQuery {
     Map<FindingFileId, FindingView> pendingDecisions(PrNumber pr);
 
     /**
-     * Dispositions from the most recent review for a PR. Returns a map from finding file id to its
-     * disposition.
+     * Dispositions from the most recent review for a PR whose review file was merged. Returns a map from finding file
+     * id to its disposition. A disposition of a job that promoted nothing (cancelled, needs attention) never counts
+     * (F9-4).
      */
     Map<FindingFileId, Disposition> latestDispositions(PrNumber pr);
 }

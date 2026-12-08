@@ -90,7 +90,7 @@ final class ReviewHarness implements AutoCloseable {
     final RecordingJobEvents events = new RecordingJobEvents(clock);
     final InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
     final InMemoryFactsStore facts = new InMemoryFactsStore();
-    final RecordingTokens tokens = new RecordingTokens(TokenIssuers.inMemory(clock));
+    final RecordingTokens tokens = new RecordingTokens(TokenIssuers.inMemory());
     final Map<JobId, Job> jobs = new ConcurrentHashMap<>();
     final Map<String, String> env = new HashMap<>();
     final ProcessRunner processes = ProcessRunners.jdk();
@@ -371,6 +371,7 @@ final class ReviewHarness implements AutoCloseable {
                         new ReviewLint(repoRoot().resolve("fixtures/workflows/skill"), processes),
                         mergers.apply(FindingsModule.merger(db.dataSource(), ids)),
                         findings.query(),
+                        submissions,
                         FindingsModule.promoter(),
                         events,
                         processes,

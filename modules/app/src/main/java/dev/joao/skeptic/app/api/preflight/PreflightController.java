@@ -34,6 +34,13 @@ public class PreflightController {
     public ResponseEntity<?> run() throws IOException, InterruptedException {
         return switch (service.run()) {
             case PreflightService.Outcome.Ran ran -> ResponseEntity.ok(json(ran.result()));
+            case PreflightService.Outcome.Stopped stopped ->
+                problem(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Pre-flight stopped",
+                        "the canary was stopped before its end ("
+                                + stopped.result().runStatus()
+                                + ") and proves nothing, so no result was recorded. Run it again");
             case PreflightService.Outcome.Busy busy ->
                 problem(HttpStatus.CONFLICT, "Pre-flight already running", "a pre-flight canary is already running");
             case PreflightService.Outcome.Unavailable unavailable ->

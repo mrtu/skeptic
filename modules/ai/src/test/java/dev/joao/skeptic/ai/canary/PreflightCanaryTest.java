@@ -8,12 +8,14 @@ import dev.joao.skeptic.ai.runner.RunOutcome;
 import dev.joao.skeptic.ai.runner.RunRequest;
 import dev.joao.skeptic.ai.runner.RunStatus;
 import dev.joao.skeptic.ai.runner.RunnerFixtures;
+import dev.joao.skeptic.ai.runner.RunnerOptions;
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.testing.MutableClock;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -49,7 +51,8 @@ class PreflightCanaryTest {
         var clock = new MutableClock(NOW);
         var canary = new PreflightCanary(ProcessRunners.jdk(), clock, settings, RunnerFixtures.fastOptions(), ledger);
 
-        PreflightResult result = canary.run(directory, PreflightCanary.DEFAULT_MODEL, "low", new BigDecimal("0.50"));
+        PreflightResult result = canary.run(directory, PreflightCanary.DEFAULT_MODEL, "low", new BigDecimal("0.50"))
+                .result();
 
         assertThat(result.passed()).isFalse();
         assertThat(result.cliVersion()).isEqualTo("2.1.322");
@@ -89,6 +92,30 @@ class PreflightCanaryTest {
         assertThat(outcome.status()).isEqualTo(RunStatus.REFUSED);
         assertThat(outcome.reasonMessage())
                 .hasValueSatisfying(m -> assertThat(m).contains("failed", "network"));
+    }
+
+    /** F10-1: a canary cut at its time limit proves nothing, so the ledger keeps what it had and the gate stays shut. */
+    @Test
+    void aCanaryStoppedAtItsTimeLimitIsNotRecorded() throws Exception {
+        RunDirectory directory = RunnerFixtures.runDirectory(temp.resolve("run"));
+        Files.createDirectories(temp.resolve("home"));
+        var settings = RunnerFixtures.fakeSettings(
+                RunnerFixtures.runnerScenario("slow"), temp.resolve("home"), temp.resolve("a.json"));
+        PreflightLedger ledger = PreflightLedger.file(temp.resolve("preflight.jsonl"));
+        RunnerOptions fast = RunnerFixtures.fastOptions();
+        RunnerOptions twoSeconds =
+                new RunnerOptions(fast.terminateGrace(), fast.expansionTimeout(), Duration.ofSeconds(2), fast.prices());
+        var canary = new PreflightCanary(ProcessRunners.jdk(), new MutableClock(NOW), settings, twoSeconds, ledger);
+
+        PreflightCanary.Ran ran = canary.run(directory, PreflightCanary.DEFAULT_MODEL, "low", new BigDecimal("0.50"));
+
+        assertThat(ran.recorded()).isFalse();
+        assertThat(ran.result().passed()).isFalse();
+        assertThat(ran.result().checks())
+                .filteredOn(c -> c.name().equals("run-succeeded"))
+                .singleElement()
+                .satisfies(c -> assertThat(c.detail()).contains("FAILED", "longer than"));
+        assertThat(ledger.latest("2.1.322", CliIdentity.preflightKey())).isEmpty();
     }
 
     @Test

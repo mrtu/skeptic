@@ -186,6 +186,26 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
     }
 
     @Override
+    public int discardDrafts(JobId job) {
+        return tx.execute(status -> {
+            String drafts = """
+                    SELECT f.key FROM finding f
+                    WHERE f.origin = 'SUBMISSION' AND f.status = 'DRAFT'
+                        AND f.key IN (SELECT finding_key FROM finding_submission WHERE job_id = ?)
+                    """;
+            jdbc.sql("DELETE FROM finding_anchor WHERE finding_key IN (" + drafts + ")")
+                    .param(job.value())
+                    .update();
+            jdbc.sql("DELETE FROM finding_flow WHERE finding_key IN (" + drafts + ")")
+                    .param(job.value())
+                    .update();
+            return jdbc.sql("DELETE FROM finding WHERE key IN (" + drafts + ")")
+                    .param(job.value())
+                    .update();
+        });
+    }
+
+    @Override
     public List<FindingSubmission> submissions(JobId job) {
         return jdbc.sql("SELECT submission_json FROM finding_submission WHERE job_id = ? ORDER BY position")
                 .param(job.value())
@@ -347,7 +367,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
     public Map<FindingFileId, Disposition> latestDispositions(PrNumber pr) {
         return jdbc
                 .sql("SELECT d.file_id, d.disposition FROM disposition d "
-                        + "WHERE d.file_id LIKE ? || '-%' "
+                        + "WHERE d.file_id LIKE ? || '-%' AND d.merged = 1 "
                         + "ORDER BY d.job_id DESC")
                 .param(pr.value())
                 .query((rs, rowNum) -> {

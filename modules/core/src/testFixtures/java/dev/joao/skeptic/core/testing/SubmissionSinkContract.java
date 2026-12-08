@@ -165,6 +165,47 @@ public abstract class SubmissionSinkContract {
     }
 
     @Test
+    void aJobThatEndsWithoutPromotingLeavesNoDraftButItsSubmissionsStayRecorded() {
+        FindingSubmission w1 = finding(W1, Introduced.INTRODUCED, primary(3, "  long b;"));
+        FindingSubmission b1 = finding(B1, Introduced.PRE_EXISTING, primary(1, "class Svc {"));
+        findings.sink().submitFinding(scope, w1);
+        ReviewScope other =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of());
+        FindingFileId w2 = new FindingFileId(PR, Severity.WARNING, 2);
+        SubmissionResult othersDraft =
+                findings.sink().submitFinding(other, finding(w2, Introduced.INTRODUCED, primary(3, "  long b;")));
+
+        assertThat(findings.sink().discardDrafts(scope.job())).isEqualTo(1);
+
+        assertThat(findings.query().findings(PR))
+                .as("only the other job's draft is left")
+                .extracting(FindingView::key)
+                .containsExactly(FindingKey.of(((SubmissionResult.Accepted) othersDraft).key()));
+        assertThat(findings.query().submissions(scope.job())).containsExactly(w1);
+        assertThat(findings.sink().discardDrafts(scope.job())).isZero();
+        // The job submits again after the discard, as a resumed job would: its draft shows again
+        findings.sink().submitFinding(scope, b1);
+        assertThat(findings.query().findings(PR)).hasSize(2);
+    }
+
+    @Test
+    void discardingAJobsDraftsLeavesAFindingAReviewMerged() {
+        SubmissionResult first =
+                findings.sink().submitFinding(scope, finding(B1, Introduced.PRE_EXISTING, primary(1, "class Svc {")));
+        FindingKey key = FindingKey.of(((SubmissionResult.Accepted) first).key());
+        merge(findings, key);
+        FindingView merged = findings.query().finding(key).orElseThrow();
+        ReviewScope rereview =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of(B1));
+        findings.sink().submitFinding(rereview, finding(B1, Introduced.INTRODUCED, primary(3, "  long b;")));
+
+        assertThat(findings.sink().discardDrafts(rereview.job())).isZero();
+        assertThat(findings.sink().discardDrafts(scope.job())).isZero();
+
+        assertThat(findings.query().finding(key)).contains(merged);
+    }
+
+    @Test
     void aJobMaySubmitAtMostTheCapOfFindingIdsAndHints() {
         for (int n = 1; n <= SubmissionSink.MAX_FINDINGS_PER_JOB; n++) {
             assertThat(findings.sink()

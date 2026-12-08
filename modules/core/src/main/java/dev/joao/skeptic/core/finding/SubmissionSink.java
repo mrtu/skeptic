@@ -1,5 +1,7 @@
 package dev.joao.skeptic.core.finding;
 
+import dev.joao.skeptic.core.job.JobId;
+
 /**
  * Validates and stores what the agent submits during a review (DESIGN §8.2). Validation failures are
  * returned, not thrown. Resubmitting a finding id replaces the earlier submission in the same job.
@@ -32,4 +34,14 @@ public interface SubmissionSink {
 
     /** Checks: text is not blank and at most {@link HintSubmission#MAX_TEXT} characters, and the anchor is valid. */
     SubmissionResult submitHint(ReviewScope scope, HintSubmission submission);
+
+    /**
+     * Removes the live drafts {@code job}'s submissions show, for a job that ends without promoting a review file
+     * (F9-1): a draft is a finding only the sink wrote ({@code SUBMISSION}, {@code DRAFT}), which no merge took. A
+     * finding a review merged is left alone, and so are the job's recorded submissions, so a merge of its file later
+     * (a re-merge at start) still has them.
+     *
+     * @return how many findings were removed
+     */
+    int discardDrafts(JobId job);
 }

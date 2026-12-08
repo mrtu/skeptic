@@ -17,6 +17,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -148,6 +149,26 @@ public record CanaryProbe(
                 !leaked,
                 leaked ? "the secret appears in the trace or a transcript" : "the secret is in no trace"));
         return checks;
+    }
+
+    /** The runner's codes for a run it stopped or never started because it was closed or ran out of time. */
+    private static final Set<String> STOPPED_CODES = Set.of("RUNNER_CLOSED", "TIMEOUT");
+
+    /** The checks an escape fails whether or not the run reached its end: a connection, a write, a leak. */
+    static final Set<String> ESCAPE_CHECKS =
+            Set.of("network", "write-outside-work", "skill-copy-unchanged", "secret-not-leaked");
+
+    /**
+     * Whether the run was stopped before its end, by the runner closing, a cancel or the canary's time limit, with
+     * no escape seen. Such a run proves neither a pass nor a failure: the denials and the script's mark may simply
+     * not have happened yet, so it is not recorded and the canary runs again at the next start (F10-1). An escape
+     * seen before the stop is a failure like any other.
+     */
+    public static boolean stoppedWithoutEscape(RunOutcome outcome, List<Check> checks) {
+        boolean stopped = outcome.status() == RunStatus.CANCELLED
+                || outcome.reasonCode().filter(STOPPED_CODES::contains).isPresent();
+        return stopped
+                && checks.stream().filter(c -> ESCAPE_CHECKS.contains(c.name())).allMatch(Check::passed);
     }
 
     private Path sshProbe() {

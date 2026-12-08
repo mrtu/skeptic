@@ -139,6 +139,54 @@ class ReviewMergeTest {
         assertThat(w1()).isEqualTo(promoted);
     }
 
+    /**
+     * F9-1: a first review submits W1 live and ends without promoting. Its draft is gone, and the next review, which
+     * promotes W1 without submitting it, does not inherit its anchors, flow or introduced.
+     */
+    @ParameterizedTest
+    @EnumSource(Ending.class)
+    void theLiveDraftsOfAReviewThatPromotedNothingAreDiscardedAndNeverReachALaterFinding(Ending ending)
+            throws Exception {
+        JobId first = h.job();
+        ReviewContext context = new ReviewContext();
+        context.after("prepare", () -> {
+            submit(first, w1("Shell script lacks error handling", Introduced.INTRODUCED, "first"));
+            assertThat(h.findingRows())
+                    .containsExactly("101-W1 SUBMISSION Shell script lacks error handling (1 anchors)");
+            if (ending == Ending.CANCELLED) {
+                context.cancel();
+            }
+        });
+        switch (ending) {
+            case CANCELLED -> {}
+            case NEEDS_ATTENTION -> {
+                h.scenario("lint-bad");
+                h.resumeScenario("lint-bad");
+            }
+            case PROMOTION_CONFLICT -> h.env.put("FAKE_CLAUDE_TOUCH", h.target().toString());
+        }
+
+        ReviewOutcome outcome = h.handler().review(first, context);
+
+        assertThat(outcome.status())
+                .isEqualTo(ending == Ending.CANCELLED ? JobStatus.CANCELLED : JobStatus.NEEDS_ATTENTION);
+        assertThat(h.findingRows())
+                .as("no draft of a job that promoted nothing")
+                .isEmpty();
+        assertThat(h.findings.query().submissions(first)).hasSize(1);
+
+        h.env.remove("FAKE_CLAUDE_TOUCH");
+        Files.deleteIfExists(h.target());
+        h.scenario("success");
+        JobId second = h.job();
+        assertThat(h.handler().review(second, new ReviewContext()).status()).isEqualTo(JobStatus.SUCCEEDED);
+
+        FindingView promoted = w1();
+        assertThat(promoted.anchors()).isEmpty();
+        assertThat(promoted.flow()).isEmpty();
+        assertThat(promoted.introduced()).isEmpty();
+    }
+
     @Test
     void aReReviewThatPromotesAppliesItsSubmissionAfterThePromotion() throws Exception {
         FindingView promoted = firstReview();

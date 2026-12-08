@@ -198,6 +198,22 @@ class RealGitObjectsGrepTest {
                             GrepFailedException.class,
                             e -> assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.FAILED));
         }
+        // git compiles each line of a multi-line pattern on its own and names the bad line only (F7-1)
+        String multiLine = "fatal: -e option, '*y': repetition-operator operand invalid\n";
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, multiLine)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, "x\n*y", "**", 10))
+                    .isInstanceOfSatisfying(GrepFailedException.class, e -> {
+                        assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.INVALID_PATTERN);
+                        assertThat(e.detail()).isEqualTo("repetition-operator operand invalid");
+                    });
+        }
+        try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, multiLine)), dir)) {
+            assertThatThrownBy(() -> objects.grep(COMMIT, "x\n*yz", "**", 10))
+                    .as("a line the pattern doesn't have")
+                    .isInstanceOfSatisfying(
+                            GrepFailedException.class,
+                            e -> assertThat(e.reason()).isEqualTo(GrepFailedException.Reason.FAILED));
+        }
         String magic = "fatal: Invalid pathspec magic 'bad' in ':(bad)x'\n";
         try (RealGitObjects objects = new RealGitObjects(new OneProcess(new FinishedGrep("", 128, magic)), dir)) {
             assertThatThrownBy(() -> objects.grep(COMMIT, "hit", ":(bad)x", 10))

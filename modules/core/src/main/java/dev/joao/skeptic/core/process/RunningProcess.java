@@ -29,7 +29,7 @@ public interface RunningProcess {
     boolean isAlive();
 
     /**
-     * Sends SIGTERM to the whole process group, then SIGKILL if it is still alive after {@code grace}
+     * Sends SIGTERM to the process and every descendant, then SIGKILL to each still alive after {@code grace}
      * (DESIGN §5.5). Returns once the process has exited.
      */
     void terminate(Duration grace) throws InterruptedException;

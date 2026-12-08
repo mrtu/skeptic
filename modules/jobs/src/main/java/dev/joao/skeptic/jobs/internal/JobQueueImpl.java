@@ -69,6 +69,7 @@ public final class JobQueueImpl implements JobQueue {
     private static final BigDecimal MAX_PER_CALL = BigDecimal.TEN;
     private static final Set<JobStatus> LIVE = Set.of(JobStatus.QUEUED, JobStatus.RUNNING);
     private static final Set<JobStatus> RUNNING_ONLY = Set.of(JobStatus.RUNNING);
+    private static final Set<JobStatus> RUNNING_OR_INTERRUPTED = Set.of(JobStatus.RUNNING, JobStatus.INTERRUPTED);
 
     private static final Logger log = LoggerFactory.getLogger(JobQueueImpl.class);
 
@@ -569,10 +570,10 @@ public final class JobQueueImpl implements JobQueue {
                 if (!claimed.context().isCancelled()) {
                     handler.handle(job.id(), job.params(), claimed.context());
                 }
-                end(job.id(), JobStatus.SUCCEEDED, Optional.empty());
+                end(job.id(), JobStatus.SUCCEEDED, Optional.empty(), endsFrom(claimed.context()));
             } catch (JobOutcomeException e) {
                 JobOutcome outcome = e.outcome();
-                end(job.id(), outcome.status(), Optional.of(outcome.reason()));
+                end(job.id(), outcome.status(), Optional.of(outcome.reason()), endsFrom(claimed.context()));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 end(job.id(), JobStatus.INTERRUPTED, Optional.of("interrupted"));
@@ -601,10 +602,23 @@ public final class JobQueueImpl implements JobQueue {
 
     /** Ends a RUNNING job. A job that was cancelled or interrupted meanwhile keeps that status. */
     private void end(JobId id, JobStatus status, Optional<String> error) {
+        end(id, status, error, RUNNING_ONLY);
+    }
+
+    /**
+     * The statuses a handler's own ending replaces: RUNNING, and INTERRUPTED too once the handler said it reached an
+     * outcome of its own (F9-2). A user's CANCELLED is never replaced.
+     */
+    private static Set<JobStatus> endsFrom(JobContextImpl context) {
+        return context.hasReachedOutcome() ? RUNNING_OR_INTERRUPTED : RUNNING_ONLY;
+    }
+
+    /** Ends a job that is in one of {@code from}. */
+    private void end(JobId id, JobStatus status, Optional<String> error, Set<JobStatus> from) {
         String summary = status == JobStatus.SUCCEEDED
                 ? "Job completed successfully"
                 : "Job " + JobOutcome.eventType(status) + ": " + error.orElse("");
-        if (transition(id, RUNNING_ONLY, status, error, summary)) {
+        if (transition(id, from, status, error, summary)) {
             if (status == JobStatus.SUCCEEDED) {
                 log.info("Job {} succeeded", id);
             } else {

@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Primary;
 /**
  * Fakes for the ports {@code McpWiring} takes by type, with two PRs: A (#1, head commit {@code a}, file
  * {@code only-in-a.txt}) and B (#2, head commit {@code b}, file {@code only-in-b.txt}). Primary, so they win over the
- * real beans of APP-2's wiring classes. The clock is a {@link MutableClock}, so tests can expire tokens.
+ * real beans of APP-2's wiring classes. The clock is a {@link MutableClock}. Tokens expire on a monotonic source, not on it (X4-1).
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class McpTestBeans {

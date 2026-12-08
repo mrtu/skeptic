@@ -241,6 +241,18 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     }
 
     @Override
+    public synchronized int discardDrafts(JobId job) {
+        var ids = submissions.getOrDefault(job, Map.of()).keySet();
+        List<FindingKey> drafts = findings.values().stream()
+                .filter(f -> f.origin() == FindingOrigin.SUBMISSION && f.status() == FindingStatus.DRAFT)
+                .filter(f -> f.fileId().isPresent() && ids.contains(f.fileId().get()))
+                .map(FindingView::key)
+                .toList();
+        drafts.forEach(findings::remove);
+        return drafts.size();
+    }
+
+    @Override
     public synchronized List<FindingSubmission> submissions(JobId job) {
         return List.copyOf(submissions.getOrDefault(job, Map.of()).values());
     }

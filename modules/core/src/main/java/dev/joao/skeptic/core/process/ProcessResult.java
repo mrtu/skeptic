@@ -9,7 +9,7 @@ import java.time.Duration;
  * @param exitCode the exit status. A process killed by a signal reports {@code 128 + signal}
  * @param timedOut true when the runner terminated the process because its timeout expired
  * @param truncated true when a captured stream exceeded {@link ProcessSpec#maxOutputBytes()}: the runner stopped
- *     reading and terminated the process group, and {@code stdout} and {@code stderr} hold only the first
+ *     reading and terminated the process and its descendants, and {@code stdout} and {@code stderr} hold only the first
  *     {@code maxOutputBytes} bytes of each. A truncated result never {@link #succeeded()}
  */
 public record ProcessResult(

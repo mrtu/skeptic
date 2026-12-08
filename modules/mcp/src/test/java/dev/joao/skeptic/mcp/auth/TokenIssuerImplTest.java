@@ -6,17 +6,18 @@ import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
-import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.mcp.internal.auth.TokenIssuerImpl;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 /** Tests for token issuing, validation, expiry and revocation. */
 class TokenIssuerImplTest {
-    private final MutableClock clock = new MutableClock(Instant.parse("2024-01-01T00:00:00Z"));
-    private final TokenIssuer issuer = new TokenIssuerImpl(clock);
+    // A monotonic source near the end of the long range, so a wrap past Long.MAX_VALUE is covered too
+    private final AtomicLong nanos =
+            new AtomicLong(Long.MAX_VALUE - Duration.ofMinutes(10).toNanos());
+    private final TokenIssuer issuer = new TokenIssuerImpl(nanos::get);
 
     @Test
     void issueCreatesValidToken() {
@@ -50,7 +51,7 @@ class TokenIssuerImplTest {
         ReviewScope scope = createScope(1);
         BearerToken token = issuer.issue(scope, Duration.ofMinutes(30));
 
-        clock.advance(Duration.ofMinutes(31));
+        advance(Duration.ofMinutes(31));
 
         var result = issuer.validate(token);
         assertFalse(result.isPresent(), "Expired token should be rejected");
@@ -75,6 +76,32 @@ class TokenIssuerImplTest {
         String str = token.toString();
         assertEquals("[REDACTED]", str);
         assertFalse(str.contains(token.value()));
+    }
+
+    @Test
+    void aTokenIsValidUpToItsValidityOnTheMonotonicSourceAndNotAfter() {
+        ReviewScope scope = createScope(1);
+        BearerToken token = issuer.issue(scope, Duration.ofMinutes(30));
+
+        // The source wraps past Long.MAX_VALUE on the way: only differences count
+        advance(Duration.ofMinutes(30));
+        assertTrue(issuer.validate(token).isPresent(), "valid at its last nanosecond");
+
+        advance(Duration.ofNanos(1));
+        assertFalse(issuer.validate(token).isPresent(), "expired one nanosecond later");
+    }
+
+    @Test
+    void aValidityTooLongToCountInNanosecondsNeverExpires() {
+        BearerToken token = issuer.issue(createScope(1), Duration.ofDays(365 * 1000L));
+
+        advance(Duration.ofDays(365 * 200L));
+
+        assertTrue(issuer.validate(token).isPresent());
+    }
+
+    private void advance(Duration by) {
+        nanos.addAndGet(by.toNanos());
     }
 
     private ReviewScope createScope(int pr) {

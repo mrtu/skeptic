@@ -54,13 +54,56 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
 
     @Override
     public Optional<byte[]> blob(CommitSha commit, RepoPath path) {
-        return batch.blob(commit.hex() + ":" + path.value());
+        String rev = commit.hex() + ":" + path.value();
+        if (!fitsOneLine(rev)) {
+            ProcessResult result = catFile("blob", rev);
+            return result.succeeded() ? Optional.of(result.stdout()) : Optional.empty();
+        }
+        return batch.blob(rev);
     }
 
     /** From a long-lived {@code git cat-file --batch-check}, which reads object headers only. */
     @Override
     public OptionalLong blobSize(CommitSha commit, RepoPath path) {
-        return sizes.size(commit.hex() + ":" + path.value());
+        String rev = commit.hex() + ":" + path.value();
+        if (!fitsOneLine(rev)) {
+            ProcessResult type = catFile("-t", rev);
+            if (!type.succeeded() || !type.stdoutText().strip().equals("blob")) {
+                return OptionalLong.empty();
+            }
+            ProcessResult size = catFile("-s", rev);
+            String digits = size.stdoutText().strip();
+            return size.succeeded() && digits.matches("[0-9]{1,18}")
+                    ? OptionalLong.of(Long.parseLong(digits))
+                    : OptionalLong.empty();
+        }
+        return sizes.size(rev);
+    }
+
+    /**
+     * Whether the batch protocol, one request per line, can carry {@code rev}. A path git stores may hold a newline
+     * or a carriage return, which is a valid {@link RepoPath} (F7-2): such a name is read by a one-off
+     * {@code git cat-file}, where it is one argument.
+     */
+    private static boolean fitsOneLine(String rev) {
+        return rev.indexOf('\n') < 0 && rev.indexOf('\r') < 0;
+    }
+
+    /**
+     * A one-off {@code git cat-file <option> <rev>}. A missing object exits non-zero. A result cut at the output cap
+     * or by the timeout is a failure of git, not a missing file.
+     */
+    private ProcessResult catFile(String option, String rev) {
+        ProcessResult result = runner.run(ProcessSpec.of("git", "cat-file", option, rev)
+                .in(repoPath)
+                .env(GitEnv.secure())
+                .cleanEnvironment()
+                .timeout(Duration.ofSeconds(30))
+                .build());
+        if (result.timedOut() || result.truncated()) {
+            throw new InfrastructureException("git cat-file " + option + " did not finish in " + repoPath);
+        }
+        return result;
     }
 
     @Override
@@ -327,9 +370,18 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
     /** git's regex error: {@code fatal: -e option, '<pattern>': <reason>} (older gits say "command line"). */
     private static GrepFailedException grepFailure(int exit, String pattern, String stderr) {
         String first = stderr.lines().findFirst().orElse("");
+        // git compiles each line of a multi-line pattern on its own and quotes only the line it refused (F7-1), so
+        // the whole pattern and each of its lines are accepted, and nothing else
+        List<String> quoted = new ArrayList<>();
+        quoted.add(pattern);
+        pattern.lines().forEach(quoted::add);
         for (String where : List.of("-e option, ", "command line, ")) {
-            String prefix = "fatal: " + where + "'" + pattern + "': ";
-            if (stderr.startsWith(prefix)) {
+            Optional<String> matched = quoted.stream()
+                    .map(q -> "fatal: " + where + "'" + q + "': ")
+                    .filter(stderr::startsWith)
+                    .findFirst();
+            if (matched.isPresent()) {
+                String prefix = matched.get();
                 String reason = stderr.substring(prefix.length())
                         .lines()
                         .findFirst()

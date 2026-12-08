@@ -380,6 +380,27 @@ class ReviewHandlerTest {
         assertThat(h.eventTypes(job)).contains("flagged-denials");
     }
 
+    /** F9-5: the daily cleanup may delete an old budget-exceeded run's directory, and the resume then says why. */
+    @Test
+    void aResumeWhoseRunDirectoryIsGoneFailsWithItsOwnCodeAndStartsNothing() throws Exception {
+        h.scenario("budget-exceeded");
+        h.resumeScenario("resume");
+        JobId job = h.job();
+        ReviewHandler handler = h.handler();
+        assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+        dev.joao.skeptic.workflows.internal.review.ReviewFiles.deleteTree(h.runDir(job));
+
+        ReviewOutcome resumed = handler.review(job, new ReviewContext(new BigDecimal("29.5")));
+
+        assertThat(resumed.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(resumed.reasonCode()).contains("RUN_DIRECTORY_GONE");
+        assertThat(resumed.reason())
+                .hasValueSatisfying(r -> assertThat(r).contains(h.runDir(job).toString()));
+        assertThat(h.calls()).hasSize(1);
+        assertThat(h.tokens.issued).hasSize(1);
+        assertThat(h.runs.find(job).orElseThrow().status()).isEqualTo(JobStatus.FAILED);
+    }
+
     @Test
     void budgetExceededIsResumableAndResumesToSuccess() throws Exception {
         h.scenario("budget-exceeded");

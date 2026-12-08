@@ -35,7 +35,8 @@ final class TokenScopingTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final MutableClock clock = new MutableClock();
-    private final TokenIssuer issuer = TokenIssuers.inMemory(clock);
+    private final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+    private final TokenIssuer issuer = TokenIssuers.inMemory(nanos::get);
     private final InMemoryGit git = InMemoryGit.of(new RepoSpec(
             List.of(
                     new RepoSpec.CommitSpec("a", List.of(), Map.of("only-in-a.txt", "secret of A\n"), Map.of()),
@@ -93,7 +94,7 @@ final class TokenScopingTest {
 
         issuer.revoke(revoked);
         issuer.revokeAll(scopeB);
-        clock.advance(Duration.ofMinutes(5).plusSeconds(1));
+        nanos.addAndGet(Duration.ofMinutes(5).plusSeconds(1).toNanos());
 
         assertThat(issuer.validate(expiring)).isEmpty();
         assertThat(issuer.validate(revoked)).isEmpty();

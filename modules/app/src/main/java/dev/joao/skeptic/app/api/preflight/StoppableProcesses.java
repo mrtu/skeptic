@@ -12,7 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * A {@link ProcessRunner} that remembers the long-running processes it started and terminates those still alive on
- * {@link #close()}, then refuses to start more. The pre-flight canary builds its own {@code ClaudeRunner}, which no
+ * {@link #close()}, then refuses to start more (short commands still run, F10-2). The pre-flight canary builds its own {@code ClaudeRunner}, which no
  * {@code ProcessOwner} can reach, so its {@code claude} is stopped through the runner it was given (F6-2).
  */
 @Slf4j
@@ -28,11 +28,12 @@ final class StoppableProcesses implements ProcessRunner, AutoCloseable {
         this.grace = grace;
     }
 
+    /**
+     * Runs a short command, also after {@link #close()}: it ends by its own timeout, and a run that is being stopped
+     * needs {@code ps}, {@code lsof} and {@code kill} for its leftover sweep (F10-2). Only {@link #start} is refused.
+     */
     @Override
     public ProcessResult run(ProcessSpec spec) {
-        synchronized (started) {
-            refuseIfClosed(spec);
-        }
         return delegate.run(spec);
     }
 

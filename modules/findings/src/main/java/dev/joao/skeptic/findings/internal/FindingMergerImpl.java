@@ -1,6 +1,7 @@
 package dev.joao.skeptic.findings.internal;
 
 import dev.joao.skeptic.core.finding.AnchorInput;
+import dev.joao.skeptic.core.finding.FindingOrigin;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingSubmission;
 import dev.joao.skeptic.core.id.UlidGenerator;
@@ -16,10 +17,12 @@ import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -64,19 +67,25 @@ public final class FindingMergerImpl implements FindingMerger {
             Map<FindingFileId, Stored> byId = new LinkedHashMap<>();
             stored.forEach(s -> byId.put(s.submission().id(), s));
 
-            // Load existing keys for this PR
-            Map<FindingFileId, FindingKey> existingKeys = jdbc
-                    .sql("SELECT file_id, key FROM finding WHERE pr_number = ?")
+            // Load existing keys for this PR, and which of them are live drafts: rows only the sink wrote, which no
+            // merge took. One this job didn't submit was left by another job that promoted nothing (F9-1)
+            Map<FindingFileId, FindingKey> existingKeys = new LinkedHashMap<>();
+            Set<FindingKey> liveDrafts = new HashSet<>();
+            jdbc
+                    .sql("SELECT file_id, key, origin, status FROM finding WHERE pr_number = ? AND file_id IS NOT NULL")
                     .param(pr.value())
                     .query((rs, rowNum) -> {
-                        String fileIdStr = rs.getString("file_id");
-                        String keyStr = rs.getString("key");
-                        return FindingFileId.parse(fileIdStr).map(id -> Map.entry(id, FindingKey.of(keyStr)));
+                        FindingKey key = FindingKey.of(rs.getString("key"));
+                        if (FindingOrigin.SUBMISSION.name().equals(rs.getString("origin"))
+                                && FindingStatus.DRAFT.name().equals(rs.getString("status"))) {
+                            liveDrafts.add(key);
+                        }
+                        return FindingFileId.parse(rs.getString("file_id")).map(id -> Map.entry(id, key));
                     })
                     .list()
                     .stream()
                     .flatMap(Optional::stream)
-                    .collect(LinkedHashMap::new, (map, e) -> map.put(e.getKey(), e.getValue()), LinkedHashMap::putAll);
+                    .forEach(e -> existingKeys.put(e.getKey(), e.getValue()));
 
             Map<FindingFileId, Finding> fileFindings = new LinkedHashMap<>();
             for (Finding f : file.findings()) {
@@ -203,8 +212,25 @@ public final class FindingMergerImpl implements FindingMerger {
                             submitted.submission(),
                             submitted.head().get(),
                             submitted.mergeBase().get());
+                } else if (merged.origin() == MergeOrigin.FILE_ONLY && liveDrafts.contains(merged.key())) {
+                    // Another job's live draft: its anchors, flow and introduced were checked at that job's head and
+                    // were never promoted, so the finding has only what the file says (F9-1)
+                    jdbc.sql("UPDATE finding SET introduced = NULL WHERE key = ?")
+                            .param(merged.key().value())
+                            .update();
+                    jdbc.sql("DELETE FROM finding_anchor WHERE finding_key = ?")
+                            .param(merged.key().value())
+                            .update();
+                    jdbc.sql("DELETE FROM finding_flow WHERE finding_key = ?")
+                            .param(merged.key().value())
+                            .update();
                 }
             }
+
+            // The job's dispositions count from now on: latestDispositions reads merged ones only (F9-4)
+            jdbc.sql("UPDATE disposition SET merged = 1 WHERE job_id = ?")
+                    .param(job.value())
+                    .update();
 
             return results;
         });

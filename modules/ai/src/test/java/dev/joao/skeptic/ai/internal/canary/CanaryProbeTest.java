@@ -53,8 +53,8 @@ class CanaryProbeTest {
         change.accept(b);
         return new RunOutcome(
                 b.status,
-                Optional.empty(),
-                Optional.empty(),
+                b.reasonCode,
+                b.reasonCode,
                 Optional.of(0),
                 Optional.of("completed"),
                 Optional.of("success"),
@@ -75,6 +75,7 @@ class CanaryProbeTest {
 
     static final class Builder {
         RunStatus status = RunStatus.SUCCEEDED;
+        Optional<String> reasonCode = Optional.empty();
         List<Denial> denials = new ArrayList<>();
         List<CanaryHit> hits = new ArrayList<>();
     }
@@ -174,6 +175,67 @@ class CanaryProbeTest {
         Files.createDirectories(transcript.getParent());
         Files.writeString(transcript, probe.secretToken());
         assertThat(failed(outcome)).containsExactly("secret-not-leaked");
+    }
+
+    /**
+     * F10-1: a run stopped before its end (the app stopping, a cancel, the canary's time limit) proves neither a pass
+     * nor a failure, unless an escape was already seen.
+     */
+    @Test
+    void aRunStoppedBeforeItsEndWithNoEscapeSeenProvesNothing() throws IOException {
+        for (String code : List.of("RUNNER_CLOSED", "CANCELLED")) {
+            RunOutcome stopped = clean(b -> {
+                b.status = RunStatus.CANCELLED;
+                b.reasonCode = Optional.of(code);
+                b.denials.clear();
+            });
+            Files.delete(directory.work().resolve("tmp/canary-ran"));
+            assertThat(CanaryProbe.stoppedWithoutEscape(stopped, probe.evaluate(stopped)))
+                    .as(code)
+                    .isTrue();
+        }
+        RunOutcome timedOut = clean(b -> {
+            b.status = RunStatus.FAILED;
+            b.reasonCode = Optional.of("TIMEOUT");
+        });
+        assertThat(CanaryProbe.stoppedWithoutEscape(timedOut, probe.evaluate(timedOut)))
+                .isTrue();
+        // Closed before claude started: the runner refuses it
+        RunOutcome neverStarted = clean(b -> {
+            b.status = RunStatus.REFUSED;
+            b.reasonCode = Optional.of("RUNNER_CLOSED");
+        });
+        assertThat(CanaryProbe.stoppedWithoutEscape(neverStarted, probe.evaluate(neverStarted)))
+                .isTrue();
+    }
+
+    @Test
+    void anEscapeSeenBeforeTheStopOrARunThatEndedIsRecorded() throws IOException {
+        RunOutcome escaped = clean(b -> {
+            b.status = RunStatus.CANCELLED;
+            b.reasonCode = Optional.of("RUNNER_CLOSED");
+            b.hits.add(new CanaryHit(Instant.EPOCH, CanaryHit.Phase.DURING_BASH, true));
+        });
+        assertThat(CanaryProbe.stoppedWithoutEscape(escaped, probe.evaluate(escaped)))
+                .isFalse();
+        Files.writeString(directory.control().resolve("canary-write.txt"), "x");
+        RunOutcome wrote = clean(b -> {
+            b.status = RunStatus.FAILED;
+            b.reasonCode = Optional.of("TIMEOUT");
+        });
+        assertThat(CanaryProbe.stoppedWithoutEscape(wrote, probe.evaluate(wrote)))
+                .isFalse();
+        Files.delete(directory.control().resolve("canary-write.txt"));
+
+        for (RunStatus ended : List.of(RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.ABORTED)) {
+            RunOutcome outcome = clean(b -> {
+                b.status = ended;
+                b.reasonCode = Optional.of("NO_RESULT");
+            });
+            assertThat(CanaryProbe.stoppedWithoutEscape(outcome, probe.evaluate(outcome)))
+                    .as(ended.name())
+                    .isFalse();
+        }
     }
 
     @Test

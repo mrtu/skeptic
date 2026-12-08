@@ -19,7 +19,6 @@ import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.submit.StoredCounts;
 import dev.joao.skeptic.mcp.submit.SubmitTools;
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -40,10 +39,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class McpWiring {
 
-    /** Issues and revokes the per-job tokens. WF-2 issues one when a review starts and revokes it when it ends. */
+    /**
+     * Issues and revokes the per-job tokens. WF-2 issues one when a review starts and revokes it when it ends. Their
+     * validity is measured on the monotonic source the runner measures a run on, never the wall clock (X4-1).
+     */
     @Bean
-    TokenIssuer mcpTokenIssuer(Clock clock) {
-        return TokenIssuers.inMemory(clock);
+    TokenIssuer mcpTokenIssuer() {
+        return TokenIssuers.inMemory();
     }
 
     @Bean

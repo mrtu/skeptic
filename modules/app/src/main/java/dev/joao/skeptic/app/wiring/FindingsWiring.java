@@ -76,6 +76,11 @@ public class FindingsWiring {
         public SubmissionResult submitHint(ReviewScope scope, HintSubmission submission) {
             return delegate.submitHint(scope, submission);
         }
+
+        @Override
+        public int discardDrafts(JobId job) {
+            return delegate.discardDrafts(job);
+        }
     }
 
     /** A {@link FindingQuery} and nothing else. */

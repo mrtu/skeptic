@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** An in-memory {@link JobContext} that records what the review handler reports. */
 final class ReviewContext implements JobContext {
     private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final AtomicBoolean outcomeReached = new AtomicBoolean();
     private final AtomicBoolean shuttingDown = new AtomicBoolean();
     private final Optional<BigDecimal> remaining;
     private final List<String> stages = new ArrayList<>();
@@ -57,6 +58,16 @@ final class ReviewContext implements JobContext {
     @Override
     public boolean isShuttingDown() {
         return shuttingDown.get();
+    }
+
+    @Override
+    public void outcomeReached() {
+        outcomeReached.set(true);
+    }
+
+    /** Whether the handler said the job reached an outcome of its own. */
+    boolean hasReachedOutcome() {
+        return outcomeReached.get();
     }
 
     synchronized List<String> stages() {

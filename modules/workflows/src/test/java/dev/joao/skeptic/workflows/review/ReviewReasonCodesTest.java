@@ -48,6 +48,30 @@ class ReviewReasonCodesTest {
         assertNoReviewFile(job, outcome);
     }
 
+    /**
+     * W8: a review file that isn't a review file. The parser reads any bytes (it only fails on a path it can't
+     * read), so the handler's {@code PARSE_FAILED} can't happen from a run: such a file has no metadata table and
+     * ends at the head check, never promoted.
+     */
+    @Test
+    void aReviewFileWithNoStructureEndsAtTheHeadCheckAndIsNeverPromoted() throws Exception {
+        Path scenario = temp.resolve("garbage");
+        Files.createDirectories(scenario);
+        Path source = ReviewHarness.scenarioPath("success");
+        Files.copy(source.resolve("scenario.json"), scenario.resolve("scenario.json"));
+        Files.copy(source.resolve("trace.jsonl"), scenario.resolve("trace.jsonl"));
+        Files.write(scenario.resolve("review.md"), new byte[] {(byte) 0xff, 0, '|', '\n', '#', '\r'});
+        h.env.put("FAKE_CLAUDE_SCENARIO", scenario.toString());
+        JobId job = h.job();
+
+        ReviewOutcome outcome = h.handler().review(job, new ReviewContext());
+
+        assertThat(outcome.status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+        assertThat(outcome.reasonCode()).contains("HEAD_MISMATCH");
+        assertThat(outcome.reason()).hasValueSatisfying(r -> assertThat(r).contains("no metadata table"));
+        assertThat(h.target()).doesNotExist();
+    }
+
     @Test
     void aReviewFileForAnotherPrIsNeverPromoted() throws Exception {
         h.scenario("other-pr");

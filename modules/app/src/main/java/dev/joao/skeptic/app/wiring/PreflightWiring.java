@@ -90,6 +90,11 @@ public class PreflightWiring {
             try {
                 switch (service.run()) {
                     case PreflightService.Outcome.Ran ran -> log(ran.result());
+                    case PreflightService.Outcome.Stopped stopped ->
+                        log.warn(
+                                "The pre-flight canary was stopped before its end ({}): nothing recorded, it runs again"
+                                        + " at the next start",
+                                stopped.result().runStatus());
                     case PreflightService.Outcome.Busy busy -> log.info("A pre-flight canary is already running");
                     case PreflightService.Outcome.Unavailable unavailable ->
                         log.warn("The pre-flight canary can't run: {}", unavailable.reason());

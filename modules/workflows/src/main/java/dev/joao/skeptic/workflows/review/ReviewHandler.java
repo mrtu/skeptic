@@ -16,6 +16,7 @@ import dev.joao.skeptic.core.facts.FactsPack;
 import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.job.JobEvents;
 import dev.joao.skeptic.core.job.JobId;
@@ -110,6 +111,7 @@ public final class ReviewHandler implements JobHandler {
      * @param tokens the MCP token issuer the {@code /mcp} transport validates against
      * @param lint {@code review_lint.py} of the user's skill (never the copy)
      * @param findingQuery reads the findings each job submitted through MCP, for the merge
+     * @param submissions the sink the MCP tools write to, whose live drafts a job that promotes nothing discards
      * @param dataSource {@code skeptic.db}, for the review tables
      */
     public record Ports(
@@ -125,6 +127,7 @@ public final class ReviewHandler implements JobHandler {
             ReviewLint lint,
             FindingMerger merger,
             FindingQuery findingQuery,
+            SubmissionSink submissions,
             Promoter promoter,
             JobEvents events,
             ProcessRunner processes,
@@ -151,6 +154,11 @@ public final class ReviewHandler implements JobHandler {
     @Override
     public void handle(JobId job, String params, JobContext context) throws Exception {
         ReviewOutcome outcome = review(job, params, context);
+        if (outcome.status() != JobStatus.CANCELLED && outcome.status() != JobStatus.INTERRUPTED) {
+            // The review ended on its own, as its run row says: a shutdown that came after its last step must not
+            // leave the job INTERRUPTED, whose resume could only end ALREADY_RAN (F9-2)
+            context.outcomeReached();
+        }
         switch (outcome.status()) {
             case SUCCEEDED, CANCELLED, INTERRUPTED -> {
                 // The queue records SUCCEEDED on return, and a cancel or a shutdown has already set the status
@@ -251,8 +259,36 @@ public final class ReviewHandler implements JobHandler {
             outcome = ReviewOutcome.of(JobStatus.FAILED, "INTERNAL_ERROR", String.valueOf(e.getMessage()));
         }
         finishIfStarted(job, outcome);
+        discardDraftsIfEnded(job, outcome);
         ports.events().emit(job, "review-outcome", outcome.describe());
         return outcome;
+    }
+
+    /**
+     * A job that ends for good without promoting its review file leaves no live draft behind (F9-1): nothing it
+     * submitted is in a promoted file. A budget-exceeded or interrupted job keeps them for its resume, and a promoted
+     * file whose merge failed keeps them for the re-merge at start. The submissions themselves stay recorded.
+     */
+    private void discardDraftsIfEnded(JobId job, ReviewOutcome outcome) {
+        if (outcome.status() == JobStatus.SUCCEEDED
+                || outcome.status() == JobStatus.BUDGET_EXCEEDED
+                || outcome.status() == JobStatus.INTERRUPTED) {
+            return;
+        }
+        if (runs.find(job).flatMap(ReviewRuns.ReviewRun::promotedPath).isPresent()) {
+            return;
+        }
+        try {
+            int discarded = ports.submissions().discardDrafts(job);
+            if (discarded > 0) {
+                log.log(
+                        System.Logger.Level.INFO,
+                        "Review " + job + " ended " + outcome.status() + ", " + discarded
+                                + " live draft finding(s) discarded");
+            }
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not discard the live drafts of review " + job, e);
+        }
     }
 
     private void finishIfStarted(JobId job, ReviewOutcome outcome) {
@@ -475,6 +511,14 @@ public final class ReviewHandler implements JobHandler {
         lockPr(job, pr, lock);
         try {
             runs.markRunning(job);
+            if (!Files.isDirectory(prior.runDirectory(), LinkOption.NOFOLLOW_LINKS)) {
+                // The daily cleanup deletes an ended job's directory after 30 days, its session with it (F9-5).
+                // The run ends FAILED, so it is not offered for a resume again
+                return failed(
+                        "RUN_DIRECTORY_GONE",
+                        "the run directory " + prior.runDirectory()
+                                + " is gone, with the session it would resume. Enqueue a new review");
+            }
             RunDirectory directory = directory(prior);
             Optional<ExistingReview> previous = Optional.empty();
             if (prior.previousSha256().isPresent()) {

@@ -258,6 +258,9 @@ public class ReviewWiring {
                         new ReviewLint(settings.skillDir(), processes),
                         FindingsModule.merger(dataSource, ids),
                         findingQuery,
+                        // The findings bean pair: FindingsWiring makes the sink with the query
+                        submissionSink.orElseThrow(
+                                () -> new IllegalStateException("no SubmissionSink with the FindingQuery")),
                         FindingsModule.promoter(),
                         events,
                         processes,

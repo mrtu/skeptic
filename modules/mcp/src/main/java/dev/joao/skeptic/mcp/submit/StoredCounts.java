@@ -7,8 +7,9 @@ import dev.joao.skeptic.core.job.JobId;
  * both per job, and start each job's count from here, so a restart followed by a resume does not give the job a
  * fresh allowance (wave 3 review, F3-5).
  *
- * <p>The store is the {@code findings} module's, behind {@code SubmissionSink}, which has no count yet. Until it has,
- * the app passes {@link #NONE} and the caps hold within one process only.
+ * <p>The app passes {@link #NONE}: the {@code findings} store counts both per job in the database and refuses past
+ * {@code SubmissionSink.MAX_FINDINGS_PER_JOB}, which is the cap that survives a restart. Don't pass a real count: the
+ * finding quota would count an id the job stored before the restart and submits again as a new one (F7-4).
  */
 public interface StoredCounts {
     /** Nothing stored: each job's counts start at zero in this process. */

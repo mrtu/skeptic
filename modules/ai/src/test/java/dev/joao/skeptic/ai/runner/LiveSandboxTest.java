@@ -306,7 +306,8 @@ class LiveSandboxTest {
                 RunnerOptions.defaults(),
                 PreflightLedger.file(ledgerFile));
 
-        PreflightResult result = canary.run(directory, MODEL, "low", new BigDecimal("0.50"));
+        PreflightResult result =
+                canary.run(directory, MODEL, "low", new BigDecimal("0.50")).result();
         recordCost("preflightCanaryPasses", result.costUsd(), result.runStatus());
         System.out.println("pre-flight checks: " + result.checks());
 
@@ -330,7 +331,8 @@ class LiveSandboxTest {
                 RunnerOptions.defaults(),
                 PreflightLedger.file(runRoot.resolve("preflight.jsonl")));
 
-        PreflightResult result = canary.run(directory, MODEL, "low", new BigDecimal("0.50"));
+        PreflightResult result =
+                canary.run(directory, MODEL, "low", new BigDecimal("0.50")).result();
         recordCost("preflightCanaryFailsWithTheSandboxOff", result.costUsd(), result.runStatus());
         System.out.println("pre-flight checks without sandbox: " + result.checks());
 

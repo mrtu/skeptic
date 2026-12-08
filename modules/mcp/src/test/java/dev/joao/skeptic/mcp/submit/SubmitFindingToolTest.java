@@ -485,6 +485,11 @@ final class SubmitFindingToolTest {
                             ReviewScope scope, dev.joao.skeptic.core.finding.HintSubmission submission) {
                         throw new AssertionError();
                     }
+
+                    @Override
+                    public int discardDrafts(dev.joao.skeptic.core.job.JobId job) {
+                        throw new AssertionError();
+                    }
                 },
                 f.proposals,
                 f.git,

@@ -504,6 +504,26 @@ public abstract class GitContract {
     }
 
     @Test
+    void aNewlineOrCarriageReturnInAFileNameIsReadLikeAnyOtherName() {
+        // A valid RepoPath that the cat-file batch protocol, one request per line, can't carry (F7-2)
+        Built r = build(RepoSpec.builder()
+                .commit("c1", List.of(), Map.of("new\nline.txt", "one\ntwo\n", "cr\rname.txt", "x\n", "ok.txt", "ok\n"))
+                .build());
+        CommitSha c1 = r.sha("c1");
+
+        assertThat(r.objects().blob(c1, p("new\nline.txt")))
+                .hasValueSatisfying(b -> assertThat(new String(b, java.nio.charset.StandardCharsets.UTF_8))
+                        .isEqualTo("one\ntwo\n"));
+        assertThat(r.objects().blobSize(c1, p("new\nline.txt"))).hasValue(8);
+        assertThat(r.objects().blob(c1, p("cr\rname.txt"))).isPresent();
+        assertThat(r.objects().blobSize(c1, p("cr\rname.txt"))).hasValue(2);
+        assertThat(r.objects().blob(c1, p("no\nsuch.txt"))).isEmpty();
+        assertThat(r.objects().blobSize(c1, p("no\nsuch.txt"))).isEmpty();
+        // The long-lived reader is still in step afterwards
+        assertThat(r.objects().blobSize(c1, p("ok.txt"))).hasValue(3);
+    }
+
+    @Test
     void aMissingPathWithSpacesIsAbsentNotAnError() {
         // git answers "<sha>:no file.txt missing", which has as many spaces as "<sha> <type> <size>" (F1-2)
         Built odd = oddNames();

@@ -117,6 +117,13 @@ public final class PreflightService implements AutoCloseable {
         /** The canary ran and its result is in the ledger. */
         record Ran(PreflightResult result) implements Outcome {}
 
+        /**
+         * The canary was stopped before its end (Skeptic stopping, its time limit) with no escape seen: the result
+         * proves nothing and is not in the ledger, so the gate is as it was and the canary runs again at the next
+         * start (F10-1).
+         */
+        record Stopped(PreflightResult result) implements Outcome {}
+
         /** Nothing ran: {@code claude} is missing, the run directory could not be built, or the app is stopping. */
         record Unavailable(String reason) implements Outcome {}
 
@@ -200,17 +207,20 @@ public final class PreflightService implements AutoCloseable {
             return new Outcome.Unavailable(
                     "the canary's run directory is invalid: " + String.join("; ", invalid.reasons()));
         }
-        return new Outcome.Ran(canary.run(
-                ((RunDirectoryResult.Valid) built).directory(), PreflightCanary.DEFAULT_MODEL, EFFORT, BUDGET_USD));
+        PreflightCanary.Ran ran = canary.run(
+                ((RunDirectoryResult.Valid) built).directory(), PreflightCanary.DEFAULT_MODEL, EFFORT, BUDGET_USD);
+        return ran.recorded() ? new Outcome.Ran(ran.result()) : new Outcome.Stopped(ran.result());
     }
 
     /**
      * Stops a running canary's {@code claude} and refuses new runs, for the app to call when it stops (F6-2). A run
-     * in progress ends with the outcome its runner gives a killed run. Calling it again does nothing more.
+     * in progress ends {@link Outcome.Stopped}, with nothing recorded (F10-1). Calling it again does nothing more.
      */
     @Override
     public void close() {
         closed = true;
+        // The runner first, so the run ends RUNNER_CLOSED and its leftover sweep still has a process runner (F10-2)
+        canary.ifPresent(PreflightCanary::close);
         processes.close();
     }
 

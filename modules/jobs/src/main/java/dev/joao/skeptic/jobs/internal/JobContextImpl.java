@@ -33,6 +33,7 @@ final class JobContextImpl implements JobContext {
     private final Optional<BigDecimal> remainingBudget;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+    private final AtomicBoolean outcomeReached = new AtomicBoolean(false);
     private final Map<String, String> stageResults = new ConcurrentHashMap<>();
 
     JobContextImpl(Job job, DataSource dataSource, Clock clock, Optional<BigDecimal> remainingBudget) {
@@ -108,6 +109,16 @@ final class JobContextImpl implements JobContext {
     @Override
     public boolean isShuttingDown() {
         return shuttingDown.get();
+    }
+
+    @Override
+    public void outcomeReached() {
+        outcomeReached.set(true);
+    }
+
+    /** Whether the handler said it reached an outcome of its own, which a shutdown's INTERRUPTED doesn't hide. */
+    boolean hasReachedOutcome() {
+        return outcomeReached.get();
     }
 
     /** The queue is closing: the flag is set before the cancel, so a handler that sees the cancel sees it too. */

@@ -106,15 +106,24 @@ class McpAuthenticationTest extends McpHttpTests {
 
     @Test
     void anExpiredTokenIsRefused() {
-        BearerToken token = issuer.issue(SCOPE_A, Duration.ofMinutes(5));
-        assertThat(post(token, toolsList()).getResponse().getStatus()).isEqualTo(200);
+        // A validity already over: the issuer's boundary is in TokenIssuerImplTest, on a fake monotonic source
+        BearerToken token = issuer.issue(SCOPE_A, Duration.ofSeconds(-1));
 
-        clock.advance(Duration.ofMinutes(5).minusSeconds(1));
-        assertThat(post(token, toolsList()).getResponse().getStatus()).isEqualTo(200);
-
-        // TokenIssuers.inMemory accepts a token at its expiry instant and refuses it after
-        clock.advance(Duration.ofSeconds(1).plusNanos(1));
         assertRefused(post(token, toolsList()));
+    }
+
+    /**
+     * X4-1: the run's maximum duration is measured on a monotonic source that stops while the Mac sleeps, so its
+     * token must be too. A wall clock that jumps four hours past the token's validity (the lid was closed) leaves the
+     * token valid.
+     */
+    @Test
+    void aTokenStaysValidWhenTheWallClockJumpsPastItsValidity() {
+        BearerToken token = issuer.issue(SCOPE_A, Duration.ofHours(1));
+
+        clock.advance(Duration.ofHours(4));
+
+        assertThat(post(token, toolsList()).getResponse().getStatus()).isEqualTo(200);
     }
 
     @Test
@@ -159,10 +168,9 @@ class McpAuthenticationTest extends McpHttpTests {
 
     @Test
     void refusalsAreIndistinguishable() {
-        BearerToken expired = issuer.issue(SCOPE_A, Duration.ofSeconds(1));
+        BearerToken expired = issuer.issue(SCOPE_A, Duration.ofSeconds(-1));
         BearerToken revoked = token(SCOPE_A);
         issuer.revoke(revoked);
-        clock.advance(Duration.ofSeconds(2));
 
         List<MvcTestResult> results = new ArrayList<>();
         results.add(post("Bearer x", toolsList()));

@@ -69,10 +69,15 @@ class PreflightServiceTest {
         service.close();
 
         PreflightService.Outcome outcome = run.get(30, TimeUnit.SECONDS);
-        assertThat(outcome).isInstanceOfSatisfying(PreflightService.Outcome.Ran.class, ran -> {
-            assertThat(ran.result().passed()).isFalse();
-            assertThat(ran.result().runStatus()).isNotEqualTo(RunStatus.SUCCEEDED);
+        assertThat(outcome).isInstanceOfSatisfying(PreflightService.Outcome.Stopped.class, stopped -> {
+            assertThat(stopped.result().passed()).isFalse();
+            assertThat(stopped.result().runStatus()).isNotEqualTo(RunStatus.SUCCEEDED);
         });
+        // F10-1: a run the shutdown stopped proves nothing, so it is not recorded and the next start runs it again
+        assertThat(ledger().latest(VERSION, CliIdentity.settingsTemplateHash())).isEmpty();
+        PreflightService nextStart = service(Map.of(), PreflightService.MAX_DURATION);
+        assertThat(nextStart.firstRunReason()).isPresent();
+        nextStart.close();
         assertThat(service.run()).isEqualTo(new PreflightService.Outcome.Unavailable("Skeptic is stopping"));
         assertThat(runDirectories()).as("the run directory is deleted").isEmpty();
     }
@@ -90,9 +95,13 @@ class PreflightServiceTest {
 
         assertThat(outcome)
                 .isInstanceOfSatisfying(
-                        PreflightService.Outcome.Ran.class,
-                        ran -> assertThat(ran.result().runStatus()).isNotEqualTo(RunStatus.SUCCEEDED));
+                        PreflightService.Outcome.Stopped.class,
+                        stopped -> assertThat(stopped.result().runStatus()).isNotEqualTo(RunStatus.SUCCEEDED));
         assertThat(Files.readAllLines(calls)).hasSize(1);
+        assertThat(ledger().latest(VERSION, CliIdentity.settingsTemplateHash()))
+                .as("a run cut at its limit is not a failed sandbox")
+                .isEmpty();
+        assertThat(service.firstRunReason()).isPresent();
     }
 
     @Test

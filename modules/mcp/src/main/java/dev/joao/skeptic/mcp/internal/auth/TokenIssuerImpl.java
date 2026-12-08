@@ -4,26 +4,29 @@ import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import java.security.SecureRandom;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.LongSupplier;
 
 /**
- * Token issuer that stores SHA-256 hashes of tokens, never the raw tokens.
- * Constant-time lookup via hash table.
+ * Token issuer that stores SHA-256 hashes of tokens, never the raw tokens. Constant-time lookup via hash table.
+ *
+ * <p>Validity is measured on a monotonic source in nanoseconds, the one the runner measures a run's maximum duration
+ * on ({@code System.nanoTime()} in the app), not on the wall clock (X4-1). On macOS that source stops while the Mac
+ * sleeps, so a run that is paused by sleep keeps its token for as long as it keeps its own deadline.
  */
 public final class TokenIssuerImpl implements TokenIssuer {
-    private final Clock clock;
+    private final LongSupplier nanos;
     private final SecureRandom random;
     private final ConcurrentMap<TokenHash, TokenEntry> tokens;
 
-    public TokenIssuerImpl(Clock clock) {
-        this.clock = clock;
+    /** @param nanos a monotonic source of nanoseconds, only differences of which are meaningful */
+    public TokenIssuerImpl(LongSupplier nanos) {
+        this.nanos = nanos;
         this.random = new SecureRandom();
         this.tokens = new ConcurrentHashMap<>();
     }
@@ -36,8 +39,7 @@ public final class TokenIssuerImpl implements TokenIssuer {
         BearerToken token = new BearerToken(encoded);
 
         TokenHash hash = new TokenHash(token.hash());
-        Instant expiresAt = clock.instant().plus(validity);
-        tokens.put(hash, new TokenEntry(scope, expiresAt));
+        tokens.put(hash, new TokenEntry(scope, nanos.getAsLong(), saturatedNanos(validity)));
 
         return token;
     }
@@ -51,8 +53,9 @@ public final class TokenIssuerImpl implements TokenIssuer {
             return Optional.empty();
         }
 
-        Instant now = clock.instant();
-        if (now.isAfter(entry.expiresAt)) {
+        // Differences only, so a source that wraps past Long.MAX_VALUE still compares right
+        long elapsed = nanos.getAsLong() - entry.issuedAt;
+        if (elapsed > entry.validity) {
             tokens.remove(hash);
             return Optional.empty();
         }
@@ -69,6 +72,15 @@ public final class TokenIssuerImpl implements TokenIssuer {
     @Override
     public void revokeAll(ReviewScope scope) {
         tokens.entrySet().removeIf(e -> e.getValue().scope.job().equals(scope.job()));
+    }
+
+    /** The validity in nanoseconds, {@link Long#MAX_VALUE} for one too long to count in a {@code long}. */
+    private static long saturatedNanos(Duration validity) {
+        try {
+            return validity.toNanos();
+        } catch (ArithmeticException e) {
+            return validity.isNegative() ? Long.MIN_VALUE : Long.MAX_VALUE;
+        }
     }
 
     private static final class TokenHash {
@@ -89,5 +101,9 @@ public final class TokenIssuerImpl implements TokenIssuer {
         }
     }
 
-    private record TokenEntry(ReviewScope scope, Instant expiresAt) {}
+    /**
+     * @param issuedAt the monotonic source's reading at issue
+     * @param validity how many nanoseconds after {@code issuedAt} the token is still accepted
+     */
+    private record TokenEntry(ReviewScope scope, long issuedAt, long validity) {}
 }

@@ -49,6 +49,14 @@ public interface JobContext {
     }
 
     /**
+     * Says the handler reached an outcome of its own: the work that outcome describes is done (a review's file was
+     * promoted and merged, or it ended needs-attention). The job then ends with what the handler returns or throws
+     * even if a shutdown marked it {@code INTERRUPTED} meanwhile, so it is not left resumable with nothing to resume
+     * (F9-2). A user's cancel still wins. A handler that only stopped because of the shutdown doesn't call it.
+     */
+    default void outcomeReached() {}
+
+    /**
      * Remaining budget for AI jobs, the PR head cap less what other jobs spent on that head, taken when the run
      * started. This job's own spend, from an earlier attempt or earlier in this run, is not subtracted, so the
      * handler subtracts it. Empty for deterministic jobs.

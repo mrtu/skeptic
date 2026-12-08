@@ -183,6 +183,11 @@ final class SubmitFixture {
             calls.add(submission);
             return delegate.submitHint(scope, submission);
         }
+
+        @Override
+        public int discardDrafts(dev.joao.skeptic.core.job.JobId job) {
+            return delegate.discardDrafts(job);
+        }
     }
 
     static final class RecordingProposals implements ProposalSink {
