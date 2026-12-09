@@ -138,9 +138,10 @@ class IndexPrunerTest {
     }
 
     @Test
-    void mastersTipAndTheLatestTwoIndexedCommitsOnMasterAreKept() {
+    void mastersTipAndTheLatestTwoTipsTheNightlyRecordedAreKept() {
         // Indexed in this order: the nightly of m1, of m2, a side branch, then m3. The tip m4 is not indexed yet
         List.of(git.sha("m1"), git.sha("m2"), git.sha("side"), git.sha("m3")).forEach(this::ready);
+        List.of(git.sha("m1"), git.sha("m2"), git.sha("m3")).forEach(pruner::recordMasterTip);
 
         IndexPruner.Pruned pruned = pruner.prune();
 
@@ -158,6 +159,48 @@ class IndexPrunerTest {
 
         assertThat(bare.keepSet()).isEmpty();
         assertThat(bare.prune().pruned()).containsExactly(noMaster.sha("m1"));
+    }
+
+    @Test
+    void anOpenPrKeepsTheCommitsOfItsLatestThreeSnapshotsOnly() {
+        // Wave M3 review, WF4-4: every head of every snapshot was kept for as long as the PR stayed open
+        snapshot(1, "OPEN", sha('a'), sha('f'), 1);
+        snapshot(1, "OPEN", sha('b'), sha('f'), 2);
+        snapshot(1, "OPEN", sha('c'), sha('f'), 3);
+        snapshot(1, "OPEN", sha('d'), sha('f'), 4);
+        snapshot(1, "OPEN", sha('e'), sha('f'), 5);
+
+        assertThat(pruner.keepSet())
+                .contains(sha('c'), sha('d'), sha('e'), sha('f'))
+                .doesNotContain(sha('a'), sha('b'));
+    }
+
+    @Test
+    void aPrNotSyncedForThirtyDaysOfOtherSyncsCountsAsClosed() {
+        // Wave M3 review, WF4-4: a PR merged on GitHub and never synced again still read as open
+        snapshot(1, "OPEN", sha('a'), sha('b'), 1);
+        findings.anchor(1, sha('d'));
+        snapshot(2, "OPEN", sha('c'), sha('e'), (int) Duration.ofDays(31).toMinutes());
+        snapshot(3, "OPEN", sha('1'), sha('2'), (int) Duration.ofDays(29).toMinutes());
+
+        assertThat(pruner.keepSet())
+                .contains(sha('c'), sha('e'), sha('1'), sha('2'))
+                .doesNotContain(sha('a'), sha('b'), sha('d'));
+        assertThat(pruner.openPrs()).extracting(PrSnapshot::pr).containsExactly(PrNumber.of(2), PrNumber.of(3));
+    }
+
+    @Test
+    void aReviewWithoutAHeadKeepsItsPrsLatestSnapshot() {
+        // Wave M3 review, WF4-4: the review runs at the PR's latest snapshot, closed or not
+        snapshot(3, "OPEN", sha('a'), sha('b'), 1);
+        snapshot(3, "CLOSED", sha('c'), sha('d'), 2);
+        JobId review = job(JobType.REVIEW, JobStatus.QUEUED, 3, sha('0'));
+        jobsDb.jdbc()
+                .sql("UPDATE job SET head_sha = NULL WHERE id = ?")
+                .param(review.value())
+                .update();
+
+        assertThat(pruner.keepSet()).contains(sha('c'), sha('d')).doesNotContain(sha('a'), sha('b'));
     }
 
     @Test

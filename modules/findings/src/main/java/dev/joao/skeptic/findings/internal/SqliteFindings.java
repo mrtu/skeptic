@@ -195,13 +195,15 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
             jdbc.sql("UPDATE finding_submission SET discarded = 1 WHERE job_id = ?")
                     .param(job.value())
                     .update();
-            // A draft another job submitted too, and has not discarded, is still that job's: it may resume (F11-2)
+            // A draft another job submitted too, and has not discarded, is still that job's: it may resume (F11-2).
+            // A draft with a pending edit is the user's now: the edit waits for an export (wave M3 review, F16-1)
             String drafts = """
                     SELECT f.key FROM finding f
                     WHERE f.origin = 'SUBMISSION' AND f.status = 'DRAFT'
                         AND f.key IN (SELECT finding_key FROM finding_submission WHERE job_id = ?)
                         AND f.key NOT IN (
                             SELECT finding_key FROM finding_submission WHERE job_id <> ? AND discarded = 0)
+                        AND f.key NOT IN (SELECT finding_key FROM pending_edit WHERE state = 'PENDING')
                     """;
             jdbc.sql("DELETE FROM finding_anchor WHERE finding_key IN (" + drafts + ")")
                     .param(job.value())

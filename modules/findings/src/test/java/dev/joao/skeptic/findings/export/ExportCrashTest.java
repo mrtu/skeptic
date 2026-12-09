@@ -161,6 +161,98 @@ class ExportCrashTest {
     }
 
     @Test
+    void anAttemptIsCompletedEvenWhenEveryEditOfItWasUndoneAndNothingElseIsPending() {
+        // Wave M3 review, F16-4: recovery runs before the "nothing pending" answer
+        f = new ExportFixture(dir);
+        PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-S1"), "Strings are fine", "joao"));
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        assertThat(f.fileText()).doesNotContain("##### 301-S1");
+        f.edits.undo(voided.id(), "joao");
+        assertThat(f.edits.pending(PR)).isEmpty();
+
+        f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(attempt(first)).isEqualTo("DONE");
+        assertThat(f.column(f.key("301-S1"), "status")).contains("VOIDED");
+    }
+
+    @Test
+    void anAttemptPromotedThenChangedOnDiskIsCompletedAndItsAddIsNotWrittenTwice() throws java.io.IOException {
+        // Wave M3 review, F16-4: only a file that still has the bytes the attempt read means it never promoted
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        String promoted = f.fileText();
+        assertThat(promoted).contains("##### 301-W4 - Loader reads twice");
+        // The user touched the file by hand after the crash
+        java.nio.file.Files.writeString(f.reviewFile, promoted.replace("Cache the tenant settings", "Cache settings"));
+        PendingEdit severity = recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao"));
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(f.fileText())
+                .containsOnlyOnce("Loader reads twice")
+                .doesNotContain("301-W5")
+                .contains("Severity changed from Warning to Blocker");
+        assertThat(attempt(first)).isEqualTo("DONE");
+        assertThat(exportedBy(add)).isEqualTo(first.value());
+        assertThat(state(severity)).isEqualTo("EXPORTED");
+        assertThat(f.column(add.finding(), "file_id")).contains("301-W4");
+    }
+
+    @Test
+    void anAttemptThatNeverPromotedAndWhoseFileChangedSinceIsDroppedOnlyWhenItsEntryIsNotThere()
+            throws java.io.IOException {
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        JobId first = f.job();
+        Promoter diesBefore = (staged, target, previous) -> {
+            throw new IllegalStateException("killed before the rename");
+        };
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), diesBefore)
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        java.nio.file.Files.writeString(
+                f.reviewFile, f.fixtureText().replace("Cache the tenant settings", "Cache settings"));
+
+        JobId second = f.job();
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, second));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(attempt(first)).isEqualTo("ABANDONED");
+        assertThat(f.fileText()).containsOnlyOnce("Loader reads twice");
+        assertThat(exportedBy(add)).isEqualTo(second.value());
+    }
+
+    @Test
+    void theIdsAnAttemptGaveAreStoredAsItGaveThemWhenAnEarlierAddWasUndoneSince() {
+        // Wave M3 review, F16-4: rebuilt without the undone add, the second add would take the first one's id
+        f = new ExportFixture(dir);
+        PendingEdit firstAdd = f.add(Severity.WARNING, "Loader reads twice");
+        PendingEdit secondAdd = f.add(Severity.WARNING, "Loader never closes");
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        assertThat(f.fileText())
+                .contains("##### 301-W4 - Loader reads twice")
+                .contains("##### 301-W5 - Loader never closes");
+        f.edits.undo(firstAdd.id(), "joao");
+
+        f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(attempt(first)).isEqualTo("DONE");
+        assertThat(f.column(secondAdd.finding(), "file_id")).contains("301-W5");
+    }
+
+    @Test
     void anAttemptWhoseEditWasUndoneAfterTheCrashIsStillCompletedNotAbandoned() {
         f = new ExportFixture(dir);
         PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");

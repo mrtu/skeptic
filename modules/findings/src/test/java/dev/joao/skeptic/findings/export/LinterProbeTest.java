@@ -237,6 +237,76 @@ class LinterProbeTest {
     }
 
     @Test
+    void aJobsWaitProbesAgainRatherThanTakeAKeptUnknown() {
+        // Wave M3 review, F16-5: a review started within a minute of a failed probe would skip its export
+        int[] calls = {0};
+        DocumentedRulesLint rules = new DocumentedRulesLint();
+        ExportLint flaky = (file, pr, skill, previous) -> {
+            calls[0]++;
+            return calls[0] == 1
+                    ? LintResult.linterError("timed out after 30 s")
+                    : rules.lint(file, pr, skill, previous);
+        };
+        LinterProbe probe = FindingsModule.linterProbe(
+                flaky, skill(), new dev.joao.skeptic.core.testing.MutableClock(), Runnable::run);
+        assertThat(probe.humanPass().support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(probe.humanPass().support()).as("kept for a request").isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(calls[0]).isEqualTo(1);
+
+        assertThat(probe.humanPass(WAIT).support()).isEqualTo(LinterProbe.Support.ACCEPTED);
+        assertThat(calls[0]).isEqualTo(3);
+    }
+
+    @Test
+    void anErrorInTheProbeStillAnswersItsWaitersAndTheNextWaitProbesAgain() {
+        // Wave M3 review, F16-5: an Error left the key "being probed" until the scripts changed
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        DocumentedRulesLint rules = new DocumentedRulesLint();
+        ExportLint once = (file, pr, skill, previous) -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new java.util.ServiceConfigurationError("the lint adapter could not load");
+            }
+            return rules.lint(file, pr, skill, previous);
+        };
+        java.util.concurrent.Executor quiet = task -> Thread.ofPlatform()
+                .daemon()
+                .uncaughtExceptionHandler((t, e) -> {})
+                .start(task);
+        LinterProbe probe =
+                FindingsModule.linterProbe(once, skill(), new dev.joao.skeptic.core.testing.MutableClock(), quiet);
+
+        long start = System.nanoTime();
+        LinterProbe.HumanPass failed = probe.humanPass(WAIT);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(WAIT);
+        assertThat(failed.support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(failed.detail()).doesNotContain("being probed");
+
+        assertThat(probe.humanPass(WAIT).support()).isEqualTo(LinterProbe.Support.ACCEPTED);
+    }
+
+    @Test
+    void aRejectedExecutorNeverRunsTheProbeOnTheCallersThread() {
+        // Wave M3 review, F16-5: the caller is a request thread, which must never wait for the linter
+        List<Thread> ranOn = new java.util.concurrent.CopyOnWriteArrayList<>();
+        DocumentedRulesLint rules = new DocumentedRulesLint();
+        ExportLint recording = (file, pr, skill, previous) -> {
+            ranOn.add(Thread.currentThread());
+            return rules.lint(file, pr, skill, previous);
+        };
+        java.util.concurrent.Executor shutDown = task -> {
+            throw new java.util.concurrent.RejectedExecutionException("shut down");
+        };
+        LinterProbe probe = FindingsModule.linterProbe(
+                recording, skill(), new dev.joao.skeptic.core.testing.MutableClock(), shutDown);
+
+        LinterProbe.HumanPass result = probe.humanPass();
+
+        assertThat(result.support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(result.detail()).contains("could not be started");
+        assertThat(ranOn).isEmpty();
+    }
+
+    @Test
     void aSkillWithoutTheLinterIsUnknown() throws IOException {
         Path skill = skill();
         Files.delete(skill.resolve("scripts/review_lint.py"));

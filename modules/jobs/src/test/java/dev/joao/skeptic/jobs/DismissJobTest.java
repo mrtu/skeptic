@@ -177,6 +177,38 @@ class DismissJobTest {
     }
 
     @Test
+    void theRowACrashLeftRunningIsSettledBeforeTheQueueStartsAndNotInterruptedByIt() {
+        // Wave M3 review, F16-2: the start-up settles before start(), when the crashed job is still RUNNING
+        JobQueue queue = newQueue();
+        JobId job = insert(JobStatus.RUNNING);
+
+        assertThat(queue.settle(job, JobStatus.SUCCEEDED, "MERGED_AT_START: merged at the next start"))
+                .isTrue();
+        queue.start();
+
+        Job row = queue.findById(job).orElseThrow();
+        assertThat(row.status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(row.error()).contains("MERGED_AT_START: merged at the next start");
+        assertThat(row.finished()).contains(clock.instant());
+        assertThat(eventTypes(job)).containsExactly("settled");
+        assertThat(events.after(job, 0).getFirst().summary()).contains("running", "succeeded");
+        assertThat(queue.resume(job)).isFalse();
+    }
+
+    @Test
+    void aRunningRowIsNotSettledOnceTheQueueRuns() {
+        JobQueue queue = newQueue();
+        queue.start();
+        // Claimed by a worker that has not registered its context yet, as far as settle can tell
+        JobId job = insert(JobStatus.RUNNING);
+
+        assertThat(queue.settle(job, JobStatus.SUCCEEDED, "x")).isFalse();
+
+        assertThat(queue.findById(job).orElseThrow().status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(eventTypes(job)).isEmpty();
+    }
+
+    @Test
     void onlyAnEndedJobIsSettledAndOnlyToAnEnding() {
         JobQueue queue = newQueue();
         JobId queued = insert(JobStatus.QUEUED);

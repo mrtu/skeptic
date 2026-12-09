@@ -182,6 +182,18 @@ class IndexSchedulerTest {
         assertThat(indexJobs()).hasSize(1);
     }
 
+    @Test
+    void aCommitWhoseLatestRunFailedIsNotEnqueuedAgain() {
+        // Wave M3 review, WF4-4: a head whose index times out got a new run after every sync and every night
+        long run = store.begin(HEAD, clock.instant());
+        store.failed(run, "ran longer than PT15M", clock.instant());
+
+        assertThat(scheduler.enqueue(Set.of(HEAD, MERGE_BASE), JobPriority.USER))
+                .containsExactly(MERGE_BASE);
+
+        assertThat(indexJobs()).extracting(j -> j.headSha().orElseThrow()).containsExactly(MERGE_BASE.hex());
+    }
+
     /** A SYNC handler that pins the head, as the real one does, and saves the snapshot, or fails. */
     private JobHandler sync(boolean fail) {
         return new JobHandler() {

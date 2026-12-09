@@ -211,6 +211,35 @@ class StaleEditTest {
     }
 
     @Test
+    void anEditOfAnIdALintingFileNamesNowhereLapsesAndTheRestIsExported() throws IOException {
+        // Wave M3 review, F16-3: the file was replaced by a fresh initial review that has no 301-W2 at all, and the
+        // store still has it OPEN. No row keeps it open, so its edit lapses instead of refusing every export
+        f = new ExportFixture(dir);
+        var made = threeEdits();
+        Files.writeString(
+                f.reviewFile,
+                f.fixtureText()
+                        .replaceAll("(?s)##### 301-W2.*?(?=#### Suggestions)", "")
+                        .replaceAll("\\| 301-W2 \\|[^\\n]*\\n", "")
+                        .replace("301-W2, ", ""));
+        assertThat(f.fileText()).doesNotContain("301-W2");
+        ExportLint lenient = (file, pr, skill, previous) -> dev.joao.skeptic.reviewfile.lint.LintResult.passed("ok");
+
+        ExportResult result = f.exporter(lenient).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        ExportResult.Exported exported = (ExportResult.Exported) result;
+        assertThat(exported.edits())
+                .containsExactly(made.get(0).id(), made.get(2).id());
+        assertThat(exported.lapsed()).singleElement().satisfies(l -> {
+            assertThat(l.edit()).isEqualTo(made.get(1).id());
+            assertThat(l.reason()).contains("301-W2", "names it nowhere");
+        });
+        assertThat(column(made.get(1), "state")).isEqualTo("REPLACED");
+        assertThat(f.edits.pending(PR)).isEmpty();
+    }
+
+    @Test
     void aFileThatFailsTheLintAsItIsLapsesNothingEvenWhenTheLogClosesTheFinding() throws IOException {
         f = new ExportFixture(dir);
         PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-W2"), "Not a problem", "joao"));

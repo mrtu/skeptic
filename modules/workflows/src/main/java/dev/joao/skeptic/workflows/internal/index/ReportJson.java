@@ -43,6 +43,8 @@ public final class ReportJson {
         report.finishedAt().ifPresent(f -> node.put("finishedAt", f.toString()));
         report.duration().ifPresent(d -> node.put("durationMs", d.toMillis()));
         report.heapPeakBytes().ifPresent(h -> node.put("heapPeakBytes", h));
+        node.put("skippedUnits", report.skippedUnits());
+        node.put("run", report.run());
         return JSON.writeValueAsString(node);
     }
 
@@ -79,7 +81,10 @@ public final class ReportJson {
                             : Optional.empty(),
                     node.has("heapPeakBytes")
                             ? OptionalLong.of(node.get("heapPeakBytes").asLong())
-                            : OptionalLong.empty());
+                            : OptionalLong.empty(),
+                    // Absent in a report written before they were carried (wave M3 review)
+                    node.has("skippedUnits") ? node.get("skippedUnits").asInt() : 0,
+                    node.has("run") ? node.get("run").asLong() : 0);
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("Not an index report: " + e.getMessage(), e);
         }
@@ -106,6 +111,9 @@ public final class ReportJson {
                 .append(" missing jars, ")
                 .append(report.compileErrors())
                 .append(" compile errors");
+        if (report.skippedUnits() > 0) {
+            text.append(", ").append(report.skippedUnits()).append(" files skipped");
+        }
         report.duration().ifPresent(d -> text.append(", ").append(d.toMillis()).append(" ms"));
         report.heapPeakBytes()
                 .ifPresent(h ->

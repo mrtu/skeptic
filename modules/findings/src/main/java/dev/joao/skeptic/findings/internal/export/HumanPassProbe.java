@@ -178,10 +178,12 @@ public final class HumanPassProbe implements LinterProbe {
         } catch (IOException | UncheckedIOException e) {
             return new HumanPass(Support.UNKNOWN, "the linter " + script + " could not be read: " + e.getMessage(), "");
         }
+        boolean waits = !wait.isZero() && !wait.isNegative();
         CompletableFuture<HumanPass> answer;
         boolean start = false;
         synchronized (this) {
-            Optional<HumanPass> fresh = fresh(key);
+            // A caller that can wait (a job) is not given a kept UNKNOWN: it starts or joins a probe (F16-5)
+            Optional<HumanPass> fresh = fresh(key).filter(p -> !waits || p.support() != Support.UNKNOWN);
             if (fresh.isPresent()) {
                 return fresh.get();
             }
@@ -198,10 +200,14 @@ public final class HumanPassProbe implements LinterProbe {
             try {
                 executor.execute(() -> run(key, started));
             } catch (RejectedExecutionException e) {
-                run(key, started);
+                // Never on the caller's thread, which may be a request's (F16-5)
+                finish(
+                        started,
+                        new HumanPass(
+                                Support.UNKNOWN, "the linter probe could not be started: " + e.getMessage(), key));
             }
         }
-        if (!wait.isZero() && !wait.isNegative()) {
+        if (waits) {
             try {
                 return answer.get(wait.toMillis(), TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
@@ -232,12 +238,19 @@ public final class HumanPassProbe implements LinterProbe {
     }
 
     private void run(String key, CompletableFuture<HumanPass> answer) {
-        HumanPass result;
+        // An Error ends the probe too: its waiters are answered and the key is no longer "being probed" (F16-5)
+        HumanPass result = new HumanPass(Support.UNKNOWN, "the probe stopped on an error", key);
         try {
             result = probe(key);
         } catch (RuntimeException e) {
             result = new HumanPass(Support.UNKNOWN, "the probe failed: " + e.getMessage(), key);
+        } finally {
+            finish(answer, result);
         }
+    }
+
+    /** Keeps {@code result} as the last answer, ends the probe that runs, and answers its waiters. */
+    private void finish(CompletableFuture<HumanPass> answer, HumanPass result) {
         synchronized (this) {
             last = Optional.of(new Answer(result, clock.instant()));
             if (running.isPresent() && running.get().answer() == answer) {

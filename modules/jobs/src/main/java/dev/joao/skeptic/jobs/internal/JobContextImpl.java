@@ -127,6 +127,11 @@ final class JobContextImpl implements JobContext {
         cancelled.set(true);
     }
 
+    /** The job's type, as {@code JobType.name()}. */
+    String typeName() {
+        return jobType;
+    }
+
     /** The job's deduplication key: type, PR, head and params hash. */
     String dedupKey() {
         return dedupKey;

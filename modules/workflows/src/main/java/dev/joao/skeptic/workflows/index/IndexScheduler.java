@@ -38,7 +38,7 @@ import org.jspecify.annotations.Nullable;
  * sync succeeds, and nightly master's tip, with a catch-up of open PRs whose commits are not indexed and a prune.
  *
  * <p>Index jobs carry the commit as their head, no PR and params {@code {}}, so the queue keeps one live job per
- * commit whichever PRs share it. A commit already {@code READY} is not enqueued.
+ * commit whichever PRs share it. A commit already {@code READY}, or whose latest run failed, is not enqueued (WF4-4).
  *
  * <p>{@link #subscribe} follows the job events. A sync's {@code succeeded} event is handled on the scheduler's own
  * thread, never on the queue worker that emitted it.
@@ -130,24 +130,36 @@ public final class IndexScheduler implements AutoCloseable {
      * are not indexed. Master's tip is what the last sync fetched.
      */
     public Nightly nightly() {
-        IndexPruner.Pruned pruned = pruner.prune();
         Set<CommitSha> commits = new LinkedHashSet<>();
-        ports.git().resolve(IndexPruner.MASTER).ifPresent(commits::add);
-        for (PrNumber pr : ports.snapshots().list()) {
-            ports.snapshots().latest(pr).filter(IndexPruner::isOpen).ifPresent(s -> {
-                commits.add(s.head());
-                commits.add(s.mergeBase());
-            });
+        Optional<CommitSha> tip = Optional.empty();
+        try {
+            tip = ports.git().resolve(IndexPruner.MASTER);
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not resolve " + IndexPruner.MASTER + ", master is skipped", e);
+        }
+        // Recorded first, so the prune keeps the tip being indexed and the one before it (WF4-3)
+        tip.ifPresent(pruner::recordMasterTip);
+        IndexPruner.Pruned pruned = pruner.prune();
+        tip.ifPresent(commits::add);
+        for (PrSnapshot s : pruner.openPrs()) {
+            commits.add(s.head());
+            commits.add(s.mergeBase());
         }
         return new Nightly(enqueue(commits, JobPriority.NIGHTLY), pruned);
     }
 
-    /** Enqueues the index of each commit not {@code READY}. Returns those enqueued. */
+    /**
+     * Enqueues the index of each commit not {@code READY} and whose latest run did not fail (WF4-4: a commit that
+     * times out, or has no Java file, would get a new run after every sync and every night). A failed commit is
+     * indexed again only when asked, with {@code {"reindex": true}}. Returns those enqueued.
+     */
     public List<CommitSha> enqueue(Set<CommitSha> commits, JobPriority priority) {
         JobQueue queue = ports.queue().get();
         List<CommitSha> enqueued = new ArrayList<>();
         for (CommitSha commit : commits) {
-            if (isReady(commit)) {
+            Optional<IndexStatus.State> state = store.report(commit).map(r -> r.state());
+            if (state.isPresent()
+                    && (state.get() == IndexStatus.State.READY || state.get() == IndexStatus.State.FAILED)) {
                 continue;
             }
             Enqueued result =
@@ -159,12 +171,6 @@ public final class IndexScheduler implements AutoCloseable {
             enqueued.add(commit);
         }
         return enqueued;
-    }
-
-    private boolean isReady(CommitSha commit) {
-        return store.report(commit)
-                .map(r -> r.state() == IndexStatus.State.READY)
-                .orElse(false);
     }
 
     private static Optional<CommitSha> pinnedHead(Job job, List<StageResult> stages) {

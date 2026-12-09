@@ -191,6 +191,35 @@ class IndexLauncherTest {
         assertThatThrownBy(() -> ReportJson.read("{}")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void theReportJsonCarriesTheSkippedUnitsAndTheRun() {
+        // Wave M3 review: the index-report event and the stage payload said 0 skipped whatever the run skipped
+        IndexReport report = new IndexReport(
+                COMMIT,
+                IndexStatus.State.READY,
+                3,
+                2,
+                0.75,
+                12,
+                java.util.Map.of(),
+                List.of(),
+                0,
+                Optional.empty(),
+                TestIndexMains.NOW,
+                Optional.of(TestIndexMains.NOW.plusSeconds(5)),
+                Optional.of(Duration.ofSeconds(5)),
+                java.util.OptionalLong.empty(),
+                7,
+                42);
+
+        IndexReport read = ReportJson.read(ReportJson.write(report));
+
+        assertThat(read).isEqualTo(report);
+        assertThat(read.skippedUnits()).isEqualTo(7);
+        assertThat(read.run()).isEqualTo(42);
+        assertThat(ReportJson.summary(report)).contains("7 files skipped");
+    }
+
     private String[] args(Path source, Path report) {
         return IndexLauncher.arguments(
                         COMMIT, source, temp.resolve("index.db"), report, IndexerConfig.jdkOnly(temp.resolve("work")))

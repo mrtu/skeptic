@@ -160,6 +160,57 @@ class InterruptedReviewResumeTest {
         }
     }
 
+    /**
+     * Wave M3 review, F16-2: the job a crash between promotion and merge leaves is still {@code RUNNING} when the
+     * start-up settles it, before the queue starts and its recovery would make it {@code INTERRUPTED}.
+     */
+    @Test
+    void theStartUpSettlesTheJobACrashLeftRunning() throws Exception {
+        String[] args = arguments();
+        JobId id;
+        Path promoted = Files.createDirectories(root.resolve("pr-analysis")).resolve("NO-ISSUE_pr_101_review.md");
+        Files.writeString(promoted, "# changed after the promotion\n");
+        try (ConfigurableApplicationContext first = start(args)) {
+            JobQueue queue = first.getBean(JobQueue.class);
+            id = queue.enqueue(new dev.joao.skeptic.jobs.EnqueueRequest(
+                            dev.joao.skeptic.core.job.JobType.REVIEW,
+                            java.util.OptionalInt.of(9001),
+                            HEAD.hex(),
+                            "{}",
+                            dev.joao.skeptic.jobs.JobPriority.USER))
+                    .id();
+            await(
+                    "the review to end",
+                    () -> queue.findById(id).orElseThrow().status().isTerminal());
+            org.springframework.jdbc.core.simple.JdbcClient jdbc =
+                    org.springframework.jdbc.core.simple.JdbcClient.create(first.getBean(javax.sql.DataSource.class));
+            // What the process killed while the run was promoting leaves: the job and the run both RUNNING
+            jdbc.sql("UPDATE job SET status = 'RUNNING', finished_at = NULL, error = NULL WHERE id = ?")
+                    .param(id.value())
+                    .update();
+            jdbc.sql("""
+                            INSERT OR REPLACE INTO review_run (job_id, pr, head_sha, merge_base, run_dir, status,
+                                promoted_path, promoted_sha256, started_at)
+                            VALUES (?, 9001, ?, ?, ?, 'RUNNING', ?, ?, '2026-12-09T10:00:00Z')
+                            """)
+                    .params(
+                            id.value(),
+                            HEAD.hex(),
+                            MERGE_BASE.hex(),
+                            root.resolve("runs/gone").toString(),
+                            promoted.toString(),
+                            "0".repeat(64))
+                    .update();
+        }
+
+        try (ConfigurableApplicationContext second = start(args)) {
+            Job settled = second.getBean(JobQueue.class).findById(id).orElseThrow();
+            assertThat(settled.status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+            assertThat(settled.error()).hasValueSatisfying(e -> assertThat(e).startsWith("PROMOTED_FILE_CHANGED: "));
+            assertThat(settled.finished()).isPresent();
+        }
+    }
+
     private ConfigurableApplicationContext start(String[] args) {
         return new SpringApplicationBuilder(SkepticApplication.class, Replays.class)
                 .profiles("test")

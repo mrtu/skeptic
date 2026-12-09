@@ -16,6 +16,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Introduced;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -27,6 +28,9 @@ import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.edits.EditOutcome;
+import dev.joao.skeptic.findings.edits.FindingText;
+import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import dev.joao.skeptic.store.TestDatabase;
@@ -117,6 +121,42 @@ class OtherJobsDraftsTest {
         // The job's file can still be merged later, from its recorded submissions
         merger.mergeAndPersist(PR, file(B1), cancelled.job());
         assertThat(only(B1).anchors()).hasSize(1);
+    }
+
+    @Test
+    void aDraftWithAPendingEditOutlivesItsJobsDiscard() {
+        // Wave M3 review, F16-1: the user accepted the stopped review's draft, then dismissed the review. The accept
+        // must still have its finding, or every export says NOTHING_PENDING with one edit waiting
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        FindingKey key = only(B1).key();
+        assertThat(edits.accept(key, text(), "joao")).isInstanceOf(EditOutcome.Recorded.class);
+
+        assertThat(store.submissions().discardDrafts(cancelled.job())).isZero();
+
+        assertThat(only(B1).anchors()).hasSize(1);
+        assertThat(only(B1).flow()).hasSize(1);
+        assertThat(edits.pending(PR))
+                .singleElement()
+                .satisfies(e -> assertThat(e.finding()).isEqualTo(key));
+    }
+
+    @Test
+    void aDraftWhosePendingEditWasUndoneIsDiscarded() {
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        EditOutcome severity = edits.changeSeverity(only(B1).key(), Severity.NIT, "joao");
+        assertThat(severity).isInstanceOf(EditOutcome.Recorded.class);
+        assertThat(edits.undo(((EditOutcome.Recorded) severity).edit().id(), "joao"))
+                .isInstanceOf(EditOutcome.Recorded.class);
+
+        assertThat(store.submissions().discardDrafts(cancelled.job())).isEqualTo(1);
+
+        assertThat(store.query().findings(PR)).isEmpty();
+    }
+
+    private static FindingText text() {
+        return new FindingText("accepted", "`Svc.java:3`", "b is long", Optional.of("it overflows"), "rule");
     }
 
     @Test

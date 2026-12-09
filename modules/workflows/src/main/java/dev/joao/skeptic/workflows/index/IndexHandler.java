@@ -24,7 +24,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import tools.jackson.core.JacksonException;
@@ -124,9 +123,10 @@ public final class IndexHandler implements JobHandler {
                         .emit(job, "index-skipped", "The index of " + commit.shortHex() + " ended before a restart.");
                 return;
             }
-            if (!lock(job, context)) {
-                ports.events().emit(job, "index-cancelled", "Cancelled while waiting for another index.");
-                return;
+            // The queue runs one index at a time (WF4-1): a handler never waits for another index, which would hold
+            // a worker. Only a caller outside the queue can find the run taken
+            if (!running.tryLock()) {
+                throw failed("INDEX_BUSY", "another index runs: one index runs at a time");
             }
             try {
                 index(job, commit, reindex, jobDir, context);
@@ -214,20 +214,6 @@ public final class IndexHandler implements JobHandler {
         } catch (RuntimeException e) {
             return new ChildJvmIndexer.Died("The index failed: " + e);
         }
-    }
-
-    /** Takes the run lock, waiting while another job indexes. False when the job was cancelled meanwhile. */
-    private boolean lock(JobId job, JobContext context) throws InterruptedException {
-        if (running.tryLock()) {
-            return true;
-        }
-        ports.events().emit(job, "index-waiting", "Waiting for another index to end.");
-        while (!running.tryLock(ChildJvmIndexer.POLL.toMillis(), TimeUnit.MILLISECONDS)) {
-            if (context.isCancelled()) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private Path jobDir(JobId job) {

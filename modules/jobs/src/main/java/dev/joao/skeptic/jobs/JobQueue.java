@@ -77,7 +77,9 @@ public interface JobQueue extends AutoCloseable {
      * Settles the status of a job that ended, when what happened after its end decides it (wave 4 review, F9-3): a
      * review whose promoted file was merged at the next start succeeded after all. Only from an ended status to an
      * ended status, with a {@code settled} event that names both, and {@code reason} as the job's error. Refused while
-     * the job's handler still runs.
+     * the job's handler still runs. Before {@link #start()} a {@code RUNNING} row is one a previous process left, and
+     * is settled too (its end is now), so the start-up's decision is not turned {@code INTERRUPTED} by the recovery
+     * (wave M3 review, F16-2).
      *
      * @return true if the job's status was settled, false if it was unknown, not ended or {@code to} is not an ending
      */

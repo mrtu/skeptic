@@ -13,11 +13,16 @@ import dev.joao.skeptic.core.finding.SubmissionResult;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Introduced;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
+import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.edits.EditOutcome;
+import dev.joao.skeptic.findings.edits.FindingText;
+import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.workflows.internal.review.ReviewRunRepository;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -177,6 +182,63 @@ class ReviewLeftoversTest {
         assertThat(hasDraft()).isFalse();
         assertThat(h.findings.query().submissions(stopped)).hasSize(1);
         assertThat(h.eventTypes(next)).contains("review-superseded");
+    }
+
+    @Test
+    void aDismissedReviewKeepsTheDraftTheUserAccepted() throws Exception {
+        // Wave M3 review, F16-1: dismiss runs abandoned, which discards the job's drafts
+        JobId job = h.job();
+        draft(job);
+        PendingEdits edits = accepted();
+
+        h.handler().abandoned(job);
+
+        assertThat(hasDraft()).isTrue();
+        assertThat(edits.pending(PR))
+                .singleElement()
+                .satisfies(e -> assertThat(e.finding()).isEqualTo(draftKey()));
+    }
+
+    @Test
+    void aNewReviewStartedInPlaceOfAResumeKeepsTheDraftTheUserAccepted() throws Exception {
+        ReviewRunRepository repository = new ReviewRunRepository(h.db.dataSource(), h.findings.query());
+        JobId stopped = h.job();
+        started(repository, stopped);
+        draft(stopped);
+        repository.finish(
+                stopped,
+                ReviewOutcome.of(dev.joao.skeptic.core.job.JobStatus.BUDGET_EXCEEDED, "BUDGET", "cap"),
+                h.clock.instant());
+        PendingEdits edits = accepted();
+
+        JobId next = h.job();
+        h.handler().review(next, new ReviewContext());
+
+        assertThat(h.eventTypes(next)).contains("review-superseded");
+        assertThat(edits.pending(PR))
+                .singleElement()
+                .satisfies(e -> assertThat(h.findings.query().findings(PR))
+                        .anyMatch(f -> f.key().equals(e.finding())));
+    }
+
+    private FindingKey draftKey() {
+        return h.findings.query().findings(PR).stream()
+                .filter(f -> f.fileId().equals(Optional.of(W9)))
+                .findFirst()
+                .orElseThrow()
+                .key();
+    }
+
+    private PendingEdits accepted() {
+        PendingEdits edits = FindingsModule.pendingEdits(h.db.dataSource(), h.git, h.ids, h.clock);
+        FindingText text = new FindingText(
+                "A draft the user accepted",
+                "`scripts/build.sh:3`",
+                "It builds.",
+                Optional.of("It builds twice."),
+                "rule");
+        assertThat(edits.accept(draftKey(), text, "joao")).isInstanceOf(EditOutcome.Recorded.class);
+        return edits;
     }
 
     @Test

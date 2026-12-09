@@ -71,6 +71,13 @@ public final class JobQueueImpl implements JobQueue {
     private static final Set<JobStatus> RUNNING_ONLY = Set.of(JobStatus.RUNNING);
     private static final Set<JobStatus> RUNNING_OR_INTERRUPTED = Set.of(JobStatus.RUNNING, JobStatus.INTERRUPTED);
 
+    /**
+     * Background work (wave M3 review, WF4-1): claimed only when no other job of its kind waits, whatever the
+     * priorities, and one at a time, so a waiting job of it never holds a worker. The index runs a child JVM of up to
+     * 4 GB for minutes.
+     */
+    private static final Set<JobType> BACKGROUND = Set.of(JobType.INDEX);
+
     private static final Logger log = LoggerFactory.getLogger(JobQueueImpl.class);
 
     private final DataSource dataSource;
@@ -398,7 +405,10 @@ public final class JobQueueImpl implements JobQueue {
         queueLock.lock();
         try {
             Optional<Job> job = findById(id);
-            if (job.isEmpty() || !job.get().status().isTerminal() || runningContexts.containsKey(id)) {
+            // Before start() a RUNNING row is one a previous process left: the start-up settles exactly that row, so
+            // recover() must not make it INTERRUPTED afterwards (wave M3 review, F16-2)
+            boolean leftRunning = job.isPresent() && job.get().status() == JobStatus.RUNNING && !running && !closed;
+            if (job.isEmpty() || !(job.get().status().isTerminal() || leftRunning) || runningContexts.containsKey(id)) {
                 return false;
             }
             JobStatus from = job.get().status();
@@ -419,13 +429,20 @@ public final class JobQueueImpl implements JobQueue {
         }
     }
 
-    /** Replaces the ended status {@code from} with {@code to}, keeping when it ended, and stores the event. */
+    /**
+     * Replaces the ended status {@code from} with {@code to}, keeping when it ended (now for a row a crash left
+     * running, which never ended), and stores the event.
+     */
     private boolean replaceEnded(
             JobId id, JobStatus from, JobStatus to, String error, String eventType, String summary) {
         Boolean changed = transactions.execute(status -> {
-            int updated = jdbc.sql("UPDATE job SET status = ?, error = ? WHERE id = ? AND status = ?")
+            int updated = jdbc.sql("""
+                            UPDATE job SET status = ?, error = ?, finished_at = COALESCE(finished_at, ?)
+                            WHERE id = ? AND status = ?
+                            """)
                     .param(to.name())
                     .param(error)
+                    .param(clock.instant().toString())
                     .param(id.value())
                     .param(from.name())
                     .update();
@@ -589,18 +606,29 @@ public final class JobQueueImpl implements JobQueue {
                     .filter(t -> t.isAi() == ai)
                     .map(t -> "'" + t.name() + "'")
                     .collect(Collectors.joining(", "));
-            List<Job> queued =
-                    jdbc.sql("""
+            String background =
+                    BACKGROUND.stream().map(t -> "'" + t.name() + "'").collect(Collectors.joining(", "));
+            List<Job> queued = jdbc.sql("""
                             SELECT * FROM job
                             WHERE status = 'QUEUED' AND type IN (%s)
-                            ORDER BY priority, created_at, id
-                            """.formatted(types)).query(this::mapJob).list();
+                            ORDER BY CASE WHEN type IN (%s) THEN 1 ELSE 0 END, priority, created_at, id
+                            """.formatted(types, background))
+                    .query(this::mapJob)
+                    .list();
             Set<String> handlersRunning = runningContexts.values().stream()
                     .map(JobContextImpl::dedupKey)
+                    .collect(Collectors.toSet());
+            Set<String> typesRunning = runningContexts.values().stream()
+                    .map(JobContextImpl::typeName)
                     .collect(Collectors.toSet());
             for (Job job : queued) {
                 if (handlersRunning.contains(dedupKey(job))) {
                     // An identical job was cancelled and its handler hasn't returned yet: the two must not race
+                    continue;
+                }
+                if (BACKGROUND.contains(job.type())
+                        && typesRunning.contains(job.type().name())) {
+                    // One at a time, and the worker stays free for the work behind it (WF4-1)
                     continue;
                 }
                 OptionalInt pr = writerLockFor(job);

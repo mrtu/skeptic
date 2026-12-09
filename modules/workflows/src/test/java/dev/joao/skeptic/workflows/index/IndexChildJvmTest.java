@@ -153,7 +153,9 @@ class IndexChildJvmTest {
     }
 
     @Test
-    void aSecondIndexWaitsForTheFirstAndCanBeCancelledWhileWaiting() throws Exception {
+    void aSecondIndexBesideTheFirstEndsAtOnceRatherThanHoldAWorker() throws Exception {
+        // Wave M3 review, WF4-1: the queue runs one index at a time. A handler never waits for another index, so a
+        // second one run beside it (outside the queue) fails at once and starts no child
         h = new IndexHarness(temp);
         IndexHandler handler = h.handler(h.child(TestIndexMains.Hanging.class, "64m", LONG));
         JobId first = h.job(h.sha("head").hex());
@@ -164,11 +166,13 @@ class IndexChildJvmTest {
         JobId second = h.job(h.sha("base").hex());
         IndexJobContext secondContext = new IndexJobContext();
         CompletableFuture<Void> secondRun = runAsync(handler, second, "{}", secondContext);
-        await("the second job to wait", () -> h.events.types(second).contains("index-waiting"));
-        secondContext.cancel();
-        secondRun.get();
 
-        assertThat(h.events.types(second)).containsExactly("index-waiting", "index-cancelled");
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(
+                        () -> secondRun.get(10, java.util.concurrent.TimeUnit.SECONDS)))
+                .hasCauseInstanceOf(dev.joao.skeptic.jobs.JobOutcomeException.class)
+                .cause()
+                .hasMessageContaining("INDEX_BUSY");
+        assertThat(h.events.types(second)).doesNotContain("index-waiting", "index-started");
         assertThat(secondContext.stages()).isEmpty();
         assertThat(firstRun).isNotDone();
         firstContext.cancel();

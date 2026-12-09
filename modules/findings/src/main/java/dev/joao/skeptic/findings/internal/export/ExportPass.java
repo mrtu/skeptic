@@ -109,8 +109,9 @@ final class ExportPass {
     /**
      * The edits of findings the file has closed (wave M2b review, W-2): the Findings section no longer has their id,
      * and either the log's newest row for it closes it (Fixed, Not relevant, Voided) or the store has it closed, as
-     * the merge of a later review's whole, linting file left it. An id missing from the Findings section with no
-     * closing row closes nothing: the export refuses instead (F13-1). Drafts are never closed by the file. Only for a
+     * the merge of a later review's whole, linting file left it, or the file names it in no row at all (F16-3). An id
+     * missing from the Findings section whose newest row keeps it open closes nothing: the export refuses instead
+     * (F13-1). Drafts are never closed by the file. Only for a
      * file that lints as it is.
      */
     static List<ExportResult.Lapsed> lapsed(
@@ -133,12 +134,15 @@ final class ExportPass {
                 continue;
             }
             Optional<Disposition> newest = FileStatuses.latest(log, id);
-            boolean logCloses = newest.filter(d -> !d.keepsFindingOpen()).isPresent();
-            if (!logCloses && s.inFile()) {
+            // Only a row that keeps the id open makes the file contradict itself, so the export refuses. A file that
+            // names the id nowhere (a fresh initial review in its place) closed it all the same (wave M3 review,
+            // F16-3)
+            boolean logKeepsOpen = newest.filter(Disposition::keepsFindingOpen).isPresent();
+            if (logKeepsOpen && s.inFile()) {
                 continue;
             }
-            String logged =
-                    newest.map(d -> " (" + d.label() + " in the review log)").orElse("");
+            String logged = newest.map(d -> " (" + d.label() + " in the review log)")
+                    .orElse(" and its review log names it nowhere");
             out.add(new ExportResult.Lapsed(
                     e.id(),
                     id + " is no longer in the Findings section of the review file" + logged
