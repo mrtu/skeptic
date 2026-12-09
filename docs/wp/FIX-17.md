@@ -14,6 +14,7 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/**"
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/**"
   - "contracts/openapi.yaml"
+  - "modules/app/src/test/resources/api/*.txt"
   - "frontend/src/features/edits/**"
   - "frontend/src/features/jobs/**"
   - "frontend/src/features/findings/**"
