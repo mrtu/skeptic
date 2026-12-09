@@ -8,6 +8,8 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import dev.joao.skeptic.app.api.jobs.Api;
 import dev.joao.skeptic.app.mcp.McpProtocol;
+import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
@@ -60,21 +62,49 @@ class SyncMcpSeamTest {
     private static final GitHubFixture GITHUB = GitHubFixture.create("skeptic-seam");
     private static final String SPACE_PATH = "docs/release notes.md";
     private static final String BACKSLASH_PATH = "scripts/win\\setup.txt";
+    private static final String TEXT_UTILITIES = "src/main/java/io/example/helpers/TextUtilities.java";
+    private static final String IS_BLANK = "io.example.helpers.TextUtilities#isBlank(java.lang.String)";
 
     /** The arguments each read tool is called with. A tool the server lists that is missing here fails the test. */
-    private static final Map<String, ObjectNode> SPACE_ARGS = Map.of(
-            "github_pr", args(),
-            "github_threads", args(),
-            "github_checks", args(),
-            "ci_log", args().put("check", "build"),
-            "linear_issue", args().put("id", "ENG-42"),
-            "facts", args(),
-            "source", args().put("path", SPACE_PATH).put("side", "HEAD"),
-            "grep", args().put("pattern", "seam marker").put("side", "HEAD"),
-            "history", args().put("path", SPACE_PATH).put("side", "HEAD"));
+    private static final Map<String, ObjectNode> SPACE_ARGS = Map.ofEntries(
+            Map.entry("github_pr", args()),
+            Map.entry("github_threads", args()),
+            Map.entry("github_checks", args()),
+            Map.entry("ci_log", args().put("check", "build")),
+            Map.entry("linear_issue", args().put("id", "ENG-42")),
+            Map.entry("facts", args()),
+            Map.entry("source", args().put("path", SPACE_PATH).put("side", "HEAD")),
+            Map.entry("grep", args().put("pattern", "seam marker").put("side", "HEAD")),
+            Map.entry("history", args().put("path", SPACE_PATH).put("side", "HEAD")),
+            Map.entry("symbol", args().put("query", "TextUtilities")),
+            // The isBlank(input) call in capitalize()
+            Map.entry(
+                    "definition",
+                    args().put("path", TEXT_UTILITIES).put("line", 31).put("col", 13)),
+            Map.entry("callers", args().put("symbol", IS_BLANK)),
+            Map.entry("callees", args().put("symbol", IS_BLANK)),
+            Map.entry("overrides", args().put("symbol", IS_BLANK)),
+            Map.entry("paths_to_entry_points", args().put("symbol", IS_BLANK)),
+            Map.entry("call_graph_diff", args()),
+            Map.entry("compile_errors", args()),
+            Map.entry("tests_for", args().put("path", SPACE_PATH)));
 
     /** Tools that are stubs by design (mcp README): they answer {@code not_available} and nothing else. */
     private static final Set<String> STUBS = Set.of("linear_issue");
+
+    /**
+     * MCP-3's navigation tools. A successful sync enqueues the index of its head and merge-base (WF-4), and the tools
+     * are called once both are ready, so they answer from a real index.
+     */
+    private static final Set<String> NAVIGATION = Set.of(
+            "symbol",
+            "definition",
+            "callers",
+            "callees",
+            "overrides",
+            "paths_to_entry_points",
+            "call_graph_diff",
+            "compile_errors");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -120,6 +150,9 @@ class SyncMcpSeamTest {
     @Autowired
     TokenIssuer tokens;
 
+    @Autowired
+    CodeFacts code;
+
     @Test
     void everyReadToolAnswersWithinItsSchemaForAPathWithASpaceAFailingCheckAndAThreadWithoutAPath() {
         Map<String, JsonNode> outputs = callEveryReadTool(104, SPACE_ARGS);
@@ -132,6 +165,12 @@ class SyncMcpSeamTest {
         assertThat(outputs.get("source").toString()).contains("seam marker two");
         assertThat(outputs.get("grep").toString()).contains(SPACE_PATH.replace("\\", "\\\\"));
         assertThat(outputs.get("history").toString()).contains("Add release notes");
+        assertThat(outputs.get("tests_for").get("byName").asBoolean())
+                .as("head is indexed, so tests are found through the index")
+                .isFalse();
+        assertThat(outputs.get("definition").toString()).contains(IS_BLANK);
+        assertThat(outputs.get("callers").toString()).contains("TextUtilities#capitalize(java.lang.String)");
+        assertThat(outputs.get("symbol").toString()).contains("io.example.helpers.TextUtilities");
     }
 
     /** Before FIX-7 the sync failed with "backslash in path: scripts/win\setup.txt", the scenario of F1-1. */
@@ -189,6 +228,16 @@ class SyncMcpSeamTest {
                 new ReviewScope(sync, PrNumber.of(pr), snapshot.mergeBase(), snapshot.head(), Set.of()),
                 Duration.ofHours(1));
         Map<String, JsonNode> contract = readToolContracts();
+        for (CommitSha commit : List.of(snapshot.head(), snapshot.mergeBase())) {
+            GitHubFixture.await(
+                    "the index of " + commit.shortHex() + " after the sync",
+                    () -> code.status(commit)
+                            .filter(s -> s.state() != IndexStatus.State.INDEXING)
+                            .isPresent());
+            assertThat(code.status(commit).orElseThrow().state())
+                    .as("index of %s", commit.shortHex())
+                    .isEqualTo(IndexStatus.State.READY);
+        }
 
         JsonNode listed = rpc(token, request("tools/list", JSON.createObjectNode()));
         List<String> readTools = new ArrayList<>();
@@ -197,7 +246,7 @@ class SyncMcpSeamTest {
                 readTools.add(tool.get("name").asString());
             }
         });
-        assertThat(readTools).as("read tools served").isNotEmpty();
+        assertThat(readTools).as("read tools served").containsAll(NAVIGATION).contains("tests_for");
         assertThat(arguments.keySet())
                 .as("arguments for every read tool served")
                 .containsAll(readTools);

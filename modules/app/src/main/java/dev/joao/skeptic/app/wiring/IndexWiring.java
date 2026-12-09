@@ -49,7 +49,8 @@ import org.springframework.core.env.Environment;
  * <p>Properties, all optional:
  *
  * <ul>
- *   <li>{@code skeptic.index.enabled} ({@code true}): {@code false} leaves the index job unregistered
+ *   <li>{@code skeptic.index.enabled} ({@code true}): {@code false} leaves the index job unregistered. {@code index.db}
+ *       is opened either way, for the code endpoints and MCP tools
  *   <li>{@code skeptic.index.bazel-cache}: the Bazel repository cache's {@code content_addressable/sha256}, for the
  *       classpath and the pinned Immutables processor. Default: {@code /private/var/tmp/_bazel_<user>/cache/repos/v1/
  *       content_addressable/sha256} when it exists, else the JDK only
@@ -63,30 +64,47 @@ import org.springframework.core.env.Environment;
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "skeptic.index.enabled", havingValue = "true", matchIfMissing = true)
 public class IndexWiring {
 
-    /** {@code index.db}, migrated: its own SQLite file in the data directory (DESIGN §12). Not a {@link DataSource} bean. */
-    public record IndexDatabase(DataSource dataSource, Path file) implements AutoCloseable {
+    /**
+     * {@code index.db}, migrated: its own SQLite file in the data directory (DESIGN §12). Not a {@link DataSource} bean.
+     *
+     * @param dataSource for the index job's writes and lifecycle: one connection, as SQLite has one writer
+     * @param reads for queries ({@code SqliteCodeFacts}, compile errors), a pool of its own so a hover or a caller
+     *     search never waits behind a running index's writes (WAL lets readers run beside the writer)
+     */
+    public record IndexDatabase(DataSource dataSource, DataSource reads, Path file) implements AutoCloseable {
+        /** Opens and migrates the file, creating it and its directory when missing. */
+        public static IndexDatabase open(Path file) {
+            Path normalised = file.toAbsolutePath().normalize();
+            HikariDataSource writes = SqliteDataSources.open(normalised);
+            try {
+                SchemaMigrator.migrate(writes, List.of(IndexModule.SCHEMA));
+                return new IndexDatabase(writes, SqliteDataSources.open(normalised), normalised);
+            } catch (RuntimeException e) {
+                writes.close();
+                throw e;
+            }
+        }
+
         @Override
         public void close() {
-            if (dataSource instanceof HikariDataSource hikari) {
-                hikari.close();
+            try {
+                if (reads instanceof HikariDataSource hikari) {
+                    hikari.close();
+                }
+            } finally {
+                if (dataSource instanceof HikariDataSource hikari) {
+                    hikari.close();
+                }
             }
         }
     }
 
+    /** Opened whether or not the index job runs: the code endpoints and MCP tools read it either way. */
     @Bean(destroyMethod = "close")
     IndexDatabase indexDatabase(SkepticProperties skeptic) {
-        Path file = skeptic.dataDir().resolve("index.db").toAbsolutePath().normalize();
-        HikariDataSource dataSource = SqliteDataSources.open(file);
-        SchemaMigrator.migrate(dataSource, List.of(IndexModule.SCHEMA));
-        return new IndexDatabase(dataSource, file);
-    }
-
-    @Bean
-    IndexSettings indexSettings(SkepticProperties skeptic, IndexDatabase database, Environment env) {
-        return settings(skeptic, database, env);
+        return IndexDatabase.open(skeptic.dataDir().resolve("index.db"));
     }
 
     static IndexSettings settings(SkepticProperties skeptic, IndexDatabase database, Environment env) {
@@ -129,66 +147,81 @@ public class IndexWiring {
         return Files.isDirectory(fallback) ? Optional.of(fallback) : Optional.empty();
     }
 
-    /**
-     * The handler. Runs left indexing by a stopped app are marked failed here, before the queue starts and re-queues
-     * their jobs.
-     */
-    @Bean
-    IndexHandler indexHandler(
-            IndexSettings settings,
-            IndexDatabase database,
-            ObjectProvider<JobQueue> queue,
-            GitObjects git,
-            ProcessRunner processes,
-            JobEventStream events,
-            Clock clock) {
-        IndexHandler handler = new IndexHandler(
-                settings,
-                new IndexHandler.Ports(
-                        id -> queue.getObject().findById(id), git, database.dataSource(), processes, events, clock));
-        int interrupted = handler.failInterrupted();
-        if (interrupted > 0) {
-            log.info("Marked {} index runs left by a stopped process as failed", interrupted);
+    /** The index job, its scheduler and the nightly run, unless {@code skeptic.index.enabled} is {@code false}. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(name = "skeptic.index.enabled", havingValue = "true", matchIfMissing = true)
+    static class Job {
+        @Bean
+        IndexSettings indexSettings(SkepticProperties skeptic, IndexDatabase database, Environment env) {
+            return settings(skeptic, database, env);
         }
-        return handler;
-    }
 
-    @Bean
-    JobHandlers.Registration indexRegistration(IndexHandler handler) {
-        return new JobHandlers.Registration(JobType.INDEX, handler);
-    }
+        /**
+         * The handler. Runs left indexing by a stopped app are marked failed here, before the queue starts and re-queues
+         * their jobs.
+         */
+        @Bean
+        IndexHandler indexHandler(
+                IndexSettings settings,
+                IndexDatabase database,
+                ObjectProvider<JobQueue> queue,
+                GitObjects git,
+                ProcessRunner processes,
+                JobEventStream events,
+                Clock clock) {
+            IndexHandler handler = new IndexHandler(
+                    settings,
+                    new IndexHandler.Ports(
+                            id -> queue.getObject().findById(id),
+                            git,
+                            database.dataSource(),
+                            processes,
+                            events,
+                            clock));
+            int interrupted = handler.failInterrupted();
+            if (interrupted > 0) {
+                log.info("Marked {} index runs left by a stopped process as failed", interrupted);
+            }
+            return handler;
+        }
 
-    @Bean
-    IndexPruner indexPruner(
-            PrSnapshots snapshots,
-            FindingQuery findings,
-            ObjectProvider<JobQueue> queue,
-            GitObjects git,
-            IndexDatabase database) {
-        return new IndexPruner(
-                new IndexPruner.Ports(snapshots, findings, queue::getObject, git, database.dataSource()));
-    }
+        @Bean
+        JobHandlers.Registration indexRegistration(IndexHandler handler) {
+            return new JobHandlers.Registration(JobType.INDEX, handler);
+        }
 
-    /** Follows the job events from the start, so every successful sync enqueues its index. */
-    @Bean(destroyMethod = "close")
-    IndexScheduler indexScheduler(
-            ObjectProvider<JobQueue> queue,
-            PrSnapshots snapshots,
-            GitObjects git,
-            IndexDatabase database,
-            IndexPruner pruner,
-            JobEventStream events) {
-        IndexScheduler scheduler = new IndexScheduler(
-                new IndexScheduler.Ports(queue::getObject, snapshots, git, database.dataSource()), pruner);
-        scheduler.subscribe(events);
-        return scheduler;
-    }
+        @Bean
+        IndexPruner indexPruner(
+                PrSnapshots snapshots,
+                FindingQuery findings,
+                ObjectProvider<JobQueue> queue,
+                GitObjects git,
+                IndexDatabase database) {
+            return new IndexPruner(
+                    new IndexPruner.Ports(snapshots, findings, queue::getObject, git, database.dataSource()));
+        }
 
-    /** The nightly index of master and prune, first at {@code skeptic.index.nightly-at}, then every day. */
-    @Bean
-    DailyTask nightlyIndex(IndexScheduler scheduler, Clock clock, Environment env) {
-        LocalTime at = env.getProperty("skeptic.index.nightly-at", LocalTime.class, LocalTime.of(3, 0));
-        return new DailyTask("nightly-index", scheduler::nightly, untilNext(at, clock), Duration.ofDays(1));
+        /** Follows the job events from the start, so every successful sync enqueues its index. */
+        @Bean(destroyMethod = "close")
+        IndexScheduler indexScheduler(
+                ObjectProvider<JobQueue> queue,
+                PrSnapshots snapshots,
+                GitObjects git,
+                IndexDatabase database,
+                IndexPruner pruner,
+                JobEventStream events) {
+            IndexScheduler scheduler = new IndexScheduler(
+                    new IndexScheduler.Ports(queue::getObject, snapshots, git, database.dataSource()), pruner);
+            scheduler.subscribe(events);
+            return scheduler;
+        }
+
+        /** The nightly index of master and prune, first at {@code skeptic.index.nightly-at}, then every day. */
+        @Bean
+        DailyTask nightlyIndex(IndexScheduler scheduler, Clock clock, Environment env) {
+            LocalTime at = env.getProperty("skeptic.index.nightly-at", LocalTime.class, LocalTime.of(3, 0));
+            return new DailyTask("nightly-index", scheduler::nightly, untilNext(at, clock), Duration.ofDays(1));
+        }
     }
 
     /** How long from now until the next {@code at}, in the clock's zone. Never zero: today's passed means tomorrow. */

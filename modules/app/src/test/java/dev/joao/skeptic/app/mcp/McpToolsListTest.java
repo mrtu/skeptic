@@ -14,28 +14,38 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 /**
- * {@code tools/list} serves exactly MCP-1's read tools and MCP-2's submit tools, with the schemas and descriptions of
- * the contract. The overlay proposal tools stay off until M4.
+ * {@code tools/list} serves exactly MCP-1's read tools, MCP-3's navigation tools and MCP-2's submit tools, with the
+ * schemas and descriptions of the contract. The overlay proposal tools and {@code plan}, {@code unit} and
+ * {@code overlay} stay off until M4.
  */
 class McpToolsListTest extends McpHttpTests {
 
-    /** MCP-1's read tools and MCP-2's submit tools, in the contract's order. */
+    /** MCP-1's read tools, MCP-3's navigation tools and MCP-2's submit tools, in the contract's order. */
     private static final List<String> TOOLS = List.of(
             "facts",
             "ci_log",
             "history",
+            "compile_errors",
+            "tests_for",
             "github_pr",
             "github_threads",
             "github_checks",
             "linear_issue",
             "source",
+            "symbol",
+            "definition",
+            "callers",
+            "callees",
+            "overrides",
+            "paths_to_entry_points",
+            "call_graph_diff",
             "grep",
             "submit_finding",
             "submit_disposition",
             "submit_hint");
 
     @Test
-    void listsExactlyTheReadAndSubmitTools() {
+    void listsExactlyTheReadNavigationAndSubmitTools() {
         JsonNode tools = json(post(token(SCOPE_A), toolsList())).at("/result/tools");
 
         List<String> names = new ArrayList<>();

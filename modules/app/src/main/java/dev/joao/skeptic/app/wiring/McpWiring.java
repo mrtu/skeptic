@@ -7,6 +7,8 @@ import dev.joao.skeptic.app.mcp.McpProtocol;
 import dev.joao.skeptic.app.mcp.McpToolCatalog;
 import dev.joao.skeptic.app.mcp.RejectingProposalSink;
 import dev.joao.skeptic.app.mcp.ToolCallRunner;
+import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
@@ -15,6 +17,8 @@ import dev.joao.skeptic.core.overlay.ProposalSink;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenIssuers;
+import dev.joao.skeptic.mcp.nav.CompileErrorSource;
+import dev.joao.skeptic.mcp.nav.NavTools;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.submit.StoredCounts;
@@ -33,7 +37,8 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>The ports are beans of other wiring classes, looked up by type. While any port the tools need is missing, the
  * transport answers 503 to authenticated requests instead of failing the whole context. Until the overlay module
- * provides a {@link ProposalSink}, the overlay tools stay off and a sink that rejects everything stands in.
+ * provides a {@link ProposalSink}, the overlay tools stay off and a sink that rejects everything stands in. The
+ * navigation tools read {@code CodeWiring}'s code intelligence beans.
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
@@ -65,41 +70,74 @@ public class McpWiring {
     }
 
     /**
-     * The transport's protocol over the read and submit tools. The ports are optional so the context starts without
-     * them. One object may implement several ports (a git reader that is also the diff source, a finding store that
-     * is also the query), so a type can match several beans: Spring then picks the primary one, or the one whose
-     * name is the parameter's, which are APP-2's bean names.
+     * The ports the tools use. They are optional so the context starts without them. One object may implement
+     * several ports (a git reader that is also the diff source, a finding store that is also the query), so a type
+     * can match several beans: Spring then picks the primary one, or the one whose name is the parameter's, which are
+     * APP-2's bean names. The review's start-up check lists its expected tools from this same bean.
      */
     @Bean
-    McpProtocol mcpProtocol(
+    Ports mcpPorts(
             Optional<PrSnapshots> prSnapshots,
             Optional<FactsStore> factsStore,
             Optional<GitObjects> gitObjects,
             Optional<SubmissionSink> submissionSink,
             Optional<DiffSource> diffSource,
             Optional<ProposalSink> proposalSink,
-            McpJson json,
-            ToolCallRunner runner) {
-        Ports ports = new Ports(
+            Optional<CodeIntel> codeIntel,
+            Optional<CodeFacts> codeFacts,
+            Optional<CompileErrorSource> compileErrorSource) {
+        return new Ports(
                 prSnapshots.orElse(null),
                 factsStore.orElse(null),
                 gitObjects.orElse(null),
                 submissionSink.orElse(null),
                 diffSource.orElse(null),
-                proposalSink.orElseGet(RejectingProposalSink::new));
+                proposalSink.orElseGet(RejectingProposalSink::new),
+                codeIntel.orElse(null),
+                codeFacts.orElse(null),
+                compileErrorSource);
+    }
+
+    /** The transport's protocol over the read, submit and navigation tools. */
+    @Bean
+    McpProtocol mcpProtocol(Ports ports, McpJson json, ToolCallRunner runner) {
         return new McpProtocol(tools(ports, json), McpToolCatalog.fromContract(json.mapper()), runner, json.mapper());
     }
 
-    /** The ports the tools read and write through, null where no bean exists. */
+    /**
+     * The ports the tools read and write through, null where no bean exists.
+     *
+     * @param intel with {@code code}, the navigation tools' call graph. Without both the navigation tools are off
+     * @param compileErrors the index's compile errors, or {@code compile_errors} answers {@code not_available}
+     */
     record Ports(
             @Nullable PrSnapshots snapshots,
             @Nullable FactsStore facts,
             @Nullable GitObjects git,
             @Nullable SubmissionSink submissions,
             @Nullable DiffSource diffs,
-            ProposalSink proposals) {}
+            ProposalSink proposals,
+            @Nullable CodeIntel intel,
+            @Nullable CodeFacts code,
+            Optional<CompileErrorSource> compileErrors) {
 
-    /** The read and submit tools, or empty with a warning when a port has no bean. */
+        /** The read and submit ports only, without the navigation tools. */
+        Ports(
+                @Nullable PrSnapshots snapshots,
+                @Nullable FactsStore facts,
+                @Nullable GitObjects git,
+                @Nullable SubmissionSink submissions,
+                @Nullable DiffSource diffs,
+                ProposalSink proposals) {
+            this(snapshots, facts, git, submissions, diffs, proposals, null, null, Optional.empty());
+        }
+    }
+
+    /**
+     * The read and submit tools, or empty with a warning when a port they need has no bean. The navigation tools
+     * (MCP-3) join them when the code intelligence beans exist, with {@code plan}, {@code unit} and {@code overlay}
+     * left out until M4 gives them data.
+     */
     static Optional<ToolRegistry> tools(Ports ports, McpJson json) {
         List<String> missing = new ArrayList<>();
         if (ports.snapshots() == null) {
@@ -130,6 +168,13 @@ public class McpWiring {
         // The findings store enforces the per-job finding and hint caps itself (FIX-9), so no stored counts here
         SubmitTools.register(
                 registry, submissions, ports.proposals(), git, diffs, json.mapper(), false, StoredCounts.NONE);
+        CodeIntel intel = ports.intel();
+        CodeFacts code = ports.code();
+        if (intel != null && code != null) {
+            NavTools.register(registry, intel, code, git, ports.compileErrors(), json.mapper(), false);
+        } else {
+            log.warn("MCP navigation tools off: no CodeIntel or CodeFacts bean");
+        }
         return Optional.of(registry);
     }
 }

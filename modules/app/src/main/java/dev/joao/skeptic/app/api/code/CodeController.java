@@ -49,9 +49,7 @@ public class CodeController {
 
     @GetMapping("/file")
     public SourceFileJson file(@PathVariable("sha") String sha, @RequestParam("path") String path) {
-        CommitSha commit = PrHeads.sha(sha)
-                .filter(heads::isPinned)
-                .orElseThrow(() -> ApiProblems.notFound("Not a commit a synced PR pinned: " + sha));
+        CommitSha commit = pinned(heads, sha);
         RepoPath repoPath = PrHeads.repoPath(path);
         OptionalLong size = git.blobSize(commit, repoPath);
         if (size.isEmpty()) {
@@ -64,6 +62,16 @@ public class CodeController {
                 .orElseThrow(() -> ApiProblems.notFound("No file " + path + " at " + commit.shortHex()));
         Optional<String> text = isBinary(bytes) ? Optional.empty() : utf8(bytes);
         return new SourceFileJson(commit.hex(), repoPath.value(), text.isEmpty(), text, Optional.empty());
+    }
+
+    /**
+     * The commit, if a synced PR head pinned it (its head, merge-base or base tip), or a 404. Every code endpoint reads
+     * only these, so the browser can't use them to read the clone at large.
+     */
+    static CommitSha pinned(PrHeads heads, String sha) {
+        return PrHeads.sha(sha)
+                .filter(heads::isPinned)
+                .orElseThrow(() -> ApiProblems.notFound("Not a commit a synced PR pinned: " + sha));
     }
 
     static boolean isBinary(byte[] bytes) {

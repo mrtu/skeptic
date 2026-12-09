@@ -1,5 +1,13 @@
 # Contract operations the app serves. ApiCoverageTest keeps this in step with the controllers.
+GET /api/code/{sha}/callees
+GET /api/code/{sha}/callers
+GET /api/code/{sha}/definition
+GET /api/code/{sha}/entry-paths
 GET /api/code/{sha}/file
+GET /api/code/{sha}/graph-diff
+GET /api/code/{sha}/hover
+GET /api/code/{sha}/overrides
+GET /api/code/{sha}/references
 GET /api/jobs
 GET /api/jobs/{id}
 GET /api/jobs/{id}/events

@@ -179,21 +179,34 @@ class ReviewWiringTest {
 
     @Test
     void withoutConfiguredToolsTheStartUpCheckExpectsEveryToolTheServerServes() {
-        McpWiring.Ports ports = new McpWiring.Ports(
-                snapshots, facts, git, submissions, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());
-
-        List<String> tools = ReviewWiring.serverTools(ports, new dev.joao.skeptic.app.mcp.McpJson());
+        List<String> tools = ReviewWiring.serverTools(mcpPorts, new dev.joao.skeptic.app.mcp.McpJson());
 
         assertThat(tools)
                 .contains("mcp__skeptic__facts", "mcp__skeptic__source", "mcp__skeptic__submit_finding")
                 .allSatisfy(t -> assertThat(t).startsWith("mcp__skeptic__"))
                 .isSorted()
-                .hasSizeGreaterThan(10);
+                .doesNotHaveDuplicates();
+        // MCP-3's navigation tools over CodeWiring's beans, without the M4 ones
+        assertThat(tools)
+                .containsAll(dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.stream()
+                        .map(t -> "mcp__skeptic__" + t)
+                        .toList())
+                .doesNotContain("mcp__skeptic__plan", "mcp__skeptic__unit", "mcp__skeptic__overlay")
+                .hasSize(12 + dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.size());
+
+        McpWiring.Ports readAndSubmit = new McpWiring.Ports(
+                snapshots, facts, git, submissions, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());
+        assertThat(ReviewWiring.serverTools(readAndSubmit, new dev.joao.skeptic.app.mcp.McpJson()))
+                .hasSize(12)
+                .doesNotContain("mcp__skeptic__callers");
         McpWiring.Ports missing = new McpWiring.Ports(
                 snapshots, facts, git, null, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());
         assertThat(ReviewWiring.serverTools(missing, new dev.joao.skeptic.app.mcp.McpJson()))
                 .isEmpty();
     }
+
+    @Autowired
+    McpWiring.Ports mcpPorts;
 
     @Autowired
     dev.joao.skeptic.core.git.GitObjects git;

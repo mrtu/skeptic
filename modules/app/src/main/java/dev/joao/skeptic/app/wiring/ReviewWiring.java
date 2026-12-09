@@ -15,7 +15,6 @@ import dev.joao.skeptic.ai.runner.StartupExpectations;
 import dev.joao.skeptic.app.api.jobs.JobHandlers;
 import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.mcp.McpJson;
-import dev.joao.skeptic.app.mcp.RejectingProposalSink;
 import dev.joao.skeptic.app.wiring.GitWiring.MainCloneLocation;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
 import dev.joao.skeptic.core.facts.FactsStore;
@@ -26,7 +25,6 @@ import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.LineMapper;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobType;
-import dev.joao.skeptic.core.overlay.ProposalSink;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.findings.FindingsModule;
@@ -202,7 +200,7 @@ public class ReviewWiring {
             FindingQuery findingQuery,
             Optional<SubmissionSink> submissionSink,
             Optional<DiffSource> diffSource,
-            Optional<ProposalSink> proposalSink,
+            McpWiring.Ports mcpPorts,
             McpJson mcpJson,
             TokenIssuer tokens,
             JobEventStream events,
@@ -220,17 +218,8 @@ public class ReviewWiring {
         }
         Claude claude = setup.claude().get();
         SkepticProperties.Review review = skeptic.review();
-        List<String> serverTools = review.expectedMcpTools() != null
-                ? review.expectedMcpTools()
-                : serverTools(
-                        new McpWiring.Ports(
-                                snapshots,
-                                facts,
-                                git,
-                                submissionSink.orElse(null),
-                                diffSource.orElse(null),
-                                proposalSink.orElseGet(RejectingProposalSink::new)),
-                        mcpJson);
+        List<String> serverTools =
+                review.expectedMcpTools() != null ? review.expectedMcpTools() : serverTools(mcpPorts, mcpJson);
 
         ReviewSettings settings = new ReviewSettings(
                 skeptic.runRoot().toAbsolutePath().normalize(),
@@ -289,7 +278,8 @@ public class ReviewWiring {
     /**
      * Every tool the {@code skeptic} MCP server serves, as {@code system/init} names them
      * ({@code mcp__skeptic__<tool>}): the review's start-up check expects exactly these (FIX-4). Empty when the
-     * server has no tools, in which case {@code /mcp} answers 503 and every review aborts anyway.
+     * server has no tools, in which case {@code /mcp} answers 503 and every review aborts anyway. With the code
+     * intelligence beans the nine navigation tools are among them.
      */
     static List<String> serverTools(McpWiring.Ports ports, McpJson json) {
         return McpWiring.tools(ports, json)

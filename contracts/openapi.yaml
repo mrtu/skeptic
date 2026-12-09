@@ -701,12 +701,18 @@ paths:
       tags: [code]
       operationId: getDefinition
       summary: Definition of the symbol at a position
+      description: >
+        The declaration of the symbol used or declared at the 1-based line and column. `symbol` is absent when the
+        index has none there (a JDK, library or unresolved symbol), or when the commit's index is not `READY`, which
+        `index` says. Like every code endpoint, only commits a synced PR pinned (its head, merge-base and base tip) are
+        read: any other commit is a 404. A path that could leave the repository is a 400.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Symbol' }
+              schema: { $ref: '#/components/schemas/Definition' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/hover:
@@ -715,12 +721,14 @@ paths:
       tags: [code]
       operationId: getHover
       summary: Hover card for the symbol at a position
+      description: '`hover` is absent when `getDefinition` would have no symbol.'
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Hover' }
+              schema: { $ref: '#/components/schemas/HoverResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/references:
@@ -729,14 +737,16 @@ paths:
       tags: [code]
       operationId: getReferences
       summary: References to the symbol at the position
+      description: >
+        The symbol is the target of the reference under the cursor, else the innermost declaration around it, so a
+        library method used here has its references listed too. Sorted by path then line, at most 1,000.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Reference' }
+              schema: { $ref: '#/components/schemas/References' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/callers:
@@ -748,12 +758,16 @@ paths:
       tags: [code]
       operationId: getCallers
       summary: Callers, breadth first, stopping at entry points
+      description: >
+        A call to `T.m` counts as a possible call to every override below `T`, with `via` and confidence `DISPATCH`.
+        A symbol the ready index neither declares nor records a call to is a 404, never an empty list.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CallSites' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/callees:
@@ -764,12 +778,14 @@ paths:
       tags: [code]
       operationId: getCallees
       summary: Direct callees, including method references
+      description: In source order, without dispatch expansion. An unknown symbol is a 404, as for callers.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CallSites' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/overrides:
@@ -780,33 +796,36 @@ paths:
       tags: [code]
       operationId: getOverrides
       summary: Overrides in both directions
+      description: What the symbol overrides and every transitive override of it, nearest first. An unknown symbol is a 404.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Symbol' }
+              schema: { $ref: '#/components/schemas/Overrides' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/entry-paths:
     parameters:
       - $ref: '#/components/parameters/Sha'
       - $ref: '#/components/parameters/Symbol'
-      - $ref: '#/components/parameters/Depth'
+      - name: depth
+        in: query
+        description: The longest path searched
+        schema: { type: integer, minimum: 1, maximum: 12, default: 8 }
     get:
       tags: [code]
       operationId: getEntryPaths
       summary: One shortest path per reachable entry point
+      description: Each path runs from the entry point down to the symbol. An unknown symbol is a 404.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/EntryPath' }
+              schema: { $ref: '#/components/schemas/EntryPaths' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/code/{sha}/graph-diff:
@@ -818,17 +837,21 @@ paths:
         schema: { $ref: '#/components/schemas/CommitSha' }
       - name: symbol
         in: query
-        schema: { $ref: '#/components/schemas/SymbolId' }
+        schema: { $ref: '#/components/schemas/SymbolQuery' }
     get:
       tags: [code]
       operationId: getGraphDiff
       summary: Call graph edges added at `sha` relative to `base`, and removed
+      description: >
+        Both `sha` and `base` must be commits a synced PR pinned, or the answer is a 404. With `symbol`, only edges
+        from or to it. When either commit's index is not `READY` both lists are empty and `notReady` names it.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GraphDiff' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------------------------------------------------------------- overlay
@@ -995,7 +1018,7 @@ components:
       name: symbol
       in: query
       required: true
-      schema: { $ref: '#/components/schemas/SymbolId' }
+      schema: { $ref: '#/components/schemas/SymbolQuery' }
     Depth:
       name: depth
       in: query
@@ -1609,9 +1632,10 @@ components:
         kind: { type: string, enum: [CLASS, INTERFACE, ENUM, RECORD, ANNOTATION, ANONYMOUS_CLASS, METHOD, CONSTRUCTOR, FIELD, LAMBDA] }
         name: { type: string }
         signature: { type: string }
-        javadoc: { type: string }
+        javadoc: { type: string, description: Untrusted. Render as text }
         path: { $ref: '#/components/schemas/RepoPath' }
         lines: { $ref: '#/components/schemas/LineRange' }
+        namePosition: { $ref: '#/components/schemas/NamePosition' }
         enclosing: { $ref: '#/components/schemas/SymbolId' }
         modifiers:
           type: array
@@ -1629,12 +1653,16 @@ components:
       properties:
         symbol: { $ref: '#/components/schemas/Symbol' }
         signature: { type: string }
-        javadoc: { type: string }
+        javadoc: { type: string, description: Untrusted. Render as text }
     ReferenceKind:
       type: string
-      enum: [CALL, CONSTRUCTOR_CALL, METHOD_REF, FIELD_ACCESS, TYPE_USE]
+      description: >
+        `SUPER_CALL` is bound statically and never expanded to overrides. `CONTAINS_LAMBDA` and `CONTAINS_CLASS` link
+        a method to a lambda or an anonymous class it holds, so call trees stay connected
+      enum: [CALL, SUPER_CALL, CONSTRUCTOR_CALL, METHOD_REF, FIELD_ACCESS, TYPE_USE, CONTAINS_LAMBDA, CONTAINS_CLASS]
     Confidence:
       type: string
+      description: '`RESOLVED` by the compiler, `DISPATCH` a possible call through an overridden method (marked "via"), `NAME` matched by name only (drawn dashed)'
       enum: [RESOLVED, DISPATCH, NAME]
     Reference:
       type: object
@@ -1646,6 +1674,8 @@ components:
         path: { $ref: '#/components/schemas/RepoPath' }
         line: { type: integer }
         column: { type: integer }
+        endLine: { type: integer }
+        endColumn: { type: integer, description: Exclusive }
         confidence: { $ref: '#/components/schemas/Confidence' }
     CallSite:
       type: object
@@ -1657,19 +1687,28 @@ components:
         line: { type: integer }
         kind: { $ref: '#/components/schemas/ReferenceKind' }
         confidence: { $ref: '#/components/schemas/Confidence' }
-        via: { $ref: '#/components/schemas/SymbolId' }
+        via: { $ref: '#/components/schemas/SymbolId', description: 'For a dispatch edge, the method the source actually calls' }
         depth: { type: integer }
         callerEntryPoint: { $ref: '#/components/schemas/EntryPoint' }
     CallSites:
       type: object
-      required: [sites]
+      additionalProperties: false
+      required: [index, symbol, sites, truncated]
       properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
         sites:
           type: array
           items: { $ref: '#/components/schemas/CallSite' }
+        truncated:
+          type: boolean
+          description: True when the search stopped at a limit, so more sites exist than are listed
+        declared:
+          type: boolean
+          description: False when the index has no declaration of the symbol (JDK, library, unresolved)
         emptyReasons:
           type: array
-          description: Shown when there are no results, never "dead code" (DESIGN §9.4)
+          description: Present when a ready index found no callers. Why that is never "dead code" (DESIGN §9.4)
           items: { type: string }
         crossCutting:
           type: object
@@ -1707,14 +1746,113 @@ components:
         kind: { $ref: '#/components/schemas/ReferenceKind' }
     GraphDiff:
       type: object
-      required: [added, removed]
+      additionalProperties: false
+      required: [index, baseIndex, added, removed, truncated, notReady]
       properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        baseIndex: { $ref: '#/components/schemas/IndexState' }
         added:
           type: array
           items: { $ref: '#/components/schemas/Edge' }
         removed:
           type: array
           items: { $ref: '#/components/schemas/Edge' }
+        truncated:
+          type: boolean
+          description: True when the diff stopped at a limit, so more edges may have changed than are listed
+        notReady:
+          type: array
+          description: The commits of the two whose index is not `READY`. When any is, both lists are empty and say nothing
+          items: { $ref: '#/components/schemas/CommitSha' }
+    SymbolQuery:
+      type: string
+      description: A symbol id as a query argument, at most 2,048 characters and without whitespace
+      minLength: 1
+      maxLength: 2048
+    IndexState:
+      type: object
+      additionalProperties: false
+      description: >
+        The Java index of the commit an answer read. Anything but `READY` means the answer says nothing about the
+        code: an empty list then is not an empty result.
+      required: [commit, state]
+      properties:
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        state:
+          type: string
+          enum: [NOT_INDEXED, INDEXING, FAILED, READY]
+        files: { type: integer, minimum: 0, description: Java files indexed. Absent when not indexed }
+        resolutionRate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Share of call sites into the repository's code whose target resolved. Absent when not indexed
+        unresolvedTypes:
+          type: object
+          description: Unresolved call sites per package prefix, the ten largest
+          additionalProperties: { type: integer }
+    NamePosition:
+      type: object
+      additionalProperties: false
+      description: Where the symbol's name is in its declaration, 1-based, `endColumn` exclusive
+      required: [line, column, endColumn]
+      properties:
+        line: { type: integer }
+        column: { type: integer }
+        endColumn: { type: integer }
+    Definition:
+      type: object
+      additionalProperties: false
+      required: [index]
+      properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        symbol: { $ref: '#/components/schemas/Symbol' }
+    HoverResult:
+      type: object
+      additionalProperties: false
+      required: [index]
+      properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        hover: { $ref: '#/components/schemas/Hover' }
+    References:
+      type: object
+      additionalProperties: false
+      required: [index, references, truncated]
+      properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        references:
+          type: array
+          items: { $ref: '#/components/schemas/Reference' }
+        truncated: { type: boolean, description: 'True when the list reached its limit, so more references may exist' }
+    Overrides:
+      type: object
+      additionalProperties: false
+      required: [index, symbol, overrides, truncated]
+      properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        overrides:
+          type: array
+          items: { $ref: '#/components/schemas/Symbol' }
+        truncated: { type: boolean, description: 'True when the list reached its limit, so more overrides may exist' }
+    EntryPaths:
+      type: object
+      additionalProperties: false
+      required: [index, symbol, paths, truncated]
+      properties:
+        index: { $ref: '#/components/schemas/IndexState' }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        paths:
+          type: array
+          items: { $ref: '#/components/schemas/EntryPath' }
+        truncated:
+          type: boolean
+          description: True when the search stopped at a limit, so entry points may be reachable that are not listed
+        emptyReasons:
+          type: array
+          description: Present when a ready index found no path. Why that is not proof the code is unreachable
+          items: { type: string }
 
     # -------------------------------------------------- overlay
     OverlayNote:
