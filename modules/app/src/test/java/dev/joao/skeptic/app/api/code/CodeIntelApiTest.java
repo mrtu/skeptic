@@ -265,6 +265,46 @@ class CodeIntelApiTest {
     }
 
     @Test
+    void listsOfExactlyTheResultLimitAreComplete() {
+        JsonNode references = ok("references", "head", position(CodeFixture.THREE_PATH, 2, 1));
+        assertThat(references.get("symbol").asString()).isEqualTo(CodeFixture.THREE);
+        assertThat(references.get("references")).hasSize(CodeFixture.MAX_RESULTS);
+        assertThat(references.get("truncated").asBoolean()).isFalse();
+
+        JsonNode callees = ok("callees", "head", "symbol=" + q(CodeFixture.THREE_FAN));
+        assertThat(callees.get("sites")).hasSize(CodeFixture.MAX_RESULTS);
+        assertThat(callees.get("truncated").asBoolean()).isFalse();
+
+        JsonNode overrides = ok("overrides", "head", "symbol=" + q(CodeFixture.THREE_OVER));
+        assertThat(overrides.get("overrides")).hasSize(CodeFixture.MAX_RESULTS);
+        assertThat(overrides.get("truncated").asBoolean()).isFalse();
+    }
+
+    @Test
+    void overridesOverTheResultLimitAreTruncated() {
+        JsonNode overrides = ok("overrides", "head", "symbol=" + q(CodeFixture.HOT_OVER));
+
+        assertThat(overrides.get("overrides")).hasSize(CodeFixture.MAX_RESULTS);
+        assertThat(overrides.get("truncated").asBoolean()).isTrue();
+    }
+
+    @Test
+    void emptyCallersAndPathsNameTheFilesTheIndexSkipped() {
+        CODE.forceSkipped(sha("head"), 2);
+
+        for (String endpoint : List.of("callers", "entry-paths")) {
+            List<String> reasons =
+                    strings(ok(endpoint, "head", "symbol=" + q(LONELY)).get("emptyReasons"));
+            assertThat(reasons)
+                    .as(endpoint)
+                    .anyMatch(r -> r.startsWith("Skipped files: 2 source files at this commit could not be indexed"));
+        }
+        CODE.reset();
+        assertThat(strings(ok("callers", "head", "symbol=" + q(LONELY)).get("emptyReasons")))
+                .noneMatch(r -> r.startsWith("Skipped files"));
+    }
+
+    @Test
     void calleesInSourceOrder() {
         JsonNode answer = ok("callees", "head", "symbol=" + q(RUN));
 

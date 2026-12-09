@@ -16,20 +16,20 @@ import dev.joao.skeptic.app.api.code.CodeJson.ReferencesJson;
 import dev.joao.skeptic.app.api.code.CodeJson.SymbolJson;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.PrHeads;
-import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
-import dev.joao.skeptic.core.code.SymbolFact;
+import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
-import dev.joao.skeptic.graph.GraphLimits;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,13 +66,11 @@ public class CodeIntelController {
     private final PrHeads heads;
     private final CodeIntel intel;
     private final CodeFacts facts;
-    private final int maxResults;
 
-    public CodeIntelController(PrHeads heads, CodeIntel intel, CodeFacts facts, GraphLimits limits) {
+    public CodeIntelController(PrHeads heads, CodeIntel intel, CodeFacts facts) {
         this.heads = heads;
         this.intel = intel;
         this.facts = facts;
-        this.maxResults = limits.maxResults();
     }
 
     @GetMapping("/definition")
@@ -126,12 +124,12 @@ public class CodeIntelController {
         if (symbol.isEmpty()) {
             return new ReferencesJson(index, Optional.empty(), List.of(), false);
         }
-        List<ReferenceFact> found = intel.references(at.commit(), symbol.get());
+        ReferenceResult found = intel.searchReferences(at.commit(), symbol.get());
         return new ReferencesJson(
                 index,
                 symbol.map(SymbolId::value),
-                found.stream().map(ReferenceJson::of).toList(),
-                cut(found));
+                found.references().stream().map(ReferenceJson::of).toList(),
+                found.truncated());
     }
 
     @GetMapping("/callers")
@@ -171,14 +169,16 @@ public class CodeIntelController {
         if (!index.ready()) {
             return new CallSitesJson(index, id.value(), List.of(), false, Optional.empty(), Optional.empty());
         }
-        List<CallSite> found = intel.callees(commit, id);
+        CalleeResult found = intel.searchCallees(commit, id);
         boolean declared = declared(commit, id);
-        requireKnown(commit, id, declared || !found.isEmpty());
+        requireKnown(commit, id, declared || !found.sites().isEmpty());
         return new CallSitesJson(
                 index,
                 id.value(),
-                found.stream().map(s -> CallSiteJson.of(s, Optional.empty())).toList(),
-                cut(found),
+                found.sites().stream()
+                        .map(s -> CallSiteJson.of(s, Optional.empty()))
+                        .toList(),
+                found.truncated(),
                 Optional.of(declared),
                 Optional.empty());
     }
@@ -191,10 +191,13 @@ public class CodeIntelController {
         if (!index.ready()) {
             return new OverridesJson(index, id.value(), List.of(), false);
         }
-        List<SymbolFact> found = intel.overrides(commit, id);
-        requireKnown(commit, id, !found.isEmpty() || declared(commit, id));
+        OverrideResult found = intel.searchOverrides(commit, id);
+        requireKnown(commit, id, !found.overrides().isEmpty() || declared(commit, id));
         return new OverridesJson(
-                index, id.value(), found.stream().map(SymbolJson::of).toList(), cut(found));
+                index,
+                id.value(),
+                found.overrides().stream().map(SymbolJson::of).toList(),
+                found.truncated());
     }
 
     @GetMapping("/entry-paths")
@@ -292,11 +295,6 @@ public class CodeIntelController {
             throw ApiProblems.notFound(
                     "No symbol " + id.simpleName() + " is declared at " + commit.shortHex() + " or used there");
         }
-    }
-
-    /** True when a list reached the result limit, so more may exist than it holds. */
-    private boolean cut(List<?> found) {
-        return found.size() >= maxResults;
     }
 
     /** The commit's entry points by symbol, the first of each, to mark callers that are entry points. */

@@ -124,6 +124,36 @@ class UnitFailureTest {
     }
 
     @Test
+    void skippedUnitsAreCountedInTheReportAndTheStatus() {
+        UnitVisitor failing = context -> {
+            if (context.path().value().startsWith("bad/")) {
+                throw new IllegalArgumentException("bad unit");
+            }
+        };
+        IndexReport report = indexWith(
+                failing,
+                Map.of(
+                        "bad/One.java", "package bad; class One {}",
+                        "bad/Two.java", "package bad; class Two {}",
+                        "g/Good.java", GOOD));
+
+        assertThat(report.state()).as(report.error().orElse("")).isEqualTo(IndexStatus.State.READY);
+        assertThat(report.skippedUnits()).isEqualTo(2);
+        assertThat(report.status().skippedUnits()).isEqualTo(2);
+        assertThat(fixture.facts().status(ONE))
+                .hasValueSatisfying(s -> assertThat(s.skippedUnits()).isEqualTo(2));
+    }
+
+    @Test
+    void aCleanRunSkipsNoUnits() {
+        IndexReport report = fixture.index(ONE, Map.of("g/Good.java", GOOD));
+
+        assertThat(report.skippedUnits()).isZero();
+        assertThat(fixture.facts().status(ONE))
+                .hasValueSatisfying(s -> assertThat(s.skippedUnits()).isZero());
+    }
+
+    @Test
     void aStackOverflowInOneUnitBecomesANote() {
         UnitVisitor overflowing = context -> {
             if (context.path().value().startsWith("deep/")) {

@@ -61,7 +61,9 @@ public final class InMemoryCodeFacts implements CodeFacts {
                                 .distinct()
                                 .count(),
                         1.0,
-                        Map.of()));
+                        Map.of(),
+                        f.skippedUnits,
+                        f.run));
     }
 
     @Override
@@ -197,9 +199,20 @@ public final class InMemoryCodeFacts implements CodeFacts {
         private final List<ReferenceFact> references = new ArrayList<>();
         private final Map<SymbolId, List<SymbolId>> overrides = new HashMap<>();
         private final List<EntryPointFact> entryPoints = new ArrayList<>();
+        private int skippedUnits;
+
+        /** Bumped by every change, so the status names a new run whenever the facts change. */
+        private long run = 1;
 
         private CommitFacts(CommitSha commit) {
             this.commit = commit;
+        }
+
+        /** Source files the index skipped, reported by the status. */
+        public CommitFacts skippedUnits(int count) {
+            skippedUnits = count;
+            run++;
+            return this;
         }
 
         public CommitSha commit() {
@@ -209,6 +222,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
         public CommitFacts symbol(SymbolFact fact) {
             symbols.put(fact.id(), fact);
             columns.remove(fact.id());
+            run++;
             return this;
         }
 
@@ -219,6 +233,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
         public CommitFacts symbol(SymbolFact fact, int startColumn, int endColumn) {
             symbols.put(fact.id(), fact);
             columns.put(fact.id(), new int[] {startColumn, endColumn});
+            run++;
             return this;
         }
 
@@ -287,6 +302,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
 
         public CommitFacts reference(ReferenceFact fact) {
             references.add(fact);
+            run++;
             return this;
         }
 
@@ -333,6 +349,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
         /** {@code sub} directly overrides {@code sup}. */
         public CommitFacts override(String sub, String sup) {
             overrides.computeIfAbsent(SymbolId.of(sub), k -> new ArrayList<>()).add(SymbolId.of(sup));
+            run++;
             return this;
         }
 
@@ -342,6 +359,7 @@ public final class InMemoryCodeFacts implements CodeFacts {
 
         public CommitFacts entryPoint(EntryPointFact fact) {
             entryPoints.add(fact);
+            run++;
             return this;
         }
     }

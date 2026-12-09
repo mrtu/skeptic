@@ -1,11 +1,12 @@
 package dev.joao.skeptic.mcp.internal.nav;
 
 import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.CompileErrorSource;
+import dev.joao.skeptic.core.code.CompileErrorSource.CompileError;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.mcp.internal.read.PathValidator;
-import dev.joao.skeptic.mcp.nav.CompileErrorSource;
-import dev.joao.skeptic.mcp.nav.CompileErrorSource.CompileError;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.HashMap;
@@ -20,7 +21,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * {@code compile_errors(path?)}: errors the index recorded at the review's head that are not at its merge-base.
  * An error is matched by file and message, not line, so code moving within a file does not make an old error new.
- * Both commits must be indexed: an error at head is new only against a base that was read.
+ * Both commits must be indexed: an error at head is new only against a base that was read. With a path, only that
+ * file's errors are read at either commit, so the read limit never hides them behind other files' errors.
  */
 public final class CompileErrorsHandler implements ToolHandler {
     /** Most errors read per commit. */
@@ -61,9 +63,11 @@ public final class CompileErrorsHandler implements ToolHandler {
                 return notReady.get();
             }
         }
-        // One more than the limit, to know whether a list was cut
-        List<CompileError> base = source.get().errors(scope.base(), READ_LIMIT + 1);
-        List<CompileError> head = source.get().errors(scope.head(), READ_LIMIT + 1);
+        // One more than the limit, to know whether a list was cut. A path is read by path, so the limit applies to
+        // that file's errors only, and matching by file and message is the same within one file
+        Optional<RepoPath> only = path.map(RepoPath::of);
+        List<CompileError> base = source.get().errors(scope.base(), only, READ_LIMIT + 1);
+        List<CompileError> head = source.get().errors(scope.head(), only, READ_LIMIT + 1);
         boolean cut = base.size() > READ_LIMIT || head.size() > READ_LIMIT;
 
         Map<Key, Integer> atBase = new HashMap<>();
@@ -80,9 +84,6 @@ public final class CompileErrorsHandler implements ToolHandler {
             int left = atBase.getOrDefault(key, 0);
             if (left > 0) {
                 atBase.put(key, left - 1);
-                continue;
-            }
-            if (path.isPresent() && !path.get().equals(error.path().value())) {
                 continue;
             }
             errors.addObject()

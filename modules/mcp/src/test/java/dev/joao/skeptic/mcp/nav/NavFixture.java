@@ -1,6 +1,7 @@
 package dev.joao.skeptic.mcp.nav;
 
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
@@ -13,9 +14,11 @@ import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.Hover;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.NamePosition;
+import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceKind;
+import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.code.SourceLocation;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.code.SymbolKind;
@@ -50,7 +53,9 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Two reviews, A and B, each with its own merge-base and head, indexed in {@link InMemoryCodeFacts} with a
  * {@link StubCodeIntel} answering for review A's symbols. Every commit either port is asked about is recorded, and a
- * commit's index state can be set to missing, indexing or failed.
+ * commit's index state can be set to missing, indexing or failed. Review A's test methods are annotated
+ * {@code @Test}, and are {@code TEST} entry points unless the fixture is built without them, as an index before IDX-2
+ * has it. Review C's head has no Java file, as a failed file listing reads.
  */
 final class NavFixture {
     static final String SERVICE = "src/main/java/io/x/Service.java";
@@ -92,7 +97,9 @@ final class NavFixture {
                     new RepoSpec.CommitSpec(
                             "b-head",
                             List.of("b-base"),
-                            Map.of("src/main/java/io/y/SecretTest.java", "class SecretTest {}\n"))),
+                            Map.of("src/main/java/io/y/SecretTest.java", "class SecretTest {}\n")),
+                    new RepoSpec.CommitSpec("c-base", List.of(), Map.of("README.md", "c\n")),
+                    new RepoSpec.CommitSpec("c-head", List.of("c-base"), Map.of("README.md", "c2\n"))),
             Map.of()));
     final CommitSha aBase = git.sha("a-base");
     final CommitSha aHead = git.sha("a-head");
@@ -102,19 +109,31 @@ final class NavFixture {
             new ReviewScope(JobId.of("01JDTEST00000000000000000A"), PrNumber.of(1), aBase, aHead, Set.of());
     final ReviewScope scopeB =
             new ReviewScope(JobId.of("01JDTEST00000000000000000B"), PrNumber.of(2), bBase, bHead, Set.of());
+    final CommitSha cBase = git.sha("c-base");
+    final CommitSha cHead = git.sha("c-head");
+    final ReviewScope scopeC =
+            new ReviewScope(JobId.of("01JDTEST00000000000000000C"), PrNumber.of(3), cBase, cHead, Set.of());
 
     final InMemoryCodeFacts memory = new InMemoryCodeFacts();
     final StateFacts facts = new StateFacts(memory);
     final StubCodeIntel stub = new StubCodeIntel();
     final RecordingIntel intel = new RecordingIntel(stub);
     final Map<CommitSha, List<CompileErrorSource.CompileError>> compileErrors = new HashMap<>();
-    final CompileErrorSource errorSource = (commit, limit) -> {
+    /** Reads a path's errors only, as the index store does, so other files' errors never crowd them out. */
+    final dev.joao.skeptic.core.code.CompileErrorSource errorSource = (commit, path, limit) -> {
         facts.seen.add(commit);
-        List<CompileErrorSource.CompileError> all = compileErrors.getOrDefault(commit, List.of());
-        return all.subList(0, Math.min(limit, all.size()));
+        return compileErrors.getOrDefault(commit, List.of()).stream()
+                .filter(e -> path.isEmpty() || path.get().equals(e.path()))
+                .limit(limit)
+                .toList();
     };
 
     NavFixture() {
+        this(true);
+    }
+
+    /** @param testEntryPoints whether review A's tests are {@code TEST} entry points, as after IDX-2 */
+    NavFixture(boolean testEntryPoints) {
         memory.at(aBase).type("io.x.Service", SERVICE, 1, 40).method(RUN.value(), SERVICE, 5, 10);
         memory.at(aHead)
                 .iface("io.x.Api", "src/main/java/io/x/Api.java", 1, 10)
@@ -138,8 +157,8 @@ final class NavFixture {
                 .override(RUN.value(), API_RUN.value())
                 .override(FAST_RUN.value(), RUN.value())
                 .type("io.x.ServiceTest", TEST, 1, 30)
-                .method(TEST_RUNS.value(), TEST, 4, 8)
-                .method(TEST_LAMBDA.value(), TEST, 10, 15)
+                .symbol(test(TEST_RUNS, "runs", 4, 8, "org.junit.jupiter.api.Test"))
+                .symbol(test(TEST_LAMBDA, "usesLambda", 10, 15, "Test"))
                 .symbol(SymbolKind.LAMBDA, TEST_LAMBDA.value() + "$lambda1", TEST, 12, 12)
                 .call(TEST_LAMBDA.value() + "$lambda1", HELPER.value(), TEST, 12)
                 .reference(new ReferenceFact(
@@ -152,9 +171,12 @@ final class NavFixture {
                         7,
                         14,
                         Confidence.RESOLVED))
-                .entryPoint(HANDLE.value(), EntryPointKind.REST, "POST /api/run")
-                .entryPoint(TEST_RUNS.value(), EntryPointKind.TEST, "Test ServiceTest#runs")
-                .entryPoint(TEST_LAMBDA.value(), EntryPointKind.TEST, "Test ServiceTest#usesLambda");
+                .entryPoint(HANDLE.value(), EntryPointKind.REST, "POST /api/run");
+        if (testEntryPoints) {
+            memory.at(aHead)
+                    .entryPoint(TEST_RUNS.value(), EntryPointKind.TEST, "Test ServiceTest#runs")
+                    .entryPoint(TEST_LAMBDA.value(), EntryPointKind.TEST, "Test ServiceTest#usesLambda");
+        }
         memory.at(bBase).type("io.y.Secret", "src/main/java/io/y/Secret.java", 1, 5);
         memory.at(bHead)
                 .type("io.y.Secret", "src/main/java/io/y/Secret.java", 1, 9)
@@ -203,6 +225,21 @@ final class NavFixture {
                                 new Edge(RUN, HELPER, ReferenceKind.CALL),
                                 new Edge(HANDLE, HELPER, ReferenceKind.METHOD_REF)),
                         Set.of(new Edge(RUN, OLD, ReferenceKind.CALL))));
+    }
+
+    /** A test method of {@code ServiceTest}, annotated as written. */
+    private static SymbolFact test(SymbolId id, String name, int start, int end, String annotation) {
+        return new SymbolFact(
+                id,
+                SymbolKind.METHOD,
+                name,
+                "void " + name + "()",
+                Optional.empty(),
+                new SourceLocation(RepoPath.of(TEST), LineRange.of(start, end)),
+                new NamePosition(start, 10, 10 + name.length()),
+                Optional.of(SymbolId.of("io.x.ServiceTest")),
+                Set.of(),
+                List.of(annotation));
     }
 
     static CallSite site(
@@ -284,7 +321,13 @@ final class NavFixture {
             if (state == null) {
                 return delegate.status(commit)
                         .map(s -> new IndexStatus(
-                                commit, s.state(), s.files(), 0.873, Map.of("com.google.", 12, "io.x.gen.", 40)));
+                                commit,
+                                s.state(),
+                                s.files(),
+                                0.873,
+                                Map.of("com.google.", 12, "io.x.gen.", 40),
+                                s.skippedUnits(),
+                                s.run()));
             }
             return state.map(s -> new IndexStatus(commit, s, 0, 0, Map.of()));
         }
@@ -381,8 +424,8 @@ final class NavFixture {
         }
 
         @Override
-        public List<ReferenceFact> references(CommitSha commit, SymbolId symbol) {
-            return delegate.references(see(commit), symbol);
+        public ReferenceResult searchReferences(CommitSha commit, SymbolId symbol) {
+            return delegate.searchReferences(see(commit), symbol);
         }
 
         @Override
@@ -391,13 +434,13 @@ final class NavFixture {
         }
 
         @Override
-        public List<CallSite> callees(CommitSha commit, SymbolId symbol) {
-            return delegate.callees(see(commit), symbol);
+        public CalleeResult searchCallees(CommitSha commit, SymbolId symbol) {
+            return delegate.searchCallees(see(commit), symbol);
         }
 
         @Override
-        public List<SymbolFact> overrides(CommitSha commit, SymbolId symbol) {
-            return delegate.overrides(see(commit), symbol);
+        public OverrideResult searchOverrides(CommitSha commit, SymbolId symbol) {
+            return delegate.searchOverrides(see(commit), symbol);
         }
 
         @Override

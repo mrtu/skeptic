@@ -62,7 +62,8 @@ public final class NavTools {
      * Registers the navigation tools.
      *
      * @param git lists test files by name for {@code tests_for} when head has no index
-     * @param compileErrors the index's compile errors, empty until the app adapts the index store to it
+     * @param compileErrors the index's compile errors, read one file at a time when a path is asked for. Empty and
+     *     {@code compile_errors} answers {@code not_available}
      * @param pendingTools registers {@code plan}, {@code unit} and {@code overlay} as well, answering
      *     {@code not_available} until M4. Off by default, so the agent is not offered tools that do nothing
      */
@@ -71,9 +72,11 @@ public final class NavTools {
             CodeIntel intel,
             CodeFacts facts,
             GitObjects git,
-            Optional<CompileErrorSource> compileErrors,
+            Optional<? extends dev.joao.skeptic.core.code.CompileErrorSource> compileErrors,
             ObjectMapper mapper,
             boolean pendingTools) {
+        Optional<dev.joao.skeptic.core.code.CompileErrorSource> errors =
+                compileErrors.map(dev.joao.skeptic.core.code.CompileErrorSource.class::cast);
         for (Map.Entry<String, JsonNode> tool : ToolContract.tools(mapper).entrySet()) {
             String name = tool.getKey();
             boolean wanted = NAV_TOOLS.contains(name) || (pendingTools && PENDING_TOOLS.contains(name));
@@ -88,7 +91,7 @@ public final class NavTools {
                 case "overrides" -> new OverridesHandler(intel, facts, mapper);
                 case "paths_to_entry_points" -> new PathsHandler(intel, facts, mapper);
                 case "call_graph_diff" -> new GraphDiffHandler(intel, facts, mapper);
-                case "compile_errors" -> new CompileErrorsHandler(compileErrors, facts, mapper);
+                case "compile_errors" -> new CompileErrorsHandler(errors, facts, mapper);
                 case "tests_for" -> new TestsForHandler(intel, facts, git, mapper);
                 default -> new NotYetHandler(name);
             };

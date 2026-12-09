@@ -1,6 +1,7 @@
 package dev.joao.skeptic.app.api.code;
 
 import dev.joao.skeptic.core.code.IndexStatus;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,7 +19,7 @@ final class EmptyReasons {
     private EmptyReasons() {}
 
     static List<String> of(Optional<IndexStatus> status) {
-        return List.of(
+        List<String> reasons = new ArrayList<>(List.of(
                 "Not proof of dead code: the index sees only calls written in Java source at this commit.",
                 "Reflection: code called by name at run time (Class.forName, Method.invoke, Jackson, JDBI) has no"
                         + " call edge.",
@@ -26,7 +27,19 @@ final class EmptyReasons {
                         + " without a call in the source.",
                 "Unresolved types: a call whose receiver type did not resolve is matched by name only, or lost."
                         + status.map(EmptyReasons::unresolved).orElse(""),
-                "Callers outside the indexed Java sources: generated code, other languages and other repositories.");
+                "Callers outside the indexed Java sources: generated code, other languages and other repositories."));
+        status.map(IndexStatus::skippedUnits).flatMap(EmptyReasons::skipped).ifPresent(reasons::add);
+        return List.copyOf(reasons);
+    }
+
+    /** The reason for files the index skipped, when it skipped any. */
+    static Optional<String> skipped(int count) {
+        if (count <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of("Skipped files: " + count + (count == 1 ? " source file" : " source files")
+                + " at this commit could not be indexed, so calls made from them are missing although the index is"
+                + " ready.");
     }
 
     /** The commit's resolution rate and the packages with the most unresolved call sites. */

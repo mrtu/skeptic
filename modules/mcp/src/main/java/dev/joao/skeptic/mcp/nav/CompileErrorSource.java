@@ -3,25 +3,31 @@ package dev.joao.skeptic.mcp.nav;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import java.util.List;
+import java.util.Optional;
 
 /**
- * The compile errors the Java index recorded for one commit, for the {@code compile_errors} tool. A local port
- * until {@code core.code} has one: the app adapts {@code index.IndexStore#compileErrors} to it. Only asked about
- * commits whose index is {@code READY}.
+ * The earlier local form of {@link dev.joao.skeptic.core.code.CompileErrorSource}, without a path, kept so code written
+ * against it still compiles until it moves to the {@code core.code} port. An implementation that can read one file's
+ * errors overrides {@link #errors(CommitSha, Optional, int)} as well. The default reads every error and keeps the
+ * path's, which is right but no cheaper.
  */
 @FunctionalInterface
-public interface CompileErrorSource {
+public interface CompileErrorSource extends dev.joao.skeptic.core.code.CompileErrorSource {
     /**
      * At most {@code limit} errors of the commit's ready index run, by path then line.
      *
      * @param limit at least 1
      */
-    List<CompileErrorSource.CompileError> errors(CommitSha commit, int limit);
+    List<CompileError> errors(CommitSha commit, int limit);
 
-    /**
-     * One compile error.
-     *
-     * @param line 1-based
-     */
-    record CompileError(RepoPath path, int line, String message) {}
+    @Override
+    default List<CompileError> errors(CommitSha commit, Optional<RepoPath> path, int limit) {
+        if (path.isEmpty()) {
+            return errors(commit, limit);
+        }
+        return errors(commit, Integer.MAX_VALUE).stream()
+                .filter(e -> e.path().equals(path.get()))
+                .limit(limit)
+                .toList();
+    }
 }

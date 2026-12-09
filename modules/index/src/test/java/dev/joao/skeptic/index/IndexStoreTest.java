@@ -92,7 +92,8 @@ class IndexStoreTest {
                         List.of("g:a (sha256 x)"),
                         7,
                         Optional.of("a note"),
-                        OptionalLong.of(1_234_567L)),
+                        OptionalLong.of(1_234_567L),
+                        2),
                 start.plusSeconds(21));
 
         IndexReport report = store.report(A).orElseThrow();
@@ -108,8 +109,10 @@ class IndexStoreTest {
         assertThat(report.duration()).contains(Duration.ofSeconds(21));
         assertThat(report.finishedAt()).contains(start.plusSeconds(21));
         assertThat(report.heapPeakBytes()).hasValue(1_234_567L);
+        assertThat(report.skippedUnits()).isEqualTo(2);
+        assertThat(report.run()).isEqualTo(id);
         assertThat(report.status())
-                .isEqualTo(new IndexStatus(A, IndexStatus.State.READY, 12, 0.9975, report.unresolvedTypes()));
+                .isEqualTo(new IndexStatus(A, IndexStatus.State.READY, 12, 0.9975, report.unresolvedTypes(), 2, id));
     }
 
     @Test
@@ -283,6 +286,40 @@ class IndexStoreTest {
         assertThat(errors.getFirst().message()).contains("Missing");
         assertThat(store.compileErrors(A, 1)).hasSize(1);
         assertThat(store.compileErrors(B, 10)).isEmpty();
+    }
+
+    @Test
+    void compileErrorsOfOnePathAreReadByPath() {
+        fixture.index(
+                A,
+                Map.of(
+                        "z/Z.java", "package z; class Z { void m() { nope(); } }",
+                        "a/Y.java", "package a;\nclass Y {\n  Missing m;\n  Gone g;\n}"));
+
+        assertThat(store.compileErrors(A, Optional.of(RepoPath.of("z/Z.java")), 1))
+                .as("a file late in the order is read however many errors come before it")
+                .extracting(e -> e.path().value(), CompileError::line)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("z/Z.java", 1));
+        assertThat(store.compileErrors(A, Optional.of(RepoPath.of("a/Y.java")), 10))
+                .extracting(CompileError::line)
+                .containsExactly(3, 4);
+        assertThat(store.compileErrors(A, Optional.of(RepoPath.of("a/Y.java")), 1))
+                .hasSize(1);
+        assertThat(store.compileErrors(A, Optional.of(RepoPath.of("none/N.java")), 10))
+                .isEmpty();
+        assertThat(store.compileErrors(A, Optional.empty(), 10)).isEqualTo(store.compileErrors(A, 10));
+    }
+
+    @Test
+    void aReindexNamesANewRunInTheStatus() {
+        fixture.index(A, SOURCE);
+        long first = fixture.facts().status(A).orElseThrow().run();
+
+        fixture.index(A, SOURCE);
+        IndexStatus second = fixture.facts().status(A).orElseThrow();
+
+        assertThat(first).isPositive();
+        assertThat(second.run()).isGreaterThan(first);
     }
 
     @Test

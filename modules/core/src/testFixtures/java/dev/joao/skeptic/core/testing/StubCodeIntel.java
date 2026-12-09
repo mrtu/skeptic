@@ -1,13 +1,16 @@
 package dev.joao.skeptic.core.testing;
 
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.Hover;
+import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
+import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -24,10 +27,10 @@ import java.util.Set;
  */
 public final class StubCodeIntel implements CodeIntel {
     private final Map<String, SymbolFact> definitions = new HashMap<>();
-    private final Map<SymbolId, List<ReferenceFact>> references = new HashMap<>();
+    private final Map<SymbolId, ReferenceResult> references = new HashMap<>();
     private final Map<SymbolId, CallerResult> callers = new HashMap<>();
-    private final Map<SymbolId, List<CallSite>> callees = new HashMap<>();
-    private final Map<SymbolId, List<SymbolFact>> overrides = new HashMap<>();
+    private final Map<SymbolId, CalleeResult> callees = new HashMap<>();
+    private final Map<SymbolId, OverrideResult> overrides = new HashMap<>();
     private final Map<SymbolId, PathResult> paths = new HashMap<>();
     private GraphDiff graphDiff = new GraphDiff(Set.of(), Set.of());
 
@@ -37,6 +40,11 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     public StubCodeIntel references(SymbolId symbol, List<ReferenceFact> value) {
+        return references(symbol, new ReferenceResult(value, false));
+    }
+
+    /** Canned references that may be marked truncated. */
+    public StubCodeIntel references(SymbolId symbol, ReferenceResult value) {
         references.put(symbol, value);
         return this;
     }
@@ -52,11 +60,21 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     public StubCodeIntel callees(SymbolId symbol, List<CallSite> value) {
+        return callees(symbol, new CalleeResult(value, false));
+    }
+
+    /** Canned callees that may be marked truncated. */
+    public StubCodeIntel callees(SymbolId symbol, CalleeResult value) {
         callees.put(symbol, value);
         return this;
     }
 
     public StubCodeIntel overrides(SymbolId symbol, List<SymbolFact> value) {
+        return overrides(symbol, new OverrideResult(value, false));
+    }
+
+    /** Canned overrides that may be marked truncated. */
+    public StubCodeIntel overrides(SymbolId symbol, OverrideResult value) {
         overrides.put(symbol, value);
         return this;
     }
@@ -87,8 +105,8 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     @Override
-    public List<ReferenceFact> references(CommitSha commit, SymbolId symbol) {
-        return references.getOrDefault(symbol, List.of());
+    public ReferenceResult searchReferences(CommitSha commit, SymbolId symbol) {
+        return references.getOrDefault(symbol, new ReferenceResult(List.of(), false));
     }
 
     @Override
@@ -99,13 +117,13 @@ public final class StubCodeIntel implements CodeIntel {
     }
 
     @Override
-    public List<CallSite> callees(CommitSha commit, SymbolId symbol) {
-        return callees.getOrDefault(symbol, List.of());
+    public CalleeResult searchCallees(CommitSha commit, SymbolId symbol) {
+        return callees.getOrDefault(symbol, new CalleeResult(List.of(), false));
     }
 
     @Override
-    public List<SymbolFact> overrides(CommitSha commit, SymbolId symbol) {
-        return overrides.getOrDefault(symbol, List.of());
+    public OverrideResult searchOverrides(CommitSha commit, SymbolId symbol) {
+        return overrides.getOrDefault(symbol, new OverrideResult(List.of(), false));
     }
 
     @Override

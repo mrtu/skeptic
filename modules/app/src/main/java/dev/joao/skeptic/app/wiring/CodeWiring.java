@@ -3,11 +3,15 @@ package dev.joao.skeptic.app.wiring;
 import dev.joao.skeptic.app.wiring.IndexWiring.IndexDatabase;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.graph.GraphCodeIntel;
 import dev.joao.skeptic.graph.GraphLimits;
 import dev.joao.skeptic.index.IndexStore;
 import dev.joao.skeptic.index.SqliteCodeFacts;
 import dev.joao.skeptic.mcp.nav.CompileErrorSource;
+import java.util.List;
+import java.util.Optional;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -24,7 +28,7 @@ public class CodeWiring {
         return new SqliteCodeFacts(database.reads());
     }
 
-    /** The bounds on each query. The REST endpoints read {@code maxResults} to say when a list was cut. */
+    /** The bounds on each query. Every list cut at {@code maxResults} says so ({@code truncated}). */
     @Bean
     GraphLimits graphLimits() {
         return GraphLimits.DEFAULT;
@@ -41,9 +45,23 @@ public class CodeWiring {
         return compileErrors(new IndexStore(database.reads()));
     }
 
+    /**
+     * The store's compile errors. A path is read by path in the query (FIX-18 M3-4), so the tool's read limit never
+     * hides a file's errors behind other files'.
+     */
     static CompileErrorSource compileErrors(IndexStore store) {
-        return (commit, limit) -> store.compileErrors(commit, limit).stream()
-                .map(e -> new CompileErrorSource.CompileError(e.path(), e.line(), e.message()))
-                .toList();
+        return new CompileErrorSource() {
+            @Override
+            public List<CompileError> errors(CommitSha commit, int limit) {
+                return errors(commit, Optional.empty(), limit);
+            }
+
+            @Override
+            public List<CompileError> errors(CommitSha commit, Optional<RepoPath> path, int limit) {
+                return store.compileErrors(commit, path, limit).stream()
+                        .map(e -> new CompileError(e.path(), e.line(), e.message()))
+                        .toList();
+            }
+        };
     }
 }

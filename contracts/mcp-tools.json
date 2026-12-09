@@ -280,7 +280,7 @@
       "name": "tests_for",
       "kind": "read",
       "feature": "impact",
-      "description": "Test methods at head that reference a path or symbol, directly or through calls up to 4 deep, from the index. When head has no usable index, test classes are matched by file name instead: byName is true and testMethod is *.",
+      "description": "Test methods at head that reference a path or symbol, directly or through calls up to 4 deep, from the index. testsFrom says what counted as a test: entry_points (the index's test entry points), test_annotations (methods annotated @Test, while the index has no test entry points) or file_names. When head has no usable index, or no annotated test reaches it, test classes are matched by file name instead: byName is true and testMethod is *. A file listing that finds no Java file is an error (unavailable), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -320,6 +320,7 @@
             }
           },
           "byName": {"type": "boolean"},
+          "testsFrom": {"type": "string", "description": "entry_points, test_annotations or file_names"},
           "side": {"type": "string"},
           "commit": {"type": "string"},
           "truncated": {"type": "boolean"},
@@ -695,7 +696,7 @@
       "name": "callees",
       "kind": "read",
       "feature": "navigation",
-      "description": "Direct callees in source order, including method references. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Direct callees in source order, including method references. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. truncated means the symbol makes more calls than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -749,7 +750,7 @@
       "name": "overrides",
       "kind": "read",
       "feature": "navigation",
-      "description": "overridden lists the methods the symbol overrides, nearest first, library methods included. overrides lists every indexed override of it, transitively. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "overridden lists the methods the symbol overrides, nearest first, library methods included. overrides lists every indexed override of it, transitively. truncated means more exist than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

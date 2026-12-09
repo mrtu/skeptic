@@ -1,13 +1,13 @@
 package dev.joao.skeptic.mcp.internal.nav;
 
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
-import java.util.List;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -41,19 +41,19 @@ public final class CalleesHandler implements ToolHandler {
         if (facts.symbol(at.commit(), symbol).isEmpty()) {
             return Nav.unknownSymbol(symbol, at);
         }
-        List<CallSite> found = intel.callees(at.commit(), symbol);
+        CalleeResult found = intel.searchCallees(at.commit(), symbol);
 
         ObjectNode result = mapper.createObjectNode();
         result.put("symbol", symbol.value());
         result.put("side", at.side().name());
         result.put("commit", at.commit().hex());
         ArrayNode sites = result.putArray("sites");
-        for (CallSite site : found) {
+        for (CallSite site : found.sites()) {
             Nav.site(sites.addObject(), site);
         }
-        // CodeIntel lists every callee, so only the output budget can cut the list, and it sets the flag
-        result.put("truncated", false);
-        if (found.isEmpty()) {
+        Nav.truncated(
+                result, found.truncated(), "Cut at the result limit: the symbol makes more calls than are listed.");
+        if (found.sites().isEmpty()) {
             Nav.note(result, "The symbol makes no calls and passes no method references the index recorded.");
         }
         return ToolResult.success(result);

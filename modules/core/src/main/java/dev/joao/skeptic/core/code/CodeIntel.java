@@ -9,6 +9,10 @@ import java.util.Optional;
 /**
  * IDE-like queries over {@link CodeFacts} (DESIGN §9.4), used by the REST API, MCP tools and analysis.
  *
+ * <p>Each query reads one snapshot of the facts ({@link CodeFacts#snapshot}), so a re-index or a prune that lands
+ * while it runs can't make it read part of a commit. Every list is cut at a result limit, and the {@code search}
+ * forms say when it was.
+ *
  * <p>Implementation: {@code graph}. Fake: {@code StubCodeIntel}. Contract: {@code CodeIntelContract},
  * run against {@code graph} over {@code InMemoryCodeFacts}.
  */
@@ -18,8 +22,13 @@ public interface CodeIntel {
 
     Optional<Hover> hover(CommitSha commit, RepoPath path, int line, int column);
 
-    /** Every reference to the symbol, sorted by path then line. */
-    List<ReferenceFact> references(CommitSha commit, SymbolId symbol);
+    /** Every reference to the symbol, sorted by path then line, up to the result limit. */
+    default List<ReferenceFact> references(CommitSha commit, SymbolId symbol) {
+        return searchReferences(commit, symbol).references();
+    }
+
+    /** {@link #references}, and whether the list was cut at its result limit. */
+    ReferenceResult searchReferences(CommitSha commit, SymbolId symbol);
 
     /**
      * Callers breadth first up to {@code depth}, stopping at entry points. A call to {@code T.m} counts as
@@ -34,11 +43,24 @@ public interface CodeIntel {
     /** {@link #callers}, and whether the search stopped at its result limit before finding every caller. */
     CallerResult searchCallers(CommitSha commit, SymbolId symbol, int depth);
 
-    /** Direct callees, including method references, in source order. */
-    List<CallSite> callees(CommitSha commit, SymbolId symbol);
+    /** Direct callees, including method references, in source order, up to the result limit. */
+    default List<CallSite> callees(CommitSha commit, SymbolId symbol) {
+        return searchCallees(commit, symbol).sites();
+    }
 
-    /** Overrides in both directions: what the symbol overrides and every transitive override of it. */
-    List<SymbolFact> overrides(CommitSha commit, SymbolId symbol);
+    /** {@link #callees}, and whether the list was cut at its result limit. */
+    CalleeResult searchCallees(CommitSha commit, SymbolId symbol);
+
+    /**
+     * Overrides in both directions: what the symbol overrides and every transitive override of it, up to the result
+     * limit.
+     */
+    default List<SymbolFact> overrides(CommitSha commit, SymbolId symbol) {
+        return searchOverrides(commit, symbol).overrides();
+    }
+
+    /** {@link #overrides}, and whether the list was cut at its result limit. */
+    OverrideResult searchOverrides(CommitSha commit, SymbolId symbol);
 
     /** One shortest path per reachable entry point, searching callers up to {@code maxDepth}. */
     default List<EntryPath> pathsToEntryPoints(CommitSha commit, SymbolId symbol, int maxDepth) {

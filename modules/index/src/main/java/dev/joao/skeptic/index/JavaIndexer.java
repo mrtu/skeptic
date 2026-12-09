@@ -181,7 +181,8 @@ public final class JavaIndexer {
                         classpath.missing(),
                         compileErrors,
                         notes.isEmpty() ? Optional.empty() : Optional.of(String.join(" ", notes)),
-                        heapPeak > 0 ? OptionalLong.of(heapPeak) : OptionalLong.empty()),
+                        heapPeak > 0 ? OptionalLong.of(heapPeak) : OptionalLong.empty(),
+                        extractor.skippedUnits()),
                 clock.instant());
     }
 

@@ -15,10 +15,14 @@ import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
@@ -28,11 +32,13 @@ import java.util.Set;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,6 +49,11 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>The bulk streams read in pages, each a short query, so the single SQLite connection is never held between
  * elements and a caller may run other queries while it iterates. Pages walk the rowid ({@code NOT INDEXED}), since
  * SQLite would otherwise pick a commit index and sort every page.
+ *
+ * <p>A {@link #snapshot} holds one connection in a deferred read transaction for the whole query, so in WAL mode
+ * every statement sees the state of its first read: a re-index swapped in or a prune committed later is not
+ * seen until it ends. It never takes the write lock, so the indexer writes on beside it. Other reads on the same
+ * pool wait for the connection while a snapshot holds it.
  */
 public final class SqliteCodeFacts implements CodeFacts {
 
@@ -69,13 +80,52 @@ public final class SqliteCodeFacts implements CodeFacts {
     private static final RowMapper<SymbolFact> SYMBOL = SqliteCodeFacts::symbol;
     private static final RowMapper<ReferenceFact> REFERENCE = SqliteCodeFacts::reference;
 
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private final DataSource dataSource;
     private final JdbcClient jdbc;
     private final IndexStore store;
-    private final JsonMapper json = JsonMapper.builder().build();
+
+    /** True for the facts a snapshot hands its query, which read through the snapshot's connection. */
+    private final boolean inSnapshot;
 
     public SqliteCodeFacts(DataSource dataSource) {
+        this(dataSource, false);
+    }
+
+    private SqliteCodeFacts(DataSource dataSource, boolean inSnapshot) {
+        this.dataSource = dataSource;
         this.jdbc = JdbcClient.create(dataSource);
         this.store = new IndexStore(dataSource);
+        this.inSnapshot = inSnapshot;
+    }
+
+    /**
+     * Runs {@code query} in one read transaction on one connection. The transaction is {@code DEFERRED}, begun by
+     * hand: the connection's own transactions are {@code IMMEDIATE} and would take the write lock. It is always
+     * rolled back, since it writes nothing. A snapshot inside a snapshot joins it.
+     */
+    @Override
+    public <T> T snapshot(Function<CodeFacts, T> query) {
+        if (inSnapshot) {
+            return query.apply(this);
+        }
+        try (Connection connection = dataSource.getConnection()) {
+            execute(connection, "BEGIN DEFERRED");
+            try {
+                return query.apply(new SqliteCodeFacts(new SingleConnectionDataSource(connection, true), true));
+            } finally {
+                execute(connection, "ROLLBACK");
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not read a snapshot of index.db: " + e.getMessage(), e);
+        }
+    }
+
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
     }
 
     @Override
@@ -156,7 +206,7 @@ public final class SqliteCodeFacts implements CodeFacts {
                         "SELECT " + SYMBOL_COLUMNS.replace("FROM symbol s", "FROM symbol s NOT INDEXED")
                                 + " WHERE s.commit_id = ? AND s.rowid > ?"
                                 + " ORDER BY s.rowid LIMIT ?",
-                        c,
+                        List.of(c),
                         SYMBOL))
                 .orElseGet(Stream::empty);
     }
@@ -168,8 +218,31 @@ public final class SqliteCodeFacts implements CodeFacts {
                         "SELECT " + REFERENCE_COLUMNS.replace("FROM reference r", "FROM reference r NOT INDEXED")
                                 + " WHERE r.commit_id = ? AND r.rowid > ?"
                                 + " ORDER BY r.rowid LIMIT ?",
-                        c,
+                        List.of(c),
                         REFERENCE))
+                .orElseGet(Stream::empty);
+    }
+
+    /** The references of the given kinds, filtered by the query, so rows of other kinds are never joined or read. */
+    @Override
+    public Stream<ReferenceFact> references(CommitSha commit, Set<ReferenceKind> kinds) {
+        if (kinds.isEmpty()) {
+            return Stream.empty();
+        }
+        List<String> names = kinds.stream().map(ReferenceKind::name).sorted().toList();
+        String marks = String.join(", ", Collections.nCopies(names.size(), "?"));
+        return ready(commit)
+                .map(c -> {
+                    List<Object> leading = new ArrayList<>();
+                    leading.add(c);
+                    leading.addAll(names);
+                    return paged(
+                            "SELECT " + REFERENCE_COLUMNS.replace("FROM reference r", "FROM reference r NOT INDEXED")
+                                    + " WHERE r.commit_id = ? AND r.kind IN (" + marks + ") AND r.rowid > ?"
+                                    + " ORDER BY r.rowid LIMIT ?",
+                            leading,
+                            REFERENCE);
+                })
                 .orElseGet(Stream::empty);
     }
 
@@ -253,7 +326,7 @@ public final class SqliteCodeFacts implements CodeFacts {
                                 EntryPointKind.valueOf(rs.getString(2)),
                                 rs.getString(3),
                                 rs.getInt(4) != 0,
-                                json.readValue(rs.getString(5), new TypeReference<Map<String, String>>() {})))
+                                JSON.readValue(rs.getString(5), new TypeReference<Map<String, String>>() {})))
                         .list())
                 .orElse(List.of());
     }
@@ -283,8 +356,11 @@ public final class SqliteCodeFacts implements CodeFacts {
 
     private record Row<T>(long rowId, T value) {}
 
-    /** A stream that reads {@code sql} a page at a time, keyed by rowid. */
-    private <T> Stream<T> paged(String sql, long commitId, RowMapper<T> mapper) {
+    /**
+     * A stream that reads {@code sql} a page at a time, keyed by rowid. The query takes {@code leading}, then the
+     * rowid to start after, then the page size.
+     */
+    private <T> Stream<T> paged(String sql, List<Object> leading, RowMapper<T> mapper) {
         Spliterator<T> pages = new Spliterators.AbstractSpliterator<>(Long.MAX_VALUE, Spliterator.ORDERED) {
             private final Deque<Row<T>> buffer = new ArrayDeque<>();
             private long after = 0;
@@ -293,8 +369,11 @@ public final class SqliteCodeFacts implements CodeFacts {
             @Override
             public boolean tryAdvance(Consumer<? super T> action) {
                 if (buffer.isEmpty() && !done) {
+                    List<Object> params = new ArrayList<>(leading);
+                    params.add(after);
+                    params.add(PAGE);
                     List<Row<T>> page = jdbc.sql(sql)
-                            .params(commitId, after, PAGE)
+                            .params(params)
                             .query((rs, n) -> new Row<>(rs.getLong("row_id"), mapper.mapRow(rs, n)))
                             .list();
                     buffer.addAll(page);

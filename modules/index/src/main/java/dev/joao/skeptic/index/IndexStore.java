@@ -47,7 +47,7 @@ public final class IndexStore {
 
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
-    private final JsonMapper json = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     public IndexStore(DataSource dataSource) {
         this.jdbc = JdbcClient.create(dataSource);
@@ -79,7 +79,11 @@ public final class IndexStore {
         return id;
     }
 
-    /** The figures a successful run records. */
+    /**
+     * The figures a successful run records.
+     *
+     * @param skippedUnits source files whose extraction failed, so their facts are missing
+     */
     public record Completion(
             int files,
             int generatedFiles,
@@ -89,10 +93,35 @@ public final class IndexStore {
             List<String> missingArtifacts,
             int compileErrors,
             Optional<String> note,
-            OptionalLong heapPeakBytes) {
+            OptionalLong heapPeakBytes,
+            int skippedUnits) {
         public Completion {
             unresolvedTypes = Map.copyOf(unresolvedTypes);
             missingArtifacts = List.copyOf(missingArtifacts);
+        }
+
+        /** A completion with no skipped units. */
+        public Completion(
+                int files,
+                int generatedFiles,
+                double resolutionRate,
+                int callSites,
+                Map<String, Integer> unresolvedTypes,
+                List<String> missingArtifacts,
+                int compileErrors,
+                Optional<String> note,
+                OptionalLong heapPeakBytes) {
+            this(
+                    files,
+                    generatedFiles,
+                    resolutionRate,
+                    callSites,
+                    unresolvedTypes,
+                    missingArtifacts,
+                    compileErrors,
+                    note,
+                    heapPeakBytes,
+                    0);
         }
     }
 
@@ -112,14 +141,15 @@ public final class IndexStore {
             jdbc.sql("""
                             UPDATE commit_index SET status = 'READY', files = ?, generated_files = ?,
                                 resolution_rate = ?, call_sites = ?, unresolved_types = ?, missing_artifacts = ?,
-                                compile_errors = ?, error = ?, finished_at = ?, duration_ms = ?, heap_peak_bytes = ?
+                                compile_errors = ?, error = ?, finished_at = ?, duration_ms = ?, heap_peak_bytes = ?,
+                                skipped_units = ?
                             WHERE id = ?""")
                     .param(1, completion.files())
                     .param(2, completion.generatedFiles())
                     .param(3, completion.resolutionRate())
                     .param(4, completion.callSites())
-                    .param(5, json.writeValueAsString(completion.unresolvedTypes()))
-                    .param(6, json.writeValueAsString(completion.missingArtifacts()))
+                    .param(5, JSON.writeValueAsString(completion.unresolvedTypes()))
+                    .param(6, JSON.writeValueAsString(completion.missingArtifacts()))
                     .param(7, completion.compileErrors())
                     .param(8, completion.note().orElse(null))
                     .param(9, finishedAt.toString())
@@ -131,7 +161,8 @@ public final class IndexStore {
                             completion.heapPeakBytes().isPresent()
                                     ? completion.heapPeakBytes().getAsLong()
                                     : null)
-                    .param(12, id)
+                    .param(12, completion.skippedUnits())
+                    .param(13, id)
                     .update();
         });
     }
@@ -215,12 +246,23 @@ public final class IndexStore {
 
     /** The first {@code limit} compile errors of a commit's status run, by path and line. */
     public List<CompileError> compileErrors(CommitSha commit, int limit) {
+        return compileErrors(commit, Optional.empty(), limit);
+    }
+
+    /**
+     * The first {@code limit} compile errors of a commit's status run in one file, or in every file when the path
+     * is empty, by path and line. The path is matched in the query, so a file late in the order is answered however
+     * many errors other files have.
+     */
+    public List<CompileError> compileErrors(CommitSha commit, Optional<RepoPath> path, int limit) {
+        String only = path.map(RepoPath::value).orElse("");
         return currentRun(commit)
                 .map(id -> jdbc.sql("""
                                 SELECT f.path, e.line, e.message FROM compile_error e
                                 JOIN file f ON f.commit_id = e.commit_id AND f.id = e.file_id
-                                WHERE e.commit_id = ? ORDER BY f.path, e.line LIMIT ?""")
-                        .params(id, limit)
+                                WHERE e.commit_id = ? AND (? = '' OR f.path = ?)
+                                ORDER BY f.path, e.line LIMIT ?""")
+                        .params(id, only, only, limit)
                         .query((rs, n) -> new CompileError(RepoPath.of(rs.getString(1)), rs.getInt(2), rs.getString(3)))
                         .list())
                 .orElse(List.of());
@@ -259,13 +301,15 @@ public final class IndexStore {
                 rs.getInt("generated_files"),
                 rs.getDouble("resolution_rate"),
                 rs.getInt("call_sites"),
-                json.readValue(rs.getString("unresolved_types"), new TypeReference<Map<String, Integer>>() {}),
-                json.readValue(rs.getString("missing_artifacts"), new TypeReference<List<String>>() {}),
+                JSON.readValue(rs.getString("unresolved_types"), new TypeReference<Map<String, Integer>>() {}),
+                JSON.readValue(rs.getString("missing_artifacts"), new TypeReference<List<String>>() {}),
                 rs.getInt("compile_errors"),
                 Optional.ofNullable(rs.getString("error")),
                 Instant.parse(rs.getString("started_at")),
                 Optional.ofNullable(finished).map(Instant::parse),
                 hasDuration ? Optional.of(Duration.ofMillis(duration)) : Optional.empty(),
-                hasHeap ? OptionalLong.of(heap) : OptionalLong.empty());
+                hasHeap ? OptionalLong.of(heap) : OptionalLong.empty(),
+                rs.getInt("skipped_units"),
+                rs.getLong("id"));
     }
 }

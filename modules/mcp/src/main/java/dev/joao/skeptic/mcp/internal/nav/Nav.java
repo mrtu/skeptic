@@ -180,7 +180,18 @@ final class Nav {
                 + unresolved);
         reasons.add("Callers outside the indexed Java sources: generated code, other languages and other"
                 + " repositories.");
+        status.map(IndexStatus::skippedUnits).flatMap(Nav::skipped).ifPresent(reasons::add);
         return reasons;
+    }
+
+    /** The reason for files the index skipped, when it skipped any (DESIGN §9.4). */
+    static Optional<String> skipped(int count) {
+        if (count <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of("Skipped files: " + count + (count == 1 ? " source file" : " source files")
+                + " at this commit could not be indexed, so calls made from them are missing although the index is"
+                + " ready.");
     }
 
     private static String unresolved(IndexStatus status) {

@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.ReferenceFact;
+import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -13,15 +14,33 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
-/** {@link CodeFacts} that counts the calls made to it, to check how much work a query does. */
+/**
+ * {@link CodeFacts} that counts the calls made to it, to check how much work a query does. A {@link #snapshot} is
+ * counted too and hands the query the facts given as {@code view}, so a test can tell reads made through the snapshot
+ * from reads made around it.
+ */
 final class CountingCodeFacts implements CodeFacts {
     private final CodeFacts facts;
+    private final Optional<CodeFacts> view;
     private final Map<String, Integer> calls = new ConcurrentHashMap<>();
 
     CountingCodeFacts(CodeFacts facts) {
         this.facts = facts;
+        this.view = Optional.empty();
+    }
+
+    /** Facts whose snapshots read through {@code view}. */
+    CountingCodeFacts(CodeFacts facts, CodeFacts view) {
+        this.facts = facts;
+        this.view = Optional.of(view);
+    }
+
+    /** Calls that read facts, snapshots left out. */
+    int reads() {
+        return calls() - calls("snapshot");
     }
 
     int calls() {
@@ -86,6 +105,18 @@ final class CountingCodeFacts implements CodeFacts {
     public Stream<ReferenceFact> references(CommitSha commit) {
         count("references");
         return facts.references(commit);
+    }
+
+    @Override
+    public Stream<ReferenceFact> references(CommitSha commit, Set<ReferenceKind> kinds) {
+        count("referencesOfKinds");
+        return facts.references(commit, kinds);
+    }
+
+    @Override
+    public <T> T snapshot(Function<CodeFacts, T> query) {
+        count("snapshot");
+        return query.apply(view.orElse(this));
     }
 
     @Override

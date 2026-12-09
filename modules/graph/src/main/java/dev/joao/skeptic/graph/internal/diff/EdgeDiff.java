@@ -35,6 +35,8 @@ import java.util.stream.Stream;
  *   <li>An edge from a lambda or from inside an anonymous class counts as from the nearest named member around it.
  *       Lambdas and anonymous classes are numbered in source order, so inserting one renumbers the rest, and
  *       their unchanged calls would otherwise read as removed and added.
+ *   <li>A whole-commit diff asks the facts for the call graph kinds only, so type uses and field accesses are
+ *       never read.
  *   <li>With a symbol, only its own edges (those of its lambdas and anonymous classes included) and the edges into
  *       it are read, never the whole commit.
  *   <li>The result holds at most {@code maxResults} edges, and a whole-commit diff reads at most {@code maxEdges}
@@ -118,11 +120,10 @@ public final class EdgeDiff {
             }
             return true;
         }
-        try (Stream<ReferenceFact> references = facts.references(commit)) {
-            Iterator<ReferenceFact> all = references.iterator();
-            while (all.hasNext()) {
-                ReferenceFact ref = all.next();
-                if (CallGraph.EDGE_KINDS.contains(ref.kind()) && !mark(seen, attribution.edge(ref), side, maxEdges)) {
+        try (Stream<ReferenceFact> references = facts.references(commit, CallGraph.EDGE_KINDS)) {
+            Iterator<ReferenceFact> edges = references.iterator();
+            while (edges.hasNext()) {
+                if (!mark(seen, attribution.edge(edges.next()), side, maxEdges)) {
                     return false;
                 }
             }

@@ -8,6 +8,7 @@ import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.SymbolFact;
+import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -19,13 +20,14 @@ import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import tools.jackson.databind.JsonNode;
@@ -35,8 +37,17 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * {@code tests_for(path | symbol)}: test methods at the review's head that reference the symbol, or any symbol
- * declared in the file, directly or through calls up to {@link #CALL_DEPTH} deep. When head is not indexed, test
- * files are matched by name instead, and the result says so ({@code byName}).
+ * declared in the file, directly or through calls up to {@link #CALL_DEPTH} deep. {@code testsFrom} says what counted
+ * as a test:
+ *
+ * <ul>
+ *   <li>{@code entry_points}: the commit's {@code TEST} entry points, when the index has any.
+ *   <li>{@code test_annotations}: else methods annotated {@code @Test} or another JUnit test annotation, which the
+ *       index stores with every symbol. Until IDX-2 extracts test entry points this is how a ready index answers.
+ *   <li>{@code file_names}: when head is not indexed, or no annotated test reaches the symbol, test files named after
+ *       it ({@code byName: true}). A listing with no Java file at all is {@code unavailable}, since a failed
+ *       {@code git ls-tree} reads as an empty list.
+ * </ul>
  */
 public final class TestsForHandler implements ToolHandler {
     /** How deep a test may call down to the symbol. */
@@ -50,6 +61,14 @@ public final class TestsForHandler implements ToolHandler {
 
     /** Most enclosing symbols walked up from a reference to find its test method. */
     private static final int MAX_ENCLOSING = 16;
+
+    /** Simple names of the annotations that make a method a test when the index has no test entry points. */
+    static final Set<String> TEST_ANNOTATIONS =
+            Set.of("Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate");
+
+    private static final String FROM_ENTRY_POINTS = "entry_points";
+    private static final String FROM_ANNOTATIONS = "test_annotations";
+    private static final String FROM_FILE_NAMES = "file_names";
 
     private final CodeIntel intel;
     private final CodeFacts facts;
@@ -85,10 +104,12 @@ public final class TestsForHandler implements ToolHandler {
             symbol = parsed.value();
         }
         Nav.Pinned at = Nav.at(scope, Side.HEAD);
+        String stem = path.isPresent() ? stem(path.get()) : topLevelSimpleName(symbol.orElseThrow());
         Optional<ToolResult> notReady = Nav.notReady(facts, at);
         if (notReady.isPresent()) {
-            String stem = path.isPresent() ? stem(path.get()) : topLevelSimpleName(symbol.orElseThrow());
-            return byName(at, stem, notReady.get());
+            String reason =
+                    notReady.get().error().map(ToolResult.ToolError::code).orElse("");
+            return byName(at, stem, "since the head commit has no usable index (" + reason + ")");
         }
         CommitSha head = at.commit();
 
@@ -118,23 +139,34 @@ public final class TestsForHandler implements ToolHandler {
             targets = declared.stream().limit(MAX_TARGETS).map(SymbolFact::id).toList();
         }
 
-        Map<SymbolId, EntryPointFact> tests = facts.entryPoints(head).stream()
+        Set<SymbolId> entryTests = facts.entryPoints(head).stream()
                 .filter(e -> e.kind() == EntryPointKind.TEST)
-                .collect(Collectors.toMap(EntryPointFact::symbol, Function.identity(), (a, b) -> a));
+                .map(EntryPointFact::symbol)
+                .collect(Collectors.toUnmodifiableSet());
+        boolean byAnnotation = entryTests.isEmpty();
+        Predicate<SymbolId> isTest = byAnnotation ? annotatedTests(head) : entryTests::contains;
         Map<SymbolId, Hit> hits = new LinkedHashMap<>();
         for (SymbolId target : targets) {
             for (ReferenceFact ref : facts.referencesTo(head, target)) {
-                testAround(head, ref.from(), tests.keySet())
+                testAround(head, ref.from(), isTest)
                         .ifPresent(test -> keep(hits, new Hit(test, Nav.wire(ref.kind()), 1)));
             }
             CallerResult callers = intel.searchCallers(head, target, CALL_DEPTH);
             cut |= callers.truncated();
             for (CallSite site : callers.sites()) {
-                if (tests.containsKey(site.caller())) {
+                if (isTest.test(site.caller())) {
                     keep(hits, new Hit(site.caller(), Nav.wire(site.kind()), site.depth()));
                 }
             }
         }
+        if (byAnnotation && hits.isEmpty() && !cut) {
+            return byName(
+                    at,
+                    stem,
+                    "since the index has no test entry points at this commit yet and no @Test method reaches it"
+                            + " within " + CALL_DEPTH + " calls");
+        }
+        result.put("testsFrom", byAnnotation ? FROM_ANNOTATIONS : FROM_ENTRY_POINTS);
 
         List<Hit> ordered = hits.values().stream()
                 .sorted(Comparator.comparingInt(Hit::depth).thenComparing(Hit::test))
@@ -152,6 +184,12 @@ public final class TestsForHandler implements ToolHandler {
             node.put("depth", hit.depth());
         }
         Nav.truncated(result, cut, "Cut at a search limit: more tests may reference it than are listed.");
+        if (byAnnotation) {
+            Nav.note(
+                    result,
+                    "The index has no test entry points at this commit yet, so methods annotated @Test (or another"
+                            + " JUnit test annotation) count as the tests.");
+        }
         if (ordered.isEmpty()) {
             Nav.note(
                     result,
@@ -166,11 +204,11 @@ public final class TestsForHandler implements ToolHandler {
     }
 
     /** The test method a reference is made from: the symbol itself or one around it (a lambda in the test). */
-    private Optional<SymbolId> testAround(CommitSha head, SymbolId from, Set<SymbolId> tests) {
+    private Optional<SymbolId> testAround(CommitSha head, SymbolId from, Predicate<SymbolId> isTest) {
         Optional<SymbolId> current = Optional.of(from);
         Set<SymbolId> seen = new HashSet<>();
         for (int i = 0; i < MAX_ENCLOSING && current.isPresent() && seen.add(current.get()); i++) {
-            if (tests.contains(current.get())) {
+            if (isTest.test(current.get())) {
                 return current;
             }
             current = facts.symbol(head, current.get()).flatMap(SymbolFact::enclosing);
@@ -178,12 +216,43 @@ public final class TestsForHandler implements ToolHandler {
         return Optional.empty();
     }
 
-    /** Test files whose name follows the file or class name, when the index can't say. */
-    private ToolResult byName(Nav.Pinned at, String stem, ToolResult why) {
+    /**
+     * Methods annotated with a test annotation, looked up once each. A method's annotations are its declaration's, so
+     * a lambda or a helper inside a test class is never a test itself.
+     */
+    private Predicate<SymbolId> annotatedTests(CommitSha head) {
+        Map<SymbolId, Boolean> known = new HashMap<>();
+        return id -> known.computeIfAbsent(
+                id,
+                s -> facts.symbol(head, s)
+                        .filter(fact -> fact.kind() == SymbolKind.METHOD)
+                        .map(fact -> fact.annotations().stream().anyMatch(TestsForHandler::isTestAnnotation))
+                        .orElse(false));
+    }
+
+    /** True for a test annotation as written or resolved, such as {@code Test} or {@code org.junit.Test}. */
+    static boolean isTestAnnotation(String annotation) {
+        return TEST_ANNOTATIONS.contains(annotation.substring(annotation.lastIndexOf('.') + 1));
+    }
+
+    /**
+     * Test files whose name follows the file or class name, when the index can't say. A listing with no Java file is
+     * {@code unavailable}: {@code GitObjects.files} answers an empty list when {@code git ls-tree} fails.
+     */
+    private ToolResult byName(Nav.Pinned at, String stem, String why) {
         Pattern test = Pattern.compile(
                 "(?:" + Pattern.quote(stem) + "\\w*(?:Test|Tests|IT|TestCase)|Test" + Pattern.quote(stem) + ")\\.java");
+        List<RepoPath> listed = git.files(at.commit(), "**/*.java");
+        if (listed.stream().noneMatch(file -> file.fileName().endsWith(".java"))) {
+            return ToolResult.error(
+                    "unavailable",
+                    "Test files could not be matched by name: listing the " + at.label() + " found no Java file,"
+                            + " as a failed listing reads. This is not an empty result. Use grep for test files"
+                            + " instead",
+                    "side=" + at.side() + " commit=" + at.commit().hex());
+        }
         List<RepoPath> files = new ArrayList<>();
-        for (RepoPath file : git.files(at.commit(), "**/*.java")) {
+        for (RepoPath file : listed) {
             if (test.matcher(file.fileName()).matches()) {
                 files.add(file);
             }
@@ -192,6 +261,7 @@ public final class TestsForHandler implements ToolHandler {
         result.put("side", at.side().name());
         result.put("commit", at.commit().hex());
         result.put("byName", true);
+        result.put("testsFrom", FROM_FILE_NAMES);
         ArrayNode out = result.putArray("tests");
         for (RepoPath file : files.subList(0, Math.min(MAX_TESTS, files.size()))) {
             String name = file.fileName();
@@ -203,11 +273,9 @@ public final class TestsForHandler implements ToolHandler {
                     .put("referenceKind", "name");
         }
         result.put("truncated", files.size() > MAX_TESTS);
-        String reason = why.error().map(ToolResult.ToolError::code).orElse("");
         Nav.note(
                 result,
-                "Matched by file name only, since the head commit has no usable index (" + reason
-                        + "). These test classes are named" + " after " + Nav.quote(stem)
+                "Matched by file name only, " + why + ". These test classes are named after " + Nav.quote(stem)
                         + ": they may not test it, and other tests may.");
         return ToolResult.success(result);
     }

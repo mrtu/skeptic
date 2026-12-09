@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.model.SymbolId;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -51,6 +52,15 @@ public interface CodeFacts {
      */
     Stream<ReferenceFact> references(CommitSha commit);
 
+    /**
+     * {@link #references(CommitSha)} of the given kinds only. An implementation filters where the facts are stored,
+     * so a whole-commit graph diff never reads type uses and field accesses. Callers must close the stream.
+     */
+    default Stream<ReferenceFact> references(CommitSha commit, Set<ReferenceKind> kinds) {
+        Set<ReferenceKind> wanted = Set.copyOf(kinds);
+        return references(commit).filter(r -> wanted.contains(r.kind()));
+    }
+
     /** Symbols whose simple name or id contains {@code query}, case-insensitively, at most {@code limit}. */
     List<SymbolFact> search(CommitSha commit, String query, int limit);
 
@@ -67,4 +77,16 @@ public interface CodeFacts {
     Set<SymbolId> overrides(CommitSha commit, SymbolId id);
 
     List<EntryPointFact> entryPoints(CommitSha commit);
+
+    /**
+     * Runs {@code query} against one consistent state of the facts, handing it the facts to read through. A
+     * re-index swapped in or a commit pruned while it runs is then either wholly seen or not at all, never half, so a
+     * query made of many reads can't take a missing half for "no callers". Nested calls join the outer snapshot.
+     * Streams must be consumed inside {@code query}.
+     *
+     * <p>The default runs {@code query} on these facts, for implementations that never change under a reader.
+     */
+    default <T> T snapshot(Function<CodeFacts, T> query) {
+        return query.apply(this);
+    }
 }

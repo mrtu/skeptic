@@ -41,8 +41,10 @@ import org.springframework.context.annotation.Primary;
  *
  * <p>At both commits: {@code a.Api#handle()} is a REST entry point and calls {@code a.Port#go()}, which
  * {@code a.Service#go()} implements. {@code a.Service#run()} calls {@code helper()} and {@code java.util.List#size()},
- * {@code a.Hot#hot()} has five callers and {@code a.Hot#fan()} five callees, and {@code a.Deep#d0()} is eight calls
- * below an entry point. Only at head does {@code handle()} call
+ * {@code a.Hot#hot()} has five callers and {@code a.Hot#fan()} five callees, {@code a.Three#three()} has exactly
+ * {@link #MAX_RESULTS} callers, {@code a.Three#fan()} as many callees and {@code a.Three#over()} as many overrides,
+ * {@code a.Hot#over()} has five overrides,
+ * and {@code a.Deep#d0()} is eight calls below an entry point. Only at head does {@code handle()} call
  * {@code run()}, and only at base does {@code run()} call {@code a.Service#old()}.
  */
 public final class CodeFixture {
@@ -61,6 +63,11 @@ public final class CodeFixture {
     static final String HOT = "a.Hot#hot()";
     static final String FAN = "a.Hot#fan()";
     static final String HOT_PATH = "src/main/java/a/Hot.java";
+    static final String HOT_OVER = "a.Hot#over()";
+    static final String THREE = "a.Three#three()";
+    static final String THREE_FAN = "a.Three#fan()";
+    static final String THREE_OVER = "a.Three#over()";
+    static final String THREE_PATH = "src/main/java/a/Three.java";
     static final String DEEP_PATH = "src/main/java/a/Deep.java";
 
     /** {@code a.Deep#d<i>()} calls {@code d<i-1>()}, and {@code d8()} is a process entry point. */
@@ -131,6 +138,24 @@ public final class CodeFixture {
                     .call(caller, HOT, HOT_PATH, 21 + 3 * i)
                     .call(FAN, "a.Hot#t" + i + "()", HOT_PATH, 6 + i);
         }
+        at.method(HOT_OVER, HOT_PATH, 16, 16);
+        for (int i = 1; i <= 5; i++) {
+            String sub = "a.Hot$S" + i + "#over()";
+            at.method(sub, HOT_PATH, 40 + i, 40 + i).override(sub, HOT_OVER);
+        }
+        at.type("a.Three", THREE_PATH, 1, 60)
+                .method(THREE, THREE_PATH, 2, 4)
+                .method(THREE_FAN, THREE_PATH, 6, 10)
+                .method(THREE_OVER, THREE_PATH, 12, 12);
+        for (int i = 1; i <= MAX_RESULTS; i++) {
+            String caller = "a.Three#c" + i + "()";
+            String sub = "a.Three$S" + i + "#over()";
+            at.method(caller, THREE_PATH, 20 + 3 * i, 21 + 3 * i)
+                    .call(caller, THREE, THREE_PATH, 21 + 3 * i)
+                    .call(THREE_FAN, "a.Three#t" + i + "()", THREE_PATH, 6 + i)
+                    .method(sub, THREE_PATH, 40 + i, 40 + i)
+                    .override(sub, THREE_OVER);
+        }
         at.type("a.Deep", DEEP_PATH, 1, 40)
                 .method(deep(0), DEEP_PATH, 2, 2)
                 .entryPoint(deep(8), EntryPointKind.MAIN, "Main a.Deep");
@@ -177,6 +202,11 @@ public final class CodeFixture {
 
         void force(CommitSha commit, IndexStatus.State state, double resolutionRate, Map<String, Integer> unresolved) {
             forced.put(commit, new IndexStatus(commit, state, 7, resolutionRate, unresolved));
+        }
+
+        /** A ready status whose run skipped {@code skippedUnits} source files. */
+        void forceSkipped(CommitSha commit, int skippedUnits) {
+            forced.put(commit, new IndexStatus(commit, IndexStatus.State.READY, 7, 1.0, Map.of(), skippedUnits, 1));
         }
 
         void reset() {

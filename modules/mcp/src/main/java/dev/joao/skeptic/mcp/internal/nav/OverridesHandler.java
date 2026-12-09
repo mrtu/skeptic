@@ -2,14 +2,17 @@ package dev.joao.skeptic.mcp.internal.nav;
 
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
@@ -76,12 +79,20 @@ public final class OverridesHandler implements ToolHandler {
         ArrayNode overridden = result.putArray("overridden");
         up.forEach(id -> overridden.add(id.value()));
         ArrayNode overrides = result.putArray("overrides");
-        for (SymbolFact fact : intel.overrides(at.commit(), symbol)) {
+        OverrideResult down = intel.searchOverrides(at.commit(), symbol);
+        for (SymbolFact fact : down.overrides()) {
             if (!up.contains(fact.id()) && !fact.id().equals(symbol)) {
                 overrides.add(fact.id().value());
             }
         }
-        Nav.truncated(result, cut, "Cut at " + MAX_UP + " methods: the symbol overrides more than are listed.");
+        List<String> why = new ArrayList<>();
+        if (cut) {
+            why.add("Cut at " + MAX_UP + " methods: the symbol overrides more than are listed.");
+        }
+        if (down.truncated()) {
+            why.add("Cut at the result limit: more overrides exist than are listed.");
+        }
+        Nav.truncated(result, !why.isEmpty(), String.join(" ", why));
         return ToolResult.success(result);
     }
 }

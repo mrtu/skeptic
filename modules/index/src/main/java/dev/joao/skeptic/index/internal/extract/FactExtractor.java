@@ -93,6 +93,7 @@ public final class FactExtractor {
     private final Map<String, RepoPath> declaredTypes = new HashMap<>();
     private final List<String> notes = new ArrayList<>();
     private int unnoted;
+    private int skippedUnits;
 
     public FactExtractor(ResolutionStats stats, List<UnitVisitor> visitors) {
         this.stats = stats;
@@ -118,6 +119,7 @@ public final class FactExtractor {
                 visitor.visit(context);
             }
         } catch (RuntimeException | StackOverflowError e) {
+            skippedUnits++;
             String message = e.getMessage();
             note("Skipped " + path.value() + ": " + e.getClass().getSimpleName()
                     + (message == null ? "" : ": " + message) + ".");
@@ -125,6 +127,11 @@ public final class FactExtractor {
         }
         declaredTypes.putAll(types);
         buffer.replayTo(sink);
+    }
+
+    /** Units whose extraction failed, so none of their facts were kept. */
+    public int skippedUnits() {
+        return skippedUnits;
     }
 
     /** What extraction skipped: failed units and duplicate types, at most {@value #MAX_NOTES} and then a count. */
