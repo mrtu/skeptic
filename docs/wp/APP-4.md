@@ -9,6 +9,8 @@ owns:
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/McpWiring.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/ReviewWiring.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/**"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/IndexWiring.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/mcp/McpToolsListTest.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/code/**"
   - "modules/app/src/test/resources/api/**"
   - "contracts/openapi.yaml"
