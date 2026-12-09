@@ -13,6 +13,7 @@ owns:
   - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/internal/nav/**"
   - "modules/mcp/README.md"
   - "contracts/mcp-tools.json"
+  - "contracts/openapi.yaml"
   - "modules/app/src/*/java/dev/joao/skeptic/app/api/code/**"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/CodeWiring.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/McpWiring.java"
