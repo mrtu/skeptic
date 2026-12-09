@@ -10,7 +10,7 @@ owns:
   - "frontend/src/mocks/code.ts"
   - "frontend/e2e/code*.spec.ts"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** code navigation in the UI (DESIGN §11.2 Symbol panel, §11.3): Monaco providers backed by the API, the context menu, the trail, a code screen and the symbol panel.

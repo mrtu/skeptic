@@ -60,8 +60,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | GRF-1 | M3 |  | merged | fbe633e | `GraphCodeIntel`: definition, hover, references, callers with dispatch expansion and confidence, lambdas and anonymous classes, callees, overrides, paths to entry points, graph diff, bounded search. 87 tests. Coordinator fixed the contradictory step order in `CodeIntelContract`, mutation (no dispatch) caught |
 | MCP-3 | M3 | yes | done | 880c60a |  |
 | WF-4 | M3 |  | done | 60677f1 |  |
-| APP-4 | M3 | yes | in-progress |  |  |
-| UI-4 | M3 |  | todo |  |  |
+| APP-4 | M3 | yes | done | 30ecc7d |  |
+| UI-4 | M3 |  | in-progress |  |  |
 | IDX-2 | M4 |  | todo |  |  |
 | GRF-2 | M4 |  | todo |  |  |
 | ANA-1 | M4 |  | todo |  |  |
