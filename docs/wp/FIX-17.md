@@ -20,6 +20,13 @@ owns:
   - "frontend/src/mocks/edits.ts"
   - "frontend/src/mocks/jobs.ts"
   - "frontend/src/mocks/findings.ts"
+  - "frontend/src/mocks/handlers.ts"
+  - "frontend/src/features/diff/components/FocusedDiff.tsx"
+  - "frontend/src/features/diff/components/FocusedDiff.test.tsx"
+  - "frontend/src/features/workspace/**"
+  - "frontend/src/routes/prs.$number.tsx"
+  - "frontend/src/routes/code.$sha.$.tsx"
+  - "frontend/e2e/**"
 sec: true
 status: todo
 ---
@@ -34,6 +41,7 @@ status: todo
 - **F13-5 (app side):** a `POST /api/jobs/{id}/dismiss` (session token) for a stopped review, a button on the Jobs screen and in the export bar's refusal, and advice text that can be followed.
 - **F14-1:** in edit mode validate only the changed fields, and read fields written with `*` bullets.
 - **F14-2:** never cache a `missing` fingerprint.
+- **UI-4 wiring (M3):** add `codeHandlers` to `mocks/handlers.ts` and drop the route loader's mock workaround. `FocusedDiff` calls `loadDiffNavigation()` then `attachDiffNavigation(editor, {head, mergeBase, path, basePath, onNavigate})` in `onMount`, `onNavigate` linking to `codeHref(...)`. Mount the trail bar and symbol panel in the PR workspace sidebar (DESIGN §11.2). "Add finding here" gets the workspace's add-finding handler. A Playwright step: F12 in the PR diff lands on the code screen.
 - **X-2:** the export operation's text says `NEEDS_ATTENTION` for the codes that end that way.
 
 **Acceptance:** OpenAPI contract tests, Vitest for the UI changes, the coverage lists updated. `bin/check` green.
