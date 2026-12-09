@@ -4,15 +4,19 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 
 /**
- * SPA fallback: serves index.html for unknown non-/api paths (DESIGN §11, finding 17 minor).
+ * SPA fallback: serves {@code index.html} for the client's own routes (DESIGN §11).
+ *
+ * <p>Only the routes the frontend defines are forwarded. A catch-all also matched {@code /index.html} and the assets,
+ * and since controllers win over static resources the forward reached this controller again until the stack overflowed
+ * (wave M3 review X-1). {@code /} and {@code /index.html} are Spring Boot's welcome page, and assets are static
+ * resources, so a missing asset is a 404 rather than the page. A file name in a {@code /code} route is a route, not a
+ * resource.
  */
 @Controller
 public class SpaFallbackController {
 
-    /**
-     * Catch-all for client-side routes. Excludes /api/** (REST), /mcp (MCP transport), and static resources.
-     */
-    @GetMapping(value = "/{path:^(?!api|mcp|static).*}/**")
+    /** The frontend's routes ({@code frontend/src/routes}), each with whatever follows. */
+    @GetMapping({"/prs/**", "/jobs", "/jobs/**", "/code/**"})
     public String forward() {
         return "forward:/index.html";
     }
