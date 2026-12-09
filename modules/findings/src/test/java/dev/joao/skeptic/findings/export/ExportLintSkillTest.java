@@ -21,7 +21,6 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,8 +43,6 @@ class ExportLintSkillTest {
     }
 
     @Test
-    @Disabled("SKL-2: review_lint.py accepts only 'initial review' and 're-review' until skill edit 2 (DESIGN §7.9)"
-            + " adds 'human pass'. ExportTest checks the kind against the documented rules meanwhile")
     void aWholeExportAsAHumanPassLintsClean() {
         assertExportLintsClean(LogEntryKind.HUMAN_PASS);
     }

@@ -34,11 +34,11 @@ Nothing material was excluded.
 ## Review log
 ### 2026-01-16 - human pass @ `abc1234` (skill 2026-09-09) - Approve
 
-Human reviewer accepted the warning as low priority.
+Human reviewer kept the warning open at a lower priority.
 
 | ID | Disposition | Rationale |
 |---|---|---|
-| 104-W1 | Not relevant | Low priority - internal API only |
+| 104-W1 | Open | Kept open - internal API only, so low priority |
 
 ### 2026-01-15 - initial review @ `abc1234` (skill 2026-09-09) - Hold
 

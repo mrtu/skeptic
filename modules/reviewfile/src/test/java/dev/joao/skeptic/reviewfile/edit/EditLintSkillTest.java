@@ -16,7 +16,6 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -95,8 +94,6 @@ class EditLintSkillTest {
     }
 
     @Test
-    @Disabled("SKL-2: review_lint.py accepts only 'initial review' and 're-review' until skill edit 2 (DESIGN §7.9)"
-            + " adds 'human pass'. The unit tests check the kind against the documented rules meanwhile")
     void wholeExportAsAHumanPass() throws IOException {
         assertLintsClean(PR_201, Passes.export(load(PR_201), LogEntryKind.HUMAN_PASS));
     }

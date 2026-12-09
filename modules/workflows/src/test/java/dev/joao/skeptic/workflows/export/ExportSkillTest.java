@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Optional;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,8 +36,6 @@ class ExportSkillTest {
     }
 
     @Test
-    @Disabled("SKL-2: review_lint.py accepts only 'initial review' and 're-review' until skill edit 2 (DESIGN §7.9)"
-            + " adds 'human pass'. ExportHandlerTest checks the kind against the documented rules meanwhile")
     void anExportJobAsAHumanPassLintsCleanWithTheRealLint() throws Exception {
         assertExportLintsClean(LogEntryKind.HUMAN_PASS);
     }

@@ -43,8 +43,8 @@
         "letter" : "WARNING",
         "n" : 1
       },
-      "disposition" : "NOT_RELEVANT",
-      "rationale" : "Low priority - internal API only"
+      "disposition" : "OPEN",
+      "rationale" : "Kept open - internal API only, so low priority"
     } ]
   }, {
     "date" : "2026-01-15",

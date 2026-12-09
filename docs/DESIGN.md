@@ -683,7 +683,7 @@ The file alone is enough. MCP submissions add precision, but a run where the age
 These are approved by the user. Each one keeps manual runs behaving as today.
 
 1. **`SKILL.md:36`:** "save it to the path in the Review file section of the context output", in place of the hard-coded path. `pr_context.sh` already builds that path from `REVIEWS_DIR`, so the default is unchanged.
-2. **`review_lint.py`:** accept a third log-entry kind, `human pass`, with the same row rules as `re-review` (R022, R024, R025). The `SKILL.md` Review log section documents it.
+2. **`review_lint.py`:** accept a third log-entry kind, `human pass`, with the same row rules as `re-review` (R022, R024, R025). The `SKILL.md` Review log section documents it. Done in SKL-2 (2026-12-09).
 3. **`SKILL.md` preamble (optional):** print the reason with `not-a-pr` (for example, the first line of stderr), so a failure is diagnosable in any run. Done in SKL-1 as `not-a-pr: <reason>`.
 4. **`pr_context.sh` renderer:** `python3 -I` so a module planted in the checkout (for example `json.py` on a PR branch) is never imported (SKL-1, found by the wave 2a review).
 
