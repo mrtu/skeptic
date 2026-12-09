@@ -6,6 +6,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  DIFF_MOCK_BASE,
   DIFF_MOCK_FILE_COUNT,
   DIFF_MOCK_HEAD,
   DIFF_MOCK_PR,
@@ -204,6 +205,27 @@ describe('file tree', () => {
       'git diff output is over the cap: <b>a...b</b>',
     )
     expect(alert.querySelector('b')).toBeNull()
+  })
+})
+
+describe('code links', () => {
+  it('links a file to the code screen at the head, with the merge-base to compare with (UI4-5)', async () => {
+    client = renderWithQueries(
+      <DiffWorkspace
+        pr={DIFF_MOCK_PR}
+        head={DIFF_MOCK_HEAD}
+        mergeBase={DIFF_MOCK_BASE}
+        onOpenFinding={vi.fn()}
+      />,
+    ).client
+    await screen.findByRole('navigation', { name: 'Changed files' })
+    const path = pathOf(0)
+    const link = within(card(0)).getByRole('link', { name: 'View the file' })
+    expect(link.getAttribute('href')).toBe(
+      `/code/${DIFF_MOCK_HEAD}/${path.split('/').map(encodeURIComponent).join('/')}?base=${DIFF_MOCK_BASE}`,
+    )
+    // A deleted file is not at the head
+    expect(within(card(13)).queryByRole('link', { name: 'View the file' })).toBeNull()
   })
 })
 

@@ -117,6 +117,35 @@ class JobsControllerTest {
                 .hasValue("succeeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed");
     }
 
+    /**
+     * F17-4: a resumed review runs no export of its own, so its last {@code review-outcome} has no export part. The
+     * outcome still names the export the first attempt ran.
+     */
+    @Test
+    void aResumedReviewsOutcomeStillNamesItsExport() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.SUCCEEDED));
+        fake.events.emit(
+                ID,
+                "export-outcome",
+                "succeeded: EXPORTED: 1 edit(s) lapsed: 7-W2 is no longer in the Findings",
+                java.util.OptionalLong.empty());
+        fake.events.emit(
+                ID,
+                "review-outcome",
+                "budget exceeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed: 7-W2 is no"
+                        + " longer in the Findings",
+                java.util.OptionalLong.empty());
+        fake.events.emit(ID, "resumed", "resumed by the user", java.util.OptionalLong.empty());
+        for (int i = 1; i <= JobsController.RECENT_EVENTS + 10; i++) {
+            fake.events.emit(ID, "tool", "call " + i, java.util.OptionalLong.empty());
+        }
+        fake.events.emit(ID, "review-outcome", "succeeded", java.util.OptionalLong.empty());
+
+        assertThat(controller.get(ID.value()).outcome())
+                .hasValue("succeeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed: 7-W2 is no"
+                        + " longer in the Findings");
+    }
+
     @Test
     void aReviewWhoseExportWasSkippedSaysWhy() {
         fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.RUNNING));

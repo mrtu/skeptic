@@ -7,7 +7,8 @@ export {
   type SymbolPanelProps,
 } from './components/SymbolPanel'
 export { TrailBar, type TrailBarProps } from './components/TrailBar'
-export { codeHref, lineHash, parseCodePath, parseLineHash } from './location'
+export { codeHref, lineHash, parseCodePath, parseLineHash, trailHref } from './location'
+export { FOLLOW_MS, useFollow } from './useFollow'
 export { Trail, trail, useTrail, type TrailEntry, type TrailSnapshot } from './trail'
 export type { CodeLocation, CodePosition } from './types'
 

@@ -13,17 +13,32 @@ import type {
 
 /**
  * A failed `/api/code` read. `status` 404 means the commit is not one a synced PR pinned, or the index does not
- * know the symbol. The problem's own text is untrusted and is not kept.
+ * know the symbol. `code` is the problem's stable code, compared and never shown. The problem's own text is
+ * untrusted and is not kept.
  */
 export class CodeError extends Error {
   readonly status: number
+  readonly code: string | undefined
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.name = 'CodeError'
     this.status = status
+    this.code = code
+  }
+
+  /**
+   * The index's read connections all stayed busy (FIX-20): a 503 `INDEX_BUSY`, which says nothing about the code.
+   * It is never an empty answer: the user is told to try again.
+   */
+  get busy(): boolean {
+    return this.status === 503 && this.code === 'INDEX_BUSY'
   }
 }
+
+/** How a busy index is said, in the panel and in Monaco's widgets. */
+export const BUSY_TEXT =
+  'The index is busy with other queries, so this is no answer: try again in a moment.'
 
 interface Answer<T> {
   data?: T
@@ -31,9 +46,14 @@ interface Answer<T> {
   response: Response
 }
 
+function problemCode(error: unknown): string | undefined {
+  if (error === null || typeof error !== 'object' || !('code' in error)) return undefined
+  return typeof error.code === 'string' ? error.code : undefined
+}
+
 function unwrap<T>(answer: Answer<T>, message: string): T {
   if (answer.error !== undefined || answer.data === undefined) {
-    throw new CodeError(message, answer.response.status)
+    throw new CodeError(message, answer.response.status, problemCode(answer.error))
   }
   return answer.data
 }
@@ -106,16 +126,26 @@ export const codeKeys = {
   entryPaths: (sha: string, symbol: string) => ['code', 'entryPaths', sha, symbol] as const,
 }
 
-/** A 404 is an answer, not a hiccup: it is not retried. */
+/**
+ * A 404 is an answer, not a hiccup: it is not retried. Nor is a busy index, which already waited for a connection:
+ * the user asks again.
+ */
 const retry = (count: number, error: Error) =>
-  !(error instanceof CodeError && error.status < 500) && count < 2
+  !(error instanceof CodeError && (error.status < 500 || error.busy)) && count < 2
 
-export function useSourceFile(sha: string, path: string) {
+/** How often a file whose commit is being indexed is asked for again, so the screen sees the index finish. */
+export const INDEX_POLL_MS = 5000
+
+/**
+ * A file at a commit with its commit's index state (UI4-1). The content never changes but the state does, so the
+ * answer is not kept for good: it is asked for again when the screen opens, and every `pollMs` while indexing.
+ */
+export function useSourceFile(sha: string, path: string, pollMs = INDEX_POLL_MS) {
   return useQuery({
     queryKey: codeKeys.file(sha, path),
     queryFn: () => fetchFile(sha, path),
     retry,
-    staleTime: Infinity,
+    refetchInterval: (query) => (query.state.data?.index?.state === 'INDEXING' ? pollMs : false),
   })
 }
 

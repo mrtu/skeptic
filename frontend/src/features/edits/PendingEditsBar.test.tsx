@@ -245,6 +245,54 @@ describe('PendingEditsBar', () => {
     expect(await within(bar()).findByText('Exported to the review file')).toBeInTheDocument()
   })
 
+  it('dismisses the review the refusal names, not the newest stopped one, and reloads the findings (F17-2)', async () => {
+    const named = '01JDREV0000000000000000001'
+    const newer = '01JDREV0000000000000000002'
+    configure({
+      // The newer one stopped without a run, so it holds nothing: the app names the older one
+      stoppedReviews: [
+        {
+          id: newer,
+          type: 'REVIEW',
+          pr: PR,
+          status: 'BUDGET_EXCEEDED',
+          attempt: 1,
+          createdAt: '2026-12-07T10:00:00Z',
+        },
+        {
+          id: named,
+          type: 'REVIEW',
+          pr: PR,
+          status: 'BUDGET_EXCEEDED',
+          attempt: 1,
+          createdAt: '2026-12-07T09:00:00Z',
+        },
+      ],
+      resumable: named,
+    })
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+    const findingsBefore = mock().state.findingsReads
+    fireEvent.click(
+      await within(bar()).findByRole('button', { name: 'Dismiss the stopped review' }),
+    )
+    expect(
+      await within(bar()).findByText(`Review ${named} dismissed`, { exact: false }),
+    ).toBeInTheDocument()
+    expect(mock().state.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: `/api/jobs/${named}/dismiss`,
+    })
+    expect(mock().state.reviews.find((r) => r.id === newer)?.status).toBe('BUDGET_EXCEEDED')
+    // Its discarded drafts leave the page: the findings are fetched again
+    await waitFor(() => expect(mock().state.findingsReads).toBeGreaterThan(findingsBefore))
+
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+    expect(await within(bar()).findByText('Exported to the review file')).toBeInTheDocument()
+  })
+
   it('names the edits that lapsed, with their reason, as text', async () => {
     configure({
       closedEdits: {
@@ -287,6 +335,47 @@ describe('PendingEditsBar', () => {
     expect(
       within(lapsed).getByRole('link', { name: /01JDREV0000000000000000002/ }),
     ).toHaveAttribute('href', '/jobs/01JDREV0000000000000000002')
+    // When it lapsed: a lapse from last month is not news (F17-3)
+    const when = lapsed.querySelector('time')
+    expect(when?.getAttribute('dateTime')).toBe('2026-12-07T09:30:00Z')
+    expect(when?.textContent).toMatch(/7 Dec 2026/)
+  })
+
+  it('finds a lapse behind more edits than one page of closed edits (F17-3)', async () => {
+    const replaced = Array.from({ length: 60 }, (_, i) => ({
+      id: `01JDCLS00000000000000001${String(i).padStart(2, '0')}`,
+      finding: '01JDED1T000000000000000001',
+      kind: 'severity' as const,
+      payload: { severity: 'NIT' as const },
+      createdAt: '2026-12-07T10:00:00Z',
+      state: 'REPLACED' as const,
+      lapsed: false,
+      closedBy: 'user',
+      closedAt: '2026-12-07T10:30:00Z',
+    }))
+    configure({
+      closedEdits: {
+        [PR]: [
+          ...replaced,
+          {
+            id: '01JDCLS0000000000000000001',
+            finding: '01JDED1T000000000000000001',
+            kind: 'severity',
+            payload: { severity: 'NIT' },
+            createdAt: '2026-12-07T09:00:00Z',
+            state: 'REPLACED',
+            lapsed: true,
+            reason: '18287-B1 is no longer in the Findings section',
+            closedBy: '01JDREV0000000000000000002',
+            closedAt: '2026-12-07T09:30:00Z',
+          },
+        ],
+      },
+    })
+    renderBar(PR)
+    await screen.findByRole('region', { name: 'Pending edits' })
+    const lapsed = await within(bar()).findByRole('list', { name: 'Lapsed edits' })
+    expect(lapsed).toHaveTextContent('18287-B1 is no longer in the Findings section')
   })
 
   it('keeps following an export a restart interrupted until it ends', async () => {

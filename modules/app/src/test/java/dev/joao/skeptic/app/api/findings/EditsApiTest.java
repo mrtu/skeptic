@@ -484,6 +484,8 @@ class EditsApiTest {
         String review = insertReview(7914, "INTERRUPTED", Instant.parse("2026-12-02T10:00:00Z"));
         JsonNode refused = refusal(7914, "REVIEW_RESUMABLE");
         assertThat(refused.get("errors").get(0).asString()).contains("dismiss");
+        // F17-2: the refusal names its job as a field, so the UI dismisses that one and no other
+        assertThat(refused.get("job").asString()).isEqualTo(review);
 
         Api.Response dismissed = api.post("/api/jobs/{id}/dismiss", "/api/jobs/" + review + "/dismiss", null);
         assertThat(dismissed.status()).as(dismissed.body()).isEqualTo(202);
@@ -507,6 +509,46 @@ class EditsApiTest {
                 .isEqualTo(404);
 
         assertThat(exportAndWait(7914)).isEqualTo("SUCCEEDED");
+    }
+
+    /**
+     * F17-3: the bar asks for the lapsed edits only, so later edits never push a lapse out of its window, and a
+     * finding embeds only its newest closed edits, not every one ever.
+     */
+    @Test
+    void lapsedEditsAreServedOnTheirOwnAndAFindingCarriesOnlyItsNewestClosedEdits() throws IOException {
+        Path file = seed(7917, "");
+        String w2 = key(7917, "7917-W2");
+        String w1 = key(7917, "7917-W1");
+        patch(w2, "{\"severity\":\"NIT\"}", 200);
+        String text = Files.readString(file);
+        Files.writeString(
+                file,
+                (text.substring(0, text.indexOf("##### 7917-W2")) + text.substring(text.indexOf("#### Suggestions")))
+                        .replace("| 7917-W2 | Open | The size check only logs |", "| 7917-W2 | Fixed | Now bounded |"));
+        assertThat(exportAndWait(7917)).isEqualTo("SUCCEEDED");
+        // Later edits, each replacing the one before: closed after the lapse
+        int edits = FindingsController.FINDING_CLOSED_EDITS + 2;
+        for (int i = 0; i < edits; i++) {
+            patch(w1, "{\"severity\":\"" + (i % 2 == 0 ? "NIT" : "SUGGESTION") + "\"}", 200);
+        }
+
+        JsonNode all = api.get("/api/prs/{n}/closed-edits", "/api/prs/7917/closed-edits?limit=3")
+                .json();
+        assertThat(all).hasSize(3);
+        assertThat(StreamSupport.stream(all.spliterator(), false)
+                        .map(e -> e.get("lapsed").asBoolean()))
+                .as("the newest closed edits are the replaced ones")
+                .containsOnly(false);
+
+        Api.Response lapsed = api.get("/api/prs/{n}/closed-edits", "/api/prs/7917/closed-edits?lapsed=true&limit=1");
+        assertThat(lapsed.status()).as(lapsed.body()).isEqualTo(200);
+        assertThat(lapsed.json()).hasSize(1);
+        assertThat(lapsed.json().get(0).get("finding").asString()).isEqualTo(w2);
+        assertThat(lapsed.json().get(0).get("lapsed").asBoolean()).isTrue();
+
+        JsonNode onW1 = finding(7917, "7917-W1").get("closedEdits");
+        assertThat(onW1).hasSize(FindingsController.FINDING_CLOSED_EDITS);
     }
 
     /**

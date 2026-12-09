@@ -14,21 +14,28 @@ import dev.joao.skeptic.app.api.jobs.Api;
 import dev.joao.skeptic.app.api.jobs.GateHandlerConfig;
 import dev.joao.skeptic.app.api.prs.WorkspaceFixture;
 import dev.joao.skeptic.core.finding.SubmissionSink;
+import dev.joao.skeptic.core.git.FileDiff;
+import dev.joao.skeptic.core.git.PrDiff;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.core.testing.InMemoryGit;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -41,8 +48,29 @@ import tools.jackson.databind.JsonNode;
 @SpringBootTest(properties = GateHandlerConfig.NO_GH)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import(WorkspaceFixture.Beans.class)
+@Import({WorkspaceFixture.Beans.class, DiffApiTest.Flaky.class})
 class DiffApiTest {
+
+    /** How many fingerprints git fails to give next, as under load: each answers {@code head:missing}. */
+    private static final AtomicInteger GIT_FAILURES = new AtomicInteger();
+
+    /** The app's fingerprints, failing while {@link #GIT_FAILURES} says so. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Flaky {
+        @Bean
+        @Primary
+        Fingerprints flakyFingerprints(InMemoryGit git) {
+            return new Fingerprints(git) {
+                @Override
+                public String of(PrDiff diff, FileDiff file) {
+                    if (GIT_FAILURES.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                        return "head:" + Fingerprints.MISSING;
+                    }
+                    return super.of(diff, file);
+                }
+            };
+        }
+    }
 
     private static final Instant SYNCED = Instant.parse("2026-12-01T10:00:00Z");
 
@@ -208,6 +236,27 @@ class DiffApiTest {
         // Clearing the mark
         assertThat(setViewed(7407, head2, RENAMED, false).status()).isEqualTo(200);
         assertThat(viewed(7407, head2, RENAMED)).isFalse();
+    }
+
+    /**
+     * F14-2: a mark is never stored as {@code head:missing}. A git failure is asked once more, and a second one
+     * refuses the mark with 503 {@code DIFF_UNAVAILABLE}, which the UI shows as not saved.
+     */
+    @Test
+    void aMarkGitCannotFingerprintIsRefusedNotStoredAsMissing() {
+        snapshots.save(snapshot(7411, "head", SYNCED));
+        String head = sha("head").hex();
+
+        GIT_FAILURES.set(2);
+        Api.Response refused = setViewed(7411, head, SERVICE, true);
+        assertThat(refused.status()).as(refused.body()).isEqualTo(503);
+        assertThat(refused.json().get("code").asString()).isEqualTo("DIFF_UNAVAILABLE");
+        assertThat(viewed(7411, head, SERVICE)).isFalse();
+
+        // One failure, as a git timeout under load: asked again, and the real fingerprint is kept
+        GIT_FAILURES.set(1);
+        assertThat(setViewed(7411, head, SERVICE, true).status()).isEqualTo(200);
+        assertThat(viewed(7411, head, SERVICE)).isTrue();
     }
 
     @Test

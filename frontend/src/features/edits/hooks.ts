@@ -8,7 +8,6 @@ import {
   exportPr,
   getJob,
   listClosedEdits,
-  listPrJobs,
   type ClosedEdit,
   type Finding,
   type FindingEdit,
@@ -92,6 +91,8 @@ const REFUSAL_CODES = new Set<string>([
 /** An export refusal: its code when the app sent a known one, its detail and its reasons. Text is untrusted. */
 export interface Refusal extends ReadOnlyReason {
   code: RefusalCode | undefined
+  /** The job the refusal is about: with REVIEW_RESUMABLE, the review to dismiss (F17-2). */
+  job: string | undefined
 }
 
 export function refusalOf(error: unknown): Refusal | undefined {
@@ -99,6 +100,7 @@ export function refusalOf(error: unknown): Refusal | undefined {
   const code = error.problem.code
   return {
     code: code !== undefined && REFUSAL_CODES.has(code) ? (code as RefusalCode) : undefined,
+    job: typeof error.problem.job === 'string' ? error.problem.job : undefined,
     reason: error.message,
     errors: error.errors,
   }
@@ -194,13 +196,14 @@ export function closedEditsKey(pr: number) {
 }
 
 /**
- * The PR's edits that are no longer pending (wave M2c review, F13-2). The bar names the ones that lapsed: a
- * review's own export can close an edit with no export job on the page to say so.
+ * The PR's edits that lapsed (wave M2c review, F13-2): a review's own export can close an edit with no export job
+ * on the page to say so. Asked for apart from the other closed edits, so the edits an export wrote after a lapse
+ * never push it out of the answer (F17-3).
  */
-export function useClosedEdits(pr: number) {
+export function useLapsedEdits(pr: number) {
   return useQuery<ClosedEdit[], EditError | Error>({
-    queryKey: closedEditsKey(pr),
-    queryFn: () => listClosedEdits(pr),
+    queryKey: [...closedEditsKey(pr), 'lapsed'],
+    queryFn: () => listClosedEdits(pr, { lapsed: true }),
   })
 }
 
@@ -212,23 +215,25 @@ export function isStopped(job: Job): boolean {
 }
 
 /**
- * Dismisses the PR's stopped review, the one a REVIEW_RESUMABLE refusal names, so it can no longer be resumed
- * and the export can run (wave M2c review, F13-5). The newest stopped review of the PR is the one the app checks.
+ * Dismisses the stopped review a REVIEW_RESUMABLE refusal names in its `job`, so it can no longer be resumed and
+ * the export can run (wave M2c review, F13-5, F17-2). Never another stopped review of the PR: the app checks one.
+ * The dismiss discards the review's drafts, so the findings and closed edits are fetched again.
  */
 export function useDismissStoppedReview(pr: number) {
   const client = useQueryClient()
-  return useMutation<Job, EditError | Error, void>({
-    mutationFn: async () => {
-      const stopped = (await listPrJobs(pr)).find((j) => j.type === 'REVIEW' && isStopped(j))
-      if (!stopped) {
+  return useMutation<Job, EditError | Error, string | undefined>({
+    mutationFn: async (job) => {
+      if (!job) {
         throw new Error(
-          'No stopped review of this PR was found: it was resumed or dismissed meanwhile. Export again.',
+          'The refusal names no review to dismiss. Open the jobs of this PR and dismiss the stopped review there.',
         )
       }
-      return dismissJob(stopped.id)
+      return dismissJob(job)
     },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['jobs'] })
+      void client.invalidateQueries({ queryKey: findingsKey(pr) })
+      void client.invalidateQueries({ queryKey: closedEditsKey(pr) })
     },
   })
 }

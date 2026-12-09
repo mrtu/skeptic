@@ -30,7 +30,7 @@ export default function CompareEditor({ base, sha, path, content }: CompareEdito
     <div className="code-compare">
       <p className="code-note">
         {missing
-          ? `The file does not exist at ${shortSha(base)}, so all of it is new.`
+          ? `There is no file at this path at ${shortSha(base)}, so the left side is empty.`
           : `${shortSha(base)} on the left, ${shortSha(sha)} on the right.`}
       </p>
       <DiffEditor

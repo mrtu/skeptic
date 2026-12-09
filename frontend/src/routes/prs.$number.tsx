@@ -1,13 +1,14 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import { apiClient } from '../api/client'
 import type { components, paths } from '../api/schema'
 import {
-  codeHref,
   SymbolPanel,
   trail,
   TrailBar,
+  trailHref,
+  useFollow,
   type CodePosition,
   type PanelFocus,
   type TrailEntry,
@@ -51,25 +52,50 @@ function PrReviewPage() {
   const navigate = useNavigate()
   const [symbolTarget, setSymbolTarget] = useState<CodePosition>()
   const [symbolFocus, setSymbolFocus] = useState<PanelFocus>()
+  // Where the cursor last was in the diff, for the trail entry this page leaves behind
+  const cursor = useRef<CodePosition | undefined>(undefined)
+  const { follow, cancel } = useFollow((position: CodePosition) => setSymbolTarget(position))
+  // A jump from the diff keeps this page on the trail and in the browser history, so Back returns here (UI4-4)
   const toCode = useCallback(
-    (location: TrailEntry, replace = false) => {
-      if (!replace) trail.visit(location)
-      void navigate({ href: codeHref(location), replace })
+    (location: TrailEntry) => {
+      const here = cursor.current
+      trail.visit({
+        pr: prNumber,
+        sha: here?.sha ?? location.sha,
+        path: here?.path ?? '',
+        ...(here ? { line: here.line } : {}),
+      })
+      trail.visit(location)
+      void navigate({ href: trailHref(location) })
     },
+    [navigate, prNumber],
+  )
+  // A trail click: the trail has moved already, the browser history gets a new entry
+  const toTrailEntry = useCallback(
+    (entry: TrailEntry) => void navigate({ href: trailHref(entry) }),
     [navigate],
   )
-  const code = useMemo<Pick<DiffActions, 'navigateCode' | 'showSymbol' | 'addFinding'>>(
+  const code = useMemo<
+    Pick<DiffActions, 'navigateCode' | 'showSymbol' | 'followCursor' | 'addFinding'>
+  >(
     () => ({
       navigateCode: (location) => toCode(location),
       showSymbol: (action, position) => {
+        cancel()
+        cursor.current = position
         setSymbolTarget(position)
         if (action !== 'symbol') {
           setSymbolFocus((was) => ({ section: action, nonce: (was?.nonce ?? 0) + 1 }))
         }
       },
+      // The panel follows the cursor once it rests, as on the code screen
+      followCursor: (position) => {
+        cursor.current = position
+        follow(position)
+      },
       ...(editsBlocked === undefined ? { addFinding: setAdding } : {}),
     }),
-    [toCode, editsBlocked],
+    [toCode, editsBlocked, follow, cancel],
   )
 
   const { data: pr, isLoading: prLoading } = useQuery({
@@ -187,7 +213,7 @@ function PrReviewPage() {
                 selectedKey={selectedFindingKey}
                 onSelectFinding={setSelectedFindingKey}
               />
-              <TrailBar onGo={(entry) => toCode(entry, true)} />
+              <TrailBar onGo={toTrailEntry} />
               <SymbolPanel
                 target={symbolTarget}
                 focus={symbolFocus}

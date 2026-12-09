@@ -1,15 +1,17 @@
 import {
+  BUSY_TEXT,
+  CodeError,
   fetchCallees,
   fetchCallers,
   fetchDefinition,
   fetchHover,
-  fetchOverrides,
-  fetchReferences,
 } from './api'
 import { parseCodeUri, type UriParts } from './location'
 import { codeBlock, escapeMarkdown } from './markdown'
 import { indexProblem } from './symbols'
 import type { CallSites, CodePosition, CodeSymbol } from './types'
+
+export { BUSY_TEXT }
 
 /**
  * Monaco providers backed by `/api/code` (DESIGN §11.3). They are written against the few shapes they read, not
@@ -61,9 +63,6 @@ export interface ProviderDeps<U extends UriParts> {
    */
   ensureModel(sha: string, path: string): Promise<boolean>
 }
-
-/** At most this many other files are loaded to show references or overrides in a peek. */
-export const MAX_PEEK_FILES = 20
 
 const bindings = new Map<string, Binding>()
 
@@ -125,22 +124,29 @@ function uriFor<U extends UriParts>(
     : deps.toUri(target.sha, target.path)
 }
 
+/** What F12 says at a position the index has no symbol for (FIX-20: a local, a parameter or a keyword too). */
+export const NO_SYMBOL_TEXT =
+  'No indexed symbol here: a local, a parameter or a keyword, or a JDK, library or unresolved symbol.'
+
+/** The declaration at a position, or why there is none, in words for the editor to show. */
+export type DefinitionAnswer = { symbol: CodeSymbol } | { message: string }
+
 /**
- * Loads the other files a peek needs, at most {@link MAX_PEEK_FILES}, and returns the paths it may show. The
- * model's own file is always shown.
+ * The definition at a position, or why there is none: the commit is not indexed, the index is busy, the request
+ * failed, or no symbol is there. Go to and peek definition say this instead of Monaco's "No definition found"
+ * (UI4-2).
  */
-async function loadable<U extends UriParts>(
-  deps: ProviderDeps<U>,
-  at: Binding,
-  paths: string[],
-): Promise<Set<string>> {
-  const others = [...new Set(paths)].filter((p) => p !== at.path).slice(0, MAX_PEEK_FILES)
-  const loaded = await Promise.all(
-    others.map(async (path) =>
-      (await deps.ensureModel(at.sha, path).catch(() => false)) ? path : undefined,
-    ),
-  )
-  return new Set([at.path, ...loaded.filter((p): p is string => p !== undefined)])
+export async function explainDefinition(at: CodePosition): Promise<DefinitionAnswer> {
+  let definition
+  try {
+    definition = await fetchDefinition(at)
+  } catch (error) {
+    if (error instanceof CodeError && error.busy) return { message: BUSY_TEXT }
+    return { message: 'Could not look up the definition: the request failed.' }
+  }
+  const problem = indexProblem(definition.index)
+  if (problem?.level === 'none') return { message: problem.text }
+  return definition.symbol ? { symbol: definition.symbol } : { message: NO_SYMBOL_TEXT }
 }
 
 export function createDefinitionProvider<U extends UriParts>(deps: ProviderDeps<U>) {
@@ -199,68 +205,17 @@ export function createHoverProvider() {
     ): Promise<HoverLike | undefined> {
       const at = positionIn(model, position)
       if (!at) return undefined
-      const result = await fetchHover(at).catch(() => undefined)
-      const contents = result && hoverContents(result)
+      let result
+      try {
+        result = await fetchHover(at)
+      } catch (error) {
+        // A busy index is never shown as no hover (FIX-20)
+        return error instanceof CodeError && error.busy
+          ? { contents: [markdown(escapeMarkdown(BUSY_TEXT))] }
+          : undefined
+      }
+      const contents = hoverContents(result)
       return contents ? { contents } : undefined
-    },
-  }
-}
-
-export function createReferenceProvider<U extends UriParts>(deps: ProviderDeps<U>) {
-  return {
-    async provideReferences(
-      model: ModelLike<U>,
-      position: PositionLike,
-    ): Promise<LocationLike<U>[]> {
-      const at = positionIn(model, position)
-      if (!at) return []
-      const result = await fetchReferences(at).catch(() => undefined)
-      if (!result || result.index.state !== 'READY') return []
-      const shown = await loadable(
-        deps,
-        at,
-        result.references.map((r) => r.path),
-      )
-      return result.references
-        .filter((r) => shown.has(r.path))
-        .map((r) => ({
-          uri: uriFor(deps, model, at, { sha: at.sha, path: r.path }),
-          range: {
-            startLineNumber: r.line,
-            startColumn: r.column,
-            endLineNumber: r.endLine ?? r.line,
-            endColumn: r.endColumn ?? r.column + 1,
-          },
-        }))
-    },
-  }
-}
-
-/** Implementations and overrides (⌘F12): what the symbol overrides and every override of it. */
-export function createImplementationProvider<U extends UriParts>(deps: ProviderDeps<U>) {
-  return {
-    async provideImplementation(
-      model: ModelLike<U>,
-      position: PositionLike,
-    ): Promise<LocationLike<U>[]> {
-      const at = positionIn(model, position)
-      if (!at) return []
-      const definition = await fetchDefinition(at).catch(() => undefined)
-      const symbol = definition?.symbol
-      if (!symbol) return []
-      const result = await fetchOverrides(at.sha, symbol.id).catch(() => undefined)
-      if (!result || result.index.state !== 'READY') return []
-      const shown = await loadable(
-        deps,
-        at,
-        result.overrides.map((s) => s.path),
-      )
-      return result.overrides
-        .filter((s) => shown.has(s.path))
-        .map((s) => ({
-          uri: uriFor(deps, model, at, { sha: at.sha, path: s.path }),
-          range: symbolRange(s),
-        }))
     },
   }
 }

@@ -126,7 +126,7 @@ const FILES: Record<string, string[]> = {
 
 export const SYMBOLS = {
   service: `${P}.ExperimentService`,
-  serviceCtor: `${P}.ExperimentService#<init>(${P}.ExperimentDao)`,
+  serviceCtor: `${P}.ExperimentService#ExperimentService(${P}.ExperimentDao)`,
   findById: `${P}.ExperimentService#findById(long,long)`,
   save: `${P}.ExperimentService#save(${P}.Experiment)`,
   purgeArchived: `${P}.ExperimentService#purgeArchived()`,
@@ -591,6 +591,11 @@ function entryPathsOf(symbol: string): Schemas['EntryPath'][] {
   return paths
 }
 
+/** The entry point kinds the mock index recorded, sorted by name as the app sends them. */
+const RECORDED_KINDS = [
+  ...new Set(DECLARATIONS.flatMap((d) => (d.entryPoint ? [d.entryPoint.kind] : []))),
+].sort()
+
 export const EMPTY_REASONS = [
   'Not proof of dead code: the index sees only calls written in Java source at this commit.',
   'Reflection: code called by name at run time (Class.forName, Method.invoke, Jackson, JDBI) has no call edge.',
@@ -601,7 +606,14 @@ export const EMPTY_REASONS = [
 
 function indexOf(sha: string): IndexState {
   return sha === CODE_MOCK_SHA
-    ? { commit: sha, state: 'READY', files: 5, resolutionRate: 0.998, unresolvedTypes: {} }
+    ? {
+        commit: sha,
+        state: 'READY',
+        files: 5,
+        resolutionRate: 0.998,
+        unresolvedTypes: {},
+        skippedUnits: 0,
+      }
     : { commit: sha, state: 'NOT_INDEXED' }
 }
 
@@ -656,7 +668,14 @@ const known = (symbol: string) =>
  * mocks'. Navigation views answer empty.
  */
 function workspaceIndex(): IndexState {
-  return { commit: DIFF_MOCK_HEAD, state: 'READY', files: DIFF_MOCK_FILE_COUNT, resolutionRate: 1 }
+  return {
+    commit: DIFF_MOCK_HEAD,
+    state: 'READY',
+    files: DIFF_MOCK_FILE_COUNT,
+    resolutionRate: 1,
+    unresolvedTypes: {},
+    skippedUnits: 0,
+  }
 }
 
 function workspaceSymbol(path: string): CodeSymbol {
@@ -727,7 +746,8 @@ export const codeHandlers = [
       path,
       binary: false,
       content: lines.join('\n') + '\n',
-      language: 'java',
+      // As the app sends it (UI4-1): the commit's index state, and the deprecated flag beside it
+      index: indexOf(params.sha as string),
       indexed: params.sha === CODE_MOCK_SHA,
     })
   }),
@@ -855,6 +875,9 @@ export const codeHandlers = [
       paths,
       truncated: false,
       ...(paths.length === 0 ? { emptyReasons: EMPTY_REASONS } : {}),
+      // As the app sends them when the index is ready (FIX-20). This index records test entry points itself
+      entryPointKinds: RECORDED_KINDS,
+      testsFrom: 'ENTRY_POINTS',
     })
   }),
 ]

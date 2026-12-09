@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { collectServerErrors } from './server-errors'
 
 // U3-2: Monaco is several megabytes. It must load with the first focused file, not with the entry bundle.
 // `MonacoEnvironment` is set by src/monaco/setup.ts only, so a script that names it carries the setup.
@@ -26,6 +27,7 @@ function collectScripts(page: Page) {
 
 test('the workspace loads without Monaco, and focusing a file loads it', async ({ page }) => {
   const scripts = collectScripts(page)
+  const serverErrors = collectServerErrors(page)
 
   await page.goto(`/prs/${PR}`)
   await expect(page.locator('section.file-diff table.light-diff').first()).toBeVisible()
@@ -42,4 +44,5 @@ test('the workspace loads without Monaco, and focusing a file loads it', async (
   await expect(page.locator('.monaco-diff-editor')).toBeVisible()
   const after = await scripts()
   expect(after.some((s) => s.text.includes(MARKER))).toBe(true)
+  expect(serverErrors).toEqual([])
 })

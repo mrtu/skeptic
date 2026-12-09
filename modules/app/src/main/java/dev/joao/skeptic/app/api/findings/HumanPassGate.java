@@ -19,4 +19,18 @@ public interface HumanPassGate {
 
     /** Why edits and exports are off, or empty when the linter accepts a human pass. */
     Optional<String> refusal();
+
+    /** The refusal, and whether the linter's answer is still unknown, from one answer of the probe (F17-1). */
+    default State state() {
+        return new State(refusal(), false);
+    }
+
+    /**
+     * What {@code /api/meta} says about edits.
+     *
+     * @param refusal why edits and exports are off, or empty when they are on
+     * @param unknown true while the linter's answer is not known: it is being probed, or could not be checked and is
+     *     probed again later. The UI asks again meanwhile instead of keeping edits off until it is reloaded
+     */
+    record State(Optional<String> refusal, boolean unknown) {}
 }

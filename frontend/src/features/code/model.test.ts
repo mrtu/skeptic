@@ -8,6 +8,7 @@ import {
   parseCodeUri,
   parseLineHash,
   sameLocation,
+  trailHref,
 } from './location'
 import { codeBlock, escapeMarkdown } from './markdown'
 import { confidenceLabel, entryKindLabel, indexProblem, shortSymbol, viaLabel } from './symbols'
@@ -16,6 +17,25 @@ import { Trail } from './trail'
 const SHA = 'c0de000000000000000000000000000000000001'
 
 describe('locations', () => {
+  it('links to the code screen with a base to compare with, and to a PR page a trail entry names', () => {
+    const base = 'ba5e000000000000000000000000000000000001'
+    expect(codeHref({ sha: SHA, path: 'a b/C.java', line: 4 }, base)).toBe(
+      `/code/${SHA}/a%20b/C.java?base=${base}#L4`,
+    )
+    expect(trailHref({ sha: SHA, path: 'a/C.java', line: 4 })).toBe(`/code/${SHA}/a/C.java#L4`)
+    expect(trailHref({ pr: 7, sha: SHA, path: 'a/C.java', line: 4 })).toBe('/prs/7')
+  })
+
+  it('counts a PR page as one place wherever its cursor was, and never as a file', () => {
+    const file = { sha: SHA, path: 'a/C.java', line: 4 }
+    expect(sameLocation({ ...file, pr: 7 }, { pr: 7, sha: SHA, path: 'b/D.java', line: 9 })).toBe(
+      true,
+    )
+    expect(sameLocation({ ...file, pr: 7 }, file)).toBe(false)
+    expect(sameLocation(file, { ...file, pr: 7 })).toBe(false)
+    expect(sameLocation({ ...file, pr: 7 }, { ...file, pr: 8 })).toBe(false)
+  })
+
   it('round-trips a code URI', () => {
     const parts = codeUriParts(SHA, 'a/b/C.java')
     expect(parts).toEqual({ scheme: 'skeptic-code', authority: SHA, path: '/a/b/C.java' })

@@ -36,6 +36,11 @@ export interface EditsMockOptions {
    * REVIEW_RESUMABLE, `/api/jobs?pr=` lists it and `/api/jobs/{id}/dismiss` ends it CANCELLED.
    */
   stoppedReviews?: Job[]
+  /**
+   * The stopped review the app finds resumable, which its REVIEW_RESUMABLE refusal names in `job`: the PR's newest
+   * review run. By default the first stopped review of the PR. Another stopped review then holds nothing (F17-2).
+   */
+  resumable?: string
 }
 
 export interface EditsMockState {
@@ -43,6 +48,8 @@ export interface EditsMockState {
   jobs: Map<string, { job: Job; polls: number }>
   closedEdits: Record<number, ClosedEdit[]>
   reviews: Job[]
+  /** How many times the findings were read: a dismiss must make the page read them again. */
+  findingsReads: number
   /** The token the mock accepts. Change it to act as an app restart. */
   token: string
   /** How many session tokens were issued. */
@@ -55,10 +62,18 @@ const SEVERITIES: Severity[] = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
 const LETTER: Record<Severity, string> = { BLOCKER: 'B', WARNING: 'W', SUGGESTION: 'S', NIT: 'N' }
 const HEAD = 'a3b79471234567890abcdef1234567890abcdef1'
 
-function problem(status: number, title: string, detail: string, errors?: string[], code?: string) {
+function problem(
+  status: number,
+  title: string,
+  detail: string,
+  errors?: string[],
+  code?: string,
+  job?: string,
+) {
   const body: Problem = { type: 'about:blank', title, status, detail }
   if (errors) body.errors = errors
   if (code) body.code = code
+  if (job) body.job = job
   return HttpResponse.json(body, {
     status,
     headers: { 'Content-Type': 'application/problem+json' },
@@ -230,6 +245,7 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
     jobs: new Map(),
     closedEdits: structuredClone(options.closedEdits ?? {}),
     reviews: structuredClone(options.stoppedReviews ?? []),
+    findingsReads: 0,
     token: 'mock-edits-session-token-0000000000000001',
     sessions: 0,
     requests: [],
@@ -270,9 +286,10 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
       }),
     ),
 
-    http.get('/api/prs/:n/findings', ({ params }) =>
-      HttpResponse.json(state.findings.filter((f) => f.pr === Number(params.n))),
-    ),
+    http.get('/api/prs/:n/findings', ({ params }) => {
+      state.findingsReads++
+      return HttpResponse.json(state.findings.filter((f) => f.pr === Number(params.n)))
+    }),
 
     http.post(
       '/api/prs/:n/findings',
@@ -339,7 +356,12 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
       once(({ request, params }) => {
         if (!authorised(request, `/api/prs/${params.n}/export`, null)) return forbidden()
         const pr = Number(params.n)
-        const stopped = state.reviews.find((r) => r.pr === pr && STOPPED.has(r.status))
+        const stopped = state.reviews.find(
+          (r) =>
+            r.pr === pr &&
+            STOPPED.has(r.status) &&
+            (options.resumable === undefined || r.id === options.resumable),
+        )
         if (stopped) {
           return problem(
             409,
@@ -349,6 +371,7 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
               `Review ${stopped.id} ended ${stopped.status} and can be resumed: an export now would make it end PROMOTION_CONFLICT. Resume it, start a new review, which exports the edits first, or dismiss it, so it can no longer be resumed`,
             ],
             'REVIEW_RESUMABLE',
+            stopped.id,
           )
         }
         const errors = lintFailing[pr]
@@ -375,9 +398,14 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
       }),
     ),
 
-    http.get('/api/prs/:n/closed-edits', ({ params }) =>
-      HttpResponse.json(state.closedEdits[Number(params.n)] ?? []),
-    ),
+    // As the app answers: newest first, `lapsed=true` for the lapsed only, then at most `limit` (50 by default)
+    http.get('/api/prs/:n/closed-edits', ({ params, request }) => {
+      const query = new URL(request.url).searchParams
+      const limit = Number(query.get('limit') ?? 50)
+      const lapsedOnly = query.get('lapsed') === 'true'
+      const closed = state.closedEdits[Number(params.n)] ?? []
+      return HttpResponse.json(closed.filter((e) => !lapsedOnly || e.lapsed).slice(0, limit))
+    }),
 
     // The PR's reviews, for the export bar's dismiss
     http.get('/api/jobs', ({ request }) => {

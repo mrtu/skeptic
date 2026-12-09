@@ -73,7 +73,35 @@ public class FindingsApiConfig {
     /** Edits and exports are off unless the probe saw the linter accept a human pass (W-1). */
     @Bean
     HumanPassGate humanPassGate(LinterProbe probe) {
-        return () -> gate(probe.humanPass());
+        return new HumanPassGate() {
+            @Override
+            public Optional<String> refusal() {
+                return gate(probe.humanPass());
+            }
+
+            @Override
+            public State state() {
+                return FindingsApiConfig.state(probe.humanPass());
+            }
+        };
+    }
+
+    /** The gate's state for one probe answer: unknown while the probe has no verdict (F17-1). */
+    static HumanPassGate.State state(LinterProbe.HumanPass answer) {
+        return new HumanPassGate.State(gate(answer), answer.support() == LinterProbe.Support.UNKNOWN);
+    }
+
+    /**
+     * The most of the linter's own words the gate quotes. Every {@code /api/meta} answer carries the gate's text, and
+     * a linter can print a lot (FIX-17).
+     */
+    static final int LINTER_TEXT_MAX = 2_000;
+
+    /** What ends a quote that was cut. */
+    static final String CUT = " ... (cut)";
+
+    private static String capped(String text) {
+        return text.length() <= LINTER_TEXT_MAX ? text : text.substring(0, LINTER_TEXT_MAX) + CUT;
     }
 
     /**
@@ -86,9 +114,10 @@ public class FindingsApiConfig {
         }
         if (answer.support() == LinterProbe.Support.REJECTED) {
             String why = answer.errors().isEmpty() ? answer.detail() : String.join("; ", answer.errors());
-            return Optional.of(HumanPassGate.UNSUPPORTED + ". The linter said: " + why);
+            return Optional.of(HumanPassGate.UNSUPPORTED + ". The linter said: " + capped(why));
         }
-        return Optional.of("The linter could not be checked for a human pass, so edits are off: " + answer.detail());
+        return Optional.of(
+                "The linter could not be checked for a human pass, so edits are off: " + capped(answer.detail()));
     }
 
     /** The PR's review that can still be resumed, which an export would make conflict (W-3). */

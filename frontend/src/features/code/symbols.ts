@@ -82,15 +82,23 @@ export function indexProblem(
         level: 'none',
         text: `Indexing commit ${commit} failed, so code navigation has nothing to show here.`,
       }
-    case 'READY':
+    case 'READY': {
+      const notes: string[] = []
       if (index.resolutionRate !== undefined && index.resolutionRate < PARTIAL_BELOW) {
         const rate = (index.resolutionRate * 100).toFixed(1)
-        return {
-          level: 'partial',
-          text: `Partial index: ${rate}% of call sites resolved at commit ${commit}, so some calls are missing or matched by name only.`,
-        }
+        notes.push(
+          `Partial index: ${rate}% of call sites resolved at commit ${commit}, so some calls are missing or matched by name only.`,
+        )
       }
-      return undefined
+      const skipped = index.skippedUnits ?? 0
+      if (skipped > 0) {
+        // FIX-20: a ready index that skipped files may list less than there is, even when a list is not empty
+        notes.push(
+          `${skipped} source ${skipped === 1 ? 'file' : 'files'} at commit ${commit} could not be indexed, so lists may be incomplete.`,
+        )
+      }
+      return notes.length > 0 ? { level: 'partial', text: notes.join(' ') } : undefined
+    }
   }
 }
 

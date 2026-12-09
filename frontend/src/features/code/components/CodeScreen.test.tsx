@@ -12,6 +12,9 @@ import {
   codeMockFile,
 } from '../../../mocks/code'
 import { renderWithQueries } from '../../diff/testing'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { render } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { Trail } from '../trail'
 import type { CodeEditorProps } from './CodeEditor'
 import { CodeScreen } from './CodeScreen'
@@ -38,6 +41,9 @@ afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
 const BASE = 'ba5e000000000000000000000000000000000001'
+
+const renderWithQueriesOn = (client: QueryClient, ui: ReactElement) =>
+  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 
 function renderScreen(props: Partial<Parameters<typeof CodeScreen>[0]> = {}) {
   const store = new Trail()
@@ -86,6 +92,24 @@ describe('CodeScreen', () => {
     act(() => editor.props!.onNavigate(target))
     expect(onNavigate).toHaveBeenCalledWith(target)
     expect(store.getSnapshot().entries.map((e) => e.path)).toEqual([RESOLVER_PATH, SERVICE_PATH])
+  })
+
+  it('asks the editor to reveal again on a jump to the place it already shows (UI4-3)', async () => {
+    const { store, onNavigate } = renderScreen()
+    await screen.findByTestId('editor')
+    const before = editor.props?.reveal
+    // F12 on a call of the method the URL points at: the same place
+    act(() => editor.props!.onNavigate({ sha: CODE_MOCK_SHA, path: RESOLVER_PATH, line: 14 }))
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+    expect(editor.props?.reveal).not.toBe(before)
+    expect(store.getSnapshot().entries).toHaveLength(1)
+    const after = editor.props?.reveal
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Trail' })).getByRole('button', {
+        name: /ExperimentResolver.java:14/,
+      }),
+    )
+    expect(editor.props?.reveal).not.toBe(after)
   })
 
   it('goes back and forward on the trail without new entries', async () => {
@@ -147,7 +171,105 @@ describe('CodeScreen', () => {
   it('says when the commit is not indexed', async () => {
     renderScreen({ sha: CODE_MOCK_UNINDEXED_SHA })
     await screen.findByTestId('editor')
-    expect(screen.getByText(/is not indexed: the file shows/)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toMatch(
+      /Commit c0de000000 is not indexed, so code navigation has nothing to show here/,
+    )
+  })
+
+  /** The file as the app sends it (UI4-1): `index` with the state, `indexed` deprecated. */
+  const appFile = (index: Record<string, unknown>) =>
+    http.get('/api/code/:sha/file', ({ params }) =>
+      HttpResponse.json({
+        commit: params.sha,
+        path: RESOLVER_PATH,
+        binary: false,
+        content: codeMockFile(RESOLVER_PATH).join('\n'),
+        index: { commit: params.sha, ...index },
+        indexed: index.state === 'READY',
+      }),
+    )
+
+  it("says what the file's index state is, from the app's own field", async () => {
+    server.use(appFile({ state: 'INDEXING' }))
+    const first = renderScreen()
+    await screen.findByTestId('editor')
+    expect(screen.getByRole('status').textContent).toMatch(/is being indexed/)
+    first.unmount()
+
+    server.use(appFile({ state: 'FAILED' }))
+    const second = renderScreen()
+    await screen.findByTestId('editor')
+    expect(screen.getByRole('status').textContent).toMatch(/^Indexing commit c0de000000 failed/)
+    second.unmount()
+
+    server.use(appFile({ state: 'READY', files: 5, resolutionRate: 1, skippedUnits: 3 }))
+    renderScreen()
+    await screen.findByTestId('editor')
+    expect(screen.getByRole('status').textContent).toMatch(
+      /3 source files at commit c0de000000 could not be indexed, so lists may be incomplete/,
+    )
+  })
+
+  it('shows nothing about a ready index that skipped nothing', async () => {
+    server.use(appFile({ state: 'READY', files: 5, resolutionRate: 1, skippedUnits: 0 }))
+    renderScreen()
+    await screen.findByTestId('editor')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('asks for the index state again rather than keeping the first answer', async () => {
+    server.use(appFile({ state: 'NOT_INDEXED' }))
+    const { client, unmount } = renderScreen()
+    await screen.findByTestId('editor')
+    expect(screen.getByRole('status').textContent).toMatch(/is not indexed/)
+    unmount()
+
+    // The index ran meanwhile: opening the file again says so
+    server.use(appFile({ state: 'READY', files: 5, resolutionRate: 1, skippedUnits: 0 }))
+    renderWithQueriesOn(
+      client,
+      <CodeScreen
+        sha={CODE_MOCK_SHA}
+        path={RESOLVER_PATH}
+        onNavigate={vi.fn()}
+        store={new Trail()}
+      />,
+    )
+    await screen.findByTestId('editor')
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+  })
+
+  it('follows a commit that is being indexed until it is ready', async () => {
+    let calls = 0
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) => {
+        calls++
+        return HttpResponse.json({
+          commit: params.sha,
+          path: RESOLVER_PATH,
+          binary: false,
+          content: 'class A {}',
+          index:
+            calls < 2
+              ? { commit: params.sha, state: 'INDEXING' }
+              : {
+                  commit: params.sha,
+                  state: 'READY',
+                  files: 5,
+                  resolutionRate: 1,
+                  skippedUnits: 0,
+                },
+          indexed: calls >= 2,
+        })
+      }),
+    )
+    renderScreen({ indexPollMs: 20 })
+    await screen.findByTestId('editor')
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    const settled = calls
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // Ready: no more polling
+    expect(calls).toBe(settled)
   })
 
   it('says when the file is not available, binary or too large, with no editor', async () => {

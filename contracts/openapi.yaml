@@ -260,6 +260,11 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: lapsed
+          in: query
+          description: >
+            True for the lapsed edits only, so the edits closed after a lapse never push it out of the first `limit`
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: OK
@@ -1106,7 +1111,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     NotFound:
-      description: Not found, or the commit is not indexed
+      description: Not found. A commit that is not indexed is a 200 whose `index` says so, never a 404
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1184,10 +1189,16 @@ components:
             its status.
             DIFF_UNAVAILABLE (503 from /api/prs/{n}/files, /diff and /viewed) - git can't give the head's diff: over
             16 MiB of `git diff` output, a timeout or a git failure, `errors` says which. Kept for ten minutes, then
-            git is asked again
+            git is asked again. From PUT /viewed also when git can't give the file at the head, twice: the mark is not
+            stored, try again
         errors:
           type: array
           items: { type: string }
+        job:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: >
+            The job a refusal is about. With REVIEW_RESUMABLE, the review that can still be resumed: dismiss that job,
+            not another stopped one
 
     Meta:
       type: object
@@ -1207,8 +1218,15 @@ components:
           description: >
             Present while the app takes no human edits and no export, saying why: the skill's linter rejects the
             `human pass` log entry, with the linter's own errors, or it could not be checked yet (it is probed in the
-            background, so this endpoint never waits for it). Quotes the linter, so untrusted. The edit and export
-            endpoints then answer 409 HUMAN_PASS_UNSUPPORTED
+            background, so this endpoint never waits for it). Quotes the linter, cut at 2,000 characters, so untrusted.
+            The edit and export endpoints then answer 409 HUMAN_PASS_UNSUPPORTED
+        editsProbing:
+          type: boolean
+          const: true
+          description: >
+            Present while the linter's answer is not known yet: it is being probed, or it could not be checked and is
+            probed again within a minute. `editsBlocked` then says why edits are off. Ask again meanwhile: the answer
+            changes without anything else happening
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1445,7 +1463,9 @@ components:
           items: { $ref: '#/components/schemas/PendingEdit' }
         closedEdits:
           type: array
-          description: The finding's edits that are no longer pending, the most recently closed first
+          description: >
+            The finding's edits that are no longer pending, the most recently closed first, at most 10.
+            `/api/prs/{n}/closed-edits` has the rest
           items: { $ref: '#/components/schemas/ClosedEdit' }
     ClosedEdit:
       type: object
@@ -1705,6 +1725,7 @@ components:
                 ...`. An export says there which edits lapsed because the review file had closed their finding. A
                 review's outcome ends with ` | export before the review: ` and how its own export of the pending edits
                 ended, and until it ends it is that alone (`export before the review: ...`, or `... skipped: <why>`).
+                A resumed review runs no export of its own, and its outcome names the export its first attempt ran.
                 Quotes the review file, so untrusted
     StageResult:
       type: object

@@ -15,6 +15,8 @@ const REASON_LABELS: Record<string, string> = {
   LINTER_REJECTS_HUMAN_PASS:
     'The linter rejects the human pass log entry an export writes, so the edits stay pending.',
   PROMOTION_CONFLICT: 'The review file changed while the review ran, so its file was not promoted.',
+  INDEX_BUSY:
+    'Another index was running: one index runs at a time. A failed commit is not indexed again by itself, so use Index again once that one ends.',
 }
 
 /** The code a job error starts with, `CODE: reason`, or undefined. */

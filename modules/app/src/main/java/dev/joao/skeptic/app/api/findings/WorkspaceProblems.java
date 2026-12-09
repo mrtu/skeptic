@@ -22,6 +22,9 @@ public class WorkspaceProblems extends ApiProblems {
     /** The contract's {@code Problem.errors}: one line per reason, untrusted text included. */
     public static final String ERRORS = "errors";
 
+    /** The contract's {@code Problem.job}: the job a refusal is about, such as the review that can be resumed. */
+    public static final String JOB = "job";
+
     /** Export refusal codes (contract {@code Problem.code}). */
     public static final String LINT_FAILED = "LINT_FAILED";
 

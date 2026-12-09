@@ -41,10 +41,14 @@ export function TrailBar({ onGo, store = appTrail }: TrailBarProps) {
               <button
                 type="button"
                 aria-current={i === index ? 'location' : undefined}
-                title={`${entry.path}${entry.line ? `:${entry.line}` : ''}`}
+                title={`${entry.pr !== undefined ? `PR #${entry.pr} ` : ''}${entry.path}${entry.line ? `:${entry.line}` : ''}`}
                 onClick={() => go(store.goTo(i))}
               >
-                {entry.label ? <span className="code-trail-label">{entry.label}</span> : null}
+                {entry.pr !== undefined ? (
+                  <span className="code-trail-label">PR #{entry.pr}</span>
+                ) : entry.label ? (
+                  <span className="code-trail-label">{entry.label}</span>
+                ) : null}
                 <span className="code-trail-where">
                   {fileName(entry.path)}
                   {entry.line ? `:${entry.line}` : ''}

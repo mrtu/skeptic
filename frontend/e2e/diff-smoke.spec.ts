@@ -80,6 +80,8 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   // Code navigation in the diff (UI-4): F12 on a call in the head side lands on the code screen
   const line = focused.locator('.editor.modified .view-line', { hasText: 'computeNew' }).first()
   await expect(line).toBeVisible()
+  // A mouse click does not scroll: the line must be in the viewport first
+  await line.scrollIntoViewIfNeeded()
   const box = await line.boundingBox()
   if (!box) throw new Error('No line to click')
   const text = (await line.textContent()) ?? ''
@@ -88,7 +90,13 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   await page.keyboard.press('F12')
   await expect(page).toHaveURL(new RegExp(`/code/${HEAD}/${FOCUS_PATH}#L1`))
   await expect(page.locator('.code-path')).toHaveText(FOCUS_PATH)
-  await expect(page.getByRole('navigation', { name: 'Trail' }).locator('li')).not.toHaveCount(0)
+  // The trail keeps the PR page it left, and Back returns to it (UI4-4)
+  const trail = page.getByRole('navigation', { name: 'Trail' })
+  await expect(trail.locator('li')).toHaveCount(2)
+  await expect(trail.locator('li').first()).toContainText(`PR #${PR}`)
+  await trail.getByRole('button', { name: 'Back' }).click()
+  await expect(page).toHaveURL(new RegExp(`/prs/${PR}$`))
+  await expect(page.locator('.pr-header h1')).toContainText(`PR #${PR}`)
 
   expect(remote).toEqual([])
   expect(serverErrors).toEqual([])

@@ -183,11 +183,15 @@ public class EditsController {
         }
         Optional<ResumableReviews.Resumable> resumable = this.resumable.of(pr);
         if (resumable.isPresent()) {
-            // The export job refuses with the same check and code (W-3)
-            throw WorkspaceProblems.refusal(
+            // The export job refuses with the same check and code (W-3). The job is a field, so the UI dismisses
+            // the one the refusal is about (F17-2)
+            ErrorResponseException refusal = WorkspaceProblems.refusal(
                     ResumableReviews.CODE,
                     "A review of PR " + pr.value() + " can still be resumed, so it can't be exported now",
                     List.of(resumable.get().reason()));
+            refusal.getBody()
+                    .setProperty(WorkspaceProblems.JOB, resumable.get().job().value());
+            throw refusal;
         }
         if (edits.pending(pr).isEmpty()) {
             throw WorkspaceProblems.refusal(

@@ -18,6 +18,8 @@ export interface DiffActions {
   navigateCode?: (location: CodeLocation) => void
   /** Show a view of the symbol panel for the symbol at a position (DESIGN §11.3). */
   showSymbol?: (action: CodeAction, position: CodePosition) => void
+  /** The user moved the cursor: the workspace's symbol panel follows it once it rests (UI4-4). */
+  followCursor?: (position: CodePosition) => void
   /** "Add finding here", offered only when given: the workspace's add-finding form. */
   addFinding?: (selection: DiffSelection) => void
 }

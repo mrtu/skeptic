@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import '../code.css'
 import { CodeError, useSourceFile } from '../api'
 import { shortSha } from '../location'
 import type { CodeAction } from '../monaco/navigation'
 import { trail as appTrail, type Trail, type TrailEntry } from '../trail'
 import type { CodePosition } from '../types'
+import { useFollow } from '../useFollow'
+import { IndexNotice } from './IndexNotice'
 import { SymbolPanel, type PanelFocus } from './SymbolPanel'
 import { TrailBar } from './TrailBar'
 
@@ -22,10 +24,9 @@ export interface CodeScreenProps {
   /** Shows another place. `replace` when the trail already holds it, so the browser history is not doubled. */
   onNavigate(location: TrailEntry, options?: { replace?: boolean }): void
   store?: Trail
+  /** How often the file is asked for again while its commit is being indexed. */
+  indexPollMs?: number
 }
-
-/** How long the cursor rests before the symbol panel follows it. */
-const FOLLOW_MS = 250
 
 /** The file's own problems, said plainly, before any editor loads. */
 function FileProblem({ error }: { error: Error }) {
@@ -63,45 +64,49 @@ export function CodeScreen({
   base,
   onNavigate,
   store = appTrail,
+  indexPollMs,
 }: CodeScreenProps) {
-  const file = useSourceFile(sha, path)
+  const file = useSourceFile(sha, path, indexPollMs)
   const [target, setTarget] = useState<CodePosition | undefined>(
     line && column ? { sha, path, line, column } : undefined,
   )
   const [focus, setFocus] = useState<PanelFocus>()
   const [comparing, setComparing] = useState(false)
-  const follow = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // One more for every navigation, so the editor reveals the place even when the URL stays the same (UI4-3)
+  const [reveal, setReveal] = useState(0)
+  const { follow, cancel } = useFollow(setTarget)
 
   // Every place shown is on the trail. Arriving where the trail already is adds nothing
   useEffect(() => {
     store.visit({ sha, path, line })
   }, [store, sha, path, line])
 
-  useEffect(() => () => clearTimeout(follow.current), [])
   useEffect(() => setComparing(false), [sha, path])
 
   const go = useCallback(
     (entry: TrailEntry) => {
       store.visit(entry)
+      setReveal((n) => n + 1)
       onNavigate(entry)
     },
     [store, onNavigate],
   )
   const goToTrailEntry = useCallback(
-    (entry: TrailEntry) => onNavigate(entry, { replace: true }),
+    (entry: TrailEntry) => {
+      setReveal((n) => n + 1)
+      onNavigate(entry, { replace: true })
+    },
     [onNavigate],
   )
 
-  const onAction = useCallback((action: CodeAction, position: CodePosition) => {
-    clearTimeout(follow.current)
-    setTarget(position)
-    setFocus((was) => ({ section: action, nonce: (was?.nonce ?? 0) + 1 }))
-  }, [])
-
-  const onCursor = useCallback((position: CodePosition) => {
-    clearTimeout(follow.current)
-    follow.current = setTimeout(() => setTarget(position), FOLLOW_MS)
-  }, [])
+  const onAction = useCallback(
+    (action: CodeAction, position: CodePosition) => {
+      cancel()
+      setTarget(position)
+      setFocus((was) => ({ section: action, nonce: (was?.nonce ?? 0) + 1 }))
+    },
+    [cancel],
+  )
 
   let main
   if (file.isPending) {
@@ -116,12 +121,7 @@ export function CodeScreen({
     const content = file.data.content
     main = (
       <>
-        {file.data.indexed === false && (
-          <p className="code-index-notice code-index-none" role="status">
-            Commit {shortSha(sha)} is not indexed: the file shows, but code navigation has nothing
-            to offer here.
-          </p>
-        )}
+        {file.data.index && <IndexNotice index={file.data.index} />}
         <Suspense fallback={<p className="code-loading">Opening the editor...</p>}>
           {comparing && base ? (
             <CompareEditor base={base} sha={sha} path={path} content={content} />
@@ -132,9 +132,10 @@ export function CodeScreen({
               content={content}
               line={line}
               column={column}
+              reveal={reveal}
               onNavigate={go}
               onAction={onAction}
-              onCursor={onCursor}
+              onCursor={follow}
               onBack={() => {
                 const entry = store.back()
                 if (entry) goToTrailEntry(entry)

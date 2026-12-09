@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { collectServerErrors } from './server-errors'
 
 // Violations are collected from the DOM's own securitypolicyviolation event. Playwright has no such page event.
 async function collectViolations(page: Page) {
@@ -13,6 +14,15 @@ async function collectViolations(page: Page) {
 }
 
 test.describe('CSP enforcement', () => {
+  // A mock that throws answers 500 while the page may still look right: every test expects none
+  let serverErrors: string[] = []
+  test.beforeEach(({ page }) => {
+    serverErrors = collectServerErrors(page)
+  })
+  test.afterEach(() => {
+    expect(serverErrors).toEqual([])
+  })
+
   test('loads with zero CSP violations', async ({ page }) => {
     const violations = await collectViolations(page)
     const response = await page.goto('/prs/18287')

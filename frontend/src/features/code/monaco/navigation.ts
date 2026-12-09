@@ -10,15 +10,15 @@ import {
   bindingOf,
   createDefinitionProvider,
   createHoverProvider,
-  createImplementationProvider,
-  createReferenceProvider,
+  explainDefinition,
   type Binding,
   type ProviderDeps,
 } from '../providers'
 import type { CodeLocation, CodePosition } from '../types'
 
 /** The panel views the context menu opens (DESIGN §11.3). */
-export type CodeAction = 'symbol' | 'callers' | 'hierarchy' | 'callees' | 'overrides' | 'entryPaths'
+export type CodeAction =
+  'symbol' | 'callers' | 'hierarchy' | 'callees' | 'overrides' | 'entryPaths' | 'references'
 
 export interface CodeNavigationOptions {
   /** The file and commit the editor shows. Needed when its model URI is not a code URI. */
@@ -59,14 +59,16 @@ let lastFocused: string | undefined
 
 let installed = false
 
-/** Registers the providers and the editor opener once for the page. Java only: the index is Java (DESIGN §9.7). */
+/**
+ * Registers the providers and the editor opener once for the page. Java only: the index is Java (DESIGN §9.7).
+ * No reference or implementation provider: their answers can be cut at a limit, or not ready, which Monaco's peek
+ * can't say, so references and overrides open in the symbol panel, which says so (UI4-2).
+ */
 export function installCodeProviders(): void {
   if (installed) return
   installed = true
   monaco.languages.registerDefinitionProvider('java', createDefinitionProvider(deps))
   monaco.languages.registerHoverProvider('java', createHoverProvider())
-  monaco.languages.registerReferenceProvider('java', createReferenceProvider(deps))
-  monaco.languages.registerImplementationProvider('java', createImplementationProvider(deps))
   monaco.editor.registerEditorOpener({
     openCodeEditor(source, resource, selectionOrPosition) {
       const target = bindingOf({ uri: resource }) ?? parseCodeUri(resource)
@@ -87,10 +89,24 @@ export function installCodeProviders(): void {
 
 const { KeyMod, KeyCode } = monaco
 
+/** The part of Monaco's message controller used here: the inline note "No definition found" is shown with. */
+interface MessageController {
+  showMessage(message: string, position: monaco.IPosition): void
+}
+
+/** Shows a plain-text note at a position, as Monaco does for "No definition found". Text, never Markdown. */
+function say(editor: monaco.editor.ICodeEditor, text: string, position: monaco.IPosition) {
+  const controller = editor.getContribution(
+    'editor.contrib.messageController',
+  ) as unknown as MessageController | null
+  controller?.showMessage(text, position)
+}
+
 /**
  * Adds code navigation to an editor: binds its model to the file at a commit when needed, and adds the §11.3
- * context menu with its shortcuts. Go to definition (F12, ⌘-click), peek definition (⌥F12), hover (⌘K ⌘I)
- * and implementations come from the providers and Monaco's own actions. Returns the function that undoes it.
+ * context menu with its shortcuts. Go to definition (F12, ⌘-click), peek definition (⌥F12) and hover (⌘K ⌘I)
+ * come from the providers and Monaco's own actions. Implementations (⌘F12), callers and references open in the
+ * symbol panel. Returns the function that undoes it.
  */
 export function attachCodeNavigation(
   editor: monaco.editor.IStandaloneCodeEditor,
@@ -145,6 +161,34 @@ export function attachCodeNavigation(
       },
     })
 
+  /**
+   * Go to and peek definition through Monaco's own actions, once the app has said there is a definition. Where
+   * there is none the editor says why (not indexed, busy, no symbol), not "No definition found" (UI4-2).
+   */
+  const definition = (actionId: string, label: string, keybinding: number, then: string) =>
+    editor.addAction({
+      id: `skeptic.${actionId}`,
+      label,
+      keybindings: [keybinding],
+      run: async (ed) => {
+        const position = here()
+        const cursor = ed.getPosition()
+        if (!position || !cursor) return
+        const answer = await explainDefinition(position)
+        if ('symbol' in answer) ed.trigger('skeptic', then, undefined)
+        else say(ed, answer.message, cursor)
+      },
+    })
+  disposables.push(
+    definition('goToDefinition', 'Go to definition', KeyCode.F12, 'editor.action.revealDefinition'),
+    definition(
+      'peekDefinition',
+      'Peek definition',
+      KeyMod.Alt | KeyCode.F12,
+      'editor.action.peekDefinition',
+    ),
+  )
+
   if (options.onAction) {
     disposables.push(
       panel(
@@ -161,15 +205,12 @@ export function attachCodeNavigation(
         KeyMod.Alt | KeyMod.Shift | KeyCode.KeyH,
       ]),
       panel('callees', 'Show callees', 'callees', 1.9),
-      panel(
-        'overrides',
-        'Implementations and overrides',
-        'overrides',
-        1.91,
-        [KeyMod.CtrlCmd | KeyCode.F12],
-        'editor.action.peekImplementation',
-      ),
+      // In the panel, not Monaco's peek: the panel says when the list was cut or the index is not ready (UI4-2)
+      panel('overrides', 'Implementations and overrides', 'overrides', 1.91, [
+        KeyMod.CtrlCmd | KeyCode.F12,
+      ]),
       panel('entryPaths', 'Trace to entry points', 'entryPaths', 1.92),
+      panel('references', 'Find references', 'references', 1.925),
     )
   }
 

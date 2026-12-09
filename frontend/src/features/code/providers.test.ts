@@ -6,7 +6,6 @@ import {
   CODE_MOCK_UNINDEXED_SHA,
   DAO_PATH,
   EMPTY_REASONS,
-  JDBI_PATH,
   RESOLVER_PATH,
   SERVICE_PATH,
   SYMBOLS,
@@ -17,14 +16,14 @@ import {
 import { CodeError } from './api'
 import { CODE_SCHEME, codeUriParts } from './location'
 import {
-  MAX_PEEK_FILES,
   bindModel,
   bindingOf,
   createCallHierarchyProvider,
   createDefinitionProvider,
   createHoverProvider,
-  createImplementationProvider,
-  createReferenceProvider,
+  explainDefinition,
+  BUSY_TEXT,
+  NO_SYMBOL_TEXT,
   hoverContents,
   symbolRange,
   type ProviderDeps,
@@ -296,69 +295,70 @@ describe('hover provider', () => {
   })
 })
 
-describe('reference provider', () => {
-  const provider = createReferenceProvider(deps)
+/** The app's answer when every read connection to the index stays busy (FIX-20). */
+const busy = () =>
+  HttpResponse.json(
+    { title: 'Service Unavailable', status: 503, code: 'INDEX_BUSY', detail: 'busy' },
+    { status: 503, headers: { 'Retry-After': '1' } },
+  )
 
-  it('lists every reference, loading the other files for the peek', async () => {
-    const { model, position } = at(SERVICE_PATH, 15, 'findById')
-    const locations = await provider.provideReferences(model, position)
-    expect(locations.map((l) => [String(l.uri), l.range.startLineNumber])).toEqual([
-      [String(codeUri(CODE_MOCK_SHA, RESOLVER_PATH)), 14],
-      [String(codeUri(CODE_MOCK_SHA, TEST_PATH)), 8],
-    ])
-    const column = codeMockFile(RESOLVER_PATH)[13].indexOf('findById') + 1
-    expect(locations[0].range).toEqual({
-      startLineNumber: 14,
-      startColumn: column,
-      endLineNumber: 14,
-      endColumn: column + 'findById'.length,
+describe('explainDefinition', () => {
+  const position = (path: string, line: number, name: string, sha = CODE_MOCK_SHA) => ({
+    sha,
+    path,
+    line,
+    column: codeMockFile(path)[line - 1].indexOf(name) + 2,
+  })
+
+  it('finds the symbol at a name', async () => {
+    const answer = await explainDefinition(position(SERVICE_PATH, 16, 'load'))
+    expect(answer).toMatchObject({ symbol: { id: SYMBOLS.daoLoad } })
+  })
+
+  it('says why there is no definition instead of answering nothing', async () => {
+    expect(
+      await explainDefinition(position(SERVICE_PATH, 16, 'load', CODE_MOCK_UNINDEXED_SHA)),
+    ).toEqual({
+      message: expect.stringMatching(/^Commit c0de000000 is not indexed, so code navigation/),
     })
-    expect(loaded.sort()).toEqual([
-      `${CODE_MOCK_SHA}:${RESOLVER_PATH}`,
-      `${CODE_MOCK_SHA}:${TEST_PATH}`,
-    ])
+    // Inside a body but on no name: a keyword
+    expect(await explainDefinition(position(SERVICE_PATH, 16, 'return'))).toEqual({
+      message: NO_SYMBOL_TEXT,
+    })
+    server.use(http.get('/api/code/:sha/definition', busy))
+    expect(await explainDefinition(position(SERVICE_PATH, 16, 'load'))).toEqual({
+      message: BUSY_TEXT,
+    })
+    server.use(http.get('/api/code/:sha/definition', () => new HttpResponse(null, { status: 500 })))
+    expect(await explainDefinition(position(SERVICE_PATH, 16, 'load'))).toEqual({
+      message: 'Could not look up the definition: the request failed.',
+    })
+  })
+})
+
+describe('the busy index', () => {
+  it('is a code error the panel and the widgets can tell apart', async () => {
+    server.use(http.get('/api/code/:sha/callers', busy))
+    const error = await createCallHierarchyProvider()
+      .incomingCalls({ sha: CODE_MOCK_SHA, symbol: SYMBOLS.findById })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(CodeError)
+    expect((error as CodeError).busy).toBe(true)
+    server.use(http.get('/api/code/:sha/callers', () => new HttpResponse(null, { status: 503 })))
+    const other = await createCallHierarchyProvider()
+      .incomingCalls({ sha: CODE_MOCK_SHA, symbol: SYMBOLS.findById })
+      .catch((e: unknown) => e)
+    expect((other as CodeError).busy).toBe(false)
   })
 
-  it(`loads at most ${MAX_PEEK_FILES} other files and leaves out the rest`, async () => {
-    const references = Array.from({ length: 30 }, (_, i) => ({
-      from: 'a.B#c()',
-      target: SYMBOLS.findById,
-      kind: 'CALL',
-      path: `p/F${String(i).padStart(2, '0')}.java`,
-      line: 3,
-      column: 5,
-      confidence: 'RESOLVED',
-    }))
-    references.push({ ...references[0], path: SERVICE_PATH, line: 9 })
-    server.use(
-      http.get('/api/code/:sha/references', () =>
-        HttpResponse.json({
-          index: { commit: CODE_MOCK_SHA, state: 'READY' },
-          references,
-          truncated: false,
-        }),
-      ),
+  it('shows in the hover as busy, never as nothing', async () => {
+    server.use(http.get('/api/code/:sha/hover', busy))
+    const hover = await createHoverProvider().provideHover(
+      { uri: codeUri(CODE_MOCK_SHA, SERVICE_PATH) },
+      { lineNumber: 16, column: codeMockFile(SERVICE_PATH)[15].indexOf('load') + 2 },
     )
-    const { model, position } = at(SERVICE_PATH, 15, 'findById')
-    const locations = await provider.provideReferences(model, position)
-    expect(loaded).toHaveLength(MAX_PEEK_FILES)
-    expect(locations).toHaveLength(MAX_PEEK_FILES + 1)
-    // The model's own file is never dropped, and keeps the model's URI
-    expect(locations.find((l) => l.range.startLineNumber === 9)?.uri).toBe(model.uri)
-    // Without an end, the range covers one character on the same line
-    expect(locations[0].range.endColumn).toBe(6)
-    expect(locations[0].range.endLineNumber).toBe(3)
-  })
-
-  it('answers nothing when the commit is not indexed', async () => {
-    const { model, position } = at(SERVICE_PATH, 15, 'findById', CODE_MOCK_UNINDEXED_SHA)
-    expect(await provider.provideReferences(model, position)).toEqual([])
-  })
-
-  it('drops references in files that could not be loaded', async () => {
-    loads = false
-    const { model, position } = at(SERVICE_PATH, 15, 'findById')
-    expect(await provider.provideReferences(model, position)).toEqual([])
+    expect(hover?.contents.map((c) => c.value).join('\n')).toContain('The index is busy')
+    expect(hover?.contents.every((c) => !c.isTrusted && !c.supportHtml)).toBe(true)
   })
 })
 
@@ -403,51 +403,6 @@ describe('symbol ranges and hover contents', () => {
     })!
     expect(blank).toHaveLength(2)
     expect(hoverContents({ index: ready })).toBeUndefined()
-  })
-})
-
-describe('implementation provider', () => {
-  const provider = createImplementationProvider(deps)
-
-  it('lists the overrides of an interface method', async () => {
-    const { model, position } = at(DAO_PATH, 5, 'load')
-    const locations = await provider.provideImplementation(model, position)
-    expect(locations.map((l) => [String(l.uri), l.range.startLineNumber])).toEqual([
-      [String(codeUri(CODE_MOCK_SHA, JDBI_PATH)), 5],
-    ])
-  })
-
-  it('lists what an override overrides', async () => {
-    const { model, position } = at(JDBI_PATH, 5, 'load')
-    const locations = await provider.provideImplementation(model, position)
-    expect(locations.map((l) => String(l.uri))).toEqual([String(codeUri(CODE_MOCK_SHA, DAO_PATH))])
-  })
-
-  it('answers nothing when the commit is not indexed', async () => {
-    const { model, position } = at(DAO_PATH, 5, 'load', CODE_MOCK_UNINDEXED_SHA)
-    expect(await provider.provideImplementation(model, position)).toEqual([])
-  })
-
-  it('answers nothing when the overrides are not ready though the definition was', async () => {
-    server.use(
-      http.get('/api/code/:sha/overrides', () =>
-        HttpResponse.json({
-          index: { commit: CODE_MOCK_SHA, state: 'INDEXING' },
-          symbol: SYMBOLS.daoLoad,
-          overrides: [],
-          truncated: false,
-        }),
-      ),
-    )
-    const { model, position } = at(DAO_PATH, 5, 'load')
-    expect(await provider.provideImplementation(model, position)).toEqual([])
-  })
-
-  it('answers nothing when there is no symbol or no override', async () => {
-    const blank = at(SERVICE_PATH, 3, 'Loads')
-    expect(await provider.provideImplementation(blank.model, blank.position)).toEqual([])
-    const none = at(SERVICE_PATH, 24, 'purgeArchived')
-    expect(await provider.provideImplementation(none.model, none.position)).toEqual([])
   })
 })
 

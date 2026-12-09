@@ -183,8 +183,10 @@ export const jobsHandlers = [
       type: body.type,
       pr: body.pr,
       head: body.head || 'a3b79471234567890abcdef1234567890abcdef1',
-      status: 'queued',
-      priority: 10,
+      // As the app sends a new job: the contract's status and priority, never the mock's own
+      status: 'QUEUED',
+      priority: 'user',
+      attempt: 0,
       createdAt: new Date().toISOString(),
     }
     return HttpResponse.json(newJob, { status: 202 })

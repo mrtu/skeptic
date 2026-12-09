@@ -22,6 +22,12 @@ describe('job labels', () => {
     expect(reasonLabel('SOMETHING_ELSE: x')).toBeUndefined()
   })
 
+  it('says what an index job that found another index running means (FIX-19)', () => {
+    expect(reasonLabel('INDEX_BUSY: another index runs: one index runs at a time')).toMatch(
+      /Another index was running.*Index again/,
+    )
+  })
+
   it('names the events of a dismiss, a settle and a superseded review', () => {
     expect(eventLabel('dismissed')).toBe('Dismissed')
     expect(eventLabel('settled')).toBe('Status settled at start')

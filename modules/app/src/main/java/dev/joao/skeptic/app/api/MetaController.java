@@ -24,13 +24,28 @@ public class MetaController {
         this.gate = gate;
     }
 
+    /**
+     * The contract's {@code Meta}.
+     *
+     * @param editsProbing present and true while the linter's answer is not known yet, so the UI asks again (F17-1)
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
-    public record Meta(String name, String version, Map<String, Boolean> features, Optional<String> editsBlocked) {}
+    public record Meta(
+            String name,
+            String version,
+            Map<String, Boolean> features,
+            Optional<String> editsBlocked,
+            Optional<Boolean> editsProbing) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
         String version = MetaController.class.getPackage().getImplementationVersion();
+        HumanPassGate.State edits = gate.state();
         return new Meta(
-                "skeptic", version == null ? "dev" : version, new TreeMap<>(properties.features()), gate.refusal());
+                "skeptic",
+                version == null ? "dev" : version,
+                new TreeMap<>(properties.features()),
+                edits.refusal(),
+                edits.unknown() ? Optional.of(true) : Optional.empty());
     }
 }

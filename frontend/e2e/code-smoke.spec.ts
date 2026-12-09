@@ -120,6 +120,28 @@ test('a commit that is not indexed says so plainly', async ({ page }) => {
   await clickWord(page, 'dao.load(orgId, id)', 'load')
   const panel = page.getByRole('complementary', { name: 'Symbol' })
   await expect(panel).toContainText('is not indexed, so code navigation has nothing to show here')
+  // F12 says why there is no definition, not Monaco's "No definition found" (UI4-2)
+  await page.keyboard.press('F12')
+  await expect(page.locator('.monaco-editor-overlaymessage')).toContainText('is not indexed')
+  await expect(page.locator('.monaco-editor-overlaymessage')).not.toContainText(
+    'No definition found',
+  )
   expect(serverErrors).toEqual([])
   expect(await violations()).toEqual([])
+})
+
+test('the file at the head offers compare with base from the PR page (UI4-5)', async ({ page }) => {
+  const serverErrors = collectServerErrors(page)
+  const pr = 18340
+  const head = 'c0ffee0000000000000000000000000000018340'
+  const path = 'polymon/src/main/java/io/netspring/polymon/experiments/Experiment00Service.java'
+  await page.goto(`/prs/${pr}`)
+  const card = page.getByRole('region', { name: path })
+  await card.getByRole('link', { name: 'View the file' }).click()
+  await expect(page).toHaveURL(new RegExp(`/code/${head}/${path}\\?base=`))
+  await expect(page.locator('.code-path')).toHaveText(path)
+  await page.getByRole('button', { name: /^Compare with base/ }).click()
+  await expect(page.locator('.code-compare')).toContainText('on the left')
+  await expect(page.locator('.code-compare .monaco-diff-editor')).toBeVisible()
+  expect(serverErrors).toEqual([])
 })

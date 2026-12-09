@@ -3,6 +3,7 @@ import { useFileDiff } from '../api'
 import { placeZones, type FindingSummary, type ZoneTarget } from '../model/zones'
 import type { ChangedFile, DiffMode } from '../types'
 import { useNearViewport } from '../useNearViewport'
+import { codeHref } from '../../code/location'
 import { LightDiff } from './LightDiff'
 import { ZoneList } from './ZoneList'
 
@@ -122,6 +123,12 @@ export function FileDiffCard({
         >
           {focused ? 'Close editor' : 'Open in editor'}
         </button>
+        {head && file.change !== 'DELETED' && (
+          // The file at the head on the code screen, which offers "Compare with base" (UI4-5)
+          <a className="file-diff-code" href={codeHref({ sha: head, path: file.path }, mergeBase)}>
+            View the file
+          </a>
+        )}
         <label className="file-diff-viewed">
           <input
             type="checkbox"

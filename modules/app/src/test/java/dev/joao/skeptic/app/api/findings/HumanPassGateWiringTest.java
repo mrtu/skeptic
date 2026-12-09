@@ -3,7 +3,6 @@ package dev.joao.skeptic.app.api.findings;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
-import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.reviewfile.lint.LintResult;
@@ -39,18 +38,69 @@ class HumanPassGateWiringTest {
                 : LintResult.passed("ok");
     };
 
+    /** The app's own probe ({@link FindingsApiConfig#probe}), waited for as a job would: no older probe form. */
     @Test
     void aLinterThatRejectsAHumanPassClosesEditsAndOneThatAcceptsItOpensThem() throws IOException {
         Path script = Files.createDirectories(skill.resolve("scripts")).resolve("review_lint.py");
         Files.writeString(script, "# before SKL-2");
 
-        HumanPassGate closed = gate(FindingsModule.linterProbe(BEFORE_SKL2, script));
+        HumanPassGate closed = waited(FindingsApiConfig.probe(BEFORE_SKL2, skill, Clock.systemUTC()));
         assertThat(closed.refusal())
                 .hasValueSatisfying(reason -> assertThat(reason).startsWith(HumanPassGate.UNSUPPORTED));
 
         ExportLint after = (file, pr, version, previous) -> LintResult.passed("ok");
-        HumanPassGate open = gate(FindingsModule.linterProbe(after, script));
+        HumanPassGate open = waited(FindingsApiConfig.probe(after, skill, Clock.systemUTC()));
         assertThat(open.refusal()).isEmpty();
+    }
+
+    /**
+     * F17-1: while the linter's answer is unknown (being probed, or not checked), the gate says so apart from its
+     * text, so {@code /api/meta} can tell the UI to ask again. A known answer is not unknown.
+     */
+    @Test
+    void anUnknownAnswerIsToldApartFromARejection() {
+        HumanPassGate.State probing =
+                FindingsApiConfig.state(new LinterProbe.HumanPass(LinterProbe.Support.UNKNOWN, "being probed", ""));
+        assertThat(probing.unknown()).isTrue();
+        assertThat(probing.refusal())
+                .hasValueSatisfying(reason -> assertThat(reason).contains("being probed"));
+
+        HumanPassGate.State rejected = FindingsApiConfig.state(
+                new LinterProbe.HumanPass(LinterProbe.Support.REJECTED, "exit 3", "abc", List.of("R050: no")));
+        assertThat(rejected.unknown()).isFalse();
+        assertThat(rejected.refusal()).isPresent();
+
+        HumanPassGate.State accepted =
+                FindingsApiConfig.state(LinterProbe.accepting().humanPass());
+        assertThat(accepted.unknown()).isFalse();
+        assertThat(accepted.refusal()).isEmpty();
+    }
+
+    /** FIX-17: the linter's own text is cut in the gate, which every {@code /api/meta} answer carries. */
+    @Test
+    void aLongLinterAnswerIsCutInTheGateText() {
+        List<String> errors = java.util.stream.IntStream.range(0, 200)
+                .mapToObj(i -> "R0" + i + ": " + "x".repeat(200))
+                .toList();
+        Optional<String> rejected = FindingsApiConfig.gate(
+                new LinterProbe.HumanPass(LinterProbe.Support.REJECTED, "rejected", "abc", errors));
+        assertThat(rejected)
+                .hasValueSatisfying(reason -> assertThat(reason)
+                        .startsWith(HumanPassGate.UNSUPPORTED)
+                        .endsWith(FindingsApiConfig.CUT)
+                        .hasSizeLessThanOrEqualTo(
+                                HumanPassGate.UNSUPPORTED.length() + FindingsApiConfig.LINTER_TEXT_MAX + 40));
+
+        Optional<String> unknown =
+                FindingsApiConfig.gate(new LinterProbe.HumanPass(LinterProbe.Support.UNKNOWN, "y".repeat(50_000), ""));
+        assertThat(unknown)
+                .hasValueSatisfying(reason -> assertThat(reason)
+                        .endsWith(FindingsApiConfig.CUT)
+                        .hasSizeLessThanOrEqualTo(FindingsApiConfig.LINTER_TEXT_MAX + 100));
+
+        Optional<String> shortOne = FindingsApiConfig.gate(new LinterProbe.HumanPass(
+                LinterProbe.Support.REJECTED, "rejected", "abc", List.of("R050: unknown log entry kind")));
+        assertThat(shortOne).hasValueSatisfying(reason -> assertThat(reason).doesNotContain(FindingsApiConfig.CUT));
     }
 
     @Test
@@ -117,5 +167,10 @@ class HumanPassGateWiringTest {
 
     private static HumanPassGate gate(LinterProbe probe) {
         return () -> FindingsApiConfig.gate(probe.humanPass());
+    }
+
+    /** The gate over the probe's answer once its run ends, as an export job waits for it. */
+    private static HumanPassGate waited(LinterProbe probe) {
+        return () -> FindingsApiConfig.gate(probe.humanPass(Duration.ofSeconds(30)));
     }
 }

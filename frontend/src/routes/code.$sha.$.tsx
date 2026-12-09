@@ -32,6 +32,15 @@ function CodeRoute() {
 
   const onNavigate = useCallback(
     (entry: TrailEntry, options?: { replace?: boolean }) => {
+      // A trail entry the PR page left (UI4-4)
+      if (entry.pr !== undefined) {
+        void navigate({
+          to: '/prs/$number',
+          params: { number: String(entry.pr) },
+          replace: options?.replace ?? false,
+        })
+        return
+      }
       void navigate({
         to: '/code/$sha/$',
         params: { sha: entry.sha, _splat: entry.path },

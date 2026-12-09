@@ -24,6 +24,11 @@ export interface CodeLocation {
   path: string
   line?: number
   column?: number
+  /**
+   * Set when the place is a PR page, not the code screen: the trail keeps the PR a jump left (UI4-4). The file and
+   * line are where the cursor was in its diff, for the trail list.
+   */
+  pr?: number
 }
 
 /** A 1-based position in a file at a commit, as the `/api/code` position endpoints take it. */

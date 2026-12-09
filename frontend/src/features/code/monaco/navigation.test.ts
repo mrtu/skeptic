@@ -1,7 +1,14 @@
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODE_MOCK_SHA, RESOLVER_PATH, SERVICE_PATH, codeHandlers } from '../../../mocks/code'
+import {
+  CODE_MOCK_SHA,
+  CODE_MOCK_UNINDEXED_SHA,
+  RESOLVER_PATH,
+  SERVICE_PATH,
+  codeHandlers,
+  codeMockFile,
+} from '../../../mocks/code'
 import { bindingOf } from '../providers'
 
 /** A stand-in for the parts of Monaco the module uses: Monaco itself cannot load in happy-dom. */
@@ -87,7 +94,7 @@ interface Action {
   label: string
   keybindings?: number[]
   contextMenuGroupId?: string
-  run(editor: FakeEditor): void
+  run(editor: FakeEditor): unknown
 }
 
 let nextId = 0
@@ -100,6 +107,8 @@ class FakeEditor {
   selection = { startLineNumber: 3, endLineNumber: 5 }
   actions = new Map<string, Action>()
   triggered: string[] = []
+  /** What the editor's message controller was asked to show, as Monaco shows "No definition found". */
+  messages: { text: string; position: { lineNumber: number; column: number } }[] = []
   cursorListeners: Listener[] = []
   modelListeners: (() => void)[] = []
   focusListeners: (() => void)[] = []
@@ -121,6 +130,13 @@ class FakeEditor {
   trigger(_source: string, id: string) {
     this.triggered.push(id)
   }
+  getContribution(id: string) {
+    if (id !== 'editor.contrib.messageController') return null
+    return {
+      showMessage: (text: string, position: { lineNumber: number; column: number }) =>
+        this.messages.push({ text, position }),
+    }
+  }
   addAction(action: Action) {
     this.actions.set(action.id, action)
     return { dispose: () => this.actions.delete(action.id) }
@@ -138,10 +154,16 @@ class FakeEditor {
   onDidFocusEditorText(listener: () => void) {
     return this.listen(this.focusListeners, listener)
   }
-  run(id: string) {
-    this.actions.get(id)!.run(this)
+  run(id: string): unknown {
+    return this.actions.get(id)!.run(this)
   }
 }
+
+/** The 1-based position in the middle of the first `name` on a line of a mock file. */
+const at = (path: string, line: number, name: string) => ({
+  lineNumber: line,
+  column: codeMockFile(path)[line - 1].indexOf(name) + 2,
+})
 
 const codeModel = (path: string) => ({
   uri: fake.Uri.from({ scheme: 'skeptic-code', authority: CODE_MOCK_SHA, path: `/${path}` }),
@@ -173,11 +195,11 @@ describe('code navigation on a Monaco editor', () => {
     installCodeProviders()
     attach(new FakeEditor(codeModel(SERVICE_PATH))).detach()
     attach(new FakeEditor(codeModel(SERVICE_PATH))).detach()
+    // No reference or implementation peek: their answers can be cut or not ready, which a peek can't say, so
+    // they open in the panel (UI4-2)
     expect(fake.state.providers).toEqual([
       ['definition', 'java'],
       ['hover', 'java'],
-      ['references', 'java'],
-      ['implementation', 'java'],
     ])
     expect(fake.state.opener).toBeDefined()
   })
@@ -190,6 +212,8 @@ describe('code navigation on a Monaco editor', () => {
     expect(keys('findCallers')).toEqual([KeyMod.Shift | KeyCode.F12])
     expect(keys('callHierarchy')).toEqual([KeyMod.Alt | KeyMod.Shift | KeyCode.KeyH])
     expect(keys('overrides')).toEqual([KeyMod.CtrlCmd | KeyCode.F12])
+    expect(keys('goToDefinition')).toEqual([KeyCode.F12])
+    expect(keys('peekDefinition')).toEqual([KeyMod.Alt | KeyCode.F12])
     expect(keys('docs')).toEqual([
       KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyI),
     ])
@@ -205,6 +229,7 @@ describe('code navigation on a Monaco editor', () => {
       'Show callees',
       'Implementations and overrides',
       'Trace to entry points',
+      'Find references',
     ])
     detach()
     expect(editor.actions.size).toBe(0)
@@ -235,21 +260,75 @@ describe('code navigation on a Monaco editor', () => {
       ['callees', 'callees'],
       ['overrides', 'overrides'],
       ['entryPaths', 'entryPaths'],
+      ['references', 'references'],
       ['docs', 'symbol'],
     ]
     for (const [id, action] of expected) {
       editor.run(`skeptic.${id}`)
       expect(handlers.onAction).toHaveBeenLastCalledWith(action, here)
     }
-    // Docs also shows the hover, overrides also peeks the implementations
-    expect(editor.triggered).toEqual([
-      'editor.action.peekImplementation',
-      'editor.action.showHover',
-    ])
+    // Docs also shows the hover. Overrides open in the panel only, which says when the list was cut
+    expect(editor.triggered).toEqual(['editor.action.showHover'])
     editor.run('skeptic.back')
     editor.run('skeptic.forward')
     expect(handlers.onBack).toHaveBeenCalledTimes(1)
     expect(handlers.onForward).toHaveBeenCalledTimes(1)
+  })
+
+  it("goes to a definition the index knows with Monaco's own action", async () => {
+    const editor = new FakeEditor(codeModel(SERVICE_PATH))
+    attach(editor)
+    editor.position = at(SERVICE_PATH, 16, 'load')
+    await editor.run('skeptic.goToDefinition')
+    expect(editor.triggered).toEqual(['editor.action.revealDefinition'])
+    await editor.run('skeptic.peekDefinition')
+    expect(editor.triggered).toEqual([
+      'editor.action.revealDefinition',
+      'editor.action.peekDefinition',
+    ])
+    expect(editor.messages).toEqual([])
+  })
+
+  it('says why F12 has no definition, instead of "No definition found"', async () => {
+    const unindexed = new FakeEditor({
+      uri: fake.Uri.from({
+        scheme: 'skeptic-code',
+        authority: CODE_MOCK_UNINDEXED_SHA,
+        path: `/${SERVICE_PATH}`,
+      }),
+    })
+    attach(unindexed)
+    unindexed.position = at(SERVICE_PATH, 16, 'load')
+    await unindexed.run('skeptic.goToDefinition')
+    expect(unindexed.triggered).toEqual([])
+    expect(unindexed.messages).toEqual([
+      {
+        text: expect.stringMatching(/^Commit c0de000000 is not indexed/),
+        position: unindexed.position,
+      },
+    ])
+
+    const editor = new FakeEditor(codeModel(SERVICE_PATH))
+    attach(editor)
+    // A keyword inside a body: no symbol here
+    editor.position = at(SERVICE_PATH, 16, 'return')
+    await editor.run('skeptic.peekDefinition')
+    expect(editor.messages.map((m) => m.text)).toEqual([
+      expect.stringMatching(/^No indexed symbol here/),
+    ])
+
+    server.use(
+      http.get('/api/code/:sha/definition', () =>
+        HttpResponse.json(
+          { status: 503, code: 'INDEX_BUSY', detail: 'busy' },
+          { status: 503, headers: { 'Retry-After': '1' } },
+        ),
+      ),
+    )
+    editor.position = at(SERVICE_PATH, 16, 'load')
+    await editor.run('skeptic.goToDefinition')
+    expect(editor.messages.at(-1)?.text).toMatch(/^The index is busy/)
+    expect(editor.triggered).toEqual([])
   })
 
   it('binds a model without a code URI, such as a side of the diff editor, until detached', () => {

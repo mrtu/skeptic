@@ -69,7 +69,7 @@ export default function FocusedDiff({ pr, head, mergeBase, diff, zones, mode }: 
           else window.location.assign(codeHref(location))
         },
         onAction: (action, position) => latest.current.showSymbol?.(action, position),
-        onCursor: (position) => latest.current.showSymbol?.('symbol', position),
+        onCursor: (position) => latest.current.followCursor?.(position),
         ...(canAdd
           ? {
               onAddFinding: (lines: { start: number; end: number }) => {

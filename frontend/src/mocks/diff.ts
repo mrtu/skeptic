@@ -442,6 +442,16 @@ export const diffHandlers = [
             path,
             binary: false,
             content: file.head.join('\n'),
+            // As the app sends it: the head is indexed (mocks/code.ts answers its navigation)
+            index: {
+              commit: DIFF_MOCK_HEAD,
+              state: 'READY',
+              files: DIFF_MOCK_FILE_COUNT,
+              resolutionRate: 1,
+              unresolvedTypes: {},
+              skippedUnits: 0,
+            },
+            indexed: true,
           })
         : notFound()
     }
@@ -454,6 +464,8 @@ export const diffHandlers = [
             path,
             binary: false,
             content: file.base.join('\n'),
+            index: { commit: DIFF_MOCK_BASE, state: 'NOT_INDEXED' },
+            indexed: false,
           })
         : notFound()
     }

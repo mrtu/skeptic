@@ -297,4 +297,18 @@ describe('FocusedDiff code navigation', () => {
     ;(options.onAction as (a: string, p: unknown) => void)('callers', position)
     expect(shown).toEqual([['callers', position]])
   })
+
+  it('hands a cursor move to the workspace to follow, not to the panel at once (UI4-4)', async () => {
+    const shown: unknown[] = []
+    const followed: unknown[] = []
+    renderWithActions(0, {
+      showSymbol: (action, position) => shown.push([action, position]),
+      followCursor: (position) => followed.push(position),
+    })
+    await waitFor(() => expect(navigation.calls).toHaveLength(1))
+    const position = { sha: DIFF_MOCK_HEAD, path: 'a/B.java', line: 4, column: 2 }
+    ;(navigation.calls[0].options.onCursor as (p: unknown) => void)(position)
+    expect(followed).toEqual([position])
+    expect(shown).toEqual([])
+  })
 })

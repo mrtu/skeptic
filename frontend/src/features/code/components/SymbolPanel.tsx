@@ -8,7 +8,8 @@ import {
   useReferences,
 } from '../api'
 import { fileName } from '../location'
-import { shortSymbol } from '../symbols'
+import { NO_SYMBOL_TEXT } from '../providers'
+import { entryKindLabel, shortSymbol } from '../symbols'
 import type { CodePosition, CodeSymbol, EntryPath, EntryPaths } from '../types'
 import { CallHierarchy } from './CallHierarchy'
 import { CallSiteList, CodeErrorNotice, EmptyReasons, type Navigate } from './CallSiteList'
@@ -157,7 +158,15 @@ function OverridesList({
 }) {
   const overrides = useOverrides(sha, symbol)
   if (overrides.isPending) return <p className="code-loading">Loading overrides...</p>
-  if (overrides.isError) return <CodeErrorNotice error={overrides.error} what="overrides" />
+  if (overrides.isError) {
+    return (
+      <CodeErrorNotice
+        error={overrides.error}
+        what="overrides"
+        retry={() => void overrides.refetch()}
+      />
+    )
+  }
   const { data } = overrides
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   return (
@@ -230,6 +239,39 @@ function PathSteps({
   )
 }
 
+/**
+ * What the entry point search covers at this commit (FIX-20): the kinds the index recorded, where the tests came
+ * from, and the app's notes on what is left out. The notes are the app's text, shown as text.
+ */
+function Coverage({ result, tests }: { result: EntryPaths; tests: boolean }) {
+  const kinds = result.entryPointKinds ?? []
+  const notes = result.coverageNotes ?? []
+  return (
+    <>
+      {!tests && result.entryPointKinds && (
+        <p className="code-note">
+          {kinds.length === 0
+            ? 'The index recorded no entry points at this commit.'
+            : `Entry point kinds the index recorded: ${kinds.map(entryKindLabel).join(', ')}`}
+        </p>
+      )}
+      {tests && result.testsFrom === 'TEST_ANNOTATIONS' && (
+        <p className="code-note">
+          Tests here are methods with a JUnit test annotation: the index records no test entry
+          points at this commit.
+        </p>
+      )}
+      {notes.length > 0 && (
+        <ul className="code-coverage-notes" aria-label="What the search covers">
+          {notes.map((note, i) => (
+            <li key={i}>{note}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 /** Entry points that reach the symbol, tests apart: the "Trace to entry points" view and the tests list. */
 function EntryPathList({
   sha,
@@ -246,6 +288,7 @@ function EntryPathList({
   const paths = result.paths.filter((p) => (p.entryPoint.kind === 'TEST') === tests)
   return (
     <>
+      <Coverage result={result} tests={tests} />
       {paths.length === 0 ? (
         tests ? (
           <>
@@ -283,9 +326,19 @@ function EntryPathList({
 function ReferenceList({ target, onNavigate }: { target: CodePosition; onNavigate: Navigate }) {
   const references = useReferences(target)
   if (references.isPending) return <p className="code-loading">Loading references...</p>
-  if (references.isError) return <CodeErrorNotice error={references.error} what="references" />
+  if (references.isError) {
+    return (
+      <CodeErrorNotice
+        error={references.error}
+        what="references"
+        retry={() => void references.refetch()}
+      />
+    )
+  }
   const { data } = references
   if (notReady(data.index)) return <IndexNotice index={data.index} />
+  // A position on no name (a local, a keyword) names no symbol: that is not "no references" (FIX-20)
+  if (!data.symbol) return <p className="code-empty">{NO_SYMBOL_TEXT}</p>
   return (
     <>
       {data.references.length === 0 ? (
@@ -375,16 +428,20 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
   } else if (definition.isPending) {
     body = <p className="code-loading">Looking up the symbol...</p>
   } else if (definition.isError) {
-    body = <CodeErrorNotice error={definition.error} what="symbol here" />
+    body = (
+      <CodeErrorNotice
+        error={definition.error}
+        what="symbol here"
+        retry={() => void definition.refetch()}
+      />
+    )
   } else if (notReady(definition.data.index)) {
     body = <IndexNotice index={definition.data.index} />
   } else if (!symbol) {
     body = (
       <>
         <IndexNotice index={definition.data.index} />
-        <p className="code-empty">
-          No indexed symbol here: a JDK, library or unresolved symbol, or no name at all.
-        </p>
+        <p className="code-empty">{NO_SYMBOL_TEXT}</p>
       </>
     )
   } else {
@@ -403,7 +460,11 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
           callers.isPending ? (
             pending('callers')
           ) : callers.isError ? (
-            <CodeErrorNotice error={callers.error} what="callers" />
+            <CodeErrorNotice
+              error={callers.error}
+              what="callers"
+              retry={() => void callers.refetch()}
+            />
           ) : (
             <CallSiteList
               sha={sha}
@@ -419,7 +480,11 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
           callees.isPending ? (
             pending('callees')
           ) : callees.isError ? (
-            <CodeErrorNotice error={callees.error} what="callees" />
+            <CodeErrorNotice
+              error={callees.error}
+              what="callees"
+              retry={() => void callees.refetch()}
+            />
           ) : (
             <CallSiteList
               sha={sha}
@@ -440,7 +505,11 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
           entryPaths.isPending ? (
             pending('tests')
           ) : entryPaths.isError ? (
-            <CodeErrorNotice error={entryPaths.error} what="tests" />
+            <CodeErrorNotice
+              error={entryPaths.error}
+              what="tests"
+              retry={() => void entryPaths.refetch()}
+            />
           ) : (
             <EntryPathList sha={sha} result={entryPaths.data} tests onNavigate={onNavigate} />
           ),
@@ -451,7 +520,11 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
           entryPaths.isPending ? (
             pending('entry points')
           ) : entryPaths.isError ? (
-            <CodeErrorNotice error={entryPaths.error} what="entry points" />
+            <CodeErrorNotice
+              error={entryPaths.error}
+              what="entry points"
+              retry={() => void entryPaths.refetch()}
+            />
           ) : (
             <EntryPathList
               sha={sha}

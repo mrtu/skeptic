@@ -71,10 +71,13 @@ public class FindingsController {
                 .collect(Collectors.groupingBy(
                         PendingEdit::finding,
                         Collectors.mapping(FindingJson.PendingEditJson::of, Collectors.toList())));
+        // Newest first, so each finding keeps its newest few (F17-3)
         Map<FindingKey, List<FindingJson.ClosedEditJson>> closed = edits.closed(pr).stream()
                 .collect(Collectors.groupingBy(
                         c -> c.edit().finding(),
-                        Collectors.mapping(FindingJson.ClosedEditJson::of, Collectors.toList())));
+                        Collectors.collectingAndThen(
+                                Collectors.mapping(FindingJson.ClosedEditJson::of, Collectors.toList()),
+                                list -> list.subList(0, Math.min(list.size(), FINDING_CLOSED_EDITS)))));
         return findings.findings(pr).stream()
                 .map(view -> FindingJson.of(
                         view,
@@ -88,17 +91,28 @@ public class FindingsController {
     static final int CLOSED_EDITS_MAX = 500;
 
     /**
+     * The most closed edits a finding carries in {@code /findings}, the newest (F17-3). The rest are in
+     * {@code /closed-edits}.
+     */
+    static final int FINDING_CLOSED_EDITS = 10;
+
+    /**
      * The PR's edits that are no longer pending, the most recently closed first (wave M2c review, F13-2): the edits
-     * bar names the ones that lapsed, as a review's own export may have closed them with no export job to show.
+     * bar names the ones that lapsed, as a review's own export may have closed them with no export job to show. With
+     * {@code lapsed=true} only those, so the edits an export wrote after a lapse never push it out of the bar's
+     * window (F17-3).
      */
     @GetMapping("/api/prs/{n}/closed-edits")
     public List<FindingJson.ClosedEditJson> closedEdits(
-            @PathVariable("n") String n, @RequestParam(name = "limit", defaultValue = "50") int limit) {
+            @PathVariable("n") String n,
+            @RequestParam(name = "limit", defaultValue = "50") int limit,
+            @RequestParam(name = "lapsed", defaultValue = "false") boolean lapsed) {
         PrNumber pr = heads.pr(n);
         if (limit < 1 || limit > CLOSED_EDITS_MAX) {
             throw ApiProblems.badRequest("limit must be between 1 and " + CLOSED_EDITS_MAX);
         }
         return edits.closed(pr).stream()
+                .filter(c -> !lapsed || c.lapsed())
                 .limit(limit)
                 .map(FindingJson.ClosedEditJson::of)
                 .toList();

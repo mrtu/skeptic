@@ -10,6 +10,11 @@ export interface CodeEditorProps extends Omit<CodeNavigationOptions, 'binding'> 
   content: string
   line?: number
   column?: number
+  /**
+   * Changes on every navigation the screen makes, so the line is revealed again even when the place is the one the
+   * URL already names (UI4-3): F12 on a call of the method the URL points at changes no other prop.
+   */
+  reveal?: number
 }
 
 /**
@@ -23,6 +28,7 @@ export default function CodeEditor({
   content,
   line,
   column,
+  reveal,
   ...handlers
 }: CodeEditorProps) {
   const [editor, setEditor] = useState<Monaco.editor.IStandaloneCodeEditor>()
@@ -48,7 +54,7 @@ export default function CodeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
 
-  // Reveal the requested line once the file's model is in the editor
+  // Reveal the requested line once the file's model is in the editor, and again on every navigation
   useEffect(() => {
     if (!editor || !line) return
     const model = editor.getModel()
@@ -56,7 +62,7 @@ export default function CodeEditor({
     const target = { lineNumber: Math.min(line, model.getLineCount()), column: column ?? 1 }
     editor.setPosition(target, 'api')
     editor.revealLineInCenter(target.lineNumber)
-  }, [editor, sha, path, line, column])
+  }, [editor, sha, path, line, column, reveal])
 
   return (
     <div className="code-editor" data-path={path}>

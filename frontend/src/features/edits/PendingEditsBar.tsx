@@ -2,7 +2,7 @@ import type { ClosedEdit, Finding, Job } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import {
   exportEnded,
-  useClosedEdits,
+  useLapsedEdits,
   useDismissStoppedReview,
   useExport,
   type ReadOnlyReason,
@@ -60,6 +60,19 @@ function refusalLine(refusal: Refusal): string {
   }
 }
 
+/** When an edit was closed, in the reader's time zone, or the app's own value when it is not a date. */
+function closedAtLabel(at: string): string {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return at
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 /** How many lapsed edits the bar lists. The finding panel lists each finding's own. */
 const LAPSED_SHOWN = 10
 
@@ -92,6 +105,9 @@ export function LapsedEdits({
             {findings && <span className="lapsed-finding">{name(e.finding) ?? 'A finding'}: </span>}
             <span className="lapsed-edit">{describePendingEdit(e)}</span>
             {e.reason && <span className="lapsed-reason"> - {e.reason}</span>}{' '}
+            <time className="lapsed-when" dateTime={e.closedAt}>
+              {closedAtLabel(e.closedAt)}
+            </time>{' '}
             <a href={`/jobs/${encodeURIComponent(e.closedBy)}`}>job {e.closedBy}</a>
           </li>
         ))}
@@ -119,7 +135,7 @@ function Reasons({ label, errors }: { label: string; errors: string[] }) {
  */
 export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: PendingEditsBarProps) {
   const { mutation, job, jobError, refusal } = useExport(pr, pollMs)
-  const closed = useClosedEdits(pr)
+  const lapsed = useLapsedEdits(pr)
   const dismiss = useDismissStoppedReview(pr)
   const exportNow = () => {
     dismiss.reset()
@@ -177,7 +193,7 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
               type="button"
               disabled={dismiss.isPending}
               onClick={() =>
-                dismiss.mutate(undefined, {
+                dismiss.mutate(otherRefusal.job, {
                   // The refusal is answered: the next export is checked afresh
                   onSuccess: () => mutation.reset(),
                 })
@@ -200,7 +216,7 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
       )}
       <ErrorMessage error={dismiss.error} />
 
-      <LapsedEdits edits={closed.data ?? []} findings={findings} />
+      <LapsedEdits edits={lapsed.data ?? []} findings={findings} />
 
       {job && (
         <div role="status" className={`export-job export-job-${job.status.toLowerCase()}`}>

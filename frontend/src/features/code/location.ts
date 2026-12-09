@@ -41,11 +41,14 @@ export function parseLineHash(hash: string): { line?: number; column?: number } 
   return column && column >= 1 ? { line, column } : { line }
 }
 
-/** The app path of the code screen for a location, for display and for links. */
-export function codeHref({ sha, path, line, column }: CodeLocation): string {
+/**
+ * The app path of the code screen for a location, for display and for links. With `base`, the screen offers
+ * "Compare with base" against that commit (UI4-5).
+ */
+export function codeHref({ sha, path, line, column }: CodeLocation, base?: string): string {
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   const hash = lineHash(line, column)
-  return `/code/${sha}/${encoded}${hash ? `#${hash}` : ''}`
+  return `/code/${sha}/${encoded}${base ? `?base=${base}` : ''}${hash ? `#${hash}` : ''}`
 }
 
 /**
@@ -63,9 +66,18 @@ export function parseCodePath(pathname: string): { sha: string; path: string } |
   }
 }
 
-/** Same file and line. The column is ignored, so a click on the same line is not a new place. */
+/**
+ * Same file and line. The column is ignored, so a click on the same line is not a new place. A PR page is one place
+ * wherever its cursor was.
+ */
 export function sameLocation(a: CodeLocation, b: CodeLocation): boolean {
+  if (a.pr !== undefined || b.pr !== undefined) return a.pr === b.pr
   return a.sha === b.sha && a.path === b.path && (a.line ?? 1) === (b.line ?? 1)
+}
+
+/** The app path of a trail entry: its PR page, or the code screen. */
+export function trailHref(location: CodeLocation): string {
+  return location.pr !== undefined ? `/prs/${location.pr}` : codeHref(location)
 }
 
 export function shortSha(sha: string): string {

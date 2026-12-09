@@ -121,18 +121,27 @@ public class JobsController {
             return JobDetail.outcome(recent);
         }
         Optional<String> review = latest(recent, Set.of(REVIEW_OUTCOME));
-        if (review.isPresent()) {
+        if (review.isPresent() && review.get().contains(EXPORT_PART)) {
             return review;
         }
+        // No outcome yet, or the outcome of a resumed attempt, which runs no export of its own: the export the
+        // review ran first is named all the same (F17-4)
         List<JobJson.Event> export = recent;
         if (latestEvent(recent, EXPORT_EVENTS).isEmpty() && recent.size() >= RECENT_EVENTS) {
             export = events.latest(job.id(), EXPORT_LOOKBACK).stream()
                     .map(JobJson.Event::of)
                     .toList();
         }
-        return latestEvent(export, EXPORT_EVENTS)
+        Optional<String> exported = latestEvent(export, EXPORT_EVENTS)
                 .map(e -> EXPORT_PREFIX + (e.type().equals(EXPORT_SKIPPED) ? "skipped: " : "") + e.summary());
+        if (review.isEmpty()) {
+            return exported;
+        }
+        return Optional.of(review.get() + exported.map(e -> " | " + e).orElse(""));
     }
+
+    /** How a review's outcome joins its export, as {@code ReviewOutcome.describe} writes it. */
+    static final String EXPORT_PART = " | export before the review: ";
 
     static final String REVIEW_OUTCOME = "review-outcome";
     static final String EXPORT_OUTCOME = "export-outcome";

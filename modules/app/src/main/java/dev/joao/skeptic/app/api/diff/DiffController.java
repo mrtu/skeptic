@@ -1,6 +1,7 @@
 package dev.joao.skeptic.app.api.diff;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.joao.skeptic.app.api.findings.WorkspaceProblems;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.PrHeads;
 import dev.joao.skeptic.core.finding.FindingQuery;
@@ -197,11 +198,34 @@ public class DiffController {
         FileDiff file = file(diff, path);
         PrNumber pr = snapshot.pr();
         if (body.viewed()) {
-            viewed.mark(pr, file.path(), fingerprints.of(diff, file));
+            viewed.mark(pr, file.path(), markOf(diff, file));
         } else {
             viewed.unmark(pr, file.path());
         }
         return ResponseEntity.ok().build();
+    }
+
+    /**
+     * The fingerprint a mark keeps. A blob git could not give is asked for once more, as a git timeout under load
+     * passes, and then refused with 503 {@code DIFF_UNAVAILABLE}: a mark kept as {@code missing} would match every
+     * later failure and none of the file's real content (F14-2).
+     */
+    private String markOf(PrDiff diff, FileDiff file) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String mark = fingerprints.of(diff, file);
+            if (!missing(mark)) {
+                return mark;
+            }
+        }
+        throw WorkspaceProblems.unavailable(
+                WorkspaceProblems.DIFF_UNAVAILABLE,
+                "git could not read " + file.path().value() + " at this head, so it was not marked viewed",
+                List.of("git gave no content for the file twice: try again"));
+    }
+
+    /** Whether a fingerprint is the one git could not give, {@code head:missing} or {@code deleted:missing}. */
+    static boolean missing(String fingerprint) {
+        return fingerprint.endsWith(":" + Fingerprints.MISSING);
     }
 
     /** A file of the diff by its head path, or by its base path for a rename. Anything else is a 404. */

@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.StreamSupport;
 import javax.sql.DataSource;
@@ -56,13 +57,24 @@ class HumanPassGateApiTest {
     private static final Path REVIEWS = tempDir();
     private static final Path FIXTURE = Path.of("../../fixtures/findings/NO-ISSUE_pr_301_review.md");
     private static final AtomicReference<Optional<String>> REFUSAL = new AtomicReference<>(Optional.empty());
+    private static final AtomicBoolean PROBING = new AtomicBoolean();
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Gate {
         @Bean
         @Primary
         HumanPassGate testHumanPassGate() {
-            return REFUSAL::get;
+            return new HumanPassGate() {
+                @Override
+                public Optional<String> refusal() {
+                    return REFUSAL.get();
+                }
+
+                @Override
+                public State state() {
+                    return new State(REFUSAL.get(), PROBING.get());
+                }
+            };
         }
     }
 
@@ -96,6 +108,23 @@ class HumanPassGateApiTest {
     @AfterEach
     void reopen() {
         REFUSAL.set(Optional.empty());
+        PROBING.set(false);
+    }
+
+    /** F17-1: while the linter is being probed, meta says so, so the UI asks again rather than keep edits off. */
+    @Test
+    void metaSaysWhileTheLinterIsBeingProbed() {
+        REFUSAL.set(Optional.of("The linter could not be checked for a human pass, so edits are off: being probed"));
+        PROBING.set(true);
+        JsonNode probing = api.get("/api/meta", "/api/meta").json();
+        assertThat(probing.get("editsProbing").asBoolean()).isTrue();
+        assertThat(probing.get("editsBlocked").asString()).contains("being probed");
+
+        REFUSAL.set(Optional.of(HumanPassGate.UNSUPPORTED));
+        PROBING.set(false);
+        JsonNode rejected = api.get("/api/meta", "/api/meta").json();
+        assertThat(rejected.has("editsProbing")).isFalse();
+        assertThat(rejected.get("editsBlocked").asString()).isEqualTo(HumanPassGate.UNSUPPORTED);
     }
 
     @Test

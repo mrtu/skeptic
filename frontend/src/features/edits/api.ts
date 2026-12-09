@@ -74,21 +74,18 @@ export async function exportPr(pr: number): Promise<Job> {
   return data
 }
 
-/** GET `/api/prs/{n}/closed-edits`: the PR's edits that are no longer pending, the most recently closed first. */
-export async function listClosedEdits(pr: number): Promise<ClosedEdit[]> {
+/**
+ * GET `/api/prs/{n}/closed-edits`: the PR's edits that are no longer pending, the most recently closed first. With
+ * `lapsed`, only those an export closed because the file had closed their finding (F17-3).
+ */
+export async function listClosedEdits(
+  pr: number,
+  options: { lapsed?: boolean } = {},
+): Promise<ClosedEdit[]> {
   const { data, error, response } = await apiClient.GET('/api/prs/{n}/closed-edits', {
-    params: { path: { n: pr } },
+    params: { path: { n: pr }, query: options.lapsed ? { lapsed: true } : {} },
   })
   if (error !== undefined || !data) fail(response, error, 'Could not load the closed edits')
-  return data
-}
-
-/** GET `/api/jobs?pr=`: the PR's jobs, newest first. */
-export async function listPrJobs(pr: number): Promise<Job[]> {
-  const { data, error, response } = await apiClient.GET('/api/jobs', {
-    params: { query: { pr, limit: 50 } },
-  })
-  if (error !== undefined || !data) fail(response, error, 'Could not load the jobs of the PR')
   return data
 }
 

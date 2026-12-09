@@ -1,4 +1,4 @@
-import { CodeError } from '../api'
+import { BUSY_TEXT, CodeError } from '../api'
 import { fileName } from '../location'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
 import type { TrailEntry } from '../trail'
@@ -66,8 +66,31 @@ export function CallSiteRow({
   )
 }
 
-/** A failed read, said plainly. A 404 is the index not knowing the symbol, not a broken app. */
-export function CodeErrorNotice({ error, what }: { error: Error; what: string }) {
+/**
+ * A failed read, said plainly. A 404 is the index not knowing the symbol, not a broken app. A busy index (FIX-20)
+ * is no answer at all: it says so and offers to ask again.
+ */
+export function CodeErrorNotice({
+  error,
+  what,
+  retry,
+}: {
+  error: Error
+  what: string
+  retry?: () => void
+}) {
+  if (error instanceof CodeError && error.busy) {
+    return (
+      <div className="code-busy" role="status">
+        <p>{BUSY_TEXT}</p>
+        {retry && (
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+        )}
+      </div>
+    )
+  }
   if (error instanceof CodeError && error.status === 404) {
     return (
       <p className="code-empty" role="status">

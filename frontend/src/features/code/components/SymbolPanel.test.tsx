@@ -61,6 +61,16 @@ describe('SymbolPanel', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
+  it('names a constructor by its type, as the index writes its id (#Type(...))', async () => {
+    expect(SYMBOLS.serviceCtor).toBe(
+      'io.netspring.polymon.experiments.ExperimentService#ExperimentService(io.netspring.polymon.experiments.ExperimentDao)',
+    )
+    renderPanel(at(SERVICE_PATH, 7, 'ExperimentService'))
+    expect(
+      await screen.findByText('ExperimentService.ExperimentService(ExperimentDao)'),
+    ).toBeTruthy()
+  })
+
   it('lists callers with their entry points, and tests apart', async () => {
     renderPanel(at(SERVICE_PATH, 15, 'findById'))
     const callers = await waitFor(() => {
@@ -299,6 +309,116 @@ describe('SymbolPanel', () => {
       SYMBOLS.resolverQuery,
       SYMBOLS.findById,
     ])
+  })
+
+  /** The app's answer when every read connection to the index stays busy (FIX-20). */
+  const busy = () =>
+    HttpResponse.json(
+      { status: 503, code: 'INDEX_BUSY', detail: 'busy' },
+      { status: 503, headers: { 'Retry-After': '1' } },
+    )
+
+  it('says the index is busy, never nothing, and asks again on request', async () => {
+    let free = false
+    server.use(http.get('/api/code/:sha/definition', () => (free ? undefined : busy())))
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    // At once, not after retries with their back-off: the app already waited for a connection
+    expect(await screen.findByText(/^The index is busy/, undefined, { timeout: 500 })).toBeTruthy()
+    expect(screen.queryByText(/No indexed symbol here/)).toBeNull()
+    free = true
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('ExperimentService.findById(long, long)')).toBeTruthy()
+  })
+
+  it('says a section is busy rather than empty', async () => {
+    server.use(http.get('/api/code/:sha/callers', busy))
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    await waitFor(() =>
+      expect(within(section('Callers')).getByText(/^The index is busy/)).toBeTruthy(),
+    )
+    expect(within(section('Callers')).queryByText('No callers found.')).toBeNull()
+  })
+
+  it('says there is no symbol when the references name none', async () => {
+    server.use(
+      http.get('/api/code/:sha/references', () =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'READY', skippedUnits: 0 },
+          references: [],
+          truncated: false,
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'), { section: 'references', nonce: 1 })
+    await waitFor(() =>
+      expect(within(section('References')).getByText(/^No indexed symbol here/)).toBeTruthy(),
+    )
+    expect(within(section('References')).queryByText(/No references found/)).toBeNull()
+  })
+
+  it('flags lists that may be incomplete when the index skipped files', async () => {
+    server.use(
+      http.get('/api/code/:sha/definition', () =>
+        HttpResponse.json({
+          index: {
+            commit: CODE_MOCK_SHA,
+            state: 'READY',
+            files: 5,
+            resolutionRate: 1,
+            unresolvedTypes: {},
+            skippedUnits: 2,
+          },
+          symbol: {
+            id: SYMBOLS.findById,
+            kind: 'METHOD',
+            name: 'findById',
+            signature: 'public Experiment findById(long orgId, long id)',
+            path: SERVICE_PATH,
+            lines: { start: 15, end: 17 },
+          },
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    expect(
+      await screen.findByText(
+        /2 source files at commit c0de000000 could not be indexed, so lists may be incomplete/,
+      ),
+    ).toBeTruthy()
+  })
+
+  it('shows the entry point kinds, where tests came from and what the search leaves out', async () => {
+    const notes = [
+      'Entry points: the index at this commit records only main methods, so GraphQL resolvers are not entry points yet.',
+      'Tests: methods annotated @Test count as test entry points.',
+    ]
+    server.use(
+      http.get('/api/code/:sha/entry-paths', ({ request }) =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'READY', skippedUnits: 0 },
+          symbol: new URL(request.url).searchParams.get('symbol'),
+          paths: [],
+          truncated: false,
+          emptyReasons: EMPTY_REASONS,
+          entryPointKinds: ['MAIN'],
+          testsFrom: 'TEST_ANNOTATIONS',
+          coverageNotes: notes,
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'), { section: 'entryPaths', nonce: 1 })
+    const paths = await waitFor(() => {
+      expect(within(section('Entry points')).getByText(notes[0])).toBeTruthy()
+      return section('Entry points')
+    })
+    expect(within(paths).getByText('Entry point kinds the index recorded: Main')).toBeTruthy()
+    const tests = section('Tests')
+    expect(within(tests).getByText(notes[1])).toBeTruthy()
+    expect(
+      within(tests).getByText(
+        'Tests here are methods with a JUnit test annotation: the index records no test entry points at this commit.',
+      ),
+    ).toBeTruthy()
   })
 
   it('shows the call hierarchy one level at a time', async () => {

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { forgetSessionToken } from '../../api/client'
@@ -68,6 +69,50 @@ describe('JobActions', () => {
     renderActions({ ...REVIEW, status: 'SUCCEEDED' })
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  })
+})
+
+describe('reindex', () => {
+  const COMMIT = 'c0de000000000000000000000000000000000001'
+  const INDEX: Job = {
+    id: '01JDIDX0000000000000000001',
+    type: 'INDEX',
+    head: COMMIT,
+    status: 'FAILED',
+    error: 'INDEX_BUSY: another index runs: one index runs at a time',
+    attempt: 1,
+    createdAt: '2026-12-07T09:00:00Z',
+  }
+
+  it('indexes a failed commit again on request, with the session token (FIX-19)', async () => {
+    const sent: { body: unknown; token: string | null }[] = []
+    server.use(
+      http.post('/api/jobs', async ({ request }) => {
+        sent.push({ body: await request.json(), token: request.headers.get('X-Skeptic-Session') })
+        return HttpResponse.json(
+          { ...INDEX, id: '01JDIDX0000000000000000002', status: 'QUEUED', error: undefined },
+          { status: 202 },
+        )
+      }),
+    )
+    renderActions(INDEX)
+    fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Indexing queued')
+    expect(screen.getByRole('link', { name: 'job 01JDIDX0000000000000000002' })).toHaveAttribute(
+      'href',
+      '/jobs/01JDIDX0000000000000000002',
+    )
+    expect(sent).toEqual([
+      { body: { type: 'INDEX', head: COMMIT, params: { reindex: true } }, token: mock.state.token },
+    ])
+  })
+
+  it('is offered only for an index job that failed', () => {
+    const view = renderActions({ ...INDEX, status: 'SUCCEEDED', error: undefined })
+    expect(screen.queryByRole('button', { name: 'Index again' })).toBeNull()
+    view.unmount()
+    renderActions({ ...REVIEW, status: 'FAILED' })
+    expect(screen.queryByRole('button', { name: 'Index again' })).toBeNull()
   })
 })
 
