@@ -21,21 +21,31 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 /**
  * See {@link LinterProbe}. Lints {@link #BASE}, a clean review file with one initial review, then the same file with a
  * {@code human pass} entry appended by {@link ReviewFileEditor}, as an export appends it, against {@link #BASE} as the
- * previous file. Cached by the script's SHA-256.
+ * previous file. Cached by the hash of the scripts, run on an executor, an {@code UNKNOWN} answer kept a while (F13-4).
  */
 public final class HumanPassProbe implements LinterProbe {
     static final PrNumber PR = PrNumber.of(100);
@@ -96,36 +106,168 @@ public final class HumanPassProbe implements LinterProbe {
             **Request Changes.** 100-W1 is open.
             """;
 
+    /** How long an {@code UNKNOWN} answer is kept before the linter is probed again (F13-4). */
+    public static final Duration UNKNOWN_KEPT = Duration.ofMinutes(1);
+
     private final ExportLint lint;
     private final Path script;
-    private Optional<HumanPass> cached = Optional.empty();
+    private final Optional<Path> scripts;
+    private final Clock clock;
+    private final Executor executor;
+    private final Duration unknownKept;
+
+    /** The last answer, when it was given, and for which content of the scripts. Guarded by {@code this}. */
+    private Optional<Answer> last = Optional.empty();
+    /** The probe that runs, for which content. Guarded by {@code this}. */
+    private Optional<Running> running = Optional.empty();
+
+    private record Answer(HumanPass pass, Instant at) {}
+
+    private record Running(String key, CompletableFuture<HumanPass> answer) {}
 
     /**
-     * A probe of {@code lint}, the linter of {@code script}.
+     * A probe of {@code lint}, the linter of {@code script}, keyed on the script's bytes alone and run on the caller's
+     * thread, with no {@code UNKNOWN} kept. Kept for the app's wiring until it moves to the skill directory form.
      *
      * @param script {@code review_lint.py}: its bytes key the cache
      */
     public HumanPassProbe(ExportLint lint, Path script) {
+        this(lint, script, Optional.empty(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC), Runnable::run, Duration.ZERO);
+    }
+
+    /**
+     * The probe an app shares (F13-4): keyed on every file of {@code skillDir/scripts}, run on {@code executor}, an
+     * {@code UNKNOWN} answer kept for {@link #UNKNOWN_KEPT}.
+     */
+    public HumanPassProbe(ExportLint lint, Path skillDir, Clock clock, Executor executor) {
+        this(
+                lint,
+                skillDir.resolve("scripts").resolve("review_lint.py"),
+                Optional.of(skillDir.resolve("scripts")),
+                clock,
+                executor,
+                UNKNOWN_KEPT);
+    }
+
+    private HumanPassProbe(
+            ExportLint lint,
+            Path script,
+            Optional<Path> scripts,
+            Clock clock,
+            Executor executor,
+            Duration unknownKept) {
         this.lint = lint;
         this.script = script;
+        this.scripts = scripts;
+        this.clock = clock;
+        this.executor = executor;
+        this.unknownKept = unknownKept;
     }
 
     @Override
-    public synchronized HumanPass humanPass() {
-        String hash;
+    public HumanPass humanPass() {
+        return humanPass(Duration.ZERO);
+    }
+
+    @Override
+    public HumanPass humanPass(Duration wait) {
+        // Hashing reads a few small files: done outside the lock, which is never held while the linter runs
+        String key;
         try {
-            hash = sha256(Files.readAllBytes(script));
-        } catch (IOException e) {
+            key = key();
+        } catch (IOException | UncheckedIOException e) {
             return new HumanPass(Support.UNKNOWN, "the linter " + script + " could not be read: " + e.getMessage(), "");
         }
-        if (cached.isPresent() && cached.get().scriptSha256().equals(hash)) {
-            return cached.get();
+        CompletableFuture<HumanPass> answer;
+        boolean start = false;
+        synchronized (this) {
+            Optional<HumanPass> fresh = fresh(key);
+            if (fresh.isPresent()) {
+                return fresh.get();
+            }
+            if (running.isPresent() && running.get().key().equals(key)) {
+                answer = running.get().answer();
+            } else {
+                answer = new CompletableFuture<>();
+                running = Optional.of(new Running(key, answer));
+                start = true;
+            }
         }
-        HumanPass result = probe(hash);
-        if (result.support() != Support.UNKNOWN) {
-            cached = Optional.of(result);
+        if (start) {
+            CompletableFuture<HumanPass> started = answer;
+            try {
+                executor.execute(() -> run(key, started));
+            } catch (RejectedExecutionException e) {
+                run(key, started);
+            }
         }
-        return result;
+        if (!wait.isZero() && !wait.isNegative()) {
+            try {
+                return answer.get(wait.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException | TimeoutException e) {
+                // Answered below from what is known
+            }
+        }
+        if (answer.isDone() && !answer.isCompletedExceptionally()) {
+            return answer.join();
+        }
+        synchronized (this) {
+            return last.map(Answer::pass)
+                    .filter(p -> p.scriptSha256().equals(key))
+                    .orElseGet(() -> new HumanPass(
+                            Support.UNKNOWN,
+                            "the linter is being probed for whether it accepts a human pass entry, ask again shortly",
+                            key));
+        }
+    }
+
+    /** The last answer for {@code key}, unless it is an {@code UNKNOWN} older than {@link #unknownKept}. */
+    private Optional<HumanPass> fresh(String key) {
+        return last.filter(a -> a.pass().scriptSha256().equals(key))
+                .filter(a ->
+                        a.pass().support() != Support.UNKNOWN || clock.instant().isBefore(a.at().plus(unknownKept)))
+                .map(Answer::pass);
+    }
+
+    private void run(String key, CompletableFuture<HumanPass> answer) {
+        HumanPass result;
+        try {
+            result = probe(key);
+        } catch (RuntimeException e) {
+            result = new HumanPass(Support.UNKNOWN, "the probe failed: " + e.getMessage(), key);
+        }
+        synchronized (this) {
+            last = Optional.of(new Answer(result, clock.instant()));
+            if (running.isPresent() && running.get().answer() == answer) {
+                running = Optional.empty();
+            }
+        }
+        answer.complete(result);
+    }
+
+    /** The hash the answer is cached by: of the script, or of every regular file of the scripts directory. */
+    private String key() throws IOException {
+        byte[] scriptBytes = Files.readAllBytes(script);
+        if (scripts.isEmpty()) {
+            return sha256(scriptBytes);
+        }
+        Path dir = scripts.get();
+        MessageDigest digest = digest();
+        List<Path> files;
+        try (Stream<Path> walk = Files.walk(dir)) {
+            files = walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
+                    .sorted(Comparator.comparing(p -> dir.relativize(p).toString()))
+                    .toList();
+        }
+        for (Path file : files) {
+            digest.update(dir.relativize(file).toString().getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            digest.update(Files.readAllBytes(file));
+            digest.update((byte) 0);
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private HumanPass probe(String hash) {
@@ -149,15 +291,18 @@ public final class HumanPassProbe implements LinterProbe {
             LintResult pass = lint.lint(file, PR, SKILL, Optional.of(previous));
             return switch (pass.outcome()) {
                 case PASSED -> new HumanPass(Support.ACCEPTED, "the linter accepts a human pass entry", hash);
-                case FAILED ->
-                    new HumanPass(
+                case FAILED -> {
+                    List<String> errors = pass.violations().stream()
+                            .filter(LintViolation::isError)
+                            .map(v -> v.ruleId() + ": " + v.message())
+                            .toList();
+                    yield new HumanPass(
                             Support.REJECTED,
                             "the linter rejects a human pass entry (skill edit 2 adds it): "
-                                    + pass.violations().stream()
-                                            .filter(LintViolation::isError)
-                                            .map(v -> v.ruleId() + ": " + v.message())
-                                            .collect(Collectors.joining("; ")),
-                            hash);
+                                    + String.join("; ", errors),
+                            hash,
+                            errors);
+                }
                 case LINTER_ERROR ->
                     new HumanPass(Support.UNKNOWN, "the linter could not run: " + pass.rawOutput(), hash);
             };
@@ -204,8 +349,12 @@ public final class HumanPassProbe implements LinterProbe {
     }
 
     private static String sha256(byte[] bytes) {
+        return HexFormat.of().formatHex(digest().digest(bytes));
+    }
+
+    private static MessageDigest digest() {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

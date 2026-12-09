@@ -2,6 +2,7 @@ package dev.joao.skeptic.workflows.export;
 
 import dev.joao.skeptic.core.job.JobEvents;
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportResult;
@@ -15,9 +16,12 @@ import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
 import dev.joao.skeptic.workflows.internal.export.PrExport;
 import dev.joao.skeptic.workflows.review.JobLookup;
+import dev.joao.skeptic.workflows.review.ReviewHandler;
+import dev.joao.skeptic.workflows.review.ReviewOutcome;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -25,8 +29,12 @@ import java.util.Optional;
  * The review job with the export of DESIGN §7.8 step 2 in front: when a review starts for a PR with pending edits, the
  * edits are written into the review file first, so the agent reads the user's decisions in {@code previous.md}.
  *
- * <p>It wraps the review's {@link JobHandler} and exports inside the review job, before the review's own prepare
- * stage. The queue has given the job the PR writer lock (DESIGN §5.3) for its whole run, so no other review or export
+ * <p>It wraps the review's {@link JobHandler} and exports inside the review job. In front of the {@link ReviewHandler}
+ * it exports once the review's own checks passed (snapshot, facts, pre-flight, skill version, recording, budget), just
+ * before the review records its run and reads the file (wave M2c review, F13-5): a review that ends before that point
+ * leaves the file and the edits as they were, so a stopped review of the PR can still resume over the file it read. The
+ * review's outcome carries the export's ({@code review-outcome} event, F13-2). In front of any other handler it
+ * exports first. The queue has given the job the PR writer lock (DESIGN §5.3) for its whole run, so no other review or export
  * of the PR runs between the export and the review's read of the file, and nothing reaches the AI executor or the PR
  * lock twice. The edits are marked exported by the review job, and its events show the export.
  *
@@ -90,15 +98,48 @@ public final class ExportBeforeReview implements JobHandler {
         return review;
     }
 
+    /** How long a review waits for the linter probe to answer (F13-4): two lint runs of up to 30 seconds each. */
+    static final Duration PROBE_WAIT = Duration.ofSeconds(90);
+
     @Override
     public void handle(JobId job, String params, JobContext context) throws Exception {
-        exportFirst(job, context);
+        if (review instanceof ReviewHandler handler) {
+            // F13-5: the review exports once its own checks passed, so one that ends before it runs writes nothing
+            handler.handle(job, params, context, this::beforeFirstRun);
+            return;
+        }
+        Optional<Step> step = exportFirst(job, context);
+        if (step.isPresent() && step.get().ending().isPresent()) {
+            Ending ending = step.get().ending().get();
+            throw new JobOutcomeException(new JobOutcome(ending.status(), ending.code() + ": " + ending.reason()));
+        }
         review.handle(job, params, context);
     }
 
-    private void exportFirst(JobId job, JobContext context) throws IOException, JobOutcomeException {
+    /** The export of a new review, once its checks passed (F13-5). */
+    private ReviewHandler.Before beforeFirstRun(JobId job, PrNumber pr, JobContext context) throws IOException {
+        Optional<Step> step = export(job, pr);
+        Optional<String> said = step.flatMap(Step::said);
+        if (step.isPresent() && step.get().ending().isPresent()) {
+            Ending ending = step.get().ending().get();
+            return ReviewHandler.Before.end(said, ReviewOutcome.of(ending.status(), ending.code(), ending.reason()));
+        }
+        return ReviewHandler.Before.goOn(said);
+    }
+
+    /** A review that must not run after its export, and why. */
+    private record Ending(JobStatus status, String code, String reason) {}
+
+    /**
+     * What the export did.
+     *
+     * @param said its outcome or why it was skipped, for the review's outcome (F13-2)
+     */
+    private record Step(Optional<String> said, Optional<Ending> ending) {}
+
+    private Optional<Step> exportFirst(JobId job, JobContext context) throws IOException {
         if (context.isCancelled() || ports.runs().find(job).isPresent()) {
-            return;
+            return Optional.empty();
         }
         Optional<PrNumber> pr = ports.jobs()
                 .find(job)
@@ -107,54 +148,61 @@ public final class ExportBeforeReview implements JobHandler {
                 .map(n -> PrNumber.of(n.getAsInt()));
         if (pr.isEmpty()) {
             // The review reports a missing job or PR itself
-            return;
+            return Optional.empty();
         }
-        if (kind == LogEntryKind.HUMAN_PASS && !ports.edits().pending(pr.get()).isEmpty()) {
-            LinterProbe.HumanPass probe = ports.probe().humanPass();
+        return export(job, pr.get());
+    }
+
+    private Optional<Step> export(JobId job, PrNumber pr) throws IOException {
+        if (kind == LogEntryKind.HUMAN_PASS && !ports.edits().pending(pr).isEmpty()) {
+            LinterProbe.HumanPass probe = ports.probe().humanPass(PROBE_WAIT);
             if (!probe.accepted()) {
                 // W-1: the export would fail the lint and stop every review of the PR. The review runs with the
                 // edits pending, as for a read-only file, and they reach it through its plan
-                ports.events()
-                        .emit(
-                                job,
-                                "export-skipped",
-                                ports.edits().pending(pr.get()).size()
-                                        + " pending edit(s) stay pending: the linter does not accept the human pass"
-                                        + " entry an export writes (" + probe.detail() + ")");
-                return;
+                return Optional.of(skipped(
+                        job,
+                        ports.edits().pending(pr).size()
+                                + " pending edit(s) stay pending: the linter does not accept the human pass"
+                                + " entry an export writes (" + probe.detail() + ")"));
             }
         }
-        switch (export.run(pr.get(), job)) {
-            case PrExport.Attempt.NoPendingEdits none -> {}
+        return switch (export.run(pr, job)) {
+            case PrExport.Attempt.NoPendingEdits none -> Optional.empty();
             case PrExport.Attempt.NoReviewFile none ->
-                ports.events()
-                        .emit(
-                                job,
-                                "export-skipped",
-                                none.pending()
-                                        + " pending edit(s) and no review file yet: the review's plan carries them");
-            case PrExport.Attempt.AmbiguousFile ambiguous ->
-                ports.events().emit(job, "export-skipped", ambiguous.message());
-            case PrExport.Attempt.Ran ran -> afterExport(job, ran.file(), ran.result());
-        }
+                Optional.of(skipped(
+                        job,
+                        none.pending() + " pending edit(s) and no review file yet: the review's plan carries them"));
+            case PrExport.Attempt.AmbiguousFile ambiguous -> Optional.of(skipped(job, ambiguous.message()));
+            case PrExport.Attempt.Ran ran -> Optional.of(afterExport(job, ran.file(), ran.result()));
+        };
     }
 
-    private void afterExport(JobId job, Path file, ExportResult result) throws JobOutcomeException {
+    private Step skipped(JobId job, String why) {
+        ports.events().emit(job, "export-skipped", why);
+        return new Step(Optional.of("skipped: " + why), Optional.empty());
+    }
+
+    private Step afterExport(JobId job, Path file, ExportResult result) {
         ExportOutcome outcome = PrExport.outcome(file, result);
         ports.events().emit(job, "export-outcome", outcome.describe());
-        switch (result) {
-            case ExportResult.Exported e -> {}
-            case ExportResult.NothingPending n -> {}
-            case ExportResult.ReadOnly r -> {}
+        Optional<String> said = Optional.of(outcome.describe());
+        return switch (result) {
+            case ExportResult.Exported e -> new Step(said, Optional.empty());
+            case ExportResult.NothingPending n -> new Step(said, Optional.empty());
+            case ExportResult.ReadOnly r -> new Step(said, Optional.empty());
             case ExportResult.LintFailed f ->
-                throw new JobOutcomeException(
-                        JobOutcome.needsAttention("EXPORT_" + outcome.code() + ": " + outcome.reason()));
+                new Step(
+                        said,
+                        Optional.of(
+                                new Ending(JobStatus.NEEDS_ATTENTION, "EXPORT_" + outcome.code(), outcome.reason())));
             case ExportResult.Conflict c ->
-                throw new JobOutcomeException(
-                        JobOutcome.needsAttention("EXPORT_" + outcome.code() + ": " + outcome.reason()));
+                new Step(
+                        said,
+                        Optional.of(
+                                new Ending(JobStatus.NEEDS_ATTENTION, "EXPORT_" + outcome.code(), outcome.reason())));
             case ExportResult.Refused r ->
-                throw new JobOutcomeException(JobOutcome.failed("EXPORT_REFUSED: " + outcome.reason()));
-        }
+                new Step(said, Optional.of(new Ending(JobStatus.FAILED, "EXPORT_REFUSED", outcome.reason())));
+        };
     }
 
     @Override

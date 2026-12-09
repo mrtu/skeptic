@@ -247,12 +247,22 @@ public final class ReviewRunRepository implements ReviewRuns {
                 .update();
     }
 
-    /** The promoted file changed before its merge ran again: it is left alone from now on (F9-3). */
+    /**
+     * The promoted file changed before its merge ran again: it is left alone from now on (F9-3), and the run ended
+     * {@code NEEDS_ATTENTION}, so it is never resumable again (wave M2c review): its resume would conflict with the
+     * file.
+     */
     public void recordSuperseded(JobId job, String reason, Instant at) {
-        jdbc.sql("UPDATE review_run SET superseded_at = ?, reason_code = ?, reason = ? WHERE job_id = ?")
+        jdbc.sql("""
+                        UPDATE review_run SET superseded_at = ?, status = ?, reason_code = ?, reason = ?,
+                            finished_at = COALESCE(finished_at, ?)
+                        WHERE job_id = ?
+                        """)
                 .param(at.toString())
+                .param(JobStatus.NEEDS_ATTENTION.name())
                 .param("PROMOTED_FILE_CHANGED")
                 .param(reason)
+                .param(at.toString())
                 .param(job.value())
                 .update();
     }

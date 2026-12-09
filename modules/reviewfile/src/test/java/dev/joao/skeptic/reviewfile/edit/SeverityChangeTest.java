@@ -172,12 +172,33 @@ class SeverityChangeTest {
     }
 
     @Test
-    void aRowOfTheDayTheLineWasWrittenDoesNotBeatIt() {
-        // The day's own human pass row says Warning to Blocker, and the order within a day is unknown: the line holds
+    void aRowAboveTheEntryThatWroteTheLineBeatsItOnTheSameDay() {
+        // Wave M2c review, F13-7: a review's export set Blocker and the review that followed in the same job logged
+        // Blocker to Warning the same day. Entries are newest first, so the row above the human pass is newer
         String source = exportedThenLogged(
-                "2026-02-10", "| 201-W2 | Open | Severity changed from Blocker to Suggestion: same day |");
+                "2026-02-10", "| 201-W2 | Open | Severity changed from Blocker to Warning: same day |");
 
-        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.BLOCKER);
+        assertThat(source).contains("- **Severity:** Blocker (changed from Warning on 2026-02-10)");
+        assertThat(view(parse(source), "201-W2").severity()).isEqualTo(Severity.WARNING);
+    }
+
+    @Test
+    void aRowOfTheSameDayBelowTheEntryThatWroteTheLineDoesNotBeatIt() {
+        String exported = exportedThenLogged(
+                "2026-02-12", "| 201-W2 | Open | Severity changed from Blocker to Warning: milder |");
+        // The same rows again, now as an older entry of 2026-02-10 below the human pass that wrote the line
+        String older = "### 2026-02-10 - re-review @ `3333333333` (skill 2026-09-09) - Request Changes\n\nOlder.\n\n"
+                + "| ID | Disposition | Rationale |\n|---|---|---|\n| 201-W1 | Open | still there |\n"
+                + "| 201-W2 | Open | Severity changed from Warning to Suggestion: older |\n"
+                + "| 201-S1 | Open | still there |\n| 201-N1 | Open | still there |\n\n";
+        int pass = exported.indexOf("- human pass @");
+        int next = exported.indexOf("\n### ", pass) + 1;
+        String source = exported.substring(0, next) + older + exported.substring(next);
+        String withoutNewer = source.replace(
+                "| 201-W2 | Open | Severity changed from Blocker to Warning: milder |",
+                "| 201-W2 | Open | still there |");
+
+        assertThat(view(parse(withoutNewer), "201-W2").severity()).isEqualTo(Severity.BLOCKER);
     }
 
     @Test

@@ -4,17 +4,20 @@ import dev.joao.skeptic.core.finding.FindingOrigin;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.edits.EditKind;
 import dev.joao.skeptic.findings.edits.EditOutcome;
 import dev.joao.skeptic.findings.edits.EditOutcome.Refusal;
 import dev.joao.skeptic.findings.edits.EditPayload;
+import dev.joao.skeptic.findings.edits.EditState;
 import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.HumanFinding;
 import dev.joao.skeptic.findings.edits.PendingEdit;
@@ -336,6 +339,41 @@ public final class SqlitePendingEdits implements PendingEdits {
                 .param(finding.value())
                 .query((rs, row) -> edit(rs))
                 .list();
+    }
+
+    private static final String CLOSED_COLUMNS =
+            COLUMNS + ", state, closed_by, closed_at, exported_by_job, closed_reason";
+
+    @Override
+    public List<ClosedEdit> closed(PrNumber pr) {
+        return jdbc.sql("SELECT " + CLOSED_COLUMNS
+                        + " FROM pending_edit WHERE pr_number = ? AND state <> 'PENDING'"
+                        + " ORDER BY closed_at DESC, id DESC")
+                .param(pr.value())
+                .query((rs, row) -> closedEdit(rs))
+                .list();
+    }
+
+    @Override
+    public List<ClosedEdit> closed(FindingKey finding) {
+        return jdbc.sql("SELECT " + CLOSED_COLUMNS
+                        + " FROM pending_edit WHERE finding_key = ? AND state <> 'PENDING'"
+                        + " ORDER BY closed_at DESC, id DESC")
+                .param(finding.value())
+                .query((rs, row) -> closedEdit(rs))
+                .list();
+    }
+
+    private static ClosedEdit closedEdit(ResultSet rs) throws SQLException {
+        return new ClosedEdit(
+                edit(rs),
+                EditState.valueOf(rs.getString("state")),
+                Optional.ofNullable(rs.getString("closed_by")).orElse(""),
+                Optional.ofNullable(rs.getString("closed_at"))
+                        .map(Instant::parse)
+                        .orElse(Instant.EPOCH),
+                Optional.ofNullable(rs.getString("exported_by_job")).map(JobId::of),
+                Optional.ofNullable(rs.getString("closed_reason")));
     }
 
     private static PendingEdit edit(ResultSet rs) throws SQLException {

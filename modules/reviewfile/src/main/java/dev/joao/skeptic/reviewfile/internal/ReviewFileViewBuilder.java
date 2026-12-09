@@ -116,10 +116,17 @@ public final class ReviewFileViewBuilder {
                 return now;
             }
         }
+        // Only rows newer than the line count. Entries are newest first, so those above the entry that wrote the line,
+        // the same day's included (F13-7). With no such entry found, those of a later day
+        Severity onLine = now;
+        int wroteAt = since.flatMap(day -> writer(f, onLine, day, newestFirst)).orElse(-1);
         List<LogEntry> oldestFirst = new ArrayList<>(newestFirst);
         Collections.reverse(oldestFirst);
-        for (LogEntry entry : oldestFirst) {
-            if (since.isPresent() && !entry.date().isAfter(since.get())) {
+        for (int i = 0; i < oldestFirst.size(); i++) {
+            LogEntry entry = oldestFirst.get(i);
+            int position = newestFirst.size() - 1 - i;
+            if (since.isPresent()
+                    && (wroteAt >= 0 ? position >= wroteAt : !entry.date().isAfter(since.get()))) {
                 continue;
             }
             for (DispositionRow row : entry.dispositions()) {
@@ -139,6 +146,28 @@ public final class ReviewFileViewBuilder {
             }
         }
         return now;
+    }
+
+    /**
+     * The position in {@code newestFirst} of the entry that wrote the finding's {@code Severity} line: the newest entry
+     * of the line's day with a row for the finding that changes its severity to the one the line states.
+     */
+    private static Optional<Integer> writer(Finding f, Severity stated, LocalDate day, List<LogEntry> newestFirst) {
+        for (int i = 0; i < newestFirst.size(); i++) {
+            LogEntry entry = newestFirst.get(i);
+            if (!entry.date().equals(day)) {
+                continue;
+            }
+            for (DispositionRow row : entry.dispositions()) {
+                Matcher m = LOGGED_CHANGE.matcher(row.rationale());
+                if (row.id().equals(f.id())
+                        && m.lookingAt()
+                        && severityNamed(m.group(2)).equals(Optional.of(stated))) {
+                    return Optional.of(i);
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<Severity> severityNamed(String word) {

@@ -123,4 +123,43 @@ class EditChecksTest {
                         .list())
                 .isEqualTo(List.of("VOIDED human 1"));
     }
+
+    @Test
+    void anAgentDecidesAFindingTheReviewerOnlyRetitledOrReweighted() {
+        // F13-6: the review job exported a retitle of 301-W1 and a severity change of 301-W2, which decide nothing,
+        // then the review found both fixed
+        f = new ExportFixture(dir);
+        recorded(f.edits.editText(
+                f.key("301-W1"),
+                new EditPayload.Text(
+                        Optional.of("Cache entries never expire"),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty()),
+                "joao"));
+        recorded(f.edits.changeSeverity(f.key("301-W2"), Severity.BLOCKER, "joao"));
+        JobId review = f.job();
+        assertThat(f.exporter(new DocumentedRulesLint()).export(ExportRequest.humanPass(PR, f.reviewFile, review)))
+                .isInstanceOf(ExportResult.Exported.class);
+        var store = FindingsModule.store(f.db.dataSource(), f.git, f.git, f.ids);
+        FindingFileId w1 = FindingFileId.parse("301-W1").orElseThrow();
+        FindingFileId w2 = FindingFileId.parse("301-W2").orElseThrow();
+        ReviewScope scope = new ReviewScope(review, PR, f.head(), f.head(), Set.of(w1, w2));
+
+        SubmissionResult retitled =
+                store.submissions().submitDisposition(scope, new DispositionSubmission(w1, Disposition.FIXED, "fixed"));
+        SubmissionResult reweighted =
+                store.submissions().submitDisposition(scope, new DispositionSubmission(w2, Disposition.FIXED, "fixed"));
+
+        assertThat(retitled).isInstanceOf(SubmissionResult.Accepted.class);
+        assertThat(reweighted).isInstanceOf(SubmissionResult.Accepted.class);
+        assertThat(f.jdbc()
+                        .sql("SELECT file_id || ' ' || disposition || ' ' || COALESCE(by, 'agent') FROM disposition"
+                                + " WHERE job_id = ? ORDER BY file_id")
+                        .param(review.value())
+                        .query(String.class)
+                        .list())
+                .isEqualTo(List.of("301-W1 FIXED agent", "301-W2 FIXED agent"));
+    }
 }

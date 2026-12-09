@@ -114,7 +114,8 @@ class StaleEditTest {
                 .containsExactly(voided.id());
         assertThat(column(voided, "state")).isEqualTo("REPLACED");
         assertThat(f.fileText()).isEqualTo(before);
-        assertThat(rules.seen).isEmpty();
+        // The file as it is was linted before anything lapsed (F13-1), and nothing was exported
+        assertThat(rules.seen).containsExactly(before);
     }
 
     @Test
@@ -135,5 +136,136 @@ class StaleEditTest {
         assertThat(column(severity, "state")).isEqualTo("PENDING");
         FindingKey w1 = f.key("301-W1");
         assertThat(f.edits.pending(w1)).containsExactly(severity);
+    }
+
+    /** The edits of 301-W1, 301-W2 and 301-S1, made before the file was cut. */
+    private java.util.List<PendingEdit> threeEdits() {
+        return java.util.List.of(
+                recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao")),
+                recorded(f.edits.voidFinding(f.key("301-W2"), "Not a problem", "joao")),
+                recorded(f.edits.changeSeverity(f.key("301-S1"), Severity.WARNING, "joao")));
+    }
+
+    private void assertAllPending(java.util.List<PendingEdit> made) {
+        assertThat(f.edits.pending(PR)).containsExactlyElementsOf(made);
+        for (PendingEdit e : made) {
+            assertThat(column(e, "state")).isEqualTo("PENDING");
+        }
+    }
+
+    @Test
+    void anEmptyFileLapsesNothing() throws IOException {
+        f = new ExportFixture(dir);
+        var made = threeEdits();
+        Files.writeString(f.reviewFile, "");
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result)
+                .isNotInstanceOf(ExportResult.NothingPending.class)
+                .isNotInstanceOf(ExportResult.Exported.class);
+        assertAllPending(made);
+        assertThat(f.fileText()).isEmpty();
+    }
+
+    @Test
+    void aFileCutAfterTheFindingsHeadingLapsesNothing() throws IOException {
+        f = new ExportFixture(dir);
+        var made = threeEdits();
+        String text = f.fixtureText();
+        Files.writeString(f.reviewFile, text.substring(0, text.indexOf("## Findings") + "## Findings\n".length()));
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result)
+                .isNotInstanceOf(ExportResult.NothingPending.class)
+                .isNotInstanceOf(ExportResult.Exported.class);
+        assertAllPending(made);
+    }
+
+    @Test
+    void aFileCutBeforeW2IsReadOnlyAndLapsesNothing() throws IOException {
+        f = new ExportFixture(dir);
+        var made = threeEdits();
+        String text = f.fixtureText();
+        Files.writeString(f.reviewFile, text.substring(0, text.indexOf("##### 301-W2")));
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.ReadOnly.class);
+        assertAllPending(made);
+    }
+
+    @Test
+    void aFindingMissingFromALintingFileLapsesOnlyWhenItsNewestLogRowClosesIt() throws IOException {
+        f = new ExportFixture(dir);
+        var made = threeEdits();
+        // 301-W2 left the Findings section, but the newest row still has it Open: nothing closed it
+        Files.writeString(f.reviewFile, f.fixtureText().replaceAll("(?s)##### 301-W2.*?(?=#### Suggestions)", ""));
+        ExportLint lenient = (file, pr, skill, previous) -> dev.joao.skeptic.reviewfile.lint.LintResult.passed("ok");
+
+        ExportResult result = f.exporter(lenient).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.Refused.class);
+        assertAllPending(made);
+    }
+
+    @Test
+    void aFileThatFailsTheLintAsItIsLapsesNothingEvenWhenTheLogClosesTheFinding() throws IOException {
+        f = new ExportFixture(dir);
+        PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-W2"), "Not a problem", "joao"));
+        reReviewFixesW2(false);
+        ExportLint failsAsItIs = (file, pr, skill, previous) -> previous.isEmpty()
+                ? dev.joao.skeptic.reviewfile.lint.LintResult.failed(
+                        java.util.List.of(dev.joao.skeptic.reviewfile.lint.LintViolation.of("R030", 1, "cut")), "no")
+                : dev.joao.skeptic.reviewfile.lint.LintResult.passed("ok");
+
+        ExportResult result = f.exporter(failsAsItIs).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.ReadOnly.class);
+        assertThat(column(voided, "state")).isEqualTo("PENDING");
+    }
+
+    @Test
+    void aPrsClosedEditsAreListedWithTheirReasonAndWhenNewestFirst() throws IOException {
+        f = new ExportFixture(dir);
+        PendingEdit undone = recorded(f.edits.changeSeverity(f.key("301-S1"), Severity.WARNING, "joao"));
+        f.clock.advance(java.time.Duration.ofMinutes(1));
+        f.edits.undo(undone.id(), "maria");
+        PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-W2"), "Not a problem", "joao"));
+        PendingEdit severity = recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao"));
+        reReviewFixesW2(true);
+        f.clock.advance(java.time.Duration.ofMinutes(1));
+        var job = f.job();
+        f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, job));
+
+        var closed = f.edits.closed(PR);
+
+        assertThat(closed)
+                .extracting(c -> c.edit().id())
+                .containsExactlyInAnyOrder(undone.id(), voided.id(), severity.id());
+        assertThat(closed.getLast().edit()).isEqualTo(undone);
+        assertThat(closed.getLast().state()).isEqualTo(dev.joao.skeptic.findings.edits.EditState.UNDONE);
+        assertThat(closed.getLast().closedBy()).isEqualTo("maria");
+        assertThat(closed.getLast().closedAt()).isEqualTo(java.time.Instant.parse("2026-03-10T10:01:00Z"));
+        assertThat(closed.getLast().reason()).isEmpty();
+        assertThat(closed.getLast().exportedBy()).isEmpty();
+        var lapsed = closed.stream()
+                .filter(c -> c.edit().id().equals(voided.id()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(lapsed.state()).isEqualTo(dev.joao.skeptic.findings.edits.EditState.REPLACED);
+        assertThat(lapsed.reason()).hasValueSatisfying(r -> assertThat(r).contains("301-W2", "Fixed"));
+        assertThat(lapsed.closedBy()).isEqualTo(job.value());
+        assertThat(lapsed.closedAt()).isEqualTo(java.time.Instant.parse("2026-03-10T10:02:00Z"));
+        assertThat(lapsed.exportedBy()).isEmpty();
+        var exported = closed.stream()
+                .filter(c -> c.edit().id().equals(severity.id()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(exported.state()).isEqualTo(dev.joao.skeptic.findings.edits.EditState.EXPORTED);
+        assertThat(exported.exportedBy()).contains(job);
+        assertThat(f.edits.closed(f.key("301-W2"))).containsExactly(lapsed);
+        assertThat(f.edits.closed(dev.joao.skeptic.core.model.PrNumber.of(302))).isEmpty();
     }
 }

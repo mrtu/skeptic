@@ -154,4 +154,30 @@ class FieldEditorTest {
 
         assertThat(result.reasons()).containsExactly("no finding 501-W1 in the Findings section");
     }
+
+    @Test
+    void aMiddleDotInAValueIsNotAFieldSeparatorUnlessAFieldMarkerFollowsIt() {
+        // F13-8: the agent wrote a middle dot inside What, and the user replaced the whole value
+        String withDot = FILE.replace(
+                "- **What:** First line of what\n  continues here\n  and here",
+                "- **What:** Entries stay · even after a config push.");
+
+        ReviewFile edited = applied(FieldEditor.replace(
+                parse(withDot), N1, Optional.empty(), Map.of("What", "Entries are never evicted.")));
+
+        assertThat(text(edited))
+                .contains("- **What:** Entries are never evicted.\n- **Rule:** Naming")
+                .doesNotContain("even after a config push");
+    }
+
+    @Test
+    void aMiddleDotFollowedByAFieldMarkerStillEndsTheField() {
+        String sharing = FILE.replace(
+                "- **Raised:** 2026-03-01 · **Status:** Open", "- **Raised:** 2026 · 03 · **Status:** Open");
+
+        ReviewFile edited =
+                applied(FieldEditor.replace(parse(sharing), N1, Optional.empty(), Map.of("Raised", "2026-03-02")));
+
+        assertThat(text(edited)).contains("- **Raised:** 2026-03-02 · **Status:** Open\n");
+    }
 }

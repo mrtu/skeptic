@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.findings.Promoter;
+import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
@@ -31,6 +32,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -110,28 +112,65 @@ public final class ExporterImpl implements Exporter {
             return read.refused().get();
         }
         Read file = read.read().orElseThrow();
-        // An earlier export that promoted this very file and died before its commit is completed, not redone (E-5)
-        Optional<ExportResult> recovered = recover(request, file, pending, subjects);
+        // An earlier export that promoted this very file and died before its commit is completed, not redone (E-5).
+        // The edits made since are exported on top of it (F13-3)
+        Optional<ExportResult.Exported> recovered = recover(request, file);
         if (recovered.isPresent()) {
-            return recovered.get();
+            List<PendingEdit> left = edits.pending(pr);
+            if (left.isEmpty()) {
+                return recovered.get();
+            }
+            return after(recovered.get(), exportRead(request, file, left, subjects(left)));
         }
-        // Edits of findings the file has closed lapse, whatever the rest of the export does (W-2)
+        return exportRead(request, file, pending, subjects);
+    }
+
+    /**
+     * What the export of the edits left by a completed attempt adds to it. A refusal or a failure is returned as it
+     * is: the attempt's edits are recorded exported either way.
+     */
+    private static ExportResult after(ExportResult.Exported recovered, ExportResult rest) {
+        return switch (rest) {
+            case ExportResult.Exported e -> {
+                Map<FindingKey, FindingFileId> ids = new LinkedHashMap<>(recovered.newIds());
+                ids.putAll(e.newIds());
+                yield new ExportResult.Exported(
+                        Stream.concat(recovered.edits().stream(), e.edits().stream())
+                                .toList(),
+                        ids,
+                        e.lapsed());
+            }
+            case ExportResult.NothingPending n ->
+                new ExportResult.Exported(recovered.edits(), recovered.newIds(), n.lapsed());
+            default -> rest;
+        };
+    }
+
+    private ExportResult exportRead(
+            ExportRequest request, Read file, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
+        PrNumber pr = request.pr();
+        // Edits of findings the file has closed lapse, whatever the rest of the export does (W-2), but only once the
+        // file as it is lints: a file cut short or half written closes nothing (F13-1)
         List<ExportResult.Lapsed> lapsed = ExportPass.lapsed(file.file(), pending, subjects);
-        if (!lapsed.isEmpty()) {
-            lapse(lapsed, request);
-            Set<EditId> gone = lapsed.stream().map(ExportResult.Lapsed::edit).collect(Collectors.toSet());
-            pending = pending.stream().filter(e -> !gone.contains(e.id())).toList();
-        }
+        Set<EditId> gone = lapsed.stream().map(ExportResult.Lapsed::edit).collect(Collectors.toSet());
+        List<PendingEdit> rest =
+                pending.stream().filter(e -> !gone.contains(e.id())).toList();
         LocalDate today = LocalDate.now(clock);
-        ExportPass.Outcome outcome = ExportPass.build(file.file(), pending, subjects, today, request.kind());
-        if (outcome instanceof ExportPass.Nothing(int waiting)) {
-            return new ExportResult.NothingPending(waiting, lapsed);
+        ExportPass.Outcome outcome = ExportPass.build(file.file(), rest, subjects, today, request.kind());
+        if (lapsed.isEmpty() && outcome instanceof ExportPass.Nothing(int waiting)) {
+            return new ExportResult.NothingPending(waiting);
         }
         Path dir = tempDir();
         try {
             Optional<ExportResult> refused = lintAsItIs(pr, file, dir);
             if (refused.isPresent()) {
                 return refused.get();
+            }
+            if (!lapsed.isEmpty()) {
+                lapse(lapsed, request);
+            }
+            if (outcome instanceof ExportPass.Nothing(int waiting)) {
+                return new ExportResult.NothingPending(waiting, lapsed);
             }
             if (outcome instanceof ExportPass.Refused(List<String> reasons)) {
                 return new ExportResult.Refused(reasons);
@@ -205,24 +244,21 @@ public final class ExporterImpl implements Exporter {
 
     /** Marks the built edits exported by the request's job and stores what they changed. Runs in a transaction. */
     private void markAndStore(ExportRequest request, ExportPass.Built built) {
-        String now = clock.instant().toString();
         int marked = 0;
         for (EditId id : built.applied()) {
-            marked += jdbc.sql("""
-                            UPDATE pending_edit SET state = 'EXPORTED', exported_by_job = ?, closed_by = ?,
-                                closed_at = ?
-                            WHERE id = ? AND state = 'PENDING'
-                            """)
-                    .param(request.job().value())
-                    .param(request.job().value())
-                    .param(now)
-                    .param(id.value())
-                    .update();
+            if (markExported(request, id)) {
+                marked++;
+            }
         }
         if (marked != built.applied().size()) {
             throw new Abort(new ExportResult.Refused(
                     List.of("an edit was undone while the export ran, so nothing was written: export again")));
         }
+        storeChanges(request, built);
+    }
+
+    /** Stores what the built file changed for its findings. Runs in a transaction. */
+    private void storeChanges(ExportRequest request, ExportPass.Built built) {
         for (ExportPass.Change c : built.changes()) {
             store(request, c);
         }
@@ -271,12 +307,13 @@ public final class ExporterImpl implements Exporter {
     private record Attempt(JobId job, String stagedSha256, byte[] previous, Set<String> editIds) {}
 
     /**
-     * Completes an export that promoted the file now on disk and died before its store was committed (E-5): the
-     * edits it wrote are marked exported by its job and their changes stored, built again from the file it read. An
-     * attempt whose file is not the one on disk never promoted, and is dropped.
+     * Completes an export that promoted the file now on disk and died before its store was committed (E-5): its
+     * edits still pending are marked exported by its job, and what it changed is stored, built again from the file it
+     * read with every edit it wrote, whatever became of them since (F13-3: an edit replaced or undone after the crash
+     * is in the file all the same). An attempt whose hash is on disk is never abandoned. One whose file is not the one
+     * on disk never promoted, and is dropped.
      */
-    private Optional<ExportResult> recover(
-            ExportRequest request, Read file, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
+    private Optional<ExportResult.Exported> recover(ExportRequest request, Read file) {
         List<Attempt> staged = jdbc.sql("""
                         SELECT job_id, staged_sha256, previous, edit_ids FROM export_attempt
                         WHERE pr_number = ? AND state = 'STAGED' ORDER BY job_id DESC
@@ -289,44 +326,62 @@ public final class ExporterImpl implements Exporter {
                         Set.of(rs.getString("edit_ids").split(","))))
                 .list();
         String onDisk = sha256(file.bytes());
-        Optional<ExportResult> done = Optional.empty();
+        Optional<ExportResult.Exported> done = Optional.empty();
         for (Attempt a : staged) {
             if (done.isEmpty() && a.stagedSha256().equals(onDisk)) {
-                done = complete(request, a, pending, subjects);
-            }
-            if (done.isEmpty()) {
+                done = Optional.of(complete(request, a));
+            } else {
                 attemptState(a.job(), "ABANDONED");
             }
         }
         return done;
     }
 
-    private Optional<ExportResult> complete(
-            ExportRequest request, Attempt a, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
-        Optional<ReviewFile> previous =
-                ReviewFileParser.create().parse(a.previous()).file();
-        List<PendingEdit> written = pending.stream()
+    private ExportResult.Exported complete(ExportRequest request, Attempt a) {
+        List<PendingEdit> written = Stream.concat(
+                        edits.pending(request.pr()).stream(),
+                        edits.closed(request.pr()).stream().map(ClosedEdit::edit))
                 .filter(e -> a.editIds().contains(e.id().value()))
+                .sorted(Comparator.comparing(e -> e.id().value()))
                 .toList();
-        if (previous.isEmpty() || written.size() != a.editIds().size()) {
-            return Optional.empty();
-        }
-        ExportPass.Outcome rebuilt =
-                ExportPass.build(previous.get(), written, subjects, LocalDate.now(clock), request.kind());
-        if (!(rebuilt instanceof ExportPass.Built built)
-                || built.applied().size() != a.editIds().size()) {
-            return Optional.empty();
-        }
+        Optional<ExportPass.Built> rebuilt = ReviewFileParser.create()
+                .parse(a.previous())
+                .file()
+                .map(previous ->
+                        ExportPass.build(previous, written, subjects(written), LocalDate.now(clock), request.kind()))
+                .filter(ExportPass.Built.class::isInstance)
+                .map(ExportPass.Built.class::cast);
         ExportRequest as = new ExportRequest(request.pr(), request.reviewFile(), a.job(), request.kind());
-        try {
-            return Optional.ofNullable(tx.execute(status -> {
-                markAndStore(as, built);
-                attemptState(a.job(), "DONE");
-                return new ExportResult.Exported(built.applied(), built.newIds());
-            }));
-        } catch (Abort abort) {
-            return Optional.empty();
+        ExportResult.Exported done = tx.execute(status -> {
+            List<EditId> marked = new ArrayList<>();
+            for (PendingEdit e : written) {
+                if (markExported(as, e.id())) {
+                    marked.add(e.id());
+                }
+            }
+            rebuilt.ifPresent(built -> storeChanges(as, built));
+            attemptState(a.job(), "DONE");
+            return new ExportResult.Exported(
+                    marked, rebuilt.map(ExportPass.Built::newIds).orElse(Map.of()));
+        });
+        if (done == null) {
+            throw new IllegalStateException("the recovery transaction returned nothing");
         }
+        return done;
+    }
+
+    /** Marks one edit exported by the request's job, if it is still pending. */
+    private boolean markExported(ExportRequest request, EditId id) {
+        return jdbc.sql("""
+                        UPDATE pending_edit SET state = 'EXPORTED', exported_by_job = ?, closed_by = ?, closed_at = ?
+                        WHERE id = ? AND state = 'PENDING'
+                        """)
+                        .param(request.job().value())
+                        .param(request.job().value())
+                        .param(clock.instant().toString())
+                        .param(id.value())
+                        .update()
+                == 1;
     }
 
     private static String sha256(byte[] bytes) {

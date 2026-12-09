@@ -22,7 +22,8 @@ import java.util.regex.Pattern;
  * operation, so this one works on the parsed blocks: it rewrites the block's text, then parses the whole file again, so
  * the result carries the parsed fields a fresh parse of the written file would. Every other block is unchanged.
  *
- * <p>A field's value runs from its {@code **Field:**} marker to the next {@code ·} or the end of the line. When it runs
+ * <p>A field's value runs from its {@code **Field:**} marker to the next {@code ·} that another field's marker follows
+ * (a {@code ·} inside the value is text, F13-8), or the end of the line. When it runs
  * to the end of the line, the lines that continue it (not blank, not another field, not a heading) go too, up to a code
  * fence: a fence and the lines of a fenced block are never removed or read as fields (wave M2b review, E-1). A field
  * the block lacks is added as a new {@code - **Field:**} line after the last field line.
@@ -31,6 +32,9 @@ final class FieldEditor {
     private static final Pattern HEADING = Pattern.compile("^(#{1,6}[ \\t]*\\S+[ \\t]*[-–—][ \\t]*)(.*)$");
     private static final Pattern FIELD_LINE = Pattern.compile("^[ \\t]*[-*][ \\t]+\\*\\*[A-Za-z][A-Za-z ]*:?\\*\\*.*$");
     private static final Pattern FENCE = Pattern.compile("[ \\t]*(?:```|~~~)");
+    /** A middle dot that ends a field: another field's marker follows it on the line. */
+    private static final Pattern SEPARATOR = Pattern.compile("·[ \\t]*\\*\\*[A-Za-z][A-Za-z ]*:\\*\\*");
+
     private static final ReviewFileWriter WRITER = ReviewFileWriter.create();
 
     private FieldEditor() {}
@@ -92,7 +96,9 @@ final class FieldEditor {
                 continue;
             }
             int start = at + marker.length();
-            int separator = line.indexOf('·', start);
+            // A middle dot inside the value is text: only one followed by another field's marker ends the field (F13-8)
+            Matcher next = SEPARATOR.matcher(line);
+            int separator = next.find(start) ? next.start() : -1;
             if (separator >= 0) {
                 lines.set(i, line.substring(0, start) + " " + value + " " + line.substring(separator));
                 return;

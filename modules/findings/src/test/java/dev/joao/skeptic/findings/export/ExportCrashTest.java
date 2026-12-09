@@ -107,4 +107,78 @@ class ExportCrashTest {
                         .single())
                 .isEqualTo(second.value());
     }
+
+    private String attempt(JobId job) {
+        return f.jdbc()
+                .sql("SELECT state FROM export_attempt WHERE job_id = ?")
+                .param(job.value())
+                .query(String.class)
+                .single();
+    }
+
+    private String exportedBy(PendingEdit edit) {
+        return f.jdbc()
+                .sql("SELECT exported_by_job FROM pending_edit WHERE id = ?")
+                .param(edit.id().value())
+                .query(String.class)
+                .single();
+    }
+
+    @Test
+    void anEditChangedAfterTheCrashIsExportedOnTopOfTheCompletedAttemptAndNothingIsWrittenTwice() {
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        PendingEdit severity = recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.BLOCKER, "joao"));
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        assertThat(f.fileText())
+                .contains("##### 301-W4 - Loader reads twice")
+                .contains("Severity changed from Warning to Blocker");
+        // Both edits still show as pending, so the user changes the severity again
+        PendingEdit again = recorded(f.edits.changeSeverity(f.key("301-W1"), Severity.NIT, "joao"));
+        assertThat(state(severity)).isEqualTo("REPLACED");
+
+        JobId second = f.job();
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, second));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(((ExportResult.Exported) result).edits()).contains(add.id(), again.id());
+        assertThat(f.fileText())
+                .containsOnlyOnce("Loader reads twice")
+                .doesNotContain("301-W5")
+                .containsOnlyOnce("Severity changed from Warning to Blocker")
+                .contains("Severity changed from Blocker to Nit");
+        assertThat(attempt(first)).isEqualTo("DONE");
+        assertThat(state(add)).isEqualTo("EXPORTED");
+        assertThat(exportedBy(add)).isEqualTo(first.value());
+        assertThat(state(again)).isEqualTo("EXPORTED");
+        assertThat(exportedBy(again)).isEqualTo(second.value());
+        assertThat(f.column(add.finding(), "file_id")).contains("301-W4");
+        assertThat(f.column(f.key("301-W1"), "current_severity")).contains("NIT");
+        assertThat(f.edits.pending(PR)).isEmpty();
+    }
+
+    @Test
+    void anAttemptWhoseEditWasUndoneAfterTheCrashIsStillCompletedNotAbandoned() {
+        f = new ExportFixture(dir);
+        PendingEdit add = f.add(Severity.WARNING, "Loader reads twice");
+        PendingEdit voided = recorded(f.edits.voidFinding(f.key("301-S1"), "Strings are fine", "joao"));
+        JobId first = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, first)))
+                .hasMessageContaining("killed");
+        String promoted = f.fileText();
+        f.edits.undo(voided.id(), "joao");
+
+        ExportResult result = f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, f.job()));
+
+        assertThat(result).isInstanceOf(ExportResult.Exported.class);
+        assertThat(f.fileText()).isEqualTo(promoted);
+        assertThat(attempt(first)).isEqualTo("DONE");
+        assertThat(exportedBy(add)).isEqualTo(first.value());
+        assertThat(f.column(f.key("301-S1"), "status")).contains("VOIDED");
+        assertThat(f.edits.pending(PR)).isEmpty();
+    }
 }

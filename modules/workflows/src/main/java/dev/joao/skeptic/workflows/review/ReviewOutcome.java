@@ -13,14 +13,29 @@ import java.util.Optional;
  *     the runner's code ({@code MCP_NOT_CONNECTED}, {@code SANDBOX_INACTIVE}...). Empty on success
  * @param reason a message for the user, cut to {@link #REASON_LIMIT} characters: it reaches the job's error column
  *     and the event stream. Empty on success
+ * @param export how the review's own export of the pending edits ended (DESIGN §7.8 step 2), as its
+ *     {@code export-outcome} event says, or why it was skipped: the {@code review-outcome} event carries it, so the
+ *     job's outcome names an edit that lapsed in it (wave M2c review, F13-2). Empty when no export was tried
  */
-public record ReviewOutcome(JobStatus status, Optional<String> reasonCode, Optional<String> reason) {
+public record ReviewOutcome(
+        JobStatus status, Optional<String> reasonCode, Optional<String> reason, Optional<String> export) {
 
     /** The longest reason kept. Lint output and parse problems can be megabytes. */
     public static final int REASON_LIMIT = 2 * 1024;
 
     public ReviewOutcome {
         reason = reason.map(r -> cut(r, REASON_LIMIT));
+        export = export.map(e -> cut(e, REASON_LIMIT));
+    }
+
+    /** An outcome with no export. */
+    public ReviewOutcome(JobStatus status, Optional<String> reasonCode, Optional<String> reason) {
+        this(status, reasonCode, reason, Optional.empty());
+    }
+
+    /** This outcome, carrying how the review's export ended. */
+    public ReviewOutcome withExport(Optional<String> export) {
+        return new ReviewOutcome(status, reasonCode, reason, export);
     }
 
     public static ReviewOutcome succeeded() {
@@ -36,10 +51,15 @@ public record ReviewOutcome(JobStatus status, Optional<String> reasonCode, Optio
         return reasonCode.map(c -> c + ": " + reason.orElse("")).orElse(describe());
     }
 
-    /** For example {@code needs-attention: HEAD_MISMATCH: ...}, the text of the {@code review-outcome} event. */
+    /**
+     * For example {@code needs-attention: HEAD_MISMATCH: ...}, the text of the {@code review-outcome} event, then
+     * {@code | export before the review: succeeded: EXPORTED: ...} when the review exported first.
+     */
     public String describe() {
         String name = status.name().toLowerCase(Locale.ROOT).replace('_', '-');
-        return reasonCode.map(c -> name + ": " + c + ": " + reason.orElse("")).orElse(name);
+        String own =
+                reasonCode.map(c -> name + ": " + c + ": " + reason.orElse("")).orElse(name);
+        return own + export.map(e -> " | export before the review: " + e).orElse("");
     }
 
     /** {@code text} if it has at most {@code limit} characters, else its start and a note of how much was cut. */

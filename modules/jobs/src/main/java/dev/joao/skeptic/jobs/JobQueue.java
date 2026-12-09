@@ -58,6 +58,33 @@ public interface JobQueue extends AutoCloseable {
      */
     boolean resume(JobId id);
 
+    /** The code a dismissed job's error starts with. */
+    String DISMISSED = "DISMISSED";
+
+    /**
+     * Dismisses a stopped job, {@code BUDGET_EXCEEDED} or {@code INTERRUPTED}, so it can no longer be resumed (wave
+     * M2c review, F13-5): it ends {@code CANCELLED} with the error {@code DISMISSED: <reason>} and a {@code dismissed}
+     * event, and its handler's {@link JobHandler#abandoned} cleans up what the stopped attempt left, as for a job
+     * cancelled while queued. Refused while the job's handler still runs.
+     *
+     * @return true if the job was dismissed, false if it was unknown, not stopped or running again
+     */
+    default boolean dismiss(JobId id, String reason) {
+        throw new UnsupportedOperationException("this queue does not dismiss jobs");
+    }
+
+    /**
+     * Settles the status of a job that ended, when what happened after its end decides it (wave 4 review, F9-3): a
+     * review whose promoted file was merged at the next start succeeded after all. Only from an ended status to an
+     * ended status, with a {@code settled} event that names both, and {@code reason} as the job's error. Refused while
+     * the job's handler still runs.
+     *
+     * @return true if the job's status was settled, false if it was unknown, not ended or {@code to} is not an ending
+     */
+    default boolean settle(JobId id, dev.joao.skeptic.core.job.JobStatus to, String reason) {
+        throw new UnsupportedOperationException("this queue does not settle jobs");
+    }
+
     /** The job's recorded stage results, in the order they were recorded. Empty for an unknown job. */
     List<StageResult> stages(JobId id);
 

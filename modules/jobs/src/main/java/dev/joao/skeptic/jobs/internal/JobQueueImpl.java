@@ -362,6 +362,82 @@ public final class JobQueueImpl implements JobQueue {
         }
     }
 
+    @Override
+    public boolean dismiss(JobId id, String reason) {
+        queueLock.lock();
+        try {
+            Optional<Job> job = findById(id);
+            if (job.isEmpty()
+                    || (job.get().status() != JobStatus.BUDGET_EXCEEDED
+                            && job.get().status() != JobStatus.INTERRUPTED)
+                    || runningContexts.containsKey(id)) {
+                return false;
+            }
+            if (!replaceEnded(
+                    id,
+                    job.get().status(),
+                    JobStatus.CANCELLED,
+                    DISMISSED + ": " + reason,
+                    "dismissed",
+                    "Job dismissed, it can no longer be resumed: " + reason)) {
+                return false;
+            }
+            log.info("Dismissed job {}", id);
+        } finally {
+            queueLock.unlock();
+        }
+        abandoned(id);
+        return true;
+    }
+
+    @Override
+    public boolean settle(JobId id, JobStatus to, String reason) {
+        if (!to.isTerminal()) {
+            return false;
+        }
+        queueLock.lock();
+        try {
+            Optional<Job> job = findById(id);
+            if (job.isEmpty() || !job.get().status().isTerminal() || runningContexts.containsKey(id)) {
+                return false;
+            }
+            JobStatus from = job.get().status();
+            boolean settled = replaceEnded(
+                    id,
+                    from,
+                    to,
+                    reason,
+                    "settled",
+                    "Job settled from " + JobOutcome.eventType(from) + " to " + JobOutcome.eventType(to) + ": "
+                            + reason);
+            if (settled) {
+                log.info("Settled job {} from {} to {}", id, from, to);
+            }
+            return settled;
+        } finally {
+            queueLock.unlock();
+        }
+    }
+
+    /** Replaces the ended status {@code from} with {@code to}, keeping when it ended, and stores the event. */
+    private boolean replaceEnded(
+            JobId id, JobStatus from, JobStatus to, String error, String eventType, String summary) {
+        Boolean changed = transactions.execute(status -> {
+            int updated = jdbc.sql("UPDATE job SET status = ?, error = ? WHERE id = ? AND status = ?")
+                    .param(to.name())
+                    .param(error)
+                    .param(id.value())
+                    .param(from.name())
+                    .update();
+            if (updated == 0) {
+                return false;
+            }
+            events.emit(id, eventType, summary);
+            return true;
+        });
+        return Boolean.TRUE.equals(changed);
+    }
+
     /** A budget-exceeded job, or an AI job interrupted by a shutdown: its session can be resumed (DESIGN §5.5). */
     private static boolean resumable(Job job) {
         return job.status() == JobStatus.BUDGET_EXCEEDED

@@ -179,6 +179,33 @@ class ExportGateTest {
     }
 
     @Test
+    void aRunWhosePromotedFileWasSupersededIsNotResumable() throws Exception {
+        // A row the start-up marked superseded before it also ended the run: still INTERRUPTED
+        JobId superseded = h.stoppedReview(JobStatus.INTERRUPTED);
+        h.db.jdbc()
+                .sql("UPDATE review_run SET reason_code = 'PROMOTED_FILE_CHANGED', superseded_at = ? WHERE job_id = ?")
+                .param(h.clock.instant().toString())
+                .param(superseded.value())
+                .update();
+
+        assertThat(ResumableReviews.of(h.reviewRuns(), id -> java.util.Optional.ofNullable(h.jobs.get(id)))
+                        .of(PR))
+                .isEmpty();
+    }
+
+    @Test
+    void theRefusalNamesTheWaysOnADismissIncluded() throws IOException {
+        JobId stopped = h.stoppedReview(JobStatus.BUDGET_EXCEEDED);
+
+        assertThat(ResumableReviews.of(h.reviewRuns(), id -> java.util.Optional.ofNullable(h.jobs.get(id)))
+                        .of(PR))
+                .hasValueSatisfying(r -> assertThat(r.reason())
+                        .contains(stopped.value())
+                        .contains("Resume that review")
+                        .contains("dismiss it"));
+    }
+
+    @Test
     void aLapsedEditIsNamedInTheOutcome() throws Exception {
         // W-2: the review removed 101-W1 since the user changed its severity
         h.severityOfW1();

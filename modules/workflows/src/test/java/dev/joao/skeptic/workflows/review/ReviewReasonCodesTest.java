@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.job.JobStatus;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -284,6 +285,61 @@ class ReviewReasonCodesTest {
         assertThat(outcome.reasonCode()).contains("PREVIOUS_CHANGED");
         assertThat(h.calls()).hasSize(1);
         assertThat(h.target()).hasBinaryContent(scenarioReview("success"));
+    }
+
+    @Test
+    void aResumeOverAReviewFileThatChangedOnDiskEndsFailedBeforeClaudeStarts() throws Exception {
+        // Wave M2c review, F13-5: a later review's export wrote the user's edits into the file meanwhile
+        Files.write(h.target(), scenarioReview("success"));
+        h.scenario("budget-exceeded");
+        h.resumeScenario("resume");
+        JobId job = h.job();
+        ReviewHandler handler = h.handler();
+        assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+        Files.writeString(h.target(), "exported by another review\n");
+
+        ReviewOutcome outcome = handler.review(job, new ReviewContext());
+
+        assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(outcome.reasonCode()).contains("REVIEW_FILE_CHANGED");
+        assertThat(outcome.reason())
+                .hasValueSatisfying(r -> assertThat(r).contains(h.target().toString()));
+        assertThat(h.calls()).as("claude was not started again").hasSize(1);
+        assertThat(h.target()).hasContent("exported by another review\n");
+        // The run ended for good, so nothing offers it for a resume again
+        assertThat(h.runs.find(job).orElseThrow().status()).isEqualTo(JobStatus.FAILED);
+    }
+
+    @Test
+    void aResumeOfARunThatHadNoReviewFileEndsFailedWhenOneAppeared() throws Exception {
+        h.scenario("budget-exceeded");
+        h.resumeScenario("resume");
+        JobId job = h.job();
+        ReviewHandler handler = h.handler();
+        assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+        Files.createDirectories(h.target().getParent());
+        Files.write(h.target(), scenarioReview("success"));
+
+        ReviewOutcome outcome = handler.review(job, new ReviewContext());
+
+        assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(outcome.reasonCode()).contains("REVIEW_FILE_CHANGED");
+        assertThat(h.calls()).hasSize(1);
+    }
+
+    @Test
+    void aResumeOverTheFileItReadGoesOn() throws Exception {
+        Files.write(h.target(), scenarioReview("success"));
+        h.scenario("budget-exceeded");
+        h.resumeScenario("resume");
+        JobId job = h.job();
+        ReviewHandler handler = h.handler();
+        assertThat(handler.review(job, new ReviewContext()).status()).isEqualTo(JobStatus.BUDGET_EXCEEDED);
+
+        ReviewOutcome outcome = handler.review(job, new ReviewContext());
+
+        assertThat(outcome.reasonCode()).isNotEqualTo(Optional.of("REVIEW_FILE_CHANGED"));
+        assertThat(h.calls()).hasSize(2);
     }
 
     @Test

@@ -157,4 +157,43 @@ class ReviewLeftoversTest {
         // No seam: RunLeftovers itself, on a run root that was never made, finds nothing to kill
         assertThat(h.handler().markInterruptedRuns()).isEqualTo(1);
     }
+
+    @Test
+    void aNewReviewStartedInPlaceOfAResumeDiscardsTheStoppedRunsDrafts() throws Exception {
+        // Wave M2a review, F11-1, first path: the stopped run can no longer be resumed over the new review's file
+        ReviewRunRepository repository = new ReviewRunRepository(h.db.dataSource(), h.findings.query());
+        JobId stopped = h.job();
+        started(repository, stopped);
+        draft(stopped);
+        repository.finish(
+                stopped,
+                ReviewOutcome.of(dev.joao.skeptic.core.job.JobStatus.BUDGET_EXCEEDED, "BUDGET", "cap"),
+                h.clock.instant());
+        assertThat(hasDraft()).isTrue();
+
+        JobId next = h.job();
+        h.handler().review(next, new ReviewContext());
+
+        assertThat(hasDraft()).isFalse();
+        assertThat(h.findings.query().submissions(stopped)).hasSize(1);
+        assertThat(h.eventTypes(next)).contains("review-superseded");
+    }
+
+    @Test
+    void aNewReviewThatEndsBeforeItRunsKeepsTheStoppedRunsDrafts() throws Exception {
+        ReviewRunRepository repository = new ReviewRunRepository(h.db.dataSource(), h.findings.query());
+        JobId stopped = h.job();
+        started(repository, stopped);
+        draft(stopped);
+        repository.finish(
+                stopped,
+                ReviewOutcome.of(dev.joao.skeptic.core.job.JobStatus.INTERRUPTED, "INTERRUPTED", "stop"),
+                h.clock.instant());
+
+        // No snapshot at that head: the new review ends before it records a run, so the stopped one stays resumable
+        JobId next = h.job(Optional.of(ReviewHarness.MERGE_BASE));
+        assertThat(h.handler().review(next, new ReviewContext()).reasonCode()).contains("NO_SNAPSHOT");
+
+        assertThat(hasDraft()).isTrue();
+    }
 }

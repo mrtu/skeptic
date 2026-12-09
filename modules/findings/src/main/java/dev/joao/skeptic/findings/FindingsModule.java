@@ -109,6 +109,18 @@ public final class FindingsModule {
     }
 
     /**
+     * The probe the app should share (wave M2c review, F13-4): whether {@code lint} accepts the {@code human pass}
+     * entry, probed once per content of {@code skillDir/scripts} (every file there, so a module the linter imports
+     * counts), on {@code executor}, never on the caller's thread. {@link LinterProbe#humanPass()} answers at once with
+     * the last answer or {@code UNKNOWN}, and {@link LinterProbe#humanPass(java.time.Duration)} waits for a probe that
+     * runs. An {@code UNKNOWN} answer is kept for a minute of {@code clock}.
+     */
+    public static LinterProbe linterProbe(
+            ExportLint lint, Path skillDir, Clock clock, java.util.concurrent.Executor executor) {
+        return new HumanPassProbe(lint, skillDir, clock, executor);
+    }
+
+    /**
      * What a re-review did to each of a finding's anchors, in the order of {@code FindingView.anchors()}: empty for an
      * anchor as stated or placed at its own head, else {@code MAPPED}, {@code MOVED} or {@code LOST}. A lost anchor
      * is kept at its old commit, so the UI can show it as drifted (OpenAPI {@code Anchor.drifted}).

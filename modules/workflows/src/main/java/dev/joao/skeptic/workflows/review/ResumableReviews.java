@@ -26,6 +26,8 @@ public final class ResumableReviews {
     /** The reason code of a refused export. */
     public static final String CODE = "REVIEW_RESUMABLE";
 
+    private static final String SUPERSEDED = "PROMOTED_FILE_CHANGED";
+
     private static final Set<JobStatus> STOPPED = Set.of(JobStatus.BUDGET_EXCEEDED, JobStatus.INTERRUPTED);
     private static final Set<JobStatus> RESUMABLE_JOB =
             Set.of(JobStatus.BUDGET_EXCEEDED, JobStatus.INTERRUPTED, JobStatus.QUEUED, JobStatus.RUNNING);
@@ -36,8 +38,8 @@ public final class ResumableReviews {
         public String reason() {
             return "review " + job.value() + " of this PR stopped " + status
                     + " and can be resumed. Its session read the review file before the edits, so an export now would"
-                    + " make the resume end PROMOTION_CONFLICT. Resume that review, or start a new one, which"
-                    + " exports the edits first";
+                    + " make the resume end PROMOTION_CONFLICT. Resume that review, start a new one, which"
+                    + " exports the edits first, or dismiss it, so it can no longer be resumed";
         }
     }
 
@@ -61,7 +63,10 @@ public final class ResumableReviews {
 
     /** The PR's resumable review, if it has one. */
     public Optional<Resumable> of(PrNumber pr) {
-        Optional<ReviewRuns.ReviewRun> run = latest.apply(pr).filter(r -> STOPPED.contains(r.status()));
+        // A run whose promoted file was superseded would conflict on resume: never resumable (wave M2c review)
+        Optional<ReviewRuns.ReviewRun> run = latest.apply(pr)
+                .filter(r -> STOPPED.contains(r.status()))
+                .filter(r -> !r.reasonCode().equals(Optional.of(SUPERSEDED)));
         if (run.isEmpty()) {
             return Optional.empty();
         }

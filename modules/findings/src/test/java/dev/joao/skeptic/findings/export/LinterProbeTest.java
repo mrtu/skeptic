@@ -130,4 +130,119 @@ class LinterProbeTest {
             throw new UncheckedIOException(e);
         }
     }
+
+    // F13-4: the probe the app shares, which runs off the caller's thread
+
+    private Path skill() {
+        try {
+            Path scripts = Files.createDirectories(dir.resolve("skill/scripts"));
+            Files.writeString(scripts.resolve("review_lint.py"), "v1");
+            Files.writeString(scripts.resolve("lint_rules.py"), "rules v1");
+            return dir.resolve("skill");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Runs each task on a new daemon thread. */
+    private static final java.util.concurrent.Executor THREADS =
+            task -> Thread.ofPlatform().daemon().start(task);
+
+    private static final java.time.Duration WAIT = java.time.Duration.ofSeconds(10);
+
+    @Test
+    void anUnknownAnswerIsKeptForAMinute() {
+        int[] calls = {0};
+        ExportLint broken = (file, pr, skill, previous) -> {
+            calls[0]++;
+            return LintResult.linterError("timed out after 30 s");
+        };
+        var clock = new dev.joao.skeptic.core.testing.MutableClock();
+        LinterProbe probe = FindingsModule.linterProbe(broken, skill(), clock, Runnable::run);
+
+        assertThat(probe.humanPass().support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        clock.advance(java.time.Duration.ofSeconds(59));
+        assertThat(probe.humanPass().detail()).contains("timed out after 30 s");
+        assertThat(calls[0]).isEqualTo(1);
+
+        clock.advance(java.time.Duration.ofSeconds(2));
+        assertThat(probe.humanPass().support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(calls[0]).isEqualTo(2);
+    }
+
+    @Test
+    void callersNeverWaitForTheLinterTheyGetTheLastAnswerOrUnknown() throws Exception {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
+        DocumentedRulesLint rules = new DocumentedRulesLint();
+        ExportLint slow = (file, pr, skill, previous) -> {
+            runs.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return rules.lint(file, pr, skill, previous);
+        };
+        Path skill = skill();
+        LinterProbe probe =
+                FindingsModule.linterProbe(slow, skill, new dev.joao.skeptic.core.testing.MutableClock(), THREADS);
+
+        LinterProbe.HumanPass first = probe.humanPass();
+        assertThat(entered.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        LinterProbe.HumanPass second = probe.humanPass();
+
+        assertThat(first.support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(first.detail()).contains("being probed");
+        assertThat(second.support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(runs.get()).as("one probe at a time").isEqualTo(1);
+
+        release.countDown();
+        LinterProbe.HumanPass answered = probe.humanPass(WAIT);
+        assertThat(answered.support()).isEqualTo(LinterProbe.Support.ACCEPTED);
+        assertThat(probe.humanPass()).isEqualTo(answered);
+        assertThat(runs.get()).isEqualTo(2);
+    }
+
+    @Test
+    void theAnswerIsKeyedOnEveryFileOfTheScriptsDirectory() throws IOException {
+        BeforeSkl2 lint = new BeforeSkl2();
+        Path skill = skill();
+        LinterProbe probe = FindingsModule.linterProbe(
+                lint, skill, new dev.joao.skeptic.core.testing.MutableClock(), Runnable::run);
+
+        LinterProbe.HumanPass first = probe.humanPass();
+        assertThat(probe.humanPass()).isEqualTo(first);
+        assertThat(lint.seen).hasSize(2);
+
+        // The linter imports its rules from another file of the skill: an edit there is a new linter
+        Files.writeString(skill.resolve("scripts/lint_rules.py"), "rules v2, after SKL-2");
+        LinterProbe.HumanPass second = probe.humanPass();
+
+        assertThat(lint.seen).hasSize(4);
+        assertThat(second.scriptSha256()).isNotEqualTo(first.scriptSha256());
+    }
+
+    @Test
+    void aRejectionKeepsTheLintErrorsForTheGate() {
+        LinterProbe probe = FindingsModule.linterProbe(
+                new BeforeSkl2(), skill(), new dev.joao.skeptic.core.testing.MutableClock(), Runnable::run);
+
+        LinterProbe.HumanPass result = probe.humanPass(WAIT);
+
+        assertThat(result.support()).isEqualTo(LinterProbe.Support.REJECTED);
+        assertThat(result.errors()).containsExactly("R020: unknown log entry kind 'human pass'");
+    }
+
+    @Test
+    void aSkillWithoutTheLinterIsUnknown() throws IOException {
+        Path skill = skill();
+        Files.delete(skill.resolve("scripts/review_lint.py"));
+        LinterProbe probe = FindingsModule.linterProbe(
+                new DocumentedRulesLint(), skill, new dev.joao.skeptic.core.testing.MutableClock(), Runnable::run);
+
+        assertThat(probe.humanPass(WAIT).support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+    }
 }

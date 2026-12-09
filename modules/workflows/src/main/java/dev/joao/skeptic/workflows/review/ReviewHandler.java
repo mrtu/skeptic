@@ -60,6 +60,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -155,7 +156,49 @@ public final class ReviewHandler implements JobHandler {
      */
     @Override
     public void handle(JobId job, String params, JobContext context) throws Exception {
-        ReviewOutcome outcome = review(job, params, context);
+        handle(job, params, context, BeforeFirstRun.NONE);
+    }
+
+    /**
+     * What runs once a new review's checks passed (snapshot, facts, pre-flight, skill version, recording, budget) and
+     * before its run is recorded and its review file read: the export of DESIGN §7.8 step 2 (wave M2c review, F13-5).
+     * A review that ends before this point wrote nothing, so a stopped review of the PR can still resume over the file
+     * it read. Never called for a resume.
+     */
+    @FunctionalInterface
+    public interface BeforeFirstRun {
+        /** Nothing before the run. */
+        BeforeFirstRun NONE = (job, pr, context) -> Before.goOn(Optional.empty());
+
+        Before run(JobId job, PrNumber pr, JobContext context) throws IOException;
+    }
+
+    /**
+     * What {@link BeforeFirstRun} decided.
+     *
+     * @param export how the export ended, or why it was skipped, for the review's outcome (F13-2). Empty when nothing
+     *     was tried
+     * @param ending the review's outcome when it must not run, such as an export that failed the lint
+     */
+    public record Before(Optional<String> export, Optional<ReviewOutcome> ending) {
+        public static Before goOn(Optional<String> export) {
+            return new Before(export, Optional.empty());
+        }
+
+        public static Before end(Optional<String> export, ReviewOutcome ending) {
+            return new Before(export, Optional.of(ending));
+        }
+    }
+
+    /** Sets the status of a job that ended, as {@code JobQueue::settle} does (wave 4 review, F9-3). */
+    @FunctionalInterface
+    public interface JobSettle {
+        boolean settle(JobId job, JobStatus to, String reason);
+    }
+
+    /** {@link #handle(JobId, String, JobContext)} with {@code before} run ahead of a new review's run. */
+    public void handle(JobId job, String params, JobContext context, BeforeFirstRun before) throws Exception {
+        ReviewOutcome outcome = review(job, params, context, before);
         if (outcome.status() != JobStatus.CANCELLED && outcome.status() != JobStatus.INTERRUPTED) {
             // The review ended on its own, as its run row says: a shutdown that came after its last step must not
             // leave the job INTERRUPTED, whose resume could only end ALREADY_RAN (F9-2)
@@ -189,6 +232,15 @@ public final class ReviewHandler implements JobHandler {
      * @return how many runs were marked interrupted
      */
     public int markInterruptedRuns() {
+        return markInterruptedRuns((job, to, reason) -> false);
+    }
+
+    /**
+     * {@link #markInterruptedRuns()}, then settles the job row of each run the start-up decided (wave 4 review, F9-3):
+     * {@code SUCCEEDED} for a run merged at start, {@code NEEDS_ATTENTION} for one whose promoted file was superseded.
+     * The app passes {@code JobQueue::settle}.
+     */
+    public int markInterruptedRuns(JobSettle settle) {
         List<Path> roots = runs.runningRunDirectories();
         int marked = runs.markRunningInterrupted(
                 "Skeptic stopped while the review ran. Resume the job to continue its session",
@@ -208,7 +260,7 @@ public final class ReviewHandler implements JobHandler {
                 log.log(System.Logger.Level.WARNING, "Could not sweep " + root + " for processes it left", e);
             }
         }
-        remergePromoted();
+        remergePromoted(settle);
         return marked;
     }
 
@@ -252,6 +304,10 @@ public final class ReviewHandler implements JobHandler {
      * @return how many runs were merged
      */
     public int remergePromoted() {
+        return remergePromoted((job, to, reason) -> false);
+    }
+
+    private int remergePromoted(JobSettle settle) {
         int merged = 0;
         for (JobId job : runs.promotedNotMerged()) {
             Optional<ReviewRuns.ReviewRun> run = runs.find(job);
@@ -273,10 +329,10 @@ public final class ReviewHandler implements JobHandler {
                                 "Review " + job + " stopped before it promoted " + path + ", its run can resume");
                         continue;
                     }
-                    runs.recordSuperseded(
-                            job,
-                            path + " changed after this review promoted it, so its findings were not merged",
-                            ports.clock().instant());
+                    String superseded =
+                            path + " changed after this review promoted it, so its findings were not merged";
+                    runs.recordSuperseded(job, superseded, ports.clock().instant());
+                    settleJob(settle, job, JobStatus.NEEDS_ATTENTION, "PROMOTED_FILE_CHANGED: " + superseded);
                     log.log(
                             System.Logger.Level.WARNING,
                             path + " changed after review " + job + " promoted it, so its findings are not merged");
@@ -291,12 +347,28 @@ public final class ReviewHandler implements JobHandler {
                 runs.recordMerged(job, ports.clock().instant());
                 runs.recordMergedAtStart(job, ports.clock().instant());
                 ports.events().emit(job, "review-merged", path.toString());
+                settleJob(
+                        settle,
+                        job,
+                        JobStatus.SUCCEEDED,
+                        "MERGED_AT_START: " + path + " was merged when Skeptic next started");
                 merged++;
             } catch (IOException | RuntimeException e) {
                 log.log(System.Logger.Level.ERROR, "Merging " + path + " of review " + job + " failed again", e);
             }
         }
         return merged;
+    }
+
+    /** Settles the job row as the start-up decided its run. A failure is logged: the run row says it all the same. */
+    private static void settleJob(JobSettle settle, JobId job, JobStatus to, String reason) {
+        try {
+            if (!settle.settle(job, to, reason)) {
+                log.log(System.Logger.Level.DEBUG, "The row of review " + job + " was not settled to " + to);
+            }
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not settle the row of review " + job + " to " + to, e);
+        }
     }
 
     /** Runs the job with the params of its row. */
@@ -310,11 +382,18 @@ public final class ReviewHandler implements JobHandler {
      * @param params the job's params: {@code {"effort": ..., "model": ...}}, both optional
      */
     public ReviewOutcome review(JobId job, String params, JobContext context) throws InterruptedException {
+        return review(job, params, context, BeforeFirstRun.NONE);
+    }
+
+    /** {@link #review(JobId, String, JobContext)} with {@code before} run ahead of a new review's run. */
+    public ReviewOutcome review(JobId job, String params, JobContext context, BeforeFirstRun before)
+            throws InterruptedException {
         ReviewOutcome outcome;
+        List<String> export = new ArrayList<>(1);
         try {
-            outcome = reviewOrResume(job, params, context);
+            outcome = reviewOrResume(job, params, context, before, export);
         } catch (InterruptedException e) {
-            ReviewOutcome interrupted = interrupted();
+            ReviewOutcome interrupted = interrupted().withExport(export.stream().findFirst());
             finishIfStarted(job, interrupted);
             ports.events().emit(job, "review-outcome", interrupted.describe());
             throw e;
@@ -322,6 +401,7 @@ public final class ReviewHandler implements JobHandler {
             log.log(System.Logger.Level.ERROR, "Review " + job + " failed", e);
             outcome = ReviewOutcome.of(JobStatus.FAILED, "INTERNAL_ERROR", String.valueOf(e.getMessage()));
         }
+        outcome = outcome.withExport(export.stream().findFirst());
         finishIfStarted(job, outcome);
         discardDraftsIfEnded(job, outcome);
         ports.events().emit(job, "review-outcome", outcome.describe());
@@ -355,13 +435,34 @@ public final class ReviewHandler implements JobHandler {
         }
     }
 
+    /**
+     * A new review took the place of the PR's stopped one, which is no longer its newest run and whose resume would
+     * conflict with the file this review promotes: the stopped run's live drafts go (wave M2a review, F11-1, first
+     * path). Its submissions stay recorded, should it be resumed after all.
+     */
+    private void supersede(JobId job, ReviewRuns.ReviewRun stopped) {
+        try {
+            int discarded = ports.submissions().discardDrafts(stopped.job());
+            ports.events()
+                    .emit(
+                            job,
+                            "review-superseded",
+                            "review " + stopped.job().value() + " stopped " + stopped.status()
+                                    + " and is replaced by this one, " + discarded
+                                    + " live draft finding(s) of it discarded");
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not discard the live drafts of review " + stopped.job(), e);
+        }
+    }
+
     private void finishIfStarted(JobId job, ReviewOutcome outcome) {
         if (runs.find(job).filter(r -> r.status() == JobStatus.RUNNING).isPresent()) {
             runs.finish(job, outcome, ports.clock().instant());
         }
     }
 
-    private ReviewOutcome reviewOrResume(JobId jobId, String params, JobContext context)
+    private ReviewOutcome reviewOrResume(
+            JobId jobId, String params, JobContext context, BeforeFirstRun before, List<String> export)
             throws IOException, InterruptedException {
         Optional<Job> row = ports.jobs().find(jobId);
         if (row.isEmpty()) {
@@ -432,6 +533,16 @@ public final class ReviewHandler implements JobHandler {
             return stopped(context);
         }
 
+        // Every check passed: only now may the export write the review file (F13-5)
+        Before ahead = before.run(jobId, pr, context);
+        ahead.export().ifPresent(export::add);
+        if (ahead.ending().isPresent()) {
+            return ahead.ending().get();
+        }
+        if (context.isCancelled()) {
+            return stopped(context);
+        }
+
         ReentrantLock lock = locks.of(pr);
         lockPr(jobId, pr, lock);
         try {
@@ -486,6 +597,9 @@ public final class ReviewHandler implements JobHandler {
         if (Files.exists(runRoot, LinkOption.NOFOLLOW_LINKS)) {
             return failed("RUN_DIRECTORY_EXISTS", "the run directory " + runRoot + " already exists");
         }
+        Optional<ReviewRuns.ReviewRun> replaced = runs.latest(pr)
+                .filter(r -> !r.job().equals(job))
+                .filter(r -> r.status() == JobStatus.BUDGET_EXCEEDED || r.status() == JobStatus.INTERRUPTED);
         runs.start(
                 job,
                 pr,
@@ -497,6 +611,7 @@ public final class ReviewHandler implements JobHandler {
                 attempt.choice().model(),
                 attempt.choice().effort(),
                 ports.clock().instant());
+        replaced.ifPresent(stopped -> supersede(job, stopped));
 
         ReviewScope scope = new ReviewScope(job, pr, attempt.mergeBase(), attempt.head(), findingIds(previous));
         try (JobToken token = new JobToken(scope)) {
@@ -553,6 +668,14 @@ public final class ReviewHandler implements JobHandler {
         Optional<String> session = prior.sessionId();
         if (session.isEmpty()) {
             return failed("NO_SESSION", "the " + prior.status() + " run has no session to resume");
+        }
+        // F13-5: the session read the review file as it was. Changed on disk since (another review's export, the
+        // user), the resume would spend the rest of the budget and end PROMOTION_CONFLICT. The run ends FAILED here,
+        // before claude starts, so it is not offered for a resume again
+        Optional<String> changed = reviewFileChanged(prior);
+        if (changed.isPresent()) {
+            runs.markRunning(job);
+            return failed("REVIEW_FILE_CHANGED", changed.get());
         }
         Optional<String> refusal = ports.gate().refusal();
         if (refusal.isPresent()) {
@@ -618,6 +741,31 @@ public final class ReviewHandler implements JobHandler {
         } finally {
             lock.unlock();
         }
+    }
+
+    /** Why the PR's review file on disk is not the one the run read, if it is not. */
+    private Optional<String> reviewFileChanged(ReviewRuns.ReviewRun prior) throws IOException {
+        Optional<ExistingReview> now;
+        try {
+            now = ReviewFiles.existing(settings.reviewsDir(), prior.pr());
+        } catch (ReviewFiles.AmbiguousReviewFile e) {
+            return Optional.of("the reviews directory now has more than one review file for PR "
+                    + prior.pr().value() + ", so this run's promotion would not be its own: " + e.getMessage());
+        }
+        Optional<String> sha = now.map(r -> ReviewFiles.sha256(r.bytes()));
+        Optional<String> name = now.map(ExistingReview::name);
+        if (sha.equals(prior.previousSha256()) && name.equals(prior.reviewName())) {
+            return Optional.empty();
+        }
+        String path = settings.reviewsDir()
+                .resolve(name.or(prior::reviewName).orElse("the PR's review file"))
+                .toString();
+        return Optional.of(path
+                + (prior.previousSha256().isEmpty()
+                        ? " was written after this review started without one"
+                        : now.isEmpty() ? " is gone since this review read it" : " changed since this review read it")
+                + " (another review's export, or an edit by hand), so a resume would end PROMOTION_CONFLICT after"
+                + " spending its budget. Start a new review, which reads the file as it is");
     }
 
     private ReviewOutcome runAndReconcile(

@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class StubContext implements JobContext {
     private final Map<String, Optional<String>> stages = new LinkedHashMap<>();
     private final AtomicBoolean cancelled = new AtomicBoolean();
+    /** What remains under the PR cap, as the queue reports it. */
+    volatile BigDecimal budget = new BigDecimal("30");
 
     void cancel() {
         cancelled.set(true);
@@ -43,7 +45,7 @@ final class StubContext implements JobContext {
 
     @Override
     public Optional<BigDecimal> remainingBudget() {
-        return Optional.of(new BigDecimal("30"));
+        return Optional.of(budget);
     }
 
     @Override

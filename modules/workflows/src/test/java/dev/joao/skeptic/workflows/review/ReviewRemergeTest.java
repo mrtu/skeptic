@@ -14,6 +14,8 @@ import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import dev.joao.skeptic.workflows.internal.review.ReviewRunRepository;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -127,5 +129,64 @@ class ReviewRemergeTest {
         assertThat(run.promotedPath()).isEmpty();
         assertThat(run.status()).isEqualTo(JobStatus.INTERRUPTED);
         assertThat(repository.promotedNotMerged()).isEmpty();
+    }
+
+    private final List<String> settled = new ArrayList<>();
+
+    private boolean settle(JobId job, JobStatus to, String reason) {
+        settled.add(job.value() + " " + to + " " + reason);
+        return true;
+    }
+
+    @Test
+    void aSupersededRunIsNoLongerResumableAndItsJobIsSettled() throws Exception {
+        // The JVM died after the promotion was recorded, and the file changed before the next start
+        Files.createDirectories(h.target().getParent());
+        byte[] previous = ReviewHarness.scenarioReview("success");
+        Files.write(h.target(), previous);
+        JobId job = h.job();
+        repository.start(
+                job,
+                PR,
+                HEAD,
+                MERGE_BASE,
+                Files.createDirectories(h.runDir(job)),
+                Optional.of(h.target().getFileName().toString()),
+                Optional.of(ReviewFiles.sha256(previous)),
+                MODEL,
+                "high",
+                h.clock.instant());
+        repository.recordPromotion(job, h.target(), "0".repeat(64));
+        Files.writeString(h.target(), "edited by the user\n");
+        h.status(job, JobStatus.INTERRUPTED);
+
+        h.handler().markInterruptedRuns(this::settle);
+
+        ReviewRuns.ReviewRun run = h.runs.find(job).orElseThrow();
+        assertThat(run.reasonCode()).contains("PROMOTED_FILE_CHANGED");
+        assertThat(run.status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+        assertThat(ResumableReviews.of(h.runs, id -> Optional.ofNullable(h.jobs.get(id)))
+                        .of(PR))
+                .isEmpty();
+        assertThat(settled)
+                .singleElement()
+                .asString()
+                .startsWith(job.value() + " NEEDS_ATTENTION PROMOTED_FILE_CHANGED: ");
+    }
+
+    @Test
+    void aReMergeAtStartSettlesTheJobAsSucceeded() throws Exception {
+        JobId job = mergeFailed();
+
+        h.handler().markInterruptedRuns(this::settle);
+
+        assertThat(settled).singleElement().asString().startsWith(job.value() + " SUCCEEDED MERGED_AT_START: ");
+    }
+
+    @Test
+    void aStartUpWithNothingToMergeSettlesNothing() throws Exception {
+        assertThat(h.handler().markInterruptedRuns(this::settle)).isZero();
+
+        assertThat(settled).isEmpty();
     }
 }

@@ -239,14 +239,20 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                 errors.add("rationale is blank");
             }
 
-            // The review job exported the reviewer's decision before the run: that row is theirs (wave M2b review, E-6)
-            boolean reviewers =
-                    jdbc.sql("SELECT COUNT(*) FROM disposition WHERE file_id = ? AND job_id = ? AND by = 'human'")
-                                    .param(s.id().toString())
-                                    .param(scope.job().value())
-                                    .query(Integer.class)
-                                    .single()
-                            > 0;
+            // The review job exported the reviewer's decision before the run: that row is theirs (wave M2b review,
+            // E-6).
+            // Only a row that closes the finding decides it: a text or severity edit is stored as Open and decides
+            // nothing, so the agent's disposition replaces it (F13-6)
+            boolean reviewers = jdbc.sql("""
+                                            SELECT COUNT(*) FROM disposition
+                                            WHERE file_id = ? AND job_id = ? AND by = 'human'
+                                                AND disposition IN ('FIXED', 'NOT_RELEVANT', 'VOIDED')
+                                            """)
+                            .param(s.id().toString())
+                            .param(scope.job().value())
+                            .query(Integer.class)
+                            .single()
+                    > 0;
             if (reviewers) {
                 errors.add(s.id() + " was decided by the reviewer in this job's human pass, before the review ran:"
                         + " its disposition is theirs, as the review log's human pass entry says. Carry it forward");

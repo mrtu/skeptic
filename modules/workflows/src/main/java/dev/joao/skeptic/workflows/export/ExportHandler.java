@@ -146,7 +146,7 @@ public final class ExportHandler implements JobHandler {
         }
         if (settings.kind() == LogEntryKind.HUMAN_PASS
                 && !ports.edits().pending(pr).isEmpty()) {
-            LinterProbe.HumanPass probe = ports.probe().humanPass();
+            LinterProbe.HumanPass probe = ports.probe().humanPass(ExportBeforeReview.PROBE_WAIT);
             if (!probe.accepted()) {
                 return ExportOutcome.needsAttention(
                         LINTER_REJECTS_HUMAN_PASS,

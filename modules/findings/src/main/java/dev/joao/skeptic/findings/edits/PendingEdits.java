@@ -67,4 +67,13 @@ public interface PendingEdits {
 
     /** The pending edits of one finding, oldest first. */
     List<PendingEdit> pending(FindingKey finding);
+
+    /**
+     * The edits of a PR that are no longer pending (exported, undone, replaced or lapsed), the most recently closed
+     * first, with who closed them, when, and why for a lapsed one (wave M2c review, F13-2).
+     */
+    List<ClosedEdit> closed(PrNumber pr);
+
+    /** The closed edits of one finding, the most recently closed first. */
+    List<ClosedEdit> closed(FindingKey finding);
 }

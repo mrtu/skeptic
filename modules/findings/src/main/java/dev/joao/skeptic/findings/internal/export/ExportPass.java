@@ -107,8 +107,11 @@ final class ExportPass {
     }
 
     /**
-     * The edits of findings the file has closed: the store has them closed, or the Findings section no longer has
-     * their id (wave M2b review, W-2). Drafts are never closed by the file.
+     * The edits of findings the file has closed (wave M2b review, W-2): the Findings section no longer has their id,
+     * and either the log's newest row for it closes it (Fixed, Not relevant, Voided) or the store has it closed, as
+     * the merge of a later review's whole, linting file left it. An id missing from the Findings section with no
+     * closing row closes nothing: the export refuses instead (F13-1). Drafts are never closed by the file. Only for a
+     * file that lints as it is.
      */
     static List<ExportResult.Lapsed> lapsed(
             ReviewFile file, List<PendingEdit> pending, Map<FindingKey, Subject> subjects) {
@@ -126,12 +129,16 @@ final class ExportPass {
                 continue;
             }
             FindingFileId id = s.fileId().get();
-            if (s.inFile() && inFindings.contains(id)) {
+            if (inFindings.contains(id)) {
                 continue;
             }
-            String logged = FileStatuses.latest(log, id)
-                    .map(d -> " (" + d.label() + " in the review log)")
-                    .orElse("");
+            Optional<Disposition> newest = FileStatuses.latest(log, id);
+            boolean logCloses = newest.filter(d -> !d.keepsFindingOpen()).isPresent();
+            if (!logCloses && s.inFile()) {
+                continue;
+            }
+            String logged =
+                    newest.map(d -> " (" + d.label() + " in the review log)").orElse("");
             out.add(new ExportResult.Lapsed(
                     e.id(),
                     id + " is no longer in the Findings section of the review file" + logged

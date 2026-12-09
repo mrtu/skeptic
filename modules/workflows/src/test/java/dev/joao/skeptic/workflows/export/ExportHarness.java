@@ -196,6 +196,15 @@ final class ExportHarness implements AutoCloseable {
     }
 
     JobId job(JobType type, OptionalInt pr, String params, JobStatus status) {
+        return job(type, pr, params, status, type == JobType.REVIEW ? HEAD.hex() : "");
+    }
+
+    /** A review job of the PR pinned at {@code head}. */
+    JobId reviewJobAt(CommitSha head) {
+        return job(JobType.REVIEW, OptionalInt.of(PR.value()), "{}", JobStatus.RUNNING, head.hex());
+    }
+
+    private JobId job(JobType type, OptionalInt pr, String params, JobStatus status, String head) {
         JobId id = JobId.of(ids.next());
         jobs.put(
                 id,
@@ -203,7 +212,7 @@ final class ExportHarness implements AutoCloseable {
                         id,
                         type,
                         pr,
-                        Optional.of(type == JobType.REVIEW ? HEAD.hex() : ""),
+                        Optional.of(head),
                         params,
                         "hash",
                         status,
@@ -280,6 +289,23 @@ final class ExportHarness implements AutoCloseable {
             return recorded.edit();
         }
         throw new AssertionError("refused: " + outcome);
+    }
+
+    /**
+     * Writes the review file as a re-review that fixed 101-W1 and removed it from the Findings section would leave
+     * it, without merging it.
+     */
+    void closeW1InTheFile() throws IOException {
+        String text = fileText();
+        String findings = text.substring(text.indexOf("#### Warnings"), text.indexOf("## Not verified"));
+        Files.writeString(
+                target(),
+                text.replace(findings, "")
+                        .replace(
+                                "## Review log\n",
+                                "## Review log\n### 2026-01-11 - re-review @ `96c6d84` (skill 2026-09-09) - Approve\n\n"
+                                        + "The script sets -e now.\n\n| ID | Disposition | Rationale |\n|---|---|---|\n"
+                                        + "| 101-W1 | Fixed | `set -e` added |\n\n"));
     }
 
     /** Changes 101-W1 to a Blocker. */
