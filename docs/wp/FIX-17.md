@@ -21,6 +21,7 @@ owns:
   - "frontend/src/mocks/jobs.ts"
   - "frontend/src/mocks/findings.ts"
   - "frontend/src/mocks/handlers.ts"
+  - "frontend/src/mocks/code.ts"
   - "frontend/src/features/diff/components/FocusedDiff.tsx"
   - "frontend/src/features/diff/components/FocusedDiff.test.tsx"
   - "frontend/src/features/diff/**"
@@ -52,6 +53,10 @@ status: ready
 - `JobQueue.dismiss(id, reason)` (false when the job is not stopped or is running) behind the dismiss endpoint and button. The refusal text says "resume, start a new review, or dismiss it".
 - New reason code `REVIEW_FILE_CHANGED` (FAILED), events `dismissed`, `settled`, `review-superseded`, job error prefix `DISMISSED:`. Add them to the contract and the UI's labels.
 - `JobQueue.dismiss` and `settle` are default methods that throw: override them in the app's fakes that get called.
+
+**FIX-18 leftovers:**
+- Test `CodeWiring.compileErrors(store)` with a path (in `app/wiring` tests), and move `McpNavigationWiringTest` and `CodeWiringTest` onto `core.code.CompileErrorSource`.
+- The Playwright run logs `500` from the mock `/api/code/{sha}/definition` (for example `ExperimentService.java` line 16 col 17). Find why the mock answers 500, fix it, and make the smoke fail on any unexpected 5xx.
 
 **Acceptance:** OpenAPI contract tests, Vitest for the UI changes, the coverage lists updated. `bin/check` green.
 
