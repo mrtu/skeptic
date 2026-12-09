@@ -17,7 +17,7 @@ owns:
   - "modules/findings/README.md"
   - "contracts/openapi.yaml"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the frontend and app API findings of `docs/reviews/waveM3-review-fable.md` (UI-4 and FIX-17 sections, the UI side of UI4-1).
@@ -36,6 +36,14 @@ status: todo
 - **F17-4:** a resumed review's outcome still names its export.
 - **F14-2 residue:** `setViewed` refuses (or retries) rather than store `head:missing`.
 - **Smaller:** cap the linter text in the gate message, remove the last old `linterProbe(lint, script)` call in `HumanPassGateWiringTest`, fix the `findings` README line. A page-level test mounting the PR route with `TrailBar`, `SymbolPanel` and the add-finding handler. The mock's constructor ids use `#Type(...)` as the index does. `server-errors.ts` in every Playwright spec.
+
+**FIX-20 added (render all of it):**
+- `SourceFile.index` (an `IndexState`): the code screen's not-indexed notice comes from it. `indexed` is deprecated.
+- `IndexState.skippedUnits`: when above 0, flag a non-empty list as possibly incomplete.
+- `EntryPaths.entryPointKinds`, `testsFrom` (`ENTRY_POINTS` or `TEST_ANNOTATIONS`) and `coverageNotes`: show them with the paths and in the Tests section.
+- A 503 with code `INDEX_BUSY` (and `Retry-After`) on any code endpoint: "the index is busy, try again", never an empty result, in the panel and in Monaco's widgets.
+- Definition, hover and references are empty for a position inside a body that is not on a name: say "no symbol here" rather than nothing.
+- FIX-19: index jobs end `FAILED: INDEX_BUSY` and never emit `index-waiting`, and a failed commit is indexed again only on request. Add the label, and a reindex action if the jobs screen has a natural place for it.
 
 **Acceptance:** each item has a test that fails without the fix. Vitest, Playwright and the API contract tests green. `bin/check` green.
 
