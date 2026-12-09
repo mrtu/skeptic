@@ -99,13 +99,16 @@ final class AddendumGenerator {
                     "- Call `mcp__skeptic__plan` first. It lists review units in risk order with signals and the user's pending decisions.\n");
         }
 
-        // Navigation feature tools
+        // Navigation feature tools: the nine the MCP server serves exactly when this flag is on (APP4-6)
         if (enabledFeatures.contains("navigation")) {
             if (sections.length() == 0) {
                 sections.append("## Skeptic Tools\n\n");
             }
             sections.append(
                     "- Prefer `callers`, `callees`, `paths_to_entry_points` and `call_graph_diff` to grep for call chains.\n");
+            sections.append("- Find code with `symbol` and `definition`, hierarchies with `overrides`, the tests that"
+                    + " reach a change with `tests_for`, and compile errors the PR adds with `compile_errors`. Each"
+                    + " says when the index is missing, running or busy: that is never an empty result.\n");
         }
 
         return sections.toString().trim();

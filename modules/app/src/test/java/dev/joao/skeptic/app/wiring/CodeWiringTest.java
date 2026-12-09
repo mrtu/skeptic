@@ -9,7 +9,9 @@ import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.CompileErrorSource;
 import dev.joao.skeptic.core.code.EntryPath;
+import dev.joao.skeptic.core.code.Hover;
 import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
@@ -26,9 +28,13 @@ import dev.joao.skeptic.workflows.index.IndexHandler;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -199,6 +205,87 @@ class CodeWiringTest {
         database.close();
         assertThat(((HikariDataSource) database.dataSource()).isClosed()).isTrue();
         assertThat(((HikariDataSource) database.reads()).isClosed()).isTrue();
+    }
+
+    /**
+     * A hover answers while an agent's long search holds its snapshot (APP4-1): the query pool has several
+     * connections, so one held for a whole query leaves the others free. On a pool of one the hover waited 30 s and
+     * failed.
+     */
+    @Test
+    void aHoverAnswersWhileALongSearchHoldsASnapshot() {
+        Path repoRoot = GitHubFixture.repoRoot();
+        context().run(ctx -> {
+            IndexDatabase database = ctx.getBean(IndexDatabase.class);
+            indexer(database).index(MINISPRING, repoRoot.resolve("fixtures/minispring"));
+            CodeFacts facts = ctx.getBean(CodeFacts.class);
+            CodeIntel intel = ctx.getBean(CodeIntel.class);
+            SymbolFact handler =
+                    facts.symbol(MINISPRING, SymbolId.of(GET_EXPERIMENT)).orElseThrow();
+            CountDownLatch holding = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CompletableFuture<Integer> longSearch = CompletableFuture.supplyAsync(() -> facts.snapshot(f -> {
+                int found = intel.reading(f)
+                        .searchCallers(MINISPRING, handler.id(), 3)
+                        .sites()
+                        .size();
+                holding.countDown();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return found;
+            }));
+            try {
+                assertThat(holding.await(20, TimeUnit.SECONDS)).isTrue();
+                long start = System.nanoTime();
+
+                Optional<Hover> hover = intel.hover(
+                        MINISPRING,
+                        handler.location().path(),
+                        handler.namePosition().line(),
+                        handler.namePosition().column());
+
+                assertThat(hover).map(h -> h.symbol().id()).contains(handler.id());
+                assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+            } finally {
+                release.countDown();
+            }
+            assertThat(longSearch.get(20, TimeUnit.SECONDS)).isPositive();
+        });
+    }
+
+    @Test
+    void theReadPoolIsSizedAndTimedByTheIndexProperties() {
+        context()
+                .withPropertyValues("skeptic.index.readers=3", "skeptic.index.read-timeout=750ms")
+                .run(ctx -> {
+                    HikariDataSource reads =
+                            (HikariDataSource) ctx.getBean(IndexDatabase.class).reads();
+                    assertThat(reads.getMaximumPoolSize()).isEqualTo(3);
+                    assertThat(reads.getConnectionTimeout()).isEqualTo(750);
+                });
+        context().run(ctx -> {
+            HikariDataSource reads =
+                    (HikariDataSource) ctx.getBean(IndexDatabase.class).reads();
+            assertThat(reads.getMaximumPoolSize()).isEqualTo(IndexWiring.DEFAULT_READERS);
+            assertThat(reads.getConnectionTimeout()).isEqualTo(IndexWiring.DEFAULT_READ_TIMEOUT.toMillis());
+        });
+    }
+
+    /** {@code skeptic.index.*} is bound and checked: a mistyped value stops the start instead of turning the job off. */
+    @Test
+    void aMistypedIndexPropertyStopsTheStart() {
+        context()
+                .withPropertyValues("skeptic.index.enabled=ture")
+                .run(ctx -> assertThat(ctx).hasFailed());
+        context()
+                .withPropertyValues("skeptic.index.readers=0")
+                .run(ctx -> assertThat(ctx).hasFailed());
+        context()
+                .withPropertyValues("skeptic.index.nightly-at=3am")
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 
     /** The index job's indexer, writing through the database's write pool as {@code IndexWiring}'s job does. */

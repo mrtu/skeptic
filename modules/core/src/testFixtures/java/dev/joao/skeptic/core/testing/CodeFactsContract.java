@@ -14,9 +14,11 @@ import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -306,6 +308,73 @@ public abstract class CodeFactsContract {
                 .filteredOn(r -> r.kind() == ReferenceKind.METHOD_REF)
                 .extracting(ReferenceFact::target)
                 .contains(PROCESS_STRING);
+    }
+
+    @Test
+    void referencesOfKindsAreTheReferencesOfThoseKindsOnly() {
+        List<ReferenceFact> all;
+        try (var stream = facts.references(COMMIT)) {
+            all = stream.toList();
+        }
+        Set<ReferenceKind> kinds = Set.of(ReferenceKind.METHOD_REF, ReferenceKind.CONSTRUCTOR_CALL);
+        try (var stream = facts.references(COMMIT, kinds)) {
+            assertThat(stream.toList())
+                    .isNotEmpty()
+                    .containsExactlyInAnyOrderElementsOf(
+                            all.stream().filter(r -> kinds.contains(r.kind())).toList());
+        }
+        try (var stream = facts.references(COMMIT, Set.of())) {
+            assertThat(stream).isEmpty();
+        }
+        try (var stream = facts.references(NOT_INDEXED, kinds)) {
+            assertThat(stream).isEmpty();
+        }
+    }
+
+    @Test
+    void referencesToALimitAreTheFirstOfThemInOrder() {
+        List<ReferenceFact> all = facts.referencesTo(COMMIT, PROCESS_STRING);
+        assertThat(all).hasSizeGreaterThanOrEqualTo(2);
+
+        assertThat(facts.referencesTo(COMMIT, PROCESS_STRING, 1)).containsExactly(all.getFirst());
+        assertThat(facts.referencesTo(COMMIT, PROCESS_STRING, all.size() + 5)).isEqualTo(all);
+        assertThat(facts.referencesTo(COMMIT, PROCESS_STRING, 0)).isEmpty();
+        assertThat(facts.referencesTo(NOT_INDEXED, PROCESS_STRING, 5)).isEmpty();
+    }
+
+    @Test
+    void methodsAnnotatedAreTheMethodsCarryingTheAnnotation() {
+        List<SymbolFact> expected;
+        try (var stream = facts.symbols(COMMIT)) {
+            expected = stream.filter(s -> s.kind() == SymbolKind.METHOD
+                            && s.annotations().stream().anyMatch(a -> a.endsWith("Override")))
+                    .sorted(Comparator.comparing(SymbolFact::id))
+                    .toList();
+        }
+        assertThat(facts.methodsAnnotated(COMMIT, Set.of("Override"))).isEqualTo(expected);
+        assertThat(facts.methodsAnnotated(COMMIT, Set.of("NoSuchAnnotation"))).isEmpty();
+        assertThat(facts.methodsAnnotated(NOT_INDEXED, Set.of("Override"))).isEmpty();
+    }
+
+    @Test
+    void aSnapshotReadsTheSameFactsAndANestedOneJoinsIt() {
+        Optional<IndexStatus> status = facts.status(COMMIT);
+
+        Optional<IndexStatus> read = facts.snapshot(f -> f.status(COMMIT));
+        Optional<SymbolFact> nested = facts.snapshot(f -> f.snapshot(g -> g.symbol(COMMIT, HELPER)));
+        Optional<IndexStatus> notIndexed = facts.snapshot(f -> f.status(NOT_INDEXED));
+
+        assertThat(read).isEqualTo(status);
+        assertThat(nested).isPresent().isEqualTo(facts.symbol(COMMIT, HELPER));
+        assertThat(notIndexed).isEmpty();
+        long streamed = facts.snapshot(f -> {
+            try (var stream = f.symbols(COMMIT)) {
+                return stream.count();
+            }
+        });
+        try (var stream = facts.symbols(COMMIT)) {
+            assertThat(streamed).isEqualTo(stream.count());
+        }
     }
 
     @Test

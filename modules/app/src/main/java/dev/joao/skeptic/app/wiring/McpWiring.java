@@ -77,6 +77,7 @@ public class McpWiring {
      */
     @Bean
     Ports mcpPorts(
+            SkepticProperties properties,
             Optional<PrSnapshots> prSnapshots,
             Optional<FactsStore> factsStore,
             Optional<GitObjects> gitObjects,
@@ -95,8 +96,21 @@ public class McpWiring {
                 proposalSink.orElseGet(RejectingProposalSink::new),
                 codeIntel.orElse(null),
                 codeFacts.orElse(null),
-                compileErrorSource);
+                compileErrorSource,
+                navigation(properties));
     }
+
+    /**
+     * False when {@code skeptic.features.navigation} is {@code false}: the nine navigation tools are then not served,
+     * and the addendum, which names them only when the flag is on, does not name them either (APP4-6). Absent, they
+     * are served as before the flag was read, since M3's exit check uses them.
+     */
+    static boolean navigation(SkepticProperties properties) {
+        return !Boolean.FALSE.equals(properties.features().get(NAVIGATION_FLAG));
+    }
+
+    /** The feature flag of the navigation tools. */
+    static final String NAVIGATION_FLAG = "navigation";
 
     /** The transport's protocol over the read, submit and navigation tools. */
     @Bean
@@ -109,6 +123,7 @@ public class McpWiring {
      *
      * @param intel with {@code code}, the navigation tools' call graph. Without both the navigation tools are off
      * @param compileErrors the index's compile errors, or {@code compile_errors} answers {@code not_available}
+     * @param navigation {@code skeptic.features.navigation}: off, the navigation tools are not served
      */
     record Ports(
             @Nullable PrSnapshots snapshots,
@@ -119,7 +134,22 @@ public class McpWiring {
             ProposalSink proposals,
             @Nullable CodeIntel intel,
             @Nullable CodeFacts code,
-            Optional<CompileErrorSource> compileErrors) {
+            Optional<CompileErrorSource> compileErrors,
+            boolean navigation) {
+
+        /** The ports with the navigation flag on, as tests build them. */
+        Ports(
+                @Nullable PrSnapshots snapshots,
+                @Nullable FactsStore facts,
+                @Nullable GitObjects git,
+                @Nullable SubmissionSink submissions,
+                @Nullable DiffSource diffs,
+                ProposalSink proposals,
+                @Nullable CodeIntel intel,
+                @Nullable CodeFacts code,
+                Optional<CompileErrorSource> compileErrors) {
+            this(snapshots, facts, git, submissions, diffs, proposals, intel, code, compileErrors, true);
+        }
 
         /** The read and submit ports only, without the navigation tools. */
         Ports(
@@ -170,7 +200,9 @@ public class McpWiring {
                 registry, submissions, ports.proposals(), git, diffs, json.mapper(), false, StoredCounts.NONE);
         CodeIntel intel = ports.intel();
         CodeFacts code = ports.code();
-        if (intel != null && code != null) {
+        if (!ports.navigation()) {
+            log.info("MCP navigation tools off: skeptic.features.{} is false", NAVIGATION_FLAG);
+        } else if (intel != null && code != null) {
             NavTools.register(registry, intel, code, git, ports.compileErrors(), json.mapper(), false);
         } else {
             log.warn("MCP navigation tools off: no CodeIntel or CodeFacts bean");

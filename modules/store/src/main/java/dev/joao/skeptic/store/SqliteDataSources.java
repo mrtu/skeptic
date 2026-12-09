@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 
 /** Opens SQLite files the way every Skeptic database is opened (DEVELOPMENT.md, Database). */
 public final class SqliteDataSources {
@@ -27,15 +28,41 @@ public final class SqliteDataSources {
      * Creates the parent directories, which SQLite doesn't.
      */
     public static HikariDataSource open(Path file) {
-        try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        createParent(file);
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(url(file));
         config.setMaximumPoolSize(1);
         config.setPoolName("sqlite-" + file.getFileName());
         return new HikariDataSource(config);
+    }
+
+    /**
+     * A pool of {@code size} connections for reads only, each waiting at most {@code acquireTimeout} for a free
+     * connection. In WAL mode readers never block each other or the writer, so one long read (a snapshot held for a
+     * whole query) leaves the others free. A read that finds every connection busy fails with
+     * {@link java.sql.SQLTransientConnectionException} once the timeout passes, which callers report as busy instead
+     * of waiting. Nothing must write through it.
+     */
+    public static HikariDataSource openReaders(Path file, int size, Duration acquireTimeout) {
+        if (size < 1) {
+            throw new IllegalArgumentException("a reader pool needs a connection: " + size);
+        }
+        createParent(file);
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(url(file));
+        config.setMaximumPoolSize(size);
+        config.setMinimumIdle(1);
+        // Hikari's floor is 250 ms
+        config.setConnectionTimeout(Math.max(250, acquireTimeout.toMillis()));
+        config.setPoolName("sqlite-" + file.getFileName() + "-reads");
+        return new HikariDataSource(config);
+    }
+
+    private static void createParent(Path file) {
+        try {
+            Files.createDirectories(file.toAbsolutePath().getParent());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

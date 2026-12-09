@@ -6,9 +6,11 @@ import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPointFact;
+import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.Hover;
 import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.NamePosition;
 import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
@@ -16,6 +18,7 @@ import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.code.SymbolKind;
+import dev.joao.skeptic.core.code.TestAnnotations;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
@@ -23,6 +26,8 @@ import dev.joao.skeptic.graph.internal.diff.EdgeDiff;
 import dev.joao.skeptic.graph.internal.paths.EntryPaths;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
 import dev.joao.skeptic.graph.internal.query.CallerSearch;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,12 +41,15 @@ import java.util.stream.Stream;
  * query runs inside one {@link CodeFacts#snapshot}, so a re-index swapped in or a commit pruned while it runs can't
  * make it read half a commit. The only state is two small caches, both checked against the commits' status (which
  * names the index run) on every use: the entry points of recent {@code READY} commits, and the last whole-commit
- * diff of recent (base, head) pairs.
+ * diff of recent (base, head) pairs. {@link #reading} gives a view over a snapshot's facts that shares them.
  *
  * <ul>
  *   <li><b>Definition and hover</b> follow the reference under the cursor, or else take the innermost declaration
- *       around it. A reference whose target is not in the index (a JDK or library symbol, or an unresolved type)
- *       has no definition: it is not replaced by the declaration around it.
+ *       around it when the cursor is on its name. Elsewhere in a body there is none. A reference whose target is not
+ *       in the index (a JDK or library symbol, or an unresolved type) has no definition: it is not replaced by the
+ *       declaration around it.
+ *   <li><b>Entry points</b> are the index's. When it recorded no {@code TEST} entry points, methods with a test
+ *       annotation count as them, and path results say so.
  *   <li><b>Callers</b> follow calls, super calls, constructor calls and method references. A call to {@code T.m}
  *       is also a possible call to every indexed override of {@code m} below {@code T}, with {@code via = T.m}
  *       and confidence {@code DISPATCH}, or {@code NAME} when the call itself was matched by name. A super call is
@@ -65,18 +73,53 @@ public final class GraphCodeIntel implements CodeIntel {
     /** (base, head) pairs whose last whole-commit diff is kept. */
     private static final int CACHED_DIFFS = 8;
 
+    /** Locks that make parallel first calls of one whole-commit diff compute it once (F18-4). */
+    private static final int DIFF_LOCKS = 16;
+
     private final CodeFacts facts;
     private final GraphLimits limits;
-    private final Map<CommitSha, EntryPoints> entryPoints = lru(CACHED_COMMITS);
-    private final Map<DiffKey, KeptDiff> diffs = lru(CACHED_DIFFS);
+    private final Caches caches;
 
     public GraphCodeIntel(CodeFacts facts) {
         this(facts, GraphLimits.DEFAULT);
     }
 
     public GraphCodeIntel(CodeFacts facts, GraphLimits limits) {
+        this(facts, limits, new Caches());
+    }
+
+    private GraphCodeIntel(CodeFacts facts, GraphLimits limits, Caches caches) {
         this.facts = facts;
         this.limits = limits;
+        this.caches = caches;
+    }
+
+    /** The caches every view of one instance shares ({@link #reading}). */
+    private static final class Caches {
+        final Map<CommitSha, EntryPoints> entryPoints = lru(CACHED_COMMITS);
+        final Map<DiffKey, KeptDiff> diffs = lru(CACHED_DIFFS);
+        final Object[] diffLocks = new Object[DIFF_LOCKS];
+
+        Caches() {
+            for (int i = 0; i < diffLocks.length; i++) {
+                diffLocks[i] = new Object();
+            }
+        }
+
+        Object lockFor(DiffKey key) {
+            return diffLocks[Math.floorMod(key.hashCode(), diffLocks.length)];
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Inside a {@link CodeFacts#snapshot}, the facts it hands over join it, so every query of the returned instance
+     * reads that one snapshot on its one connection, never another.
+     */
+    @Override
+    public CodeIntel reading(CodeFacts facts) {
+        return new GraphCodeIntel(facts, limits, caches);
     }
 
     private static <K, V> Map<K, V> lru(int capacity) {
@@ -98,7 +141,29 @@ public final class GraphCodeIntel implements CodeIntel {
         if (reference.isPresent()) {
             return f.symbol(commit, reference.get().target());
         }
-        return f.symbolAt(commit, path, line, column).flatMap(id -> f.symbol(commit, id));
+        return declaredAt(f, commit, path, line, column);
+    }
+
+    /**
+     * The innermost declaration around the position, when the position is on its name. Anywhere else in its body (a
+     * local, a parameter, a keyword) is not the declaration (APP4-5): IntelliJ goes to the local, so the enclosing
+     * method would be a wrong answer, not a near one.
+     */
+    private static Optional<SymbolFact> declaredAt(CodeFacts f, CommitSha commit, RepoPath path, int line, int column) {
+        return f.symbolAt(commit, path, line, column)
+                .flatMap(id -> f.symbol(commit, id))
+                .filter(s -> onName(s.namePosition(), line, column));
+    }
+
+    private static boolean onName(NamePosition name, int line, int column) {
+        return name.line() == line && column >= name.column() && column < name.endColumn();
+    }
+
+    @Override
+    public Optional<SymbolId> target(CommitSha commit, RepoPath path, int line, int column) {
+        return facts.snapshot(f -> f.referenceAt(commit, path, line, column)
+                .map(ReferenceFact::target)
+                .or(() -> declaredAt(f, commit, path, line, column).map(SymbolFact::id)));
     }
 
     @Override
@@ -110,8 +175,9 @@ public final class GraphCodeIntel implements CodeIntel {
     @Override
     public ReferenceResult searchReferences(CommitSha commit, SymbolId symbol) {
         return facts.snapshot(f -> {
-            List<ReferenceFact> all = f.referencesTo(commit, symbol);
-            return new ReferenceResult(limited(all), cut(all));
+            // One past the limit, cut in the query, so a hot symbol's references are never all read (F18-4)
+            List<ReferenceFact> found = f.referencesTo(commit, symbol, limits.maxResults() + 1);
+            return new ReferenceResult(limited(found), cut(found));
         });
     }
 
@@ -176,16 +242,20 @@ public final class GraphCodeIntel implements CodeIntel {
 
     @Override
     public PathResult searchPaths(CommitSha commit, SymbolId symbol, int maxDepth) {
-        if (maxDepth < 0) {
-            return new PathResult(List.of(), false);
-        }
         return facts.snapshot(f -> {
             EntryPoints known = entryPoints(f, commit);
+            if (maxDepth < 0) {
+                return new PathResult(List.of(), false, known.recordedKinds(), known.testsFromAnnotations());
+            }
             CallGraph graph = new CallGraph(f, commit);
             CallerSearch.Result search = CallerSearch.search(
                     graph, symbol, Math.min(maxDepth, limits.maxDepth()), known.symbols(), limits.maxNodes());
             PathResult paths = EntryPaths.from(search, known.facts(), limits.maxResults());
-            return new PathResult(paths.paths(), paths.truncated() || clamped(graph, maxDepth, search));
+            return new PathResult(
+                    paths.paths(),
+                    paths.truncated() || clamped(graph, maxDepth, search),
+                    known.recordedKinds(),
+                    known.testsFromAnnotations());
         });
     }
 
@@ -204,22 +274,32 @@ public final class GraphCodeIntel implements CodeIntel {
             DiffKey key = new DiffKey(base, head);
             Optional<IndexStatus> baseStatus = f.status(base);
             Optional<IndexStatus> headStatus = f.status(head);
-            synchronized (diffs) {
-                KeptDiff kept = diffs.get(key);
-                if (kept != null
-                        && kept.base().equals(baseStatus)
-                        && kept.head().equals(headStatus)) {
-                    return kept.diff();
+            // Parallel first calls of one pair wait for the first to compute it, then answer what it kept (F18-4)
+            synchronized (caches.lockFor(key)) {
+                Optional<GraphDiff> kept = keptDiff(key, baseStatus, headStatus);
+                if (kept.isPresent()) {
+                    return kept.get();
                 }
-            }
-            GraphDiff diff = EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges());
-            if (diff.notReady().isEmpty()) {
-                synchronized (diffs) {
-                    diffs.put(key, new KeptDiff(baseStatus, headStatus, diff));
+                GraphDiff diff = EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges());
+                if (diff.notReady().isEmpty()) {
+                    synchronized (caches.diffs) {
+                        caches.diffs.put(key, new KeptDiff(baseStatus, headStatus, diff));
+                    }
                 }
+                return diff;
             }
-            return diff;
         });
+    }
+
+    /** The kept diff of the pair, if it was read from the runs these statuses name. */
+    private Optional<GraphDiff> keptDiff(DiffKey key, Optional<IndexStatus> base, Optional<IndexStatus> head) {
+        synchronized (caches.diffs) {
+            KeptDiff kept = caches.diffs.get(key);
+            if (kept != null && kept.base().equals(base) && kept.head().equals(head)) {
+                return Optional.of(kept.diff());
+            }
+            return Optional.empty();
+        }
     }
 
     /** The first {@code maxResults} of a list read one item past the limit. */
@@ -250,32 +330,72 @@ public final class GraphCodeIntel implements CodeIntel {
     /** A whole-commit diff and the statuses of the runs it was read from. */
     private record KeptDiff(Optional<IndexStatus> base, Optional<IndexStatus> head, GraphDiff diff) {}
 
-    /** A commit's entry points, and their symbols for the searches. */
-    private record EntryPoints(Optional<IndexStatus> status, List<EntryPointFact> facts, Set<SymbolId> symbols) {
-        static final EntryPoints NONE = new EntryPoints(Optional.empty(), List.of(), Set.of());
+    /**
+     * A commit's entry points, and their symbols for the searches.
+     *
+     * @param recordedKinds the kinds the index recorded, before any test found by annotation
+     * @param testsFromAnnotations true when the index recorded no test entry points, so annotated test methods were
+     *     added as {@code TEST} entry points
+     */
+    private record EntryPoints(
+            Optional<IndexStatus> status,
+            List<EntryPointFact> facts,
+            Set<SymbolId> symbols,
+            Set<EntryPointKind> recordedKinds,
+            boolean testsFromAnnotations) {
+        static final EntryPoints NONE = new EntryPoints(Optional.empty(), List.of(), Set.of(), Set.of(), false);
     }
 
     /**
      * The entry points of a {@code READY} commit, cached while its status stays the same. A commit that is not
-     * ready has no facts, so it has none, and it is never cached.
+     * ready has no facts, so it has none, and it is never cached. When the index recorded no {@code TEST} entry
+     * points, as until IDX-2, the methods with a test annotation are the {@code TEST} entry points, as
+     * {@code tests_for} counts them (APP4-2).
      */
     private EntryPoints entryPoints(CodeFacts f, CommitSha commit) {
         Optional<IndexStatus> status = f.status(commit);
         if (status.filter(s -> s.state() == IndexStatus.State.READY).isEmpty()) {
             return EntryPoints.NONE;
         }
-        synchronized (entryPoints) {
-            EntryPoints cached = entryPoints.get(commit);
+        synchronized (caches.entryPoints) {
+            EntryPoints cached = caches.entryPoints.get(commit);
             if (cached != null && cached.status().equals(status)) {
                 return cached;
             }
         }
-        List<EntryPointFact> list = f.entryPoints(commit);
+        List<EntryPointFact> recorded = f.entryPoints(commit);
+        Set<EntryPointKind> kinds = recorded.stream()
+                .map(EntryPointFact::kind)
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(EntryPointKind.class)));
+        boolean byAnnotation = !kinds.contains(EntryPointKind.TEST);
+        List<EntryPointFact> list = recorded;
+        if (byAnnotation) {
+            list = new ArrayList<>(recorded);
+            for (SymbolFact test : f.methodsAnnotated(commit, TestAnnotations.NAMES)) {
+                list.add(annotatedTest(test));
+            }
+        }
         EntryPoints loaded = new EntryPoints(
-                status, list, list.stream().map(EntryPointFact::symbol).collect(Collectors.toUnmodifiableSet()));
-        synchronized (entryPoints) {
-            entryPoints.put(commit, loaded);
+                status,
+                List.copyOf(list),
+                list.stream().map(EntryPointFact::symbol).collect(Collectors.toUnmodifiableSet()),
+                kinds,
+                byAnnotation);
+        synchronized (caches.entryPoints) {
+            caches.entryPoints.put(commit, loaded);
         }
         return loaded;
+    }
+
+    /** A {@code TEST} entry point for a method found by its test annotation, named {@code Test Type#method}. */
+    private static EntryPointFact annotatedTest(SymbolFact test) {
+        String type = test.id().typeName();
+        String simple = type.substring(type.lastIndexOf('.') + 1);
+        return new EntryPointFact(
+                test.id(),
+                EntryPointKind.TEST,
+                "Test " + simple + "#" + test.name(),
+                false,
+                Map.of("from", "annotation"));
     }
 }

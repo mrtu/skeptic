@@ -1,8 +1,10 @@
 package dev.joao.skeptic.app.api.code;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.joao.skeptic.app.api.code.CodeJson.IndexStateJson;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.PrHeads;
+import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -36,16 +38,42 @@ public class CodeController {
 
     private final PrHeads heads;
     private final GitObjects git;
+    private final CodeFacts facts;
 
-    public CodeController(PrHeads heads, GitObjects git) {
+    public CodeController(PrHeads heads, GitObjects git, CodeFacts facts) {
         this.heads = heads;
         this.git = git;
+        this.facts = facts;
     }
 
-    /** The contract's {@code SourceFile}. */
+    /**
+     * The contract's {@code SourceFile}.
+     *
+     * @param index the commit's index state, so the editor can say navigation has nothing to show on a commit that is
+     *     not indexed, indexing or failed instead of reading that as nothing found (UI4-1)
+     * @param indexed true when the state is {@code READY}. The contract's earlier form of {@code index}, kept until
+     *     the UI reads the state
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record SourceFileJson(
-            String commit, String path, boolean binary, Optional<String> content, Optional<Boolean> tooLarge) {}
+            String commit,
+            String path,
+            boolean binary,
+            Optional<String> content,
+            Optional<Boolean> tooLarge,
+            IndexStateJson index,
+            boolean indexed) {
+
+        SourceFileJson(
+                CommitSha commit,
+                RepoPath path,
+                boolean binary,
+                Optional<String> content,
+                Optional<Boolean> tooLarge,
+                IndexStateJson index) {
+            this(commit.hex(), path.value(), binary, content, tooLarge, index, index.ready());
+        }
+    }
 
     @GetMapping("/file")
     public SourceFileJson file(@PathVariable("sha") String sha, @RequestParam("path") String path) {
@@ -55,13 +83,14 @@ public class CodeController {
         if (size.isEmpty()) {
             throw ApiProblems.notFound("No file " + path + " at " + commit.shortHex());
         }
+        IndexStateJson index = IndexStateJson.of(commit, facts.status(commit));
         if (size.getAsLong() > MAX_CONTENT_BYTES) {
-            return new SourceFileJson(commit.hex(), repoPath.value(), false, Optional.empty(), Optional.of(true));
+            return new SourceFileJson(commit, repoPath, false, Optional.empty(), Optional.of(true), index);
         }
         byte[] bytes = git.blob(commit, repoPath)
                 .orElseThrow(() -> ApiProblems.notFound("No file " + path + " at " + commit.shortHex()));
         Optional<String> text = isBinary(bytes) ? Optional.empty() : utf8(bytes);
-        return new SourceFileJson(commit.hex(), repoPath.value(), text.isEmpty(), text, Optional.empty());
+        return new SourceFileJson(commit, repoPath, text.isEmpty(), text, Optional.empty(), index);
     }
 
     /**

@@ -106,7 +106,7 @@ class CodeIntelApiTest {
 
     @Test
     void definitionOfADeclarationIsItselfAndOfALibraryCallIsAbsent() {
-        assertThat(ok("definition", "head", position(SERVICE, 13, 1))
+        assertThat(ok("definition", "head", position(SERVICE, 12, 3))
                         .get("symbol")
                         .get("id")
                         .asString())
@@ -151,8 +151,8 @@ class CodeIntelApiTest {
         assertThat(reference.get("line").asInt()).isEqualTo(HELPER_CALL);
         assertThat(reference.get("confidence").asString()).isEqualTo("RESOLVED");
 
-        // From the declaration of helper(), outside any reference
-        assertThat(ok("references", "head", position(SERVICE, 14, 1))
+        // From the name of helper() in its declaration, outside any reference
+        assertThat(ok("references", "head", position(SERVICE, 12, 2))
                         .get("symbol")
                         .asString())
                 .isEqualTo(HELPER);
@@ -169,7 +169,7 @@ class CodeIntelApiTest {
 
     @Test
     void referencesAtTheResultLimitAreTruncated() {
-        JsonNode hot = ok("references", "head", position(CodeFixture.HOT_PATH, 3, 1));
+        JsonNode hot = ok("references", "head", position(CodeFixture.HOT_PATH, 2, 1));
 
         assertThat(hot.get("symbol").asString()).isEqualTo(HOT);
         assertThat(hot.get("references")).hasSize(CodeFixture.MAX_RESULTS);
@@ -529,6 +529,155 @@ class CodeIntelApiTest {
         assertThat(get("callers", "head", "symbol=" + q(longest)).status())
                 .as("read, then unknown")
                 .isEqualTo(404);
+    }
+
+    // ---------------------------------------------------------------- wave M3 review (FIX-20)
+
+    /** A local, a parameter or a keyword inside run() is not run() (APP4-5): IntelliJ would go to the local. */
+    @Test
+    void aPositionInABodyOffAnyNameOrUseNamesNothing() {
+        JsonNode definition = ok("definition", "head", position(SERVICE, 4, 2));
+        JsonNode hover = ok("hover", "head", position(SERVICE, 4, 2));
+        JsonNode references = ok("references", "head", position(SERVICE, 4, 2));
+
+        assertReady(definition.get("index"), "head");
+        assertThat(definition.has("symbol")).as("never the enclosing run()").isFalse();
+        assertThat(hover.has("hover")).isFalse();
+        assertThat(references.has("symbol")).isFalse();
+        assertThat(references.get("references")).isEmpty();
+        assertThat(ok("definition", "head", position(SERVICE, 3, 2))
+                        .get("symbol")
+                        .get("id")
+                        .asString())
+                .as("on run()'s name")
+                .isEqualTo(RUN);
+    }
+
+    /** Known means declared or used (APP4-3): a library method the index sees called is no 404. */
+    @Test
+    void aUsedButUndeclaredSymbolIsKnownOnEveryEndpoint() {
+        for (String endpoint : List.of("callers", "callees", "overrides", "entry-paths")) {
+            assertThat(get(endpoint, "head", "symbol=" + q(SIZE)).status())
+                    .as(endpoint)
+                    .isEqualTo(200);
+        }
+        JsonNode callees = ok("callees", "head", "symbol=" + q(SIZE));
+        assertThat(callees.get("sites")).isEmpty();
+        assertThat(callees.get("declared").asBoolean()).isFalse();
+        assertThat(ok("overrides", "head", "symbol=" + q(SIZE)).get("overrides"))
+                .isEmpty();
+    }
+
+    /** A graph diff of a symbol neither commit knows is a 404 like the other endpoints, not two empty lists (APP4-4). */
+    @Test
+    void aGraphDiffOfAnUnknownSymbolIsNotFound() {
+        Api.Response unknown = get("graph-diff", "head", "base=" + sha("base").hex() + "&symbol=" + q("a.Nope#x()"));
+
+        assertThat(unknown.status()).isEqualTo(404);
+        assertThat(unknown.contentType()).startsWith("application/problem+json");
+        assertThat(get("graph-diff", "head", "base=" + sha("base").hex() + "&symbol=" + q(SIZE))
+                        .status())
+                .as("used at both")
+                .isEqualTo(200);
+        assertThat(get("graph-diff", "head", "base=" + sha("base").hex() + "&symbol=" + q(OLD))
+                        .status())
+                .as("declared at base only")
+                .isEqualTo(200);
+        assertThat(get("graph-diff", "head", "base=" + sha("tip").hex() + "&symbol=" + q("a.Nope#x()"))
+                        .status())
+                .as("not indexed at base: the state says it, not a 404")
+                .isEqualTo(200);
+    }
+
+    /**
+     * The state, the search and the lookups of a request are one read (APP4-4): a prune landing between a state read
+     * and the search would answer 404 "No symbol" instead of the state.
+     */
+    @Test
+    void theIndexStateAndTheSearchAreOneRead() {
+        CODE.prunedAroundSnapshots(sha("head"));
+
+        JsonNode callers = ok("callers", "head", "symbol=" + q(HELPER));
+        JsonNode paths = ok("entry-paths", "head", "symbol=" + q(HELPER));
+        JsonNode diff = ok("graph-diff", "head", "base=" + sha("base").hex());
+
+        assertReady(callers.get("index"), "head");
+        assertThat(callers.get("sites")).isNotEmpty();
+        assertReady(paths.get("index"), "head");
+        assertReady(diff.get("index"), "head");
+        assertThat(diff.get("notReady")).isEmpty();
+        assertReady(ok("definition", "head", position(SERVICE, HELPER_CALL, 3)).get("index"), "head");
+    }
+
+    /** Until IDX-2 tests come from @Test annotations, as tests_for counts them, and the answer says so (APP4-2). */
+    @Test
+    void entryPathsReachAnnotatedTestsAndSayWhereTestsCameFrom() {
+        JsonNode answer = ok("entry-paths", "head", "symbol=" + q(DOCUMENTED));
+
+        assertThat(answer.get("paths")).hasSize(1);
+        JsonNode test = answer.get("paths").get(0).get("entryPoint");
+        assertThat(test.get("kind").asString()).isEqualTo("TEST");
+        assertThat(test.get("symbol").asString()).isEqualTo(CodeFixture.TEST_DOCUMENTS);
+        assertThat(test.get("displayName").asString()).isEqualTo("Test ServiceTest#documents");
+        assertThat(answer.get("testsFrom").asString()).isEqualTo("TEST_ANNOTATIONS");
+        assertThat(strings(answer.get("entryPointKinds"))).containsExactly("MAIN", "REST");
+        assertThat(answer.has("coverageNotes")).as("REST is recorded too").isFalse();
+    }
+
+    @Test
+    void theIndexStateNamesTheSkippedFilesSoAFullListCanBeFlagged() {
+        CODE.forceSkipped(sha("head"), 3);
+
+        JsonNode callers = ok("callers", "head", "symbol=" + q(CodeFixture.HOT));
+
+        assertThat(callers.get("sites")).isNotEmpty();
+        assertThat(callers.get("index").get("skippedUnits").asInt()).isEqualTo(3);
+        assertThat(ok("callers", "base", "symbol=" + q(CodeFixture.HOT))
+                        .get("index")
+                        .get("skippedUnits")
+                        .asInt())
+                .isZero();
+    }
+
+    /** The file says whether its commit is indexed, so the editor's notice works on the app, not only the mock (UI4-1). */
+    @Test
+    void aFileCarriesItsCommitsIndexState() {
+        JsonNode file = ok("file", "head", "path=" + q(SERVICE));
+        JsonNode tip = ok("file", "tip", "path=" + q(SERVICE));
+
+        assertReady(file.get("index"), "head");
+        assertThat(file.get("indexed").asBoolean()).isTrue();
+        assertThat(tip.get("index").get("state").asString()).isEqualTo("NOT_INDEXED");
+        assertThat(tip.get("indexed").asBoolean()).isFalse();
+        CODE.force(sha("head"), IndexStatus.State.INDEXING, 0, Map.of());
+        assertThat(ok("file", "head", "path=" + q(SERVICE))
+                        .get("index")
+                        .get("state")
+                        .asString())
+                .isEqualTo("INDEXING");
+    }
+
+    /**
+     * An index whose read connections all stay busy answers 503 on every code endpoint, with a code and a retry, never
+     * an empty list and never the 500 a 30 second wait used to end in (APP4-1).
+     */
+    @Test
+    void aBusyIndexIsA503ThatSaysTryAgain() {
+        CODE.busy = true;
+        for (String template : OPERATIONS) {
+            String endpoint = template.substring(template.lastIndexOf('/') + 1);
+            Api.Response response = get(endpoint, "head", validQuery(template));
+
+            assertThat(response.status()).as(endpoint).isEqualTo(503);
+            assertThat(response.contentType()).as(endpoint).startsWith("application/problem+json");
+            assertThat(response.json().get("code").asString()).as(endpoint).isEqualTo("INDEX_BUSY");
+        }
+        MockHttpServletResponse raw = mvc.get()
+                .uri(URI.create("/api/code/" + sha("head").hex() + "/callers?symbol=" + q(HELPER)))
+                .header("Host", "127.0.0.1:7779")
+                .exchange()
+                .getResponse();
+        assertThat(raw.getHeader("Retry-After")).isEqualTo("1");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -6,9 +6,10 @@ import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.SymbolFact;
-import dev.joao.skeptic.core.code.SymbolKind;
+import dev.joao.skeptic.core.code.TestAnnotations;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -61,10 +62,6 @@ public final class TestsForHandler implements ToolHandler {
 
     /** Most enclosing symbols walked up from a reference to find its test method. */
     private static final int MAX_ENCLOSING = 16;
-
-    /** Simple names of the annotations that make a method a test when the index has no test entry points. */
-    static final Set<String> TEST_ANNOTATIONS =
-            Set.of("Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate");
 
     private static final String FROM_ENTRY_POINTS = "entry_points";
     private static final String FROM_ANNOTATIONS = "test_annotations";
@@ -126,6 +123,18 @@ public final class TestsForHandler implements ToolHandler {
             targets = List.of(symbol.get());
         } else {
             List<SymbolFact> declared = facts.symbolsIn(head, path.orElseThrow());
+            if (declared.isEmpty() && path.get().fileName().endsWith(".java")) {
+                // A Java file with no symbol is one the index skipped or never saw: its tests are still named after it
+                int skipped = facts.status(head).map(IndexStatus::skippedUnits).orElse(0);
+                return byName(
+                        at,
+                        stem,
+                        "since the index has no symbol declared in this file"
+                                + (skipped > 0
+                                        ? " (it skipped " + skipped + (skipped == 1 ? " source file" : " source files")
+                                                + " at this commit, which may include this one)"
+                                        : ""));
+            }
             if (declared.isEmpty()) {
                 result.putArray("tests");
                 result.put("truncated", false);
@@ -196,6 +205,7 @@ public final class TestsForHandler implements ToolHandler {
                     "No indexed test reaches it within " + CALL_DEPTH + " calls. Tests may still cover it through"
                             + " reflection, Spring wiring, deeper calls or tests in other languages.");
         }
+        Nav.skippedNote(facts, at).ifPresent(note -> Nav.note(result, note));
         return ToolResult.success(result);
     }
 
@@ -224,15 +234,7 @@ public final class TestsForHandler implements ToolHandler {
         Map<SymbolId, Boolean> known = new HashMap<>();
         return id -> known.computeIfAbsent(
                 id,
-                s -> facts.symbol(head, s)
-                        .filter(fact -> fact.kind() == SymbolKind.METHOD)
-                        .map(fact -> fact.annotations().stream().anyMatch(TestsForHandler::isTestAnnotation))
-                        .orElse(false));
-    }
-
-    /** True for a test annotation as written or resolved, such as {@code Test} or {@code org.junit.Test}. */
-    static boolean isTestAnnotation(String annotation) {
-        return TEST_ANNOTATIONS.contains(annotation.substring(annotation.lastIndexOf('.') + 1));
+                s -> facts.symbol(head, s).map(TestAnnotations::isTestMethod).orElse(false));
     }
 
     /**

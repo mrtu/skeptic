@@ -184,6 +184,19 @@ final class Nav {
         return reasons;
     }
 
+    /**
+     * A note for a list that is not empty but may be incomplete, because the index skipped source files at the commit
+     * (F18-3). Empty when it skipped none.
+     */
+    static Optional<String> skippedNote(CodeFacts facts, Pinned at) {
+        int count = facts.status(at.commit()).map(IndexStatus::skippedUnits).orElse(0);
+        if (count <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of("The index skipped " + count + (count == 1 ? " source file" : " source files") + " at the "
+                + at.label() + ", so calls made from them are missing: this list may be incomplete.");
+    }
+
     /** The reason for files the index skipped, when it skipped any (DESIGN §9.4). */
     static Optional<String> skipped(int count) {
         if (count <= 0) {

@@ -77,6 +77,11 @@ public final class GraphDiffHandler implements ToolHandler {
                 diff.truncated(),
                 "The diff stopped at its limit, so these lists are incomplete or empty and do not show the whole"
                         + " change. Pass a symbol to diff one method.");
+        for (Side side : Side.values()) {
+            Nav.skippedNote(facts, Nav.at(scope, side))
+                    .ifPresent(note -> Nav.note(
+                            result, note + " An edge from a file skipped on one side only reads as added or removed."));
+        }
         if (diff.complete() && diff.added().isEmpty() && diff.removed().isEmpty()) {
             Nav.note(
                     result,

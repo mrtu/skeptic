@@ -80,6 +80,7 @@ public final class PathsHandler implements ToolHandler {
                 result,
                 found.truncated(),
                 "The search stopped at its limit: more entry points may reach the symbol than are listed.");
+        coverage(found).ifPresent(note -> Nav.note(result, note));
         if (found.paths().isEmpty()) {
             Nav.note(
                     result,
@@ -87,7 +88,23 @@ public final class PathsHandler implements ToolHandler {
                             + ". This does not mean the code is unreachable.");
             ArrayNode reasons = result.putArray("emptyReasons");
             Nav.emptyReasons(facts, at).forEach(reasons::add);
+        } else {
+            Nav.skippedNote(facts, at).ifPresent(note -> Nav.note(result, note));
         }
         return ToolResult.success(result);
+    }
+
+    /**
+     * What the entry points searched cover, when the index recorded only {@code main} methods, as until IDX-2 (APP4-2):
+     * GraphQL, REST and the other server entry points are missing, and tests may come from annotations.
+     */
+    static Optional<String> coverage(PathResult found) {
+        if (!found.onlyMainRecorded()) {
+            return Optional.empty();
+        }
+        return Optional.of("Entry points: the index at this commit records only main methods"
+                + (found.testsFromAnnotations() ? ", and methods annotated @Test count as tests" : "")
+                + ". GraphQL resolvers, REST handlers, filters and background jobs are not entry points yet, so no path"
+                + " to them is found.");
     }
 }

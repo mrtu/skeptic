@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
@@ -36,6 +37,14 @@ public final class JdkProcessRunner implements ProcessRunner {
 
     /** How long the runner waits for the tree to exit after SIGTERM before SIGKILL. */
     private static final Duration GRACE = Duration.ofSeconds(5);
+
+    /**
+     * Threads that read process pipes and write stdin. Platform threads, never virtual: a virtual thread blocked in a
+     * pipe read pins its carrier, so a few dozen idle readers (long-lived {@code git cat-file} children) would take
+     * every carrier and stall every virtual thread of the JVM (wave M3 review, X-2).
+     */
+    static final ThreadFactory PIPE_THREADS =
+            Thread.ofPlatform().name("process-pipe-", 0).daemon().factory();
 
     /**
      * Runs to completion. Stdin is written and both streams are read concurrently, each into a buffer capped at
@@ -115,13 +124,15 @@ public final class JdkProcessRunner implements ProcessRunner {
             return;
         }
         byte[] data = bytes.get();
-        Thread.ofVirtual().name("stdin-" + process.pid()).start(() -> {
-            try (in) {
-                in.write(data);
-            } catch (IOException e) {
-                // The process exited or closed stdin without reading all of it, which is its choice
-            }
-        });
+        PIPE_THREADS
+                .newThread(() -> {
+                    try (in) {
+                        in.write(data);
+                    } catch (IOException e) {
+                        // The process exited or closed stdin without reading all of it, which is its choice
+                    }
+                })
+                .start();
     }
 
     private static void closeQuietly(OutputStream out) {
@@ -133,7 +144,7 @@ public final class JdkProcessRunner implements ProcessRunner {
     }
 
     /**
-     * Reads one stream on a virtual thread into a buffer, or a file, of at most {@code max} bytes. When more arrives
+     * Reads one stream on a platform thread ({@link #PIPE_THREADS}) into a buffer, or a file, of at most {@code max} bytes. When more arrives
      * it keeps the first {@code max}, stops reading and completes {@code overflow}.
      */
     static final class CappedReader {
@@ -151,7 +162,7 @@ public final class JdkProcessRunner implements ProcessRunner {
             this.toFile = file.isPresent();
             this.max = max;
             this.overflow = overflow;
-            this.thread = Thread.ofVirtual().unstarted(() -> read(in));
+            this.thread = PIPE_THREADS.newThread(() -> read(in));
         }
 
         static CappedReader start(InputStream in, long max, CompletableFuture<Void> overflow) {
@@ -226,11 +237,35 @@ public final class JdkProcessRunner implements ProcessRunner {
         }
     }
 
+    /**
+     * Starts the process. With a {@link ProcessSpec#stdoutFile()}, stdout is written to that file on a thread of its
+     * own, replacing what it held, up to {@link ProcessSpec#maxFileBytes()}: beyond that it is read and dropped, so the
+     * child never blocks on a full pipe (wave M3 review, WF4-2). {@link RunningProcess#stdout()} is then an empty
+     * stream.
+     */
     @Override
     public RunningProcess start(ProcessSpec spec) {
+        Optional<OutputStream> file = Optional.empty();
+        if (spec.stdoutFile().isPresent()) {
+            try {
+                file = Optional.of(Files.newOutputStream(spec.stdoutFile().get()));
+            } catch (IOException e) {
+                throw new InfrastructureException(
+                        "cannot write " + spec.stdoutFile().get(), e);
+            }
+        }
         try {
             ProcessBuilder pb = buildProcess(spec);
-            Process process = startProcess(pb, spec.executable());
+            Process process;
+            try {
+                process = startProcess(pb, spec.executable());
+            } catch (IOException | RuntimeException e) {
+                file.ifPresent(JdkProcessRunner::closeQuietly);
+                throw e;
+            }
+            if (file.isPresent()) {
+                drainToFile(process.getInputStream(), file.get(), spec.maxFileBytes());
+            }
 
             // Handle stdin if provided in spec
             if (spec.stdin().isPresent()) {
@@ -242,10 +277,50 @@ public final class JdkProcessRunner implements ProcessRunner {
                 process.getOutputStream().close();
             }
 
-            return new JdkRunningProcess(process);
+            return new JdkRunningProcess(process, file.isPresent());
         } catch (IOException e) {
             throw new InfrastructureException("cannot start " + spec.executable(), e);
         }
+    }
+
+    /**
+     * Copies a started process's stdout to {@code file}, at most {@code max} bytes of it, and reads the rest to the end
+     * without keeping it, so the process never blocks on the pipe. Closes the file when the cap is reached or the
+     * stream ends.
+     */
+    private static void drainToFile(InputStream in, OutputStream file, long max) {
+        PIPE_THREADS
+                .newThread(() -> {
+                    byte[] chunk = new byte[8192];
+                    long written = 0;
+                    boolean writing = true;
+                    try (in) {
+                        int n;
+                        while ((n = in.read(chunk)) != -1) {
+                            if (!writing) {
+                                continue;
+                            }
+                            int keep = (int) Math.min(n, max - written);
+                            try {
+                                file.write(chunk, 0, keep);
+                                written += keep;
+                            } catch (IOException e) {
+                                writing = false;
+                            }
+                            if (written >= max) {
+                                writing = false;
+                            }
+                            if (!writing) {
+                                closeQuietly(file);
+                            }
+                        }
+                    } catch (IOException e) {
+                        // the process ended, or its stream was closed
+                    } finally {
+                        closeQuietly(file);
+                    }
+                })
+                .start();
     }
 
     private ProcessBuilder buildProcess(ProcessSpec spec) {
@@ -315,8 +390,12 @@ public final class JdkProcessRunner implements ProcessRunner {
     private static final class JdkRunningProcess implements RunningProcess {
         private final Process process;
 
-        JdkRunningProcess(Process process) {
+        /** True when the runner writes stdout to a file, so the caller has no stream to read. */
+        private final boolean stdoutToFile;
+
+        JdkRunningProcess(Process process, boolean stdoutToFile) {
             this.process = process;
+            this.stdoutToFile = stdoutToFile;
         }
 
         @Override
@@ -331,7 +410,7 @@ public final class JdkProcessRunner implements ProcessRunner {
 
         @Override
         public InputStream stdout() {
-            return process.getInputStream();
+            return stdoutToFile ? InputStream.nullInputStream() : process.getInputStream();
         }
 
         @Override

@@ -12,6 +12,8 @@ dependencies {
     testImplementation(testFixtures(project(":core")))
     // A real ProcessRunner for the netspring smoke only (git archive, javac)
     testImplementation(project(":cli"))
+    // The app's read pool (SqliteDataSources.openReaders), for the busy and parallel read tests
+    testImplementation(libs.hikari)
     testRuntimeOnly(libs.sqlite.jdbc)
 }
 

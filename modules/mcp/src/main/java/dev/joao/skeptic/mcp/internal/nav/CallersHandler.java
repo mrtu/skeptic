@@ -63,11 +63,14 @@ public final class CallersHandler implements ToolHandler {
             Nav.note(result, "No callers found within depth " + depth + ". This does not mean the code is unused.");
             ArrayNode reasons = result.putArray("emptyReasons");
             Nav.emptyReasons(facts, at).forEach(reasons::add);
-        } else if (!declared) {
-            Nav.note(
-                    result,
-                    "The symbol is not declared in the indexed source (JDK, a library or unresolved): these are"
-                            + " the calls to it the index recorded.");
+        } else {
+            if (!declared) {
+                Nav.note(
+                        result,
+                        "The symbol is not declared in the indexed source (JDK, a library or unresolved): these are"
+                                + " the calls to it the index recorded.");
+            }
+            Nav.skippedNote(facts, at).ifPresent(note -> Nav.note(result, note));
         }
         return ToolResult.success(result);
     }

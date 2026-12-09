@@ -729,7 +729,9 @@ paths:
       summary: File content at a commit
       description: >
         Only commits a synced PR head pinned (its head, merge-base and base tip) are read: any other commit is a 404.
-        A path that could leave the repository is a 400.
+        A path that could leave the repository is a 400. `index` is the commit's index state, so the editor can say
+        navigation has nothing to show on a commit that is not indexed. Every code endpoint answers 503 with code
+        `INDEX_BUSY` and `Retry-After` when the index's read connections all stay busy: that is never an empty result.
       responses:
         '200':
           description: OK
@@ -738,6 +740,7 @@ paths:
               schema: { $ref: '#/components/schemas/SourceFile' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/definition:
     parameters: &position
@@ -750,8 +753,9 @@ paths:
       operationId: getDefinition
       summary: Definition of the symbol at a position
       description: >
-        The declaration of the symbol used or declared at the 1-based line and column. `symbol` is absent when the
-        index has none there (a JDK, library or unresolved symbol), or when the commit's index is not `READY`, which
+        The declaration of the symbol used at the 1-based line and column, or declared there when the position is on
+        the declaration's name. `symbol` is absent when the index has none there (a JDK, library or unresolved symbol,
+        or a local, a parameter or a keyword inside a body), or when the commit's index is not `READY`, which
         `index` says. Like every code endpoint, only commits a synced PR pinned (its head, merge-base and base tip) are
         read: any other commit is a 404. A path that could leave the repository is a 400.
       responses:
@@ -762,6 +766,7 @@ paths:
               schema: { $ref: '#/components/schemas/Definition' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/hover:
     parameters: *position
@@ -778,6 +783,7 @@ paths:
               schema: { $ref: '#/components/schemas/HoverResult' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/references:
     parameters: *position
@@ -786,8 +792,9 @@ paths:
       operationId: getReferences
       summary: References to the symbol at the position
       description: >
-        The symbol is the target of the reference under the cursor, else the innermost declaration around it, so a
-        library method used here has its references listed too. Sorted by path then line, at most 1,000.
+        The symbol is the target of the reference under the cursor, else the declaration whose name is under it, so a
+        library method used here has its references listed too. A position elsewhere in a body (a local, a parameter,
+        a keyword) names no symbol, as for `getDefinition`. Sorted by path then line, at most 1,000.
       responses:
         '200':
           description: OK
@@ -796,6 +803,7 @@ paths:
               schema: { $ref: '#/components/schemas/References' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/callers:
     parameters:
@@ -817,6 +825,7 @@ paths:
               schema: { $ref: '#/components/schemas/CallSites' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/callees:
     parameters:
@@ -826,7 +835,9 @@ paths:
       tags: [code]
       operationId: getCallees
       summary: Direct callees, including method references
-      description: In source order, without dispatch expansion. An unknown symbol is a 404, as for callers.
+      description: >
+        In source order, without dispatch expansion. A symbol the ready index neither declares nor records a use of
+        is a 404, as for callers. A used library or generated symbol is known, with no callees.
       responses:
         '200':
           description: OK
@@ -835,6 +846,7 @@ paths:
               schema: { $ref: '#/components/schemas/CallSites' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/overrides:
     parameters:
@@ -844,7 +856,9 @@ paths:
       tags: [code]
       operationId: getOverrides
       summary: Overrides in both directions
-      description: What the symbol overrides and every transitive override of it, nearest first. An unknown symbol is a 404.
+      description: >
+        What the symbol overrides and every transitive override of it, nearest first. A symbol neither declared nor
+        used is a 404.
       responses:
         '200':
           description: OK
@@ -853,6 +867,7 @@ paths:
               schema: { $ref: '#/components/schemas/Overrides' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/entry-paths:
     parameters:
@@ -866,7 +881,11 @@ paths:
       tags: [code]
       operationId: getEntryPaths
       summary: One shortest path per reachable entry point
-      description: Each path runs from the entry point down to the symbol. An unknown symbol is a 404.
+      description: >
+        Each path runs from the entry point down to the symbol. A symbol neither declared nor used is a 404.
+        `entryPointKinds` lists the kinds the index recorded. Until IDX-2 that is `MAIN` only, so `coverageNotes`
+        says GraphQL, REST and the other server entry points are missing, and `testsFrom` is `TEST_ANNOTATIONS`: the
+        `TEST` paths come from methods with a JUnit test annotation, as the agent's `tests_for` counts them.
       responses:
         '200':
           description: OK
@@ -875,6 +894,7 @@ paths:
               schema: { $ref: '#/components/schemas/EntryPaths' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/graph-diff:
     parameters:
@@ -892,7 +912,8 @@ paths:
       summary: Call graph edges added at `sha` relative to `base`, and removed
       description: >
         Both `sha` and `base` must be commits a synced PR pinned, or the answer is a 404. With `symbol`, only edges
-        from or to it. When either commit's index is not `READY` both lists are empty and `notReady` names it.
+        from or to it, and a symbol neither commit declares or records a use of is a 404, as on the other endpoints.
+        When either commit's index is not `READY` both lists are empty and `notReady` names it.
       responses:
         '200':
           description: OK
@@ -901,6 +922,7 @@ paths:
               schema: { $ref: '#/components/schemas/GraphDiff' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   # ---------------------------------------------------------------- overlay
   /api/overlay/proposals:
@@ -1720,7 +1742,15 @@ components:
         content: { type: string, description: Absent for binary and too large files. Untrusted }
         tooLarge: { type: boolean, description: Present and true when the file is over 4 MiB and sent without content }
         language: { type: string }
-        indexed: { type: boolean }
+        index:
+          allOf: [{ $ref: '#/components/schemas/IndexState' }]
+          description: >
+            The commit's index state. The app always sends it (UI4-1): anything but `READY` means navigation has
+            nothing to show for this file, which the editor says instead of reading it as nothing found
+        indexed:
+          type: boolean
+          deprecated: true
+          description: True when `index.state` is `READY`. Read `index` instead
     Symbol:
       type: object
       required: [id, kind, name, signature, path, lines]
@@ -1888,6 +1918,13 @@ components:
           type: object
           description: Unresolved call sites per package prefix, the ten largest
           additionalProperties: { type: integer }
+        skippedUnits:
+          type: integer
+          minimum: 0
+          description: >
+            Source files the index could not read at this commit (a failed extraction, or a type another file already
+            declared), so their declarations and calls are missing although it is `READY`. Above 0, a list that is not
+            empty may still be incomplete. Absent when not indexed
     NamePosition:
       type: object
       additionalProperties: false
@@ -1949,6 +1986,27 @@ components:
         emptyReasons:
           type: array
           description: Present when a ready index found no path. Why that is not proof the code is unreachable
+          items: { type: string }
+        entryPointKinds:
+          type: array
+          description: >
+            The entry point kinds the index recorded at the commit, before any test found by annotation. Present when
+            the index is ready
+          items:
+            type: string
+            enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
+        testsFrom:
+          type: string
+          enum: [ENTRY_POINTS, TEST_ANNOTATIONS]
+          description: >
+            What the `TEST` paths are: the index's test entry points, or, while it records none, methods with a JUnit
+            test annotation, as the agent's `tests_for` counts them. Present when the index is ready
+        coverageNotes:
+          type: array
+          description: >
+            Present when the index recorded only `MAIN` entry points, with paths or without: what the search leaves
+            out (GraphQL, REST and the other server entry points) and where tests came from. Show them with the
+            paths and with the tests
           items: { type: string }
 
     # -------------------------------------------------- overlay

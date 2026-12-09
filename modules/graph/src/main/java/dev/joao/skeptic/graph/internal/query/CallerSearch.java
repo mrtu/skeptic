@@ -25,6 +25,8 @@ import java.util.Set;
  *       end.
  *   <li>The search keeps at most {@code maxCallers} callers and stops as soon as one more would not fit, so the
  *       cap bounds the calls made to the facts as well as the output. It then reports that it was truncated.
+ *   <li>An interrupt stops the search with a {@link java.util.concurrent.CancellationException} before the next
+ *       symbol is searched.
  * </ul>
  */
 public final class CallerSearch {
@@ -65,6 +67,7 @@ public final class CallerSearch {
         for (int d = 1; d <= depth && !frontier.isEmpty(); d++) {
             Level level = new Level(found, maxCallers - found.size());
             for (SymbolId node : frontier) {
+                Interrupts.check();
                 if (!level.offerAll(graph.callsInto(node, d))) {
                     break;
                 }
@@ -97,6 +100,7 @@ public final class CallerSearch {
                 new ArrayDeque<>(level.sites.keySet().stream().sorted().toList());
         Set<SymbolId> closed = new HashSet<>();
         while (!work.isEmpty()) {
+            Interrupts.check();
             SymbolId caller = work.removeFirst();
             if (entryPoints.contains(caller) || !closed.add(caller)) {
                 continue;

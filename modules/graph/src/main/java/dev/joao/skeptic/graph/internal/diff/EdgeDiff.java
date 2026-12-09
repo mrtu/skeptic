@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
+import dev.joao.skeptic.graph.internal.query.Interrupts;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.Deque;
@@ -57,6 +58,9 @@ public final class EdgeDiff {
 
     private static final int BASE = 1;
     private static final int HEAD = 2;
+
+    /** The interrupt is checked each time the count of edges read is a multiple of this plus one. */
+    private static final int INTERRUPT_EVERY = 1023;
 
     private EdgeDiff() {}
 
@@ -132,6 +136,9 @@ public final class EdgeDiff {
     }
 
     private static boolean mark(Map<Edge, Integer> seen, Edge edge, int side, int maxEdges) {
+        if ((seen.size() & INTERRUPT_EVERY) == 0) {
+            Interrupts.check();
+        }
         Integer sides = seen.get(edge);
         if (sides == null) {
             if (seen.size() >= maxEdges) {

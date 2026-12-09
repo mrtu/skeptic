@@ -19,6 +19,7 @@ import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.store.SchemaMigrator;
 import dev.joao.skeptic.store.SqliteDataSources;
 import dev.joao.skeptic.workflows.index.IndexHandler;
+import dev.joao.skeptic.workflows.index.IndexPruner;
 import dev.joao.skeptic.workflows.index.IndexScheduler;
 import dev.joao.skeptic.workflows.index.IndexSettings;
 import java.io.IOException;
@@ -90,6 +91,23 @@ class IndexWiringTest {
 
     @Autowired
     IndexScheduler scheduler;
+
+    @Autowired
+    IndexPruner pruner;
+
+    /** The tips the nightly indexed are kept in the app's database, so a restart does not forget them (WF4-3). */
+    @Test
+    void masterTipsAreKeptInTheAppsDatabase() {
+        CommitSha tip = CommitSha.of("d".repeat(40));
+
+        pruner.recordMasterTip(tip);
+
+        assertThat(JdbcClient.create(dataSource)
+                        .sql("SELECT sha FROM index_master_tip ORDER BY id DESC LIMIT 1")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(tip.hex());
+    }
 
     @Test
     void theIndexHandlerIsRegisteredWithItsStages() {

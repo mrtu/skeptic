@@ -25,15 +25,16 @@ import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.OverrideResult;
 import dev.joao.skeptic.core.code.PathResult;
-import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -50,6 +51,10 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code READY} the endpoints read nothing else and say so, so "not indexed" never reads as "nothing found". Lists
  * cut at a limit say {@code truncated}, call sites keep their confidence and "via" marks, and an empty caller or path
  * search comes with the reasons it may be wrong. A symbol the ready index neither declares nor sees used is a 404.
+ *
+ * <p>Each request reads one {@link CodeFacts#snapshot}: the index state it answers with, the search and every lookup
+ * around it, so a re-index or a prune landing mid-request can't turn a ready commit into a 404 (APP4-4). An index
+ * whose read connections all stay busy answers 503 ({@link CodeProblems}), never an empty list.
  */
 @RestController
 @RequestMapping(path = "/api/code/{sha}", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -73,6 +78,11 @@ public class CodeIntelController {
         this.facts = facts;
     }
 
+    /** Runs {@code query} on one snapshot, handing it the snapshot's facts and the queries over them. */
+    private <T> T read(BiFunction<CodeFacts, CodeIntel, T> query) {
+        return facts.snapshot(f -> query.apply(f, intel.reading(f)));
+    }
+
     @GetMapping("/definition")
     public DefinitionJson definition(
             @PathVariable("sha") String sha,
@@ -80,12 +90,14 @@ public class CodeIntelController {
             @RequestParam("line") int line,
             @RequestParam("col") int col) {
         Position at = position(sha, path, line, col);
-        IndexStateJson index = index(at.commit());
-        if (!index.ready()) {
-            return new DefinitionJson(index, Optional.empty());
-        }
-        return new DefinitionJson(
-                index, intel.definition(at.commit(), at.path(), line, col).map(SymbolJson::of));
+        return read((f, in) -> {
+            IndexStateJson index = IndexStateJson.of(at.commit(), f.status(at.commit()));
+            if (!index.ready()) {
+                return new DefinitionJson(index, Optional.empty());
+            }
+            return new DefinitionJson(
+                    index, in.definition(at.commit(), at.path(), line, col).map(SymbolJson::of));
+        });
     }
 
     @GetMapping("/hover")
@@ -95,17 +107,20 @@ public class CodeIntelController {
             @RequestParam("line") int line,
             @RequestParam("col") int col) {
         Position at = position(sha, path, line, col);
-        IndexStateJson index = index(at.commit());
-        if (!index.ready()) {
-            return new HoverResultJson(index, Optional.empty());
-        }
-        return new HoverResultJson(
-                index, intel.hover(at.commit(), at.path(), line, col).map(HoverJson::of));
+        return read((f, in) -> {
+            IndexStateJson index = IndexStateJson.of(at.commit(), f.status(at.commit()));
+            if (!index.ready()) {
+                return new HoverResultJson(index, Optional.empty());
+            }
+            return new HoverResultJson(
+                    index, in.hover(at.commit(), at.path(), line, col).map(HoverJson::of));
+        });
     }
 
     /**
-     * References to the target of the reference under the cursor, else to the innermost declaration around it. A
-     * library method has no declaration in the index, so its use site is what names it.
+     * References to the target of the reference under the cursor, else to the declaration whose name is under it
+     * ({@link CodeIntel#target}). A library method has no declaration in the index, so its use site is what names
+     * it. A position elsewhere in a body names nothing (APP4-5).
      */
     @GetMapping("/references")
     public ReferencesJson references(
@@ -114,22 +129,22 @@ public class CodeIntelController {
             @RequestParam("line") int line,
             @RequestParam("col") int col) {
         Position at = position(sha, path, line, col);
-        IndexStateJson index = index(at.commit());
-        if (!index.ready()) {
-            return new ReferencesJson(index, Optional.empty(), List.of(), false);
-        }
-        Optional<SymbolId> symbol = facts.referenceAt(at.commit(), at.path(), line, col)
-                .map(ReferenceFact::target)
-                .or(() -> facts.symbolAt(at.commit(), at.path(), line, col));
-        if (symbol.isEmpty()) {
-            return new ReferencesJson(index, Optional.empty(), List.of(), false);
-        }
-        ReferenceResult found = intel.searchReferences(at.commit(), symbol.get());
-        return new ReferencesJson(
-                index,
-                symbol.map(SymbolId::value),
-                found.references().stream().map(ReferenceJson::of).toList(),
-                found.truncated());
+        return read((f, in) -> {
+            IndexStateJson index = IndexStateJson.of(at.commit(), f.status(at.commit()));
+            if (!index.ready()) {
+                return new ReferencesJson(index, Optional.empty(), List.of(), false);
+            }
+            Optional<SymbolId> symbol = in.target(at.commit(), at.path(), line, col);
+            if (symbol.isEmpty()) {
+                return new ReferencesJson(index, Optional.empty(), List.of(), false);
+            }
+            ReferenceResult found = in.searchReferences(at.commit(), symbol.get());
+            return new ReferencesJson(
+                    index,
+                    symbol.map(SymbolId::value),
+                    found.references().stream().map(ReferenceJson::of).toList(),
+                    found.truncated());
+        });
     }
 
     @GetMapping("/callers")
@@ -140,66 +155,78 @@ public class CodeIntelController {
         CommitSha commit = pinned(sha);
         SymbolId id = symbol(symbol);
         int searched = depth(depth, DEFAULT_CALLER_DEPTH, MAX_CALLER_DEPTH);
-        Optional<IndexStatus> status = facts.status(commit);
-        IndexStateJson index = IndexStateJson.of(commit, status);
-        if (!index.ready()) {
-            return new CallSitesJson(index, id.value(), List.of(), false, Optional.empty(), Optional.empty());
-        }
-        CallerResult found = intel.searchCallers(commit, id, searched);
-        boolean declared = declared(commit, id);
-        requireKnown(commit, id, declared || !found.sites().isEmpty());
-        Map<SymbolId, EntryPointFact> entryPoints = found.sites().isEmpty() ? Map.of() : entryPoints(commit);
-        List<CallSiteJson> sites = found.sites().stream()
-                .map(site -> CallSiteJson.of(site, Optional.ofNullable(entryPoints.get(site.caller()))))
-                .toList();
-        return new CallSitesJson(
-                index,
-                id.value(),
-                sites,
-                found.truncated(),
-                Optional.of(declared),
-                sites.isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty());
+        return read((f, in) -> {
+            Optional<IndexStatus> status = f.status(commit);
+            IndexStateJson index = IndexStateJson.of(commit, status);
+            if (!index.ready()) {
+                return new CallSitesJson(index, id.value(), List.of(), false, Optional.empty(), Optional.empty());
+            }
+            CallerResult found = in.searchCallers(commit, id, searched);
+            boolean declared = declared(f, commit, id);
+            requireKnown(commit, id, declared || !found.sites().isEmpty() || referenced(f, commit, id));
+            Map<SymbolId, EntryPointFact> entryPoints = found.sites().isEmpty() ? Map.of() : entryPoints(f, commit);
+            List<CallSiteJson> sites = found.sites().stream()
+                    .map(site -> CallSiteJson.of(site, Optional.ofNullable(entryPoints.get(site.caller()))))
+                    .toList();
+            return new CallSitesJson(
+                    index,
+                    id.value(),
+                    sites,
+                    found.truncated(),
+                    Optional.of(declared),
+                    sites.isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty());
+        });
     }
 
+    /** The symbol's direct callees. A library or generated symbol the index sees used is known, its callees empty. */
     @GetMapping("/callees")
     public CallSitesJson callees(@PathVariable("sha") String sha, @RequestParam("symbol") String symbol) {
         CommitSha commit = pinned(sha);
         SymbolId id = symbol(symbol);
-        IndexStateJson index = index(commit);
-        if (!index.ready()) {
-            return new CallSitesJson(index, id.value(), List.of(), false, Optional.empty(), Optional.empty());
-        }
-        CalleeResult found = intel.searchCallees(commit, id);
-        boolean declared = declared(commit, id);
-        requireKnown(commit, id, declared || !found.sites().isEmpty());
-        return new CallSitesJson(
-                index,
-                id.value(),
-                found.sites().stream()
-                        .map(s -> CallSiteJson.of(s, Optional.empty()))
-                        .toList(),
-                found.truncated(),
-                Optional.of(declared),
-                Optional.empty());
+        return read((f, in) -> {
+            IndexStateJson index = IndexStateJson.of(commit, f.status(commit));
+            if (!index.ready()) {
+                return new CallSitesJson(index, id.value(), List.of(), false, Optional.empty(), Optional.empty());
+            }
+            CalleeResult found = in.searchCallees(commit, id);
+            boolean declared = declared(f, commit, id);
+            requireKnown(commit, id, declared || !found.sites().isEmpty() || referenced(f, commit, id));
+            return new CallSitesJson(
+                    index,
+                    id.value(),
+                    found.sites().stream()
+                            .map(s -> CallSiteJson.of(s, Optional.empty()))
+                            .toList(),
+                    found.truncated(),
+                    Optional.of(declared),
+                    Optional.empty());
+        });
     }
 
     @GetMapping("/overrides")
     public OverridesJson overrides(@PathVariable("sha") String sha, @RequestParam("symbol") String symbol) {
         CommitSha commit = pinned(sha);
         SymbolId id = symbol(symbol);
-        IndexStateJson index = index(commit);
-        if (!index.ready()) {
-            return new OverridesJson(index, id.value(), List.of(), false);
-        }
-        OverrideResult found = intel.searchOverrides(commit, id);
-        requireKnown(commit, id, !found.overrides().isEmpty() || declared(commit, id));
-        return new OverridesJson(
-                index,
-                id.value(),
-                found.overrides().stream().map(SymbolJson::of).toList(),
-                found.truncated());
+        return read((f, in) -> {
+            IndexStateJson index = IndexStateJson.of(commit, f.status(commit));
+            if (!index.ready()) {
+                return new OverridesJson(index, id.value(), List.of(), false);
+            }
+            OverrideResult found = in.searchOverrides(commit, id);
+            requireKnown(commit, id, !found.overrides().isEmpty() || known(f, commit, id));
+            return new OverridesJson(
+                    index,
+                    id.value(),
+                    found.overrides().stream().map(SymbolJson::of).toList(),
+                    found.truncated());
+        });
     }
 
+    /**
+     * Paths to entry points, and the tests among them. Until IDX-2 the index records only {@code main} entry points,
+     * so tests are the methods with a test annotation, as {@code tests_for} counts them, and the answer says what the
+     * entry points cover ({@code entryPointKinds}, {@code testsFrom}, {@code coverageNotes}) (APP4-2).
+     */
     @GetMapping("/entry-paths")
     public EntryPathsJson entryPaths(
             @PathVariable("sha") String sha,
@@ -208,22 +235,40 @@ public class CodeIntelController {
         CommitSha commit = pinned(sha);
         SymbolId id = symbol(symbol);
         int searched = depth(depth, DEFAULT_PATH_DEPTH, MAX_PATH_DEPTH);
-        Optional<IndexStatus> status = facts.status(commit);
-        IndexStateJson index = IndexStateJson.of(commit, status);
-        if (!index.ready()) {
-            return new EntryPathsJson(index, id.value(), List.of(), false, Optional.empty());
-        }
-        PathResult found = intel.searchPaths(commit, id, searched);
-        requireKnown(commit, id, !found.paths().isEmpty() || declared(commit, id));
-        return new EntryPathsJson(
-                index,
-                id.value(),
-                found.paths().stream().map(EntryPathJson::of).toList(),
-                found.truncated(),
-                found.paths().isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty());
+        return read((f, in) -> {
+            Optional<IndexStatus> status = f.status(commit);
+            IndexStateJson index = IndexStateJson.of(commit, status);
+            if (!index.ready()) {
+                return EntryPathsJson.notReady(index, id.value());
+            }
+            PathResult found = in.searchPaths(commit, id, searched);
+            requireKnown(commit, id, !found.paths().isEmpty() || known(f, commit, id));
+            List<String> coverage = EmptyReasons.coverage(found);
+            Optional<List<String>> reasons = Optional.empty();
+            if (found.paths().isEmpty()) {
+                List<String> all = new ArrayList<>(EmptyReasons.of(status));
+                all.addAll(coverage);
+                reasons = Optional.of(List.copyOf(all));
+            }
+            return new EntryPathsJson(
+                    index,
+                    id.value(),
+                    found.paths().stream().map(EntryPathJson::of).toList(),
+                    found.truncated(),
+                    reasons,
+                    Optional.of(found.recordedKinds().stream()
+                            .map(Enum::name)
+                            .sorted()
+                            .toList()),
+                    Optional.of(found.testsFromAnnotations() ? "TEST_ANNOTATIONS" : "ENTRY_POINTS"),
+                    coverage.isEmpty() ? Optional.empty() : Optional.of(coverage));
+        });
     }
 
-    /** Edges added at {@code sha} relative to {@code base}, and removed. Both commits must be pinned. */
+    /**
+     * Edges added at {@code sha} relative to {@code base}, and removed. Both commits must be pinned. A symbol neither
+     * commit declares or sees used is a 404, as on the other endpoints, not two empty lists (APP4-4).
+     */
     @GetMapping("/graph-diff")
     public GraphDiffJson graphDiff(
             @PathVariable("sha") String sha,
@@ -232,14 +277,31 @@ public class CodeIntelController {
         CommitSha head = pinned(sha);
         CommitSha from = pinned(base);
         Optional<SymbolId> id = symbol.map(CodeIntelController::symbol);
-        GraphDiff diff = intel.graphDiff(from, head, id);
-        return new GraphDiffJson(
-                index(head),
-                index(from),
-                diff.added().stream().sorted(EdgeJson.ORDER).map(EdgeJson::of).toList(),
-                diff.removed().stream().sorted(EdgeJson.ORDER).map(EdgeJson::of).toList(),
-                diff.truncated(),
-                diff.notReady().stream().map(CommitSha::hex).sorted().toList());
+        return read((f, in) -> {
+            IndexStateJson headIndex = IndexStateJson.of(head, f.status(head));
+            IndexStateJson baseIndex = IndexStateJson.of(from, f.status(from));
+            if (id.isPresent() && headIndex.ready() && baseIndex.ready()) {
+                SymbolId s = id.get();
+                if (!known(f, head, s) && !known(f, from, s)) {
+                    throw ApiProblems.notFound("No symbol " + s.simpleName() + " is declared at " + head.shortHex()
+                            + " or " + from.shortHex() + " or used there");
+                }
+            }
+            GraphDiff diff = in.graphDiff(from, head, id);
+            return new GraphDiffJson(
+                    headIndex,
+                    baseIndex,
+                    diff.added().stream()
+                            .sorted(EdgeJson.ORDER)
+                            .map(EdgeJson::of)
+                            .toList(),
+                    diff.removed().stream()
+                            .sorted(EdgeJson.ORDER)
+                            .map(EdgeJson::of)
+                            .toList(),
+                    diff.truncated(),
+                    diff.notReady().stream().map(CommitSha::hex).sorted().toList());
+        });
     }
 
     /** A pinned commit and a path inside the repository, with a 1-based line and column. */
@@ -257,10 +319,6 @@ public class CodeIntelController {
     /** The commit, if a synced PR head pinned it (its head, merge-base or base tip), or a 404. */
     private CommitSha pinned(String sha) {
         return CodeController.pinned(heads, sha);
-    }
-
-    private IndexStateJson index(CommitSha commit) {
-        return IndexStateJson.of(commit, facts.status(commit));
     }
 
     static SymbolId symbol(String symbol) {
@@ -282,8 +340,21 @@ public class CodeIntelController {
         return value;
     }
 
-    private boolean declared(CommitSha commit, SymbolId id) {
-        return facts.symbol(commit, id).isPresent();
+    private static boolean declared(CodeFacts f, CommitSha commit, SymbolId id) {
+        return f.symbol(commit, id).isPresent();
+    }
+
+    /** True when the index recorded at least one use of the symbol, read as one row. */
+    private static boolean referenced(CodeFacts f, CommitSha commit, SymbolId id) {
+        return !f.referencesTo(commit, id, 1).isEmpty();
+    }
+
+    /**
+     * Known means declared or used (APP4-3): a library or generated symbol the index sees called is a real symbol with
+     * no source here, not a typo.
+     */
+    private static boolean known(CodeFacts f, CommitSha commit, SymbolId id) {
+        return declared(f, commit, id) || referenced(f, commit, id);
     }
 
     /**
@@ -298,9 +369,9 @@ public class CodeIntelController {
     }
 
     /** The commit's entry points by symbol, the first of each, to mark callers that are entry points. */
-    private Map<SymbolId, EntryPointFact> entryPoints(CommitSha commit) {
+    private static Map<SymbolId, EntryPointFact> entryPoints(CodeFacts f, CommitSha commit) {
         Map<SymbolId, EntryPointFact> bySymbol = new HashMap<>();
-        for (EntryPointFact fact : facts.entryPoints(commit)) {
+        for (EntryPointFact fact : f.entryPoints(commit)) {
             bySymbol.putIfAbsent(fact.symbol(), fact);
         }
         return bySymbol;

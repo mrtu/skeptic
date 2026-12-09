@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.ThreadFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -28,6 +29,11 @@ import org.jspecify.annotations.Nullable;
  */
 final class CatFileBatch implements AutoCloseable {
     private static final Duration GRACE = Duration.ofSeconds(2);
+
+    /** Platform daemon threads for the stderr drains, which block for each child's whole life. */
+    static final ThreadFactory DRAIN_THREADS =
+            Thread.ofPlatform().name("cat-file-stderr-", 0).daemon().factory();
+
     private static final int MAX_HEADER = 512;
     /** An object's header: its full sha (SHA-1 or SHA-256), type and size. */
     private static final Pattern FOUND = Pattern.compile("[0-9a-f]{40}(?:[0-9a-f]{24})? ([a-z]+) ([0-9]{1,18})");
@@ -159,8 +165,9 @@ final class CatFileBatch implements AutoCloseable {
                 .build());
         process = p;
         out = new BufferedInputStream(p.stdout());
-        // Drain stderr so a chatty git can never block on a full pipe
-        Thread drain = Thread.ofVirtual().unstarted(() -> {
+        // Drain stderr so a chatty git can never block on a full pipe. On a platform thread: the drain blocks for the
+        // child's whole life, and a virtual thread blocked in a pipe read pins its carrier (wave M3 review, X-2)
+        Thread drain = DRAIN_THREADS.newThread(() -> {
             try {
                 p.stderr().transferTo(OutputStream.nullOutputStream());
             } catch (IOException ignored) {

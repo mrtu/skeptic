@@ -10,8 +10,10 @@
 
 ## Semantics
 
-- **Definition and hover** follow the reference under the cursor, else the innermost declaration around it, by line and column. A reference to a symbol outside the index (JDK, library, unresolved) has no definition. It never falls back to the enclosing declaration.
-- **References** are `CodeFacts.referencesTo`, every kind, by path then line. `searchReferences`, `searchCallees` and `searchOverrides` return the list with `truncated`, set only when more than `maxResults` exist (F15-2). A list of exactly `maxResults` is complete.
+- **Views over a snapshot.** `reading(facts)` gives the same queries over the facts a `CodeFacts.snapshot` hands its query, sharing the caches, so a caller reads its index gate, its search and its lookups in one snapshot on one connection (F18-1, APP4-4).
+- **Definition and hover** follow the reference under the cursor, else the innermost declaration around it, by line and column, only when the cursor is on that declaration's `namePosition` (APP4-5). A local, a parameter or a keyword inside a body has no definition, as in IntelliJ. A reference to a symbol outside the index (JDK, library, unresolved) has no definition. It never falls back to the enclosing declaration. `target` is the id by the same rule, a library symbol's included.
+- **Entry points** are the index's. When it recorded no `TEST` entry point, as until IDX-2, methods with a JUnit test annotation (`core.code.TestAnnotations`) are added as `TEST` entry points, named `Test Type#method`, so paths and the UI's tests come out as `tests_for` counts them (APP4-2). `PathResult` names the kinds the index recorded and whether tests came from annotations.
+- **References** are `CodeFacts.referencesTo`, every kind, by path then line, read at most `maxResults + 1` in SQL (F18-4). `searchReferences`, `searchCallees` and `searchOverrides` return the list with `truncated`, set only when more than `maxResults` exist (F15-2). A list of exactly `maxResults` is complete.
 - **Callers** are breadth first over `CALL`, `SUPER_CALL`, `CONSTRUCTOR_CALL` and `METHOD_REF` references.
   - Dispatch: a call to `T.m` is a possible call to every indexed override below `T`, transitively, with `via = T.m` and confidence `DISPATCH`, or `NAME` when the call itself was a name match. Methods outside the index stop the walk, so JDK and library interfaces are not expanded.
   - A `SUPER_CALL` (`super.m()`, `super::m`) is bound statically, so it is a caller of the method it names and never of that method's overrides.
@@ -25,7 +27,8 @@
   - An edge from a lambda or from inside an anonymous class counts as from the nearest named member around it, so inserting a lambda or an anonymous class does not renumber unchanged edges. Its own containment edge is the change.
   - With a symbol, only its own edges (its lambdas' and anonymous classes' included) and the edges into it are read, through `referencesFrom` and `referencesTo`.
   - If either commit is not `READY`, the diff is empty and `notReady` names the commit.
-- **Limits bound the work, not only the output.** A caller search stops as soon as one more caller would not fit, a path search after `maxNodes` symbols, and a whole-commit diff after `maxEdges` distinct edges. `searchCallers`, `searchPaths` and `graphDiff` say when they were cut (`truncated`), and so when a clamped depth left callers unexplored. A diff whose read was cut lists nothing, since a missing edge on one side would read as a change.
+- **Limits bound the work, not only the output.** A caller search stops as soon as one more caller would not fit, a path search after `maxNodes` symbols, and a whole-commit diff after `maxEdges` distinct edges. `searchCallers`, `searchPaths` and `graphDiff` say when they were cut (`truncated`), and so when a clamped depth left callers unexplored. A diff whose read was cut lists nothing, since a missing edge on one side would read as a change. Parallel first calls of one whole-commit diff compute it once (F18-4).
+- **Interrupts.** Caller and path searches and the diff stop with a `CancellationException` when their thread is interrupted, as the MCP runner interrupts a timed-out call, so its read connection is given back (APP4-1).
 
 ## Layout
 

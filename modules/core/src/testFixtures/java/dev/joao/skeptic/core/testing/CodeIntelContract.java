@@ -10,14 +10,21 @@ import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.Edge;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.GraphDiff;
+import dev.joao.skeptic.core.code.NamePosition;
+import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceKind;
+import dev.joao.skeptic.core.code.SourceLocation;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -50,9 +57,12 @@ public abstract class CodeIntelContract {
 
     protected CodeIntel intel;
 
+    /** The facts {@link #intel} reads. */
+    protected InMemoryCodeFacts facts = new InMemoryCodeFacts();
+
     @BeforeEach
     void buildGraph() {
-        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        facts = new InMemoryCodeFacts();
         for (CommitSha c : new CommitSha[] {BASE, HEAD}) {
             facts.at(c)
                     .type("x.Api", "Api.java", 1, 10)
@@ -89,12 +99,158 @@ public abstract class CodeIntelContract {
     }
 
     @Test
-    void definitionAndHoverResolveTheInnermostSymbol() {
-        assertThat(intel.definition(HEAD, RepoPath.of("Service.java"), 11, 5))
+    void definitionAndHoverOnADeclarationsNameAnswerIt() {
+        // InMemoryCodeFacts puts a method's name at column 1 of its first line
+        assertThat(intel.definition(HEAD, RepoPath.of("Service.java"), 10, 1))
                 .map(SymbolFact::id)
                 .contains(s(HELPER));
-        assertThat(intel.hover(HEAD, RepoPath.of("Service.java"), 11, 5))
+        assertThat(intel.hover(HEAD, RepoPath.of("Service.java"), 10, 2))
                 .hasValueSatisfying(h -> assertThat(h.symbol().kind()).isEqualTo(SymbolKind.METHOD));
+        assertThat(intel.target(HEAD, RepoPath.of("Service.java"), 10, 1)).contains(s(HELPER));
+    }
+
+    /** A local, a parameter or a keyword inside a body is not the enclosing method (APP4-5). */
+    @Test
+    void aPositionInsideABodyButOffAnyNameAndAnyUseAnswersNothing() {
+        assertThat(intel.definition(HEAD, RepoPath.of("Service.java"), 11, 5)).isEmpty();
+        assertThat(intel.hover(HEAD, RepoPath.of("Service.java"), 11, 5)).isEmpty();
+        assertThat(intel.target(HEAD, RepoPath.of("Service.java"), 11, 5)).isEmpty();
+        // Past the end of the name on the declaration's own line
+        assertThat(intel.definition(HEAD, RepoPath.of("Service.java"), 10, 40)).isEmpty();
+    }
+
+    @Test
+    void aUseOfASymbolOutsideTheIndexHasATargetButNoDefinition() {
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        facts.at(HEAD).type("x.Service", "Service.java", 1, 20).method(RUN, "Service.java", 2, 8);
+        facts.at(HEAD).call(RUN, "java.util.List#size()", "Service.java", 4);
+        CodeIntel library = intel(facts);
+
+        assertThat(library.definition(HEAD, RepoPath.of("Service.java"), 4, 3)).isEmpty();
+        assertThat(library.target(HEAD, RepoPath.of("Service.java"), 4, 3)).contains(s("java.util.List#size()"));
+    }
+
+    @Test
+    void readingGivenFactsAnswersAsTheseFacts() {
+        CodeIntel same = intel.reading(facts);
+
+        assertThat(same.callers(HEAD, s(SQL_SAVE), 8)).isEqualTo(intel.callers(HEAD, s(SQL_SAVE), 8));
+        PathResult paths = facts.snapshot(f -> intel.reading(f).searchPaths(HEAD, s(MEM_SAVE), 8));
+        GraphDiff diff = facts.snapshot(f -> intel.reading(f).graphDiff(BASE, HEAD, Optional.empty()));
+
+        assertThat(paths).isEqualTo(intel.searchPaths(HEAD, s(MEM_SAVE), 8));
+        assertThat(diff).isEqualTo(intel.graphDiff(BASE, HEAD, Optional.empty()));
+    }
+
+    @Test
+    void pathsSayWhichEntryPointKindsTheIndexRecorded() {
+        PathResult found = intel.searchPaths(HEAD, s(MEM_SAVE), 8);
+
+        assertThat(found.recordedKinds()).containsExactlyInAnyOrder(EntryPointKind.GRAPHQL_QUERY, EntryPointKind.TEST);
+        assertThat(found.testsFromAnnotations()).isFalse();
+        assertThat(found.onlyMainRecorded()).isFalse();
+    }
+
+    /**
+     * Until IDX-2 the index records {@code MAIN} entry points only, so tests are the methods with a test annotation,
+     * as {@code tests_for} counts them (APP4-2), and the result says only {@code MAIN} was recorded.
+     */
+    @Test
+    void withoutTestEntryPointsAnnotatedTestMethodsAreTheTests() {
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        facts.at(HEAD)
+                .type("x.Service", "Service.java", 1, 20)
+                .method(RUN, "Service.java", 2, 8)
+                .type("x.ServiceTest", "ServiceTest.java", 1, 20)
+                .symbol(annotated(TEST, "ServiceTest.java", 2, "org.junit.jupiter.api.Test"))
+                .symbol(annotated("x.ServiceTest#helper()", "ServiceTest.java", 8, "java.lang.Deprecated"))
+                .call(TEST, RUN, "ServiceTest.java", 4)
+                .call("x.ServiceTest#helper()", RUN, "ServiceTest.java", 9)
+                .type("x.App", "App.java", 1, 9)
+                .method("x.App#main(java.lang.String[])", "App.java", 2, 6)
+                .call("x.App#main(java.lang.String[])", RUN, "App.java", 4)
+                .entryPoint("x.App#main(java.lang.String[])", EntryPointKind.MAIN, "Main App");
+
+        PathResult found = intel(facts).searchPaths(HEAD, s(RUN), 8);
+
+        assertThat(found.paths())
+                .extracting(p -> p.entryPoint().symbol(), p -> p.entryPoint().kind())
+                .containsExactlyInAnyOrder(
+                        tuple(s("x.App#main(java.lang.String[])"), EntryPointKind.MAIN),
+                        tuple(s(TEST), EntryPointKind.TEST));
+        assertThat(found.testsFromAnnotations()).isTrue();
+        assertThat(found.recordedKinds()).containsExactly(EntryPointKind.MAIN);
+        assertThat(found.onlyMainRecorded()).isTrue();
+    }
+
+    private static SymbolFact annotated(String id, String path, int line, String annotation) {
+        String name = id.substring(id.indexOf('#') + 1, id.indexOf('('));
+        return new SymbolFact(
+                s(id),
+                SymbolKind.METHOD,
+                name,
+                "void " + name + "()",
+                Optional.empty(),
+                new SourceLocation(RepoPath.of(path), LineRange.of(line, line + 4)),
+                new NamePosition(line, 10, 10 + name.length()),
+                Optional.of(s(id.substring(0, id.indexOf('#')))),
+                Set.of("public"),
+                List.of(annotation));
+    }
+
+    // ---------------------------------------------------------------- truncation
+
+    /** A {@link CodeIntel} over {@code facts} that cuts every list at {@code maxResults}. */
+    protected abstract CodeIntel intel(CodeFacts facts, int maxResults);
+
+    private static final int LIMIT = 3;
+
+    /** {@code x.Hot#hot()} has {@code callers} callers, as many callees, references and overrides. */
+    private CodeIntel hot(int count) {
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        InMemoryCodeFacts.CommitFacts at = facts.at(HEAD)
+                .type("x.Hot", "Hot.java", 1, 200)
+                .method("x.Hot#hot()", "Hot.java", 2, 4)
+                .method("x.Hot#fan()", "Hot.java", 6, 20);
+        for (int i = 1; i <= count; i++) {
+            String caller = "x.Hot#c" + i + "()";
+            String sub = "x.Hot$S" + i + "#hot()";
+            at.method(caller, "Hot.java", 20 + 3 * i, 21 + 3 * i)
+                    .call(caller, "x.Hot#hot()", "Hot.java", 21 + 3 * i)
+                    .call("x.Hot#fan()", "x.Hot#t" + i + "()", "Hot.java", 6 + i)
+                    .method(sub, "Hot.java", 100 + i, 100 + i)
+                    .override(sub, "x.Hot#hot()");
+        }
+        return intel(facts, LIMIT);
+    }
+
+    @Test
+    void listsOneOverTheLimitAreCutAndSaySo() {
+        CodeIntel cut = hot(LIMIT + 1);
+        SymbolId hot = s("x.Hot#hot()");
+
+        assertThat(cut.searchCallers(HEAD, hot, 1).sites()).hasSize(LIMIT);
+        assertThat(cut.searchCallers(HEAD, hot, 1).truncated()).isTrue();
+        assertThat(cut.searchReferences(HEAD, hot).references()).hasSize(LIMIT);
+        assertThat(cut.searchReferences(HEAD, hot).truncated()).isTrue();
+        assertThat(cut.searchCallees(HEAD, s("x.Hot#fan()")).sites()).hasSize(LIMIT);
+        assertThat(cut.searchCallees(HEAD, s("x.Hot#fan()")).truncated()).isTrue();
+        assertThat(cut.searchOverrides(HEAD, hot).overrides()).hasSize(LIMIT);
+        assertThat(cut.searchOverrides(HEAD, hot).truncated()).isTrue();
+    }
+
+    @Test
+    void listsOfExactlyTheLimitAreComplete() {
+        CodeIntel exact = hot(LIMIT);
+        SymbolId hot = s("x.Hot#hot()");
+
+        assertThat(exact.searchCallers(HEAD, hot, 1).sites()).hasSize(LIMIT);
+        assertThat(exact.searchCallers(HEAD, hot, 1).truncated()).isFalse();
+        assertThat(exact.searchReferences(HEAD, hot).references()).hasSize(LIMIT);
+        assertThat(exact.searchReferences(HEAD, hot).truncated()).isFalse();
+        assertThat(exact.searchCallees(HEAD, s("x.Hot#fan()")).truncated()).isFalse();
+        assertThat(exact.searchOverrides(HEAD, hot).overrides()).hasSize(LIMIT);
+        assertThat(exact.searchOverrides(HEAD, hot).truncated()).isFalse();
     }
 
     @Test

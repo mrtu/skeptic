@@ -222,6 +222,31 @@ class UnitFailureTest {
                 .containsExactly("p.X#first(java.lang.String)");
     }
 
+    /**
+     * A type skipped because another file declared its id loses its members and the calls made from them, as a
+     * failed unit does, so it counts as skipped and the status says the index is incomplete (F18-3).
+     */
+    @Test
+    void aFileWhoseTypeAnotherFileDeclaredCountsAsSkipped() {
+        IndexReport report = fixture.index(
+                ONE,
+                Map.of(
+                        "a/X.java", "package p; public class X { void first() {} }",
+                        "b/X.java", "package p; public class X { void second() { first(); } } class Y {}",
+                        "c/X.java", "package p; public class X { void third() {} }",
+                        "g/Good.java", GOOD));
+
+        assertThat(report.state()).as(report.error().orElse("")).isEqualTo(IndexStatus.State.READY);
+        assertThat(report.skippedUnits())
+                .as("one per file with a duplicate type")
+                .isEqualTo(2);
+        assertThat(fixture.facts().status(ONE))
+                .hasValueSatisfying(s -> assertThat(s.skippedUnits()).isEqualTo(2));
+        assertThat(fixture.facts().symbol(ONE, SymbolId.of("p.Y")))
+                .as("the file's other types stay")
+                .isPresent();
+    }
+
     private IndexReport indexWith(UnitVisitor visitor, Map<String, String> sources) {
         List<UnitVisitor> visitors = new ArrayList<>(UnitVisitors.defaults());
         visitors.add(visitor);

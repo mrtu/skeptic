@@ -125,12 +125,23 @@ public final class IndexStore {
         }
     }
 
-    /** Marks a run ready, replacing every other run of its commit. A run whose row is gone only loses its rows. */
+    /**
+     * Marks a run ready, replacing every other run of its commit. A run whose row is gone only loses its rows. A run
+     * that is no longer {@code INDEXING} keeps its state: one the app failed meanwhile (a timeout, a cancel, its
+     * parent gone) loses the rows written since, and the commit keeps its earlier ready run.
+     */
     public void ready(long id, Completion completion, Instant finishedAt) {
         transactions.executeWithoutResult(status -> {
             Optional<Run> run = runRow(id);
             if (run.isEmpty()) {
                 deleteRun(id);
+                return;
+            }
+            if (run.get().state() == IndexStatus.State.FAILED) {
+                deleteFacts(id);
+                return;
+            }
+            if (run.get().state() != IndexStatus.State.INDEXING) {
                 return;
             }
             jdbc.sql("SELECT id FROM commit_index WHERE sha = ? AND id <> ?")
@@ -272,20 +283,26 @@ public final class IndexStore {
         return jdbc.sql(CURRENT_RUN).param(commit.hex()).query(Long.class).optional();
     }
 
-    private record Run(String sha, Instant startedAt) {}
+    private record Run(String sha, Instant startedAt, IndexStatus.State state) {}
 
     private Optional<Run> runRow(long id) {
-        return jdbc.sql("SELECT sha, started_at FROM commit_index WHERE id = ?")
+        return jdbc.sql("SELECT sha, started_at, status FROM commit_index WHERE id = ?")
                 .param(id)
-                .query((rs, n) -> new Run(rs.getString(1), Instant.parse(rs.getString(2))))
+                .query((rs, n) -> new Run(
+                        rs.getString(1), Instant.parse(rs.getString(2)), IndexStatus.State.valueOf(rs.getString(3))))
                 .optional();
     }
 
     private void deleteRun(long id) {
+        deleteFacts(id);
+        jdbc.sql("DELETE FROM commit_index WHERE id = ?").param(id).update();
+    }
+
+    /** The run's rows in every fact table, keeping its {@code commit_index} row. */
+    private void deleteFacts(long id) {
         for (String table : COMMIT_TABLES) {
             jdbc.sql("DELETE FROM " + table + " WHERE commit_id = ?").param(id).update();
         }
-        jdbc.sql("DELETE FROM commit_index WHERE id = ?").param(id).update();
     }
 
     private IndexReport report(ResultSet rs) throws SQLException {

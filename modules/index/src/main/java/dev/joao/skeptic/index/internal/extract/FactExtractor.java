@@ -112,8 +112,9 @@ public final class FactExtractor {
         }
         UnitBuffer buffer = new UnitBuffer();
         Map<String, RepoPath> types = new HashMap<>();
+        Extraction extraction = new Extraction(unit, path, source, buffer, types);
         try {
-            unit.accept(new Extraction(unit, path, source, buffer, types));
+            unit.accept(extraction);
             UnitContext context = new UnitContext(unit, path, source, buffer);
             for (UnitVisitor visitor : visitors) {
                 visitor.visit(context);
@@ -125,11 +126,17 @@ public final class FactExtractor {
                     + (message == null ? "" : ": " + message) + ".");
             return;
         }
+        if (extraction.skippedType) {
+            skippedUnits++;
+        }
         declaredTypes.putAll(types);
         buffer.replayTo(sink);
     }
 
-    /** Units whose extraction failed, so none of their facts were kept. */
+    /**
+     * Units whose extraction failed, so none of their facts were kept, and units with a type another file already
+     * declared, whose members and calls are missing (F18-3). Each unit counts once.
+     */
     public int skippedUnits() {
         return skippedUnits;
     }
@@ -174,6 +181,9 @@ public final class FactExtractor {
         private final Deque<Frame> frames = new ArrayDeque<>();
         private final Map<String, Integer> lambdaCounters = new HashMap<>();
         private final Map<String, RepoPath> unitTypes;
+
+        /** True once a type of this unit was skipped because another file declared its id. */
+        boolean skippedType;
 
         Extraction(CompilationUnit unit, RepoPath path, String source, FactSink sink, Map<String, RepoPath> unitTypes) {
             super(false);
@@ -264,6 +274,7 @@ public final class FactExtractor {
             String id = Optional.ofNullable(binding).flatMap(SymbolIds::type).orElseGet(() -> fallbackTypeId(name));
             RepoPath earlier = declaredTypes.getOrDefault(id, unitTypes.get(id));
             if (earlier != null) {
+                skippedType = true;
                 note("Skipped " + id + " in " + path.value() + ": already declared in " + earlier.value() + ".");
                 return Optional.empty();
             }

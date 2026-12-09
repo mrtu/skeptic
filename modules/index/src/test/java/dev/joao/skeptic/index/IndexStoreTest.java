@@ -202,6 +202,48 @@ class IndexStoreTest {
         assertThat(rows("name")).as("the orphan rows go").isZero();
     }
 
+    /**
+     * A child whose run the app already failed (a timeout, a cancel, a parent gone) may still finish its writes. Its
+     * run stays failed, the commit's earlier ready run stays, and the late rows go (wave M3 review, IndexStore.ready).
+     */
+    @Test
+    void aRunFailedWhileItIndexedIsNeverMarkedReady() {
+        fixture.index(A, SOURCE);
+        long late = store.begin(A, Instant.EPOCH.plusSeconds(10));
+        store.failed(late, "timed out", Instant.EPOCH.plusSeconds(11));
+        fixture.database
+                .jdbc()
+                .sql("INSERT INTO name (commit_id, id, value) VALUES (?, 1, 'late')")
+                .param(late)
+                .update();
+
+        store.ready(late, completion(), Instant.EPOCH.plusSeconds(12));
+
+        assertThat(store.run(late).orElseThrow().state()).isEqualTo(IndexStatus.State.FAILED);
+        assertThat(store.run(late).orElseThrow().error()).contains("timed out");
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()")))
+                .as("the earlier ready run is kept")
+                .isPresent();
+        assertThat(fixture.database
+                        .jdbc()
+                        .sql("SELECT count(*) FROM name WHERE commit_id = ?")
+                        .param(late)
+                        .query(Long.class)
+                        .single())
+                .as("the late rows go")
+                .isZero();
+    }
+
+    @Test
+    void aReadyRunMarkedReadyAgainKeepsItsFacts() {
+        fixture.index(A, SOURCE);
+        long id = store.report(A).orElseThrow().run();
+
+        store.ready(id, completion(), Instant.EPOCH.plusSeconds(30));
+
+        assertThat(fixture.facts().symbol(A, SymbolId.of("p.Q#m()"))).isPresent();
+    }
+
     @Test
     void rowIdsAreNeverReused() {
         long first = store.begin(A, Instant.EPOCH);

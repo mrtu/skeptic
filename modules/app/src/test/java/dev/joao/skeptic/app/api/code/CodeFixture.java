@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.IndexBusyException;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.NamePosition;
 import dev.joao.skeptic.core.code.ReferenceFact;
@@ -69,6 +70,10 @@ public final class CodeFixture {
     static final String THREE_OVER = "a.Three#over()";
     static final String THREE_PATH = "src/main/java/a/Three.java";
     static final String DEEP_PATH = "src/main/java/a/Deep.java";
+    static final String TEST_PATH = "src/test/java/a/ServiceTest.java";
+
+    /** A method annotated {@code @Test} that calls {@code documented()}. */
+    static final String TEST_DOCUMENTS = "a.ServiceTest#documents()";
 
     /** {@code a.Deep#d<i>()} calls {@code d<i-1>()}, and {@code d8()} is a process entry point. */
     static String deep(int i) {
@@ -162,6 +167,20 @@ public final class CodeFixture {
         for (int i = 1; i <= 8; i++) {
             at.method(deep(i), DEEP_PATH, 2 + 3 * i, 3 + 3 * i).call(deep(i), deep(i - 1), DEEP_PATH, 3 + 3 * i);
         }
+        // A JUnit test of documented(): the index records no TEST entry points, so it is a test by its annotation
+        at.type("a.ServiceTest", TEST_PATH, 1, 20)
+                .symbol(new SymbolFact(
+                        SymbolId.of(TEST_DOCUMENTS),
+                        SymbolKind.METHOD,
+                        "documents",
+                        "void documents()",
+                        Optional.empty(),
+                        new SourceLocation(RepoPath.of(TEST_PATH), LineRange.of(3, 6)),
+                        new NamePosition(4, 10, 19),
+                        Optional.of(SymbolId.of("a.ServiceTest")),
+                        Set.of(),
+                        List.of("org.junit.jupiter.api.Test")))
+                .call(TEST_DOCUMENTS, DOCUMENTED, TEST_PATH, 5);
         if (head) {
             at.call(API, RUN, ADDED, 9);
         } else {
@@ -194,10 +213,43 @@ public final class CodeFixture {
     /** {@link InMemoryCodeFacts}, whose status can be forced per commit. Every other answer is the facts'. */
     static final class StatusOverride implements CodeFacts {
         private final CodeFacts facts;
-        private final Map<CommitSha, IndexStatus> forced = new ConcurrentHashMap<>();
+        private final Map<CommitSha, IndexStatus> forced;
+
+        /** Commits read as pruned by every read made outside a snapshot, as a prune landing mid-request reads. */
+        private final Set<CommitSha> prunedAround;
+
+        /** False for the view a snapshot hands its query, which sees no prune made around it. */
+        private final boolean outside;
 
         StatusOverride(CodeFacts facts) {
+            this(facts, new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(), true);
+        }
+
+        private StatusOverride(
+                CodeFacts facts, Map<CommitSha, IndexStatus> forced, Set<CommitSha> prunedAround, boolean outside) {
             this.facts = facts;
+            this.forced = forced;
+            this.prunedAround = prunedAround;
+            this.outside = outside;
+        }
+
+        /**
+         * Reads made outside a snapshot find {@code commit} pruned, while a snapshot still reads it as it was: what a
+         * request that read its index state apart from its search would see when a prune lands between them.
+         */
+        void prunedAroundSnapshots(CommitSha commit) {
+            prunedAround.add(commit);
+        }
+
+        /** While set, a snapshot finds every read connection busy, as a pool whose readers all hold long queries. */
+        volatile boolean busy;
+
+        @Override
+        public <T> T snapshot(java.util.function.Function<CodeFacts, T> query) {
+            if (busy) {
+                throw new IndexBusyException("every read connection is busy", new RuntimeException("timeout"));
+            }
+            return query.apply(outside ? new StatusOverride(facts, forced, prunedAround, false) : this);
         }
 
         void force(CommitSha commit, IndexStatus.State state, double resolutionRate, Map<String, Integer> unresolved) {
@@ -211,10 +263,15 @@ public final class CodeFixture {
 
         void reset() {
             forced.clear();
+            prunedAround.clear();
+            busy = false;
         }
 
         @Override
         public Optional<IndexStatus> status(CommitSha commit) {
+            if (outside && prunedAround.contains(commit)) {
+                return Optional.empty();
+            }
             IndexStatus status = forced.get(commit);
             return status != null ? Optional.of(status) : facts.status(commit);
         }

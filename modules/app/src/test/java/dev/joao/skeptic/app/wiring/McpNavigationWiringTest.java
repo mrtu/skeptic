@@ -2,6 +2,7 @@ package dev.joao.skeptic.app.wiring;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.mcp.McpJson;
 import dev.joao.skeptic.app.mcp.RejectingProposalSink;
 import dev.joao.skeptic.core.code.CodeFacts;
@@ -157,6 +158,83 @@ class McpNavigationWiringTest {
                     McpWiring.tools(ports, new McpJson()).orElseThrow().listTools();
             assertThat(tools).hasSize(12).doesNotContainAnyElementsOf(NavTools.NAV_TOOLS);
         }
+    }
+
+    private static SkepticProperties withFeatures(Map<String, Boolean> features) {
+        java.nio.file.Path tmp = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"));
+        return new SkepticProperties(
+                tmp,
+                tmp.resolve("runs"),
+                tmp.resolve("skill"),
+                tmp.resolve("corpus"),
+                tmp.resolve("netspring"),
+                java.math.BigDecimal.ONE,
+                features,
+                new SkepticProperties.Security("default-src 'self'"));
+    }
+
+    private McpWiring.Ports ports(boolean navigation) {
+        McpWiring.Ports with = ports(Optional.of(new GraphCodeIntel(facts)), Optional.of(facts), Optional.empty());
+        return new McpWiring.Ports(
+                with.snapshots(),
+                with.facts(),
+                with.git(),
+                with.submissions(),
+                with.diffs(),
+                with.proposals(),
+                with.intel(),
+                with.code(),
+                with.compileErrors(),
+                navigation);
+    }
+
+    /** {@code skeptic.features.navigation: false} turns the nine tools off, though the code beans exist (APP4-6). */
+    @Test
+    void theNavigationFlagOffServesNoNavigationTool() {
+        Set<String> tools =
+                McpWiring.tools(ports(false), new McpJson()).orElseThrow().listTools();
+
+        assertThat(tools).hasSize(12).doesNotContainAnyElementsOf(NavTools.NAV_TOOLS);
+        assertThat(McpWiring.tools(ports(true), new McpJson()).orElseThrow().listTools())
+                .containsAll(NavTools.NAV_TOOLS);
+    }
+
+    /**
+     * The flag the tools are served by is the one the addendum names them by ({@code ReviewWiring.featureKeys}): on,
+     * both have them, off, neither.
+     */
+    @Test
+    void theServedToolsAndTheAddendumsFeatureKeysAgree() {
+        for (boolean on : List.of(true, false)) {
+            SkepticProperties properties = withFeatures(Map.of("navigation", on));
+
+            assertThat(McpWiring.navigation(properties))
+                    .as("served, navigation=" + on)
+                    .isEqualTo(on);
+            assertThat(ReviewWiring.featureKeys(properties).contains("navigation"))
+                    .as("named in the addendum, navigation=" + on)
+                    .isEqualTo(on);
+        }
+    }
+
+    @Test
+    void theMcpPortsBeanCarriesTheFlag() {
+        McpWiring wiring = new McpWiring();
+        McpWiring.Ports off = wiring.mcpPorts(
+                withFeatures(Map.of("navigation", false)),
+                Optional.of(new InMemoryPrSnapshots()),
+                Optional.of(new InMemoryFactsStore()),
+                Optional.of(GIT),
+                Optional.of(new InMemoryFindings(GIT, GIT, new UlidGenerator(new MutableClock()))),
+                Optional.of(GIT),
+                Optional.empty(),
+                Optional.of(new GraphCodeIntel(facts)),
+                Optional.of(facts),
+                Optional.empty());
+
+        assertThat(off.navigation()).isFalse();
+        assertThat(McpWiring.tools(off, new McpJson()).orElseThrow().listTools())
+                .doesNotContainAnyElementsOf(NavTools.NAV_TOOLS);
     }
 
     private static JsonNode args(String json) {

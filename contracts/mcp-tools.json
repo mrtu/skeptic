@@ -236,7 +236,7 @@
       "name": "compile_errors",
       "kind": "read",
       "feature": "impact",
-      "description": "Compile errors at head that are not at the merge-base, from the index. An error is matched by file and message, so moved code does not make an old error new. Pass a path to get errors in one file only, or omit to get all new errors. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Compile errors at head that are not at the merge-base, from the index. An error is matched by file and message, so moved code does not make an old error new. Pass a path to get errors in one file only, or omit to get all new errors. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -528,7 +528,7 @@
       "name": "symbol",
       "kind": "read",
       "feature": "navigation",
-      "description": "Find Java symbols whose simple name or id contains the query, at the review's head, or its merge-base with side BASE. Returns id, kind, signature, Javadoc and location. truncated means more symbols match. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Find Java symbols whose simple name or id contains the query, at the review's head, or its merge-base with side BASE. Returns id, kind, signature, Javadoc and location. truncated means more symbols match. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -583,7 +583,7 @@
       "name": "definition",
       "kind": "read",
       "feature": "navigation",
-      "description": "The declaration of the symbol used or declared at a position. A use of a JDK, library or unresolved symbol returns its id and a note, without a location. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "The declaration of the symbol used or declared at a position. A use of a JDK, library or unresolved symbol returns its id and a note, without a location. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -633,7 +633,7 @@
       "name": "callers",
       "kind": "read",
       "feature": "navigation",
-      "description": "Callers breadth first up to depth, stopping at entry points. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. An empty list comes with emptyReasons: no callers found is never proof of dead code. truncated means more callers exist. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Callers breadth first up to depth, stopping at entry points. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. An empty list comes with emptyReasons: no callers found is never proof of dead code. truncated means more callers exist. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -696,7 +696,7 @@
       "name": "callees",
       "kind": "read",
       "feature": "navigation",
-      "description": "Direct callees in source order, including method references. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. truncated means the symbol makes more calls than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Direct callees in source order, including method references. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. truncated means the symbol makes more calls than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -750,7 +750,7 @@
       "name": "overrides",
       "kind": "read",
       "feature": "navigation",
-      "description": "overridden lists the methods the symbol overrides, nearest first, library methods included. overrides lists every indexed override of it, transitively. truncated means more exist than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "overridden lists the methods the symbol overrides, nearest first, library methods included. overrides lists every indexed override of it, transitively. truncated means more exist than are listed. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -794,7 +794,7 @@
       "name": "paths_to_entry_points",
       "kind": "read",
       "feature": "navigation",
-      "description": "One shortest call path per entry point that reaches the symbol. Steps run from the entry point down: symbol calls `calls` at path:line, with confidence and via marks. An empty list comes with emptyReasons. truncated means more entry points may reach it. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "One shortest call path per entry point that reaches the symbol. Steps run from the entry point down: symbol calls `calls` at path:line, with confidence and via marks. An empty list comes with emptyReasons. truncated means more entry points may reach it. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -869,7 +869,7 @@
       "name": "call_graph_diff",
       "kind": "read",
       "feature": "impact",
-      "description": "Call graph edges added and removed between the review's merge-base and head, optionally from or to one symbol. truncated means the lists are incomplete: pass a symbol to narrow the diff. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
+      "description": "Call graph edges added and removed between the review's merge-base and head, optionally from or to one symbol. truncated means the lists are incomplete: pass a symbol to narrow the diff. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

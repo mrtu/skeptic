@@ -76,30 +76,49 @@ class NavigationTest {
         assertThat(intel.definition(C, DOC, 5, 18)).contains(HELPER_FACT);
     }
 
+    /**
+     * Off any reference, a position is a declaration only on that declaration's name: a local, a parameter or a
+     * keyword in a body is not the enclosing method (APP4-5).
+     */
     @Test
-    void besideAReferenceTheDefinitionIsTheDeclarationAround() {
-        assertThat(intel.definition(C, DOC, 5, 8)).map(SymbolFact::id).contains(s(RUN));
-        assertThat(intel.definition(C, DOC, 5, 19)).map(SymbolFact::id).contains(s(RUN));
-        assertThat(intel.definition(C, DOC, 13, 1)).contains(HELPER_FACT);
-        assertThat(intel.definition(C, DOC, 2, 1)).map(SymbolFact::id).contains(s("x.Doc"));
+    void besideAReferenceInABodyThereIsNoDefinition() {
+        assertThat(intel.definition(C, DOC, 5, 8)).isEmpty();
+        assertThat(intel.definition(C, DOC, 5, 19)).isEmpty();
+        assertThat(intel.definition(C, DOC, 13, 1)).isEmpty();
+        assertThat(intel.definition(C, DOC, 2, 1)).isEmpty();
+        assertThat(intel.hover(C, DOC, 13, 1)).isEmpty();
+    }
+
+    @Test
+    void onADeclarationsNameTheDefinitionIsTheDeclaration() {
+        // helper's name is at line 14, columns 17 to 22
+        assertThat(intel.definition(C, DOC, 14, 17)).contains(HELPER_FACT);
+        assertThat(intel.definition(C, DOC, 14, 22)).contains(HELPER_FACT);
+        assertThat(intel.definition(C, DOC, 14, 16)).isEmpty();
+        assertThat(intel.definition(C, DOC, 14, 23)).isEmpty();
+        // InMemoryCodeFacts puts a type's or method's name at column 1 of its first line
+        assertThat(intel.definition(C, DOC, 1, 1)).map(SymbolFact::id).contains(s("x.Doc"));
+        assertThat(intel.definition(C, DOC, 3, 2)).map(SymbolFact::id).contains(s(RUN));
     }
 
     @Test
     void theDeclarationAroundHonoursTheColumnOnASharedLine() {
-        // Two lambdas on line 4 of run(): columns 10 to 19 and 25 to 39
-        SymbolFact first = lambda(RUN + "$lambda1");
-        SymbolFact second = lambda(RUN + "$lambda2");
+        // Two lambdas on line 4 of run(): columns 10 to 19 and 25 to 39, each named by its first two columns
+        SymbolFact first = lambda(RUN + "$lambda1", 10);
+        SymbolFact second = lambda(RUN + "$lambda2", 25);
         at.symbol(first, 10, 20).symbol(second, 25, 40);
 
-        assertThat(intel.definition(C, DOC, 4, 9)).map(SymbolFact::id).contains(s(RUN));
         assertThat(intel.definition(C, DOC, 4, 10)).map(SymbolFact::id).contains(first.id());
-        assertThat(intel.definition(C, DOC, 4, 19)).map(SymbolFact::id).contains(first.id());
-        assertThat(intel.definition(C, DOC, 4, 20)).map(SymbolFact::id).contains(s(RUN));
-        assertThat(intel.definition(C, DOC, 4, 30)).map(SymbolFact::id).contains(second.id());
-        assertThat(intel.definition(C, DOC, 4, 40)).map(SymbolFact::id).contains(s(RUN));
+        assertThat(intel.definition(C, DOC, 4, 11)).map(SymbolFact::id).contains(first.id());
+        assertThat(intel.definition(C, DOC, 4, 26)).map(SymbolFact::id).contains(second.id());
+        assertThat(intel.definition(C, DOC, 4, 12))
+                .as("inside the first, off its name")
+                .isEmpty();
+        assertThat(intel.definition(C, DOC, 4, 9)).as("in run(), off its name").isEmpty();
+        assertThat(intel.definition(C, DOC, 4, 40)).isEmpty();
     }
 
-    private static SymbolFact lambda(String id) {
+    private static SymbolFact lambda(String id, int column) {
         return new SymbolFact(
                 s(id),
                 SymbolKind.LAMBDA,
@@ -107,7 +126,7 @@ class NavigationTest {
                 "() ->",
                 Optional.empty(),
                 new SourceLocation(DOC, LineRange.of(4, 4)),
-                new NamePosition(4, 1, 2),
+                new NamePosition(4, column, column + 2),
                 Optional.of(s(RUN)),
                 Set.of(),
                 List.of());
@@ -139,7 +158,7 @@ class NavigationTest {
     void hoverShowsSignatureAndJavadoc() {
         assertThat(intel.hover(C, DOC, 5, 9))
                 .contains(new Hover(HELPER_FACT, "private int helper(String s)", Optional.of("Adds one.")));
-        assertThat(intel.hover(C, DOC, 4, 1)).hasValueSatisfying(h -> {
+        assertThat(intel.hover(C, DOC, 3, 1)).hasValueSatisfying(h -> {
             assertThat(h.symbol().id()).isEqualTo(s(RUN));
             assertThat(h.signature()).isEqualTo("run");
             assertThat(h.javadoc()).isEmpty();

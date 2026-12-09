@@ -3,6 +3,7 @@ package dev.joao.skeptic.core.code;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -67,6 +68,33 @@ public interface CodeFacts {
     /** References whose target is {@code id}, sorted by path then line. */
     List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id);
 
+    /**
+     * The first {@code limit} of {@link #referencesTo(CommitSha, SymbolId)}. An implementation cuts where the facts
+     * are stored, so a hot symbol's references are never all read to keep a few. A limit below 1 gives none.
+     */
+    default List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id, int limit) {
+        if (limit < 1) {
+            return List.of();
+        }
+        return referencesTo(commit, id).stream().limit(limit).toList();
+    }
+
+    /**
+     * Methods whose declaration carries an annotation of one of the given simple names, written simple or
+     * qualified, in id order. An implementation filters where the facts are stored, so the tests of a commit are
+     * found without reading every symbol.
+     */
+    default List<SymbolFact> methodsAnnotated(CommitSha commit, Set<String> simpleNames) {
+        Set<String> wanted = Set.copyOf(simpleNames);
+        try (Stream<SymbolFact> all = symbols(commit)) {
+            return all.filter(s -> s.kind() == SymbolKind.METHOD
+                            && s.annotations().stream()
+                                    .anyMatch(a -> wanted.contains(a.substring(a.lastIndexOf('.') + 1))))
+                    .sorted(Comparator.comparing(SymbolFact::id))
+                    .toList();
+        }
+    }
+
     /** References made from inside {@code id} (not nested lambdas or classes), in source order. */
     List<ReferenceFact> referencesFrom(CommitSha commit, SymbolId id);
 
@@ -85,6 +113,10 @@ public interface CodeFacts {
      * Streams must be consumed inside {@code query}.
      *
      * <p>The default runs {@code query} on these facts, for implementations that never change under a reader.
+     *
+     * <p>To run {@link CodeIntel} queries in the same snapshot, use {@link CodeIntel#reading} with the facts handed
+     * to {@code query}. An implementation that limits its readers throws {@link IndexBusyException} when none frees
+     * up in time.
      */
     default <T> T snapshot(Function<CodeFacts, T> query) {
         return query.apply(this);

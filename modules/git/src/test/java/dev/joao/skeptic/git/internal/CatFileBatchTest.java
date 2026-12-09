@@ -105,6 +105,22 @@ class CatFileBatchTest {
         assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive)).isIn(Optional.empty(), Optional.of(false));
     }
 
+    /**
+     * The stderr drain blocks for the child's whole life. On a virtual thread it would pin a carrier, and a few dozen
+     * idle readers stall every virtual thread of the JVM (wave M3 review, X-2). Only platform threads are listed by
+     * {@link Thread#getAllStackTraces()}.
+     */
+    @Test
+    void theStderrDrainRunsOnAPlatformThread() {
+        try (CatFileBatch batch = new CatFileBatch(ProcessRunners.jdk(), repo)) {
+            batch.blob(rev("a.txt"));
+            assertThat(Thread.getAllStackTraces().keySet()).anySatisfy(thread -> {
+                assertThat(thread.getName()).startsWith("cat-file-stderr-");
+                assertThat(thread.isDaemon()).isTrue();
+            });
+        }
+    }
+
     @Test
     void multiLineRequestsAreRefused() {
         try (CatFileBatch batch = new CatFileBatch(ProcessRunners.jdk(), repo)) {

@@ -38,19 +38,30 @@ public final class CodeJson {
         READY
     }
 
-    /** The contract's {@code IndexState}. */
+    /**
+     * The contract's {@code IndexState}.
+     *
+     * @param skippedUnits source files the index could not read at the commit, so their declarations and calls are
+     *     missing although it is {@code READY}: a list that is not empty may still be incomplete (F18-3)
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record IndexStateJson(
             String commit,
             State state,
             Optional<Integer> files,
             Optional<Double> resolutionRate,
-            Optional<Map<String, Integer>> unresolvedTypes) {
+            Optional<Map<String, Integer>> unresolvedTypes,
+            Optional<Integer> skippedUnits) {
 
         static IndexStateJson of(CommitSha commit, Optional<IndexStatus> status) {
             if (status.isEmpty()) {
                 return new IndexStateJson(
-                        commit.hex(), State.NOT_INDEXED, Optional.empty(), Optional.empty(), Optional.empty());
+                        commit.hex(),
+                        State.NOT_INDEXED,
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty());
             }
             IndexStatus s = status.get();
             State state = switch (s.state()) {
@@ -63,7 +74,8 @@ public final class CodeJson {
                     state,
                     Optional.of(Math.max(0, s.files())),
                     Optional.of(Math.clamp(s.resolutionRate(), 0.0, 1.0)),
-                    Optional.of(largest(s.unresolvedTypes())));
+                    Optional.of(largest(s.unresolvedTypes())),
+                    Optional.of(s.skippedUnits()));
         }
 
         boolean ready() {
@@ -244,14 +256,39 @@ public final class CodeJson {
     /** The contract's {@code Overrides}. */
     public record OverridesJson(IndexStateJson index, String symbol, List<SymbolJson> overrides, boolean truncated) {}
 
-    /** The contract's {@code EntryPaths}. */
+    /**
+     * The contract's {@code EntryPaths}.
+     *
+     * @param entryPointKinds the entry point kinds the index recorded at the commit, absent when it is not ready
+     * @param testsFrom {@code ENTRY_POINTS} when the index recorded test entry points, {@code TEST_ANNOTATIONS} when
+     *     the {@code TEST} paths come from methods with a test annotation instead (APP4-2)
+     * @param coverageNotes what the entry points searched leave out, present when the index recorded only
+     *     {@code MAIN} entry points, empty paths or not
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record EntryPathsJson(
             IndexStateJson index,
             String symbol,
             List<EntryPathJson> paths,
             boolean truncated,
-            Optional<List<String>> emptyReasons) {}
+            Optional<List<String>> emptyReasons,
+            Optional<List<String>> entryPointKinds,
+            Optional<String> testsFrom,
+            Optional<List<String>> coverageNotes) {
+
+        /** The answer for a commit whose index is not ready: its state and nothing else. */
+        static EntryPathsJson notReady(IndexStateJson index, String symbol) {
+            return new EntryPathsJson(
+                    index,
+                    symbol,
+                    List.of(),
+                    false,
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty());
+        }
+    }
 
     /** The contract's {@code GraphDiff}. */
     public record GraphDiffJson(

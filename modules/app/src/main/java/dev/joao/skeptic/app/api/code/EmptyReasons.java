@@ -1,6 +1,7 @@
 package dev.joao.skeptic.app.api.code;
 
 import dev.joao.skeptic.core.code.IndexStatus;
+import dev.joao.skeptic.core.code.PathResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +31,27 @@ final class EmptyReasons {
                 "Callers outside the indexed Java sources: generated code, other languages and other repositories."));
         status.map(IndexStatus::skippedUnits).flatMap(EmptyReasons::skipped).ifPresent(reasons::add);
         return List.copyOf(reasons);
+    }
+
+    /**
+     * What the entry points searched leave out, when the index recorded no kind but {@code MAIN}, as until IDX-2
+     * (APP4-2): GraphQL, REST and the other server entry points are missing, and tests come from annotations. Empty
+     * when it recorded other kinds.
+     */
+    static List<String> coverage(PathResult found) {
+        if (!found.onlyMainRecorded()) {
+            return List.of();
+        }
+        List<String> notes = new ArrayList<>();
+        notes.add("Entry points: the index at this commit records only main methods, so GraphQL resolvers, REST"
+                + " handlers, servlet filters, migrations and background jobs are not entry points yet, and no path"
+                + " to them is found.");
+        if (found.testsFromAnnotations()) {
+            notes.add("Tests: methods annotated @Test (or another JUnit test annotation) count as test entry points,"
+                    + " as the agent's tests_for counts them. A test reached only through reflection or Spring wiring"
+                    + " is not found.");
+        }
+        return List.copyOf(notes);
     }
 
     /** The reason for files the index skipped, when it skipped any. */

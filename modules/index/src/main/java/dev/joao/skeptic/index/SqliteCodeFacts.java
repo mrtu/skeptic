@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
+import dev.joao.skeptic.core.code.IndexBusyException;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.NamePosition;
 import dev.joao.skeptic.core.code.ReferenceFact;
@@ -18,6 +19,7 @@ import dev.joao.skeptic.core.model.SymbolId;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ import java.util.stream.StreamSupport;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -52,8 +55,9 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>A {@link #snapshot} holds one connection in a deferred read transaction for the whole query, so in WAL mode
  * every statement sees the state of its first read: a re-index swapped in or a prune committed later is not
- * seen until it ends. It never takes the write lock, so the indexer writes on beside it. Other reads on the same
- * pool wait for the connection while a snapshot holds it.
+ * seen until it ends. It never takes the write lock, so the indexer writes on beside it. Give it a pool of several
+ * read connections ({@code SqliteDataSources.openReaders}), so other reads take another connection while a snapshot
+ * holds one. A read that finds every connection busy past the pool's timeout throws {@link IndexBusyException}.
  */
 public final class SqliteCodeFacts implements CodeFacts {
 
@@ -89,8 +93,12 @@ public final class SqliteCodeFacts implements CodeFacts {
     /** True for the facts a snapshot hands its query, which read through the snapshot's connection. */
     private final boolean inSnapshot;
 
+    /**
+     * Facts read through {@code dataSource}, typically a pool of read connections. A read that can't get a connection
+     * in the pool's timeout throws {@link IndexBusyException}, never a wait without end or an empty answer.
+     */
     public SqliteCodeFacts(DataSource dataSource) {
-        this(dataSource, false);
+        this(new BusyAware(dataSource), false);
     }
 
     private SqliteCodeFacts(DataSource dataSource, boolean inSnapshot) {
@@ -98,6 +106,39 @@ public final class SqliteCodeFacts implements CodeFacts {
         this.jdbc = JdbcClient.create(dataSource);
         this.store = new IndexStore(dataSource);
         this.inSnapshot = inSnapshot;
+    }
+
+    /**
+     * Turns a pool's acquire timeout into {@link IndexBusyException}, which Spring's JDBC helpers pass on as it is, so
+     * the API can answer 503 and a tool {@code index_busy} instead of an internal error.
+     */
+    private static final class BusyAware extends DelegatingDataSource {
+        BusyAware(DataSource target) {
+            super(target);
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            try {
+                return obtainTargetDataSource().getConnection();
+            } catch (SQLTransientConnectionException e) {
+                throw busy(e);
+            }
+        }
+
+        @Override
+        public Connection getConnection(String username, String password) throws SQLException {
+            try {
+                return obtainTargetDataSource().getConnection(username, password);
+            } catch (SQLTransientConnectionException e) {
+                throw busy(e);
+            }
+        }
+
+        private static IndexBusyException busy(SQLTransientConnectionException e) {
+            return new IndexBusyException(
+                    "Every read connection to index.db stayed busy with other queries: " + e.getMessage(), e);
+        }
     }
 
     /**
@@ -275,6 +316,53 @@ public final class SqliteCodeFacts implements CodeFacts {
                                 .params(c, n)
                                 .query(REFERENCE)
                                 .list()))
+                .orElse(List.of());
+    }
+
+    /** {@link #referencesTo(CommitSha, SymbolId)} cut in the query, so a hot symbol's references are never all read. */
+    @Override
+    public List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id, int limit) {
+        if (limit < 1) {
+            return List.of();
+        }
+        return ready(commit)
+                .flatMap(c -> nameId(c, id)
+                        .map(n -> jdbc.sql("SELECT " + REFERENCE_COLUMNS
+                                        + " WHERE r.commit_id = ? AND r.target_id = ? ORDER BY f.path, r.line, r.col"
+                                        + " LIMIT ?")
+                                .params(c, n, limit)
+                                .query(REFERENCE)
+                                .list()))
+                .orElse(List.of());
+    }
+
+    /**
+     * Methods with one of the annotations. The query keeps the methods whose annotations mention a name, then each
+     * is matched by simple name, so {@code Test} never matches {@code TestInstance}.
+     */
+    @Override
+    public List<SymbolFact> methodsAnnotated(CommitSha commit, Set<String> simpleNames) {
+        if (simpleNames.isEmpty()) {
+            return List.of();
+        }
+        List<String> names = simpleNames.stream().sorted().toList();
+        String mentions = String.join(" OR ", Collections.nCopies(names.size(), "instr(s.annotations, ?) > 0"));
+        return ready(commit)
+                .map(c -> {
+                    List<Object> params = new ArrayList<>();
+                    params.add(c);
+                    params.addAll(names);
+                    return jdbc
+                            .sql("SELECT " + SYMBOL_COLUMNS + " WHERE s.commit_id = ? AND s.kind = 'METHOD' AND ("
+                                    + mentions + ") ORDER BY n.value")
+                            .params(params)
+                            .query(SYMBOL)
+                            .list()
+                            .stream()
+                            .filter(s -> s.annotations().stream()
+                                    .anyMatch(a -> simpleNames.contains(a.substring(a.lastIndexOf('.') + 1))))
+                            .toList();
+                })
                 .orElse(List.of());
     }
 

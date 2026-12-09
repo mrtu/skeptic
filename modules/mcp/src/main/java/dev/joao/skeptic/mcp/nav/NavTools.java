@@ -2,6 +2,7 @@ package dev.joao.skeptic.mcp.nav;
 
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.IndexBusyException;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.mcp.internal.nav.CalleesHandler;
 import dev.joao.skeptic.mcp.internal.nav.CallersHandler;
@@ -16,9 +17,11 @@ import dev.joao.skeptic.mcp.internal.nav.TestsForHandler;
 import dev.joao.skeptic.mcp.internal.schema.ToolContract;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
+import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -84,19 +87,40 @@ public final class NavTools {
                 continue;
             }
             ToolHandler handler = switch (name) {
-                case "symbol" -> new SymbolHandler(facts, mapper);
-                case "definition" -> new DefinitionHandler(intel, facts, mapper);
-                case "callers" -> new CallersHandler(intel, facts, mapper);
-                case "callees" -> new CalleesHandler(intel, facts, mapper);
-                case "overrides" -> new OverridesHandler(intel, facts, mapper);
-                case "paths_to_entry_points" -> new PathsHandler(intel, facts, mapper);
-                case "call_graph_diff" -> new GraphDiffHandler(intel, facts, mapper);
-                case "compile_errors" -> new CompileErrorsHandler(errors, facts, mapper);
-                case "tests_for" -> new TestsForHandler(intel, facts, git, mapper);
+                case "symbol" -> inSnapshot(facts, intel, (i, f) -> new SymbolHandler(f, mapper));
+                case "definition" -> inSnapshot(facts, intel, (i, f) -> new DefinitionHandler(i, f, mapper));
+                case "callers" -> inSnapshot(facts, intel, (i, f) -> new CallersHandler(i, f, mapper));
+                case "callees" -> inSnapshot(facts, intel, (i, f) -> new CalleesHandler(i, f, mapper));
+                case "overrides" -> inSnapshot(facts, intel, (i, f) -> new OverridesHandler(i, f, mapper));
+                case "paths_to_entry_points" -> inSnapshot(facts, intel, (i, f) -> new PathsHandler(i, f, mapper));
+                case "call_graph_diff" -> inSnapshot(facts, intel, (i, f) -> new GraphDiffHandler(i, f, mapper));
+                case "compile_errors" ->
+                    inSnapshot(facts, intel, (i, f) -> new CompileErrorsHandler(errors, f, mapper));
+                case "tests_for" -> inSnapshot(facts, intel, (i, f) -> new TestsForHandler(i, f, git, mapper));
                 default -> new NotYetHandler(name);
             };
             JsonNode definition = tool.getValue();
             registry.register(name, definition.path("inputSchema"), definition.path("outputSchema"), handler);
         }
+    }
+
+    /**
+     * A handler whose whole call reads one {@link CodeFacts#snapshot}: its index gate, its {@link CodeIntel} queries
+     * ({@link CodeIntel#reading}) and its lookups, so a re-index or a prune between them can't turn a ready commit
+     * into {@code unknown_symbol} or an empty list (F18-1). An index whose read connections all stay busy is
+     * {@code index_busy}, which says to try again, never an empty result (APP4-1).
+     */
+    static ToolHandler inSnapshot(
+            CodeFacts facts, CodeIntel intel, BiFunction<CodeIntel, CodeFacts, ToolHandler> handler) {
+        return (scope, args) -> {
+            try {
+                return facts.snapshot(f -> handler.apply(intel.reading(f), f).execute(scope, args));
+            } catch (IndexBusyException e) {
+                return ToolResult.error(
+                        "index_busy",
+                        "The code index is busy with other queries, so this call could not read it in time. This is"
+                                + " not an empty result. Try again shortly, or use source and grep");
+            }
+        };
     }
 }

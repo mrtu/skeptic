@@ -17,8 +17,31 @@ import java.util.Optional;
  * run against {@code graph} over {@code InMemoryCodeFacts}.
  */
 public interface CodeIntel {
-    /** The declaration of the symbol used or declared at the position. Columns are 1-based. */
+    /**
+     * These queries over the given facts, typically the ones a {@link CodeFacts#snapshot} hands its query, so a
+     * caller reads its own facts and these queries in one snapshot: an index state, a search and a lookup that can't
+     * disagree. Caches are shared with this instance.
+     *
+     * <p>The default answers this instance, for implementations that do not read {@link CodeFacts}.
+     */
+    default CodeIntel reading(CodeFacts facts) {
+        return this;
+    }
+
+    /**
+     * The declaration of the symbol used at the position, or declared there when the position is on the
+     * declaration's name ({@link SymbolFact#namePosition()}). A position elsewhere inside a body (a local, a keyword,
+     * a parameter) has none: it never answers the enclosing method. Columns are 1-based.
+     */
     Optional<SymbolFact> definition(CommitSha commit, RepoPath path, int line, int column);
+
+    /**
+     * The id of the symbol used or declared at the position, by the rule of {@link #definition}, also when it is
+     * declared outside the index (a JDK or library method), so its references can still be listed.
+     */
+    default Optional<SymbolId> target(CommitSha commit, RepoPath path, int line, int column) {
+        return definition(commit, path, line, column).map(SymbolFact::id);
+    }
 
     Optional<Hover> hover(CommitSha commit, RepoPath path, int line, int column);
 

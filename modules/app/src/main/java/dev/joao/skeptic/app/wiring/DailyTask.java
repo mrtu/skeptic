@@ -1,6 +1,10 @@
 package dev.joao.skeptic.app.wiring;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -11,18 +15,37 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.SmartLifecycle;
 
 /**
- * Runs a task on a fixed period while the context runs, on a thread of its own. A run that fails is logged and the
- * next one still comes, which a bare {@code scheduleAtFixedRate} would not do. A paused test context stops it, and a
- * restarted one schedules it again.
+ * Runs a task once a day while the context runs, on a thread of its own. A run that fails is logged and the next one
+ * still comes, which a bare {@code scheduleAtFixedRate} would not do. A paused test context stops it, and a restarted
+ * one schedules it again.
+ *
+ * <p>Two schedules:
+ *
+ * <ul>
+ *   <li>{@link #at}: at a wall-clock time. The task ticks every few minutes and compares the {@link Clock} with the next
+ *       due time, so a laptop asleep at the due time runs it on the first tick after it wakes, and then at the due
+ *       time again. A fixed-rate delay counts monotonic time, which stops in sleep, so the run would drift later every
+ *       day (wave M3 review, WF4-5).
+ *   <li>The constructor: after an initial delay, then every period of monotonic time, for tasks whose hour does not
+ *       matter.
+ * </ul>
  */
 @Slf4j
 final class DailyTask implements SmartLifecycle {
+    /** How often a wall-clock task compares the clock with its due time. */
+    static final Duration TICK = Duration.ofMinutes(5);
+
     private final String name;
     private final Callable<?> task;
     private final Duration initialDelay;
     private final Duration period;
+    private final Optional<WallClock> wallClock;
     private @Nullable ScheduledExecutorService executor;
     private @Nullable ScheduledFuture<?> scheduled;
+    private @Nullable ZonedDateTime nextDue;
+
+    /** A daily time in the clock's zone, checked every {@code tick}. */
+    private record WallClock(LocalTime at, Clock clock, Duration tick) {}
 
     /**
      * @param name the thread's name and the log's
@@ -30,15 +53,42 @@ final class DailyTask implements SmartLifecycle {
      * @param period between the starts of two runs
      */
     DailyTask(String name, Callable<?> task, Duration initialDelay, Duration period) {
+        this(name, task, initialDelay, period, Optional.empty());
+    }
+
+    private DailyTask(
+            String name, Callable<?> task, Duration initialDelay, Duration period, Optional<WallClock> wallClock) {
         this.name = name;
         this.task = task;
         this.initialDelay = initialDelay;
         this.period = period;
+        this.wallClock = wallClock;
+    }
+
+    /** Runs {@code task} every day at {@code at} in the clock's zone, checked every {@link #TICK}. */
+    static DailyTask at(String name, Callable<?> task, LocalTime at, Clock clock) {
+        return at(name, task, at, clock, TICK);
+    }
+
+    /** {@link #at(String, Callable, LocalTime, Clock)}, checked every {@code tick}. */
+    static DailyTask at(String name, Callable<?> task, LocalTime at, Clock clock, Duration tick) {
+        return new DailyTask(name, task, tick, Duration.ofDays(1), Optional.of(new WallClock(at, clock, tick)));
+    }
+
+    /** The first time at or after {@code now} (exclusive) that is {@code at}: today's when it is still to come. */
+    static ZonedDateTime nextAt(LocalTime at, ZonedDateTime now) {
+        ZonedDateTime next = now.with(at);
+        return next.isAfter(now) ? next : next.plusDays(1);
     }
 
     /** Between the starts of two runs. */
     Duration period() {
         return period;
+    }
+
+    /** When a wall-clock task runs next, empty for a periodic one or before it starts. */
+    synchronized Optional<ZonedDateTime> nextDue() {
+        return Optional.ofNullable(nextDue);
     }
 
     @Override
@@ -49,8 +99,40 @@ final class DailyTask implements SmartLifecycle {
         ScheduledExecutorService started = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofPlatform().name(name).daemon().factory());
         executor = started;
-        scheduled = started.scheduleAtFixedRate(
-                this::runOnce, initialDelay.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS);
+        if (wallClock.isPresent()) {
+            WallClock wall = wallClock.get();
+            nextDue = nextAt(wall.at(), ZonedDateTime.now(wall.clock()));
+            scheduled = started.scheduleWithFixedDelay(
+                    this::tick, wall.tick().toMillis(), wall.tick().toMillis(), TimeUnit.MILLISECONDS);
+        } else {
+            scheduled = started.scheduleAtFixedRate(
+                    this::runOnce, initialDelay.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * One check of a wall-clock task: runs it when its due time has come, then makes the next due time the first
+     * after now, so a run missed in sleep happens once, not once per missed day.
+     */
+    void tick() {
+        if (claimDue()) {
+            runOnce();
+        }
+    }
+
+    /** True when the due time has come, which moves it to the next one. The run itself happens outside the lock. */
+    private synchronized boolean claimDue() {
+        ZonedDateTime due = nextDue;
+        if (wallClock.isEmpty() || due == null) {
+            return false;
+        }
+        WallClock wall = wallClock.get();
+        ZonedDateTime now = ZonedDateTime.now(wall.clock());
+        if (now.isBefore(due)) {
+            return false;
+        }
+        nextDue = nextAt(wall.at(), now);
+        return true;
     }
 
     private void runOnce() {
@@ -70,6 +152,7 @@ final class DailyTask implements SmartLifecycle {
         }
         executor = null;
         scheduled = null;
+        nextDue = null;
     }
 
     @Override

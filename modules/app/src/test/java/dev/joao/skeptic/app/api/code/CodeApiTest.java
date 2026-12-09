@@ -51,6 +51,17 @@ class CodeApiTest {
         snapshots.save(snapshot(7501, "head", Instant.parse("2026-12-01T10:00:00Z")));
     }
 
+    /** On the app before the index ran, the file says so, as the editor's notice needs (UI4-1). */
+    @Test
+    void aFileOfACommitNotIndexedYetSaysSo() {
+        JsonNode atHead = file("head", ADDED);
+
+        assertThat(atHead.get("index").get("commit").asString())
+                .isEqualTo(sha("head").hex());
+        assertThat(atHead.get("index").get("state").asString()).isEqualTo("NOT_INDEXED");
+        assertThat(atHead.get("indexed").asBoolean()).isFalse();
+    }
+
     @Test
     void readsAFileAtEachPinnedCommit() {
         JsonNode atHead = file("head", ADDED);

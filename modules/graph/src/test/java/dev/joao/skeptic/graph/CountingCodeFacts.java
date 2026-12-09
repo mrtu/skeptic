@@ -9,6 +9,7 @@ import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -110,7 +111,34 @@ final class CountingCodeFacts implements CodeFacts {
     @Override
     public Stream<ReferenceFact> references(CommitSha commit, Set<ReferenceKind> kinds) {
         count("referencesOfKinds");
+        Duration pause = slowBulkReads;
+        if (!pause.isZero()) {
+            try {
+                Thread.sleep(pause);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         return facts.references(commit, kinds);
+    }
+
+    private volatile Duration slowBulkReads = Duration.ZERO;
+
+    /** Makes every {@link #references(CommitSha, Set)} wait so long before it answers, so parallel calls overlap. */
+    void slowBulkReads(Duration pause) {
+        slowBulkReads = pause;
+    }
+
+    @Override
+    public List<ReferenceFact> referencesTo(CommitSha commit, SymbolId id, int limit) {
+        count("referencesToLimited");
+        return facts.referencesTo(commit, id, limit);
+    }
+
+    @Override
+    public List<SymbolFact> methodsAnnotated(CommitSha commit, Set<String> simpleNames) {
+        count("methodsAnnotated");
+        return facts.methodsAnnotated(commit, simpleNames);
     }
 
     @Override
