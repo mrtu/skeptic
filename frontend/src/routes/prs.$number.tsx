@@ -1,9 +1,18 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import { apiClient } from '../api/client'
 import type { components, paths } from '../api/schema'
-import { DiffWorkspace } from '../features/diff'
+import {
+  codeHref,
+  SymbolPanel,
+  trail,
+  TrailBar,
+  type CodePosition,
+  type PanelFocus,
+  type TrailEntry,
+} from '../features/code'
+import { DiffWorkspace, type DiffActions } from '../features/diff'
 import {
   AddFindingForm,
   FindingActions,
@@ -38,6 +47,30 @@ function PrReviewPage() {
   const [adding, setAdding] = useState<Selection | undefined>()
   // W-1: while the linter refuses a human pass, no edit is taken and nothing is exported
   const editsBlocked = useEditsBlocked()
+  // Code navigation from the focused file (UI-4, DESIGN §11.2): the trail and the symbol panel in the sidebar
+  const navigate = useNavigate()
+  const [symbolTarget, setSymbolTarget] = useState<CodePosition>()
+  const [symbolFocus, setSymbolFocus] = useState<PanelFocus>()
+  const toCode = useCallback(
+    (location: TrailEntry, replace = false) => {
+      if (!replace) trail.visit(location)
+      void navigate({ href: codeHref(location), replace })
+    },
+    [navigate],
+  )
+  const code = useMemo<Pick<DiffActions, 'navigateCode' | 'showSymbol' | 'addFinding'>>(
+    () => ({
+      navigateCode: (location) => toCode(location),
+      showSymbol: (action, position) => {
+        setSymbolTarget(position)
+        if (action !== 'symbol') {
+          setSymbolFocus((was) => ({ section: action, nonce: (was?.nonce ?? 0) + 1 }))
+        }
+      },
+      ...(editsBlocked === undefined ? { addFinding: setAdding } : {}),
+    }),
+    [toCode, editsBlocked],
+  )
 
   const { data: pr, isLoading: prLoading } = useQuery({
     queryKey: ['pr', prNumber],
@@ -146,12 +179,21 @@ function PrReviewPage() {
           mergeBase={mergeBase}
           selectedFindingKey={selectedFindingKey}
           onOpenFinding={setSelectedFindingKey}
+          code={code}
           sidebar={
-            <FindingsList
-              findings={findings}
-              selectedKey={selectedFindingKey}
-              onSelectFinding={setSelectedFindingKey}
-            />
+            <>
+              <FindingsList
+                findings={findings}
+                selectedKey={selectedFindingKey}
+                onSelectFinding={setSelectedFindingKey}
+              />
+              <TrailBar onGo={(entry) => toCode(entry, true)} />
+              <SymbolPanel
+                target={symbolTarget}
+                focus={symbolFocus}
+                onNavigate={(location) => toCode(location)}
+              />
+            </>
           }
         />
 

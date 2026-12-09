@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -50,12 +51,23 @@ public class FindingsApiConfig {
 
     /**
      * Whether the user's {@code review_lint.py} accepts the {@code human pass} entry an export writes (W-1). One per
-     * app: the probe caches its answer by the script's hash, so an edited script is probed again.
+     * app: the probe caches its answer by the hash of the skill's {@code scripts/}, so an edited linter, or a module
+     * it imports, is probed again (F13-4).
      */
     @Bean
-    LinterProbe linterProbe(ExportLint lint, SkepticProperties skeptic) {
-        return FindingsModule.linterProbe(
-                lint, skeptic.skillDir().toAbsolutePath().normalize().resolve("scripts/review_lint.py"));
+    LinterProbe linterProbe(ExportLint lint, SkepticProperties skeptic, Clock clock) {
+        return probe(lint, skeptic.skillDir().toAbsolutePath().normalize(), clock);
+    }
+
+    /**
+     * The probe on its own virtual threads (F13-4): {@code GET /api/meta} and the edit requests ask
+     * {@link LinterProbe#humanPass()}, which answers at once and never waits for the linter. No {@code Executor} bean,
+     * which would replace Spring's own task executor.
+     */
+    static LinterProbe probe(ExportLint lint, Path skillDir, Clock clock) {
+        Executor executor =
+                task -> Thread.ofVirtual().name("skeptic-linter-probe").start(task);
+        return FindingsModule.linterProbe(lint, skillDir, clock, executor);
     }
 
     /** Edits and exports are off unless the probe saw the linter accept a human pass (W-1). */
@@ -64,15 +76,19 @@ public class FindingsApiConfig {
         return () -> gate(probe.humanPass());
     }
 
-    /** Why edits are off for this probe answer, or empty when the linter accepts a human pass. */
+    /**
+     * Why edits are off for this probe answer, or empty when the linter accepts a human pass. A rejection carries
+     * the linter's own errors (F13-4), which quote the probe's file and the skill: untrusted text for the UI.
+     */
     static Optional<String> gate(LinterProbe.HumanPass answer) {
         if (answer.accepted()) {
             return Optional.empty();
         }
-        return Optional.of(
-                answer.support() == LinterProbe.Support.REJECTED
-                        ? HumanPassGate.UNSUPPORTED
-                        : "The linter could not be checked for a human pass, so edits are off: " + answer.detail());
+        if (answer.support() == LinterProbe.Support.REJECTED) {
+            String why = answer.errors().isEmpty() ? answer.detail() : String.join("; ", answer.errors());
+            return Optional.of(HumanPassGate.UNSUPPORTED + ". The linter said: " + why);
+        }
+        return Optional.of("The linter could not be checked for a human pass, so edits are off: " + answer.detail());
     }
 
     /** The PR's review that can still be resumed, which an export would make conflict (W-3). */

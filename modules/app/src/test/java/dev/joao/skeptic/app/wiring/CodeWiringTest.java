@@ -7,6 +7,7 @@ import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.IndexWiring.IndexDatabase;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.CompileErrorSource;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.model.CommitSha;
@@ -21,13 +22,13 @@ import dev.joao.skeptic.index.IndexStore;
 import dev.joao.skeptic.index.IndexerConfig;
 import dev.joao.skeptic.index.JavaIndexer;
 import dev.joao.skeptic.index.SqliteCodeFacts;
-import dev.joao.skeptic.mcp.nav.CompileErrorSource;
 import dev.joao.skeptic.workflows.index.IndexHandler;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -113,7 +114,7 @@ class CodeWiringTest {
             assertThat(paths)
                     .as("a process entry point is its own path")
                     .anySatisfy(p -> assertThat(p.entryPoint().symbol()).isEqualTo(main));
-            assertThat(ctx.getBean(CompileErrorSource.class).errors(MINISPRING, 10))
+            assertThat(ctx.getBean(CompileErrorSource.class).errors(MINISPRING, Optional.empty(), 10))
                     .isEmpty();
         });
     }
@@ -130,12 +131,54 @@ class CodeWiringTest {
             assertThat(report.state()).as(report.error().orElse("")).isEqualTo(IndexStatus.State.READY);
 
             CompileErrorSource errors = ctx.getBean(CompileErrorSource.class);
-            assertThat(errors.errors(BROKEN, 10)).singleElement().satisfies(e -> {
-                assertThat(e.path()).isEqualTo(RepoPath.of("src/b/Broken.java"));
-                assertThat(e.line()).isEqualTo(5);
-                assertThat(e.message()).isNotBlank();
-            });
-            assertThat(errors.errors(MINISPRING, 10)).isEmpty();
+            assertThat(errors.errors(BROKEN, Optional.empty(), 10))
+                    .singleElement()
+                    .satisfies(e -> {
+                        assertThat(e.path()).isEqualTo(RepoPath.of("src/b/Broken.java"));
+                        assertThat(e.line()).isEqualTo(5);
+                        assertThat(e.message()).isNotBlank();
+                    });
+            assertThat(errors.errors(MINISPRING, Optional.empty(), 10)).isEmpty();
+        });
+    }
+
+    /**
+     * FIX-18 M3-4: a path reads that file's errors, so a file late in the order is answered whatever the limit and
+     * however many errors the files before it have.
+     */
+    @Test
+    void compileErrorsOfAPathAreReadByPath() throws IOException {
+        Path tree = temp.resolve("broken-twice");
+        Files.createDirectories(tree.resolve("src/a"));
+        Files.createDirectories(tree.resolve("src/b"));
+        Files.writeString(
+                tree.resolve("src/a/First.java"),
+                "package a;\n\nclass First {\n    int m() {\n        return \"one\";\n    }\n\n"
+                        + "    int n() {\n        return \"two\";\n    }\n}\n");
+        Files.writeString(
+                tree.resolve("src/b/Broken.java"),
+                "package b;\n\nclass Broken {\n    int m() {\n        return \"not an int\";\n    }\n}\n");
+        context().run(ctx -> {
+            IndexReport report = indexer(ctx.getBean(IndexDatabase.class)).index(BROKEN, tree);
+            assertThat(report.state()).as(report.error().orElse("")).isEqualTo(IndexStatus.State.READY);
+            CompileErrorSource errors = CodeWiring.compileErrors(
+                    new IndexStore(ctx.getBean(IndexDatabase.class).reads()));
+
+            assertThat(errors.errors(BROKEN, Optional.empty(), 1))
+                    .singleElement()
+                    .extracting(CompileErrorSource.CompileError::path)
+                    .isEqualTo(RepoPath.of("src/a/First.java"));
+            assertThat(errors.errors(BROKEN, Optional.of(RepoPath.of("src/b/Broken.java")), 1))
+                    .singleElement()
+                    .satisfies(e -> {
+                        assertThat(e.path()).isEqualTo(RepoPath.of("src/b/Broken.java"));
+                        assertThat(e.line()).isEqualTo(5);
+                    });
+            assertThat(errors.errors(BROKEN, Optional.of(RepoPath.of("src/a/First.java")), 10))
+                    .hasSize(2)
+                    .allSatisfy(e -> assertThat(e.path()).isEqualTo(RepoPath.of("src/a/First.java")));
+            assertThat(errors.errors(BROKEN, Optional.of(RepoPath.of("src/c/None.java")), 10))
+                    .isEmpty();
         });
     }
 

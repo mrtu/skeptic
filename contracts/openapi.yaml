@@ -247,6 +247,30 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/prs/{n}/closed-edits:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [findings]
+      operationId: listClosedEdits
+      summary: The PR's edits that are no longer pending, the most recently closed first
+      description: >
+        Exported, undone, replaced or lapsed. A lapsed edit (`lapsed`, with its `reason`) was closed by an export,
+        an export job's or a review's own, because the review file had closed its finding
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ClosedEdit' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/prs/{n}/hints:
     parameters:
       - $ref: '#/components/parameters/PrNumber'
@@ -383,8 +407,10 @@ paths:
         pass, PR_BUSY when an export or a review of the PR is queued or running,
         NOTHING_PENDING when there is nothing to export, REVIEW_RESUMABLE while the PR's latest review can still be
         resumed, EXPORT_REFUSED when the export can't be built (no review file, several, a linter that could not
-        run), with `errors` saying why. A job that runs and can't write
-        (the exported file fails the lint, the file changed on disk meanwhile) ends FAILED with the reason.
+        run), with `errors` saying why. A job that runs and can't write ends NEEDS_ATTENTION with the code and reason
+        in its error (LINT_FAILED when the exported file fails the lint, CONFLICT when the file changed on disk
+        meanwhile, READ_ONLY, AMBIGUOUS_REVIEW_FILE, REVIEW_RESUMABLE, LINTER_REJECTS_HUMAN_PASS). It ends FAILED
+        only for REFUSED, NO_REVIEW_FILE, JOB_NOT_FOUND, NO_PR, INVALID_PARAMS and INTERNAL_ERROR.
       security: [{ skepticSession: [] }]
       responses:
         '202':
@@ -539,6 +565,28 @@ paths:
       responses:
         '202':
           description: Resumed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/jobs/{id}/dismiss:
+    parameters: [{ $ref: '#/components/parameters/JobId' }]
+    post:
+      tags: [jobs]
+      operationId: dismissJob
+      summary: Dismiss a stopped job so it can no longer be resumed
+      description: >
+        A BUDGET_EXCEEDED or INTERRUPTED job ends CANCELLED with the error `DISMISSED: <reason>` and a `dismissed`
+        event, and what its stopped attempt left (a review's live drafts) is cleaned up. A review that held the
+        PR's export (REVIEW_RESUMABLE) then no longer does. 409 for any other status, or while its handler runs
+        again
+      security: [{ skepticSession: [] }]
+      responses:
+        '202':
+          description: Dismissed
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Job' }
@@ -1110,7 +1158,8 @@ components:
             `human pass` yet, so no edit is taken and nothing is exported. `Meta.editsBlocked` says the same.
             REVIEW_RESUMABLE - the PR's latest review ended BUDGET_EXCEEDED or INTERRUPTED and can still be resumed.
             Its session read the review file before the export, so the resumed review's promotion would conflict:
-            resume it or start a new review first. `errors` names the job and its status.
+            resume it, start a new review, or dismiss it (POST /api/jobs/{id}/dismiss). `errors` names the job and
+            its status.
             DIFF_UNAVAILABLE (503 from /api/prs/{n}/files, /diff and /viewed) - git can't give the head's diff: over
             16 MiB of `git diff` output, a timeout or a git failure, `errors` says which. Kept for ten minutes, then
             git is asked again
@@ -1134,8 +1183,10 @@ components:
         editsBlocked:
           type: string
           description: >
-            Present while the app takes no human edits and no export, saying why: the skill's linter does not accept a
-            `human pass` log entry yet. The edit and export endpoints then answer 409 HUMAN_PASS_UNSUPPORTED
+            Present while the app takes no human edits and no export, saying why: the skill's linter rejects the
+            `human pass` log entry, with the linter's own errors, or it could not be checked yet (it is probed in the
+            background, so this endpoint never waits for it). Quotes the linter, so untrusted. The edit and export
+            endpoints then answer 409 HUMAN_PASS_UNSUPPORTED
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1370,6 +1421,37 @@ components:
         pendingEdits:
           type: array
           items: { $ref: '#/components/schemas/PendingEdit' }
+        closedEdits:
+          type: array
+          description: The finding's edits that are no longer pending, the most recently closed first
+          items: { $ref: '#/components/schemas/ClosedEdit' }
+    ClosedEdit:
+      type: object
+      description: >
+        An edit that is no longer pending. EXPORTED - written into the review file by `exportedBy`. UNDONE - undone
+        by the user. REPLACED - replaced by a later edit of the same kind, or lapsed: an export closed it because
+        the review file had closed its finding, `lapsed` true with the `reason`. Payload and reason are untrusted
+      required: [id, finding, kind, payload, createdAt, state, lapsed, closedBy, closedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Ulid' }
+        finding: { $ref: '#/components/schemas/Ulid' }
+        kind: { type: string, enum: [add, severity, text, accept, void] }
+        payload:
+          type: object
+          description: As in PendingEdit
+          additionalProperties: true
+        by: { type: string }
+        createdAt: { type: string, format: date-time }
+        state: { type: string, enum: [EXPORTED, UNDONE, REPLACED] }
+        lapsed: { type: boolean }
+        reason:
+          type: string
+          description: Why an export closed it, for a lapsed edit only. Quotes the review file, so untrusted
+        closedBy:
+          type: string
+          description: The user who undid it, or the job (an export or a review) that exported it or let it lapse
+        closedAt: { type: string, format: date-time }
+        exportedBy: { $ref: '#/components/schemas/Ulid' }
     PendingEdit:
       type: object
       required: [id, kind, payload, createdAt]
@@ -1554,7 +1636,14 @@ components:
         createdAt: { type: string, format: date-time }
         startedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }
-        error: { type: string }
+        error:
+          type: string
+          description: >
+            Why the job ended other than SUCCEEDED, as `<CODE>: <reason>`. Among the codes: DISMISSED (the user
+            dismissed a stopped job, which ended CANCELLED), REVIEW_FILE_CHANGED (FAILED: a resumed review found the
+            PR's review file changed since its run read it, so it stopped before spending anything),
+            PROMOTED_FILE_CHANGED (NEEDS_ATTENTION, settled at start: the file the review promoted changed before its
+            findings were merged), MERGED_AT_START (SUCCEEDED, settled at start). Quotes files and tools, so untrusted
         costUsd: { type: number }
     JobDetail:
       allOf:
@@ -1591,7 +1680,9 @@ components:
               description: >
                 How the job ended, in its handler's words: the summary of its latest `export-outcome` or
                 `review-outcome` event, such as `succeeded: EXPORTED: 2 edit(s) written into ... . 1 edit(s) lapsed:
-                ...`. An export says there which edits lapsed because the review file had closed their finding.
+                ...`. An export says there which edits lapsed because the review file had closed their finding. A
+                review's outcome ends with ` | export before the review: ` and how its own export of the pending edits
+                ended, and until it ends it is that alone (`export before the review: ...`, or `... skipped: <why>`).
                 Quotes the review file, so untrusted
     StageResult:
       type: object
@@ -1608,7 +1699,13 @@ components:
         job: { $ref: '#/components/schemas/Ulid' }
         sequence: { type: integer }
         at: { type: string, format: date-time }
-        type: { type: string }
+        type:
+          type: string
+          description: >
+            What happened, such as `queued`, `stage-started`, an ending (`succeeded`, `needs-attention`, `cancelled`...), `resumed`, `dismissed` (a stopped job dismissed),
+            `settled` (an ended status replaced at start, naming both), `export-outcome`, `export-skipped`,
+            `review-outcome`, `review-merged`, `review-superseded` (a new review replaced the PR's stopped one, whose
+            live drafts were discarded)
         summary: { type: string }
         traceOffset: { type: integer }
 

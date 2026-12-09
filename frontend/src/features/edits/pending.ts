@@ -24,7 +24,7 @@ function field(payload: PendingEdit['payload'], name: string): string | undefine
  * A short plain-text label for a pending edit. The payload comes from the app and is untrusted, so the label
  * is only ever rendered as a text node.
  */
-export function describePendingEdit(edit: PendingEdit): string {
+export function describePendingEdit(edit: Pick<PendingEdit, 'kind' | 'payload'>): string {
   switch (edit.kind) {
     case 'add':
       return 'Added by you'

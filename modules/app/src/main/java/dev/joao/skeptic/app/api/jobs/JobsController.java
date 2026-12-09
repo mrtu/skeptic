@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -95,13 +96,58 @@ public class JobsController {
     @GetMapping("/{id}")
     public JobDetail get(@PathVariable("id") String id) {
         Job job = find(id);
+        List<JobJson.Event> recent = events.latest(job.id(), RECENT_EVENTS).stream()
+                .map(JobJson.Event::of)
+                .toList();
         return JobDetail.of(
                 job,
                 params(job.params()),
                 stages(job, handlers.stages(job.type()), queue.stages(job.id())),
-                events.latest(job.id(), RECENT_EVENTS).stream()
-                        .map(JobJson.Event::of)
-                        .toList());
+                recent,
+                outcome(job, recent));
+    }
+
+    /** How far back a review's detail looks for its export when the latest events do not have it (F13-2). */
+    static final int EXPORT_LOOKBACK = 2_000;
+
+    /**
+     * The handler's own account of how the job ended ({@code JobDetail.outcome}). A review's {@code review-outcome}
+     * names its export already. Until it has one, a review says how the export it ran first ended, or why it was
+     * skipped (wave M2c review, F13-2), looking further back than the latest events: the export runs before
+     * {@code claude}, whose calls can push it out of them.
+     */
+    Optional<String> outcome(Job job, List<JobJson.Event> recent) {
+        if (job.type() != JobType.REVIEW) {
+            return JobDetail.outcome(recent);
+        }
+        Optional<String> review = latest(recent, Set.of(REVIEW_OUTCOME));
+        if (review.isPresent()) {
+            return review;
+        }
+        List<JobJson.Event> export = recent;
+        if (latestEvent(recent, EXPORT_EVENTS).isEmpty() && recent.size() >= RECENT_EVENTS) {
+            export = events.latest(job.id(), EXPORT_LOOKBACK).stream()
+                    .map(JobJson.Event::of)
+                    .toList();
+        }
+        return latestEvent(export, EXPORT_EVENTS)
+                .map(e -> EXPORT_PREFIX + (e.type().equals(EXPORT_SKIPPED) ? "skipped: " : "") + e.summary());
+    }
+
+    static final String REVIEW_OUTCOME = "review-outcome";
+    static final String EXPORT_OUTCOME = "export-outcome";
+    static final String EXPORT_SKIPPED = "export-skipped";
+    private static final Set<String> EXPORT_EVENTS = Set.of(EXPORT_OUTCOME, EXPORT_SKIPPED);
+
+    /** How a review's outcome names its export, as {@code ReviewOutcome.describe} does after the review's own. */
+    static final String EXPORT_PREFIX = "export before the review: ";
+
+    private static Optional<String> latest(List<JobJson.Event> events, Set<String> types) {
+        return latestEvent(events, types).map(JobJson.Event::summary);
+    }
+
+    private static Optional<JobJson.Event> latestEvent(List<JobJson.Event> events, Set<String> types) {
+        return events.reversed().stream().filter(e -> types.contains(e.type())).findFirst();
     }
 
     /** Cancels a queued or running job, 202. A finished job can't be cancelled, 409. */
@@ -129,6 +175,24 @@ public class JobsController {
         }
         if (!queue.resume(job.id())) {
             throw ApiProblems.conflict("Job " + id + " is " + current(job).status() + " and can't resume");
+        }
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(JobJson.of(current(job)));
+    }
+
+    /** The reason a dismiss from the UI records, after {@code DISMISSED: } in the job's error. */
+    static final String DISMISSED_BY_USER = "dismissed by the user, so it will not be resumed";
+
+    /**
+     * Dismisses a stopped job, 202 (wave M2c review, F13-5): a {@code BUDGET_EXCEEDED} or {@code INTERRUPTED} job
+     * ends {@code CANCELLED} for good, so a review that held the export no longer does. Any other job, or one whose
+     * handler runs again, is a 409.
+     */
+    @PostMapping("/{id}/dismiss")
+    public ResponseEntity<JobJson> dismiss(@PathVariable("id") String id) {
+        Job job = find(id);
+        if (!queue.dismiss(job.id(), DISMISSED_BY_USER)) {
+            throw ApiProblems.conflict("Job " + id + " is " + current(job).status()
+                    + " and can't be dismissed: only a stopped job (BUDGET_EXCEEDED or INTERRUPTED) can");
         }
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(JobJson.of(current(job)));
     }
@@ -228,7 +292,12 @@ public class JobsController {
             List<JobJson.Event> recentEvents,
             Optional<String> outcome) {
 
-        static JobDetail of(Job job, Optional<JsonNode> params, List<Stage> stages, List<JobJson.Event> recentEvents) {
+        static JobDetail of(
+                Job job,
+                Optional<JsonNode> params,
+                List<Stage> stages,
+                List<JobJson.Event> recentEvents,
+                Optional<String> outcome) {
             JobJson summary = JobJson.of(job);
             OptionalInt tokens = job.tokensIn().isPresent() || job.tokensOut().isPresent()
                     ? OptionalInt.of(job.tokensIn().orElse(0) + job.tokensOut().orElse(0))
@@ -256,7 +325,7 @@ public class JobsController {
                     job.turns(),
                     stages,
                     recentEvents,
-                    outcome(recentEvents));
+                    outcome);
         }
 
         /**

@@ -473,6 +473,99 @@ class EditsApiTest {
         assertThat(Files.readString(file)).contains("| 7913-S1 | Voided |");
     }
 
+    /**
+     * F13-5: a stopped review that holds the export can be dismissed, which ends it CANCELLED for good, and the
+     * export then runs. A review that is not stopped can't be dismissed.
+     */
+    @Test
+    void aStoppedReviewIsDismissedAndTheExportRuns() throws IOException {
+        seed(7914, "");
+        patch(key(7914, "7914-W2"), "{\"severity\":\"NIT\"}", 200);
+        String review = insertReview(7914, "INTERRUPTED", Instant.parse("2026-12-02T10:00:00Z"));
+        JsonNode refused = refusal(7914, "REVIEW_RESUMABLE");
+        assertThat(refused.get("errors").get(0).asString()).contains("dismiss");
+
+        Api.Response dismissed = api.post("/api/jobs/{id}/dismiss", "/api/jobs/" + review + "/dismiss", null);
+        assertThat(dismissed.status()).as(dismissed.body()).isEqualTo(202);
+        assertThat(dismissed.json().get("status").asString()).isEqualTo("CANCELLED");
+        assertThat(dismissed.json().get("error").asString()).startsWith("DISMISSED: ");
+        JsonNode detail = api.get("/api/jobs/{id}", "/api/jobs/" + review).json();
+        assertThat(StreamSupport.stream(detail.get("recentEvents").spliterator(), false)
+                        .map(e -> e.get("type").asString()))
+                .contains("dismissed");
+
+        Api.Response again = api.post("/api/jobs/{id}/dismiss", "/api/jobs/" + review + "/dismiss", null);
+        assertThat(again.status()).isEqualTo(409);
+        assertThat(again.json().get("detail").asString()).contains("CANCELLED");
+
+        String done = insertReview(7914, "SUCCEEDED", Instant.parse("2026-12-02T11:00:00Z"));
+        assertThat(api.post("/api/jobs/{id}/dismiss", "/api/jobs/" + done + "/dismiss", null)
+                        .status())
+                .isEqualTo(409);
+        assertThat(api.post("/api/jobs/{id}/dismiss", "/api/jobs/01ARZ3NDEKTSV4RRFFQ69G5FAV/dismiss", null)
+                        .status())
+                .isEqualTo(404);
+
+        assertThat(exportAndWait(7914)).isEqualTo("SUCCEEDED");
+    }
+
+    /**
+     * F13-2: the edits an export closed are served with how they ended, per PR and on their finding: a lapsed edit
+     * with its reason, an exported one with its job.
+     */
+    @Test
+    void closedEditsAreServedWithTheReasonALapsedOneEnded() throws IOException {
+        Path file = seed(7915, "");
+        String w2 = key(7915, "7915-W2");
+        String s1 = key(7915, "7915-S1");
+        patch(w2, "{\"severity\":\"NIT\"}", 200);
+        patch(s1, "{\"void\":{\"reason\":\"Strings are fine\"}}", 200);
+        String text = Files.readString(file);
+        int from = text.indexOf("##### 7915-W2");
+        int to = text.indexOf("#### Suggestions");
+        Files.writeString(
+                file,
+                (text.substring(0, from) + text.substring(to))
+                        .replace("| 7915-W2 | Open | The size check only logs |", "| 7915-W2 | Fixed | Now bounded |"));
+        Api.Response started = api.post("/api/prs/{n}/export", "/api/prs/7915/export", null);
+        assertThat(started.status()).as(started.body()).isEqualTo(202);
+        String job = started.json().get("id").asString();
+        awaitJob(job);
+
+        Api.Response closed = api.get("/api/prs/{n}/closed-edits", "/api/prs/7915/closed-edits");
+        assertThat(closed.status()).as(closed.body()).isEqualTo(200);
+        assertThat(closed.json()).hasSize(2);
+        JsonNode lapsed = StreamSupport.stream(closed.json().spliterator(), false)
+                .filter(e -> e.get("finding").asString().equals(w2))
+                .findFirst()
+                .orElseThrow();
+        assertThat(lapsed.get("kind").asString()).isEqualTo("severity");
+        assertThat(lapsed.get("state").asString()).isEqualTo("REPLACED");
+        assertThat(lapsed.get("lapsed").asBoolean()).isTrue();
+        assertThat(lapsed.get("reason").asString()).contains("7915-W2", "no longer in the Findings");
+        assertThat(lapsed.get("closedBy").asString()).isEqualTo(job);
+        assertThat(lapsed.has("closedAt")).isTrue();
+        JsonNode exported = StreamSupport.stream(closed.json().spliterator(), false)
+                .filter(e -> e.get("finding").asString().equals(s1))
+                .findFirst()
+                .orElseThrow();
+        assertThat(exported.get("state").asString()).isEqualTo("EXPORTED");
+        assertThat(exported.get("lapsed").asBoolean()).isFalse();
+        assertThat(exported.has("reason")).isFalse();
+        assertThat(exported.get("exportedBy").asString()).isEqualTo(job);
+
+        JsonNode onFinding = StreamSupport.stream(findings(7915).spliterator(), false)
+                .filter(f -> f.get("key").asString().equals(w2))
+                .findFirst()
+                .orElseThrow()
+                .get("closedEdits");
+        assertThat(onFinding).hasSize(1);
+        assertThat(onFinding.get(0).get("reason").asString()).contains("no longer in the Findings");
+        assertThat(api.get("/api/prs/{n}/closed-edits", "/api/prs/7916/closed-edits")
+                        .status())
+                .isEqualTo(404);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** A review job and its run as they would be left, with a run directory, without running anything. */

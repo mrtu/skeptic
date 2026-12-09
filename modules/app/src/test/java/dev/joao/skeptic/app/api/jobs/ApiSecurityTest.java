@@ -27,8 +27,11 @@ class ApiSecurityTest {
     private static final String JOB = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
     private static final List<String> READS =
             List.of("/api/jobs", "/api/jobs/" + JOB, "/api/jobs/" + JOB + "/events", "/api/prs", "/api/prs/1");
-    private static final List<String> WRITES =
-            List.of("/api/jobs", "/api/jobs/" + JOB + "/cancel", "/api/jobs/" + JOB + "/resume");
+    private static final List<String> WRITES = List.of(
+            "/api/jobs",
+            "/api/jobs/" + JOB + "/cancel",
+            "/api/jobs/" + JOB + "/resume",
+            "/api/jobs/" + JOB + "/dismiss");
     private static final String NEW_JOB = "{\"type\":\"SYNC\",\"pr\":4001}";
 
     @Autowired

@@ -71,8 +71,36 @@ public class FindingsController {
                 .collect(Collectors.groupingBy(
                         PendingEdit::finding,
                         Collectors.mapping(FindingJson.PendingEditJson::of, Collectors.toList())));
+        Map<FindingKey, List<FindingJson.ClosedEditJson>> closed = edits.closed(pr).stream()
+                .collect(Collectors.groupingBy(
+                        c -> c.edit().finding(),
+                        Collectors.mapping(FindingJson.ClosedEditJson::of, Collectors.toList())));
         return findings.findings(pr).stream()
-                .map(view -> FindingJson.of(view, bodies, pending.getOrDefault(view.key(), List.of())))
+                .map(view -> FindingJson.of(
+                        view,
+                        bodies,
+                        pending.getOrDefault(view.key(), List.of()),
+                        closed.getOrDefault(view.key(), List.of())))
+                .toList();
+    }
+
+    /** The most closed edits {@code /closed-edits} answers at once. */
+    static final int CLOSED_EDITS_MAX = 500;
+
+    /**
+     * The PR's edits that are no longer pending, the most recently closed first (wave M2c review, F13-2): the edits
+     * bar names the ones that lapsed, as a review's own export may have closed them with no export job to show.
+     */
+    @GetMapping("/api/prs/{n}/closed-edits")
+    public List<FindingJson.ClosedEditJson> closedEdits(
+            @PathVariable("n") String n, @RequestParam(name = "limit", defaultValue = "50") int limit) {
+        PrNumber pr = heads.pr(n);
+        if (limit < 1 || limit > CLOSED_EDITS_MAX) {
+            throw ApiProblems.badRequest("limit must be between 1 and " + CLOSED_EDITS_MAX);
+        }
+        return edits.closed(pr).stream()
+                .limit(limit)
+                .map(FindingJson.ClosedEditJson::of)
                 .toList();
     }
 

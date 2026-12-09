@@ -26,6 +26,9 @@ public class Fingerprints {
     /** Files above this size are fingerprinted by size, not read. */
     static final long READ_LIMIT = 32L * 1024 * 1024;
 
+    /** What a blob git could not give fingerprints as. Never cached (F14-2). */
+    static final String MISSING = "missing";
+
     /** How many (commit, path) fingerprints are kept. */
     static final int CACHED = 4096;
 
@@ -63,6 +66,10 @@ public class Fingerprints {
         }
         // git runs outside the lock: two first requests may both read the blob, which is harmless
         String hash = read(commit, path);
+        if (hash.equals(MISSING)) {
+            // F14-2: a blob git could not give may be a timeout under load, so it is asked again next time
+            return hash;
+        }
         synchronized (cache) {
             cache.put(key, hash);
         }
@@ -72,12 +79,12 @@ public class Fingerprints {
     private String read(CommitSha commit, RepoPath path) {
         OptionalLong size = git.blobSize(commit, path);
         if (size.isEmpty()) {
-            return "missing";
+            return MISSING;
         }
         if (size.getAsLong() > READ_LIMIT) {
             return "size-" + size.getAsLong();
         }
-        return git.blob(commit, path).map(Fingerprints::sha256).orElse("missing");
+        return git.blob(commit, path).map(Fingerprints::sha256).orElse(MISSING);
     }
 
     private static String sha256(byte[] bytes) {

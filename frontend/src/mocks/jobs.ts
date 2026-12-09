@@ -32,6 +32,20 @@ const mockJobs = [
     createdAt: '2026-12-04T11:00:00Z',
     startedAt: '2026-12-04T11:00:02Z',
   },
+  {
+    id: '01JDJOB1234567890ABCDEFJ',
+    type: 'REVIEW',
+    pr: 18289,
+    head: 'c5d99671234567890abcdef1234567890abcdef3',
+    status: 'BUDGET_EXCEEDED',
+    priority: 'user',
+    attempt: 1,
+    costUsd: 5.0,
+    createdAt: '2026-12-04T12:00:00Z',
+    startedAt: '2026-12-04T12:00:03Z',
+    finishedAt: '2026-12-04T12:20:00Z',
+    error: 'BUDGET_EXCEEDED: the review reached its budget',
+  },
 ]
 
 export const jobsHandlers = [
@@ -190,6 +204,32 @@ export const jobsHandlers = [
       return new HttpResponse(null, { status: 404 })
     }
     return HttpResponse.json({ ...job, status: 'RUNNING' }, { status: 202 })
+  }),
+
+  // F13-5: a stopped job ends CANCELLED for good
+  http.post('/api/jobs/:id/dismiss', ({ params }) => {
+    const job = mockJobs.find((j) => j.id === params.id)
+    if (!job) {
+      return new HttpResponse(null, { status: 404 })
+    }
+    if (job.status !== 'BUDGET_EXCEEDED' && job.status !== 'INTERRUPTED') {
+      return HttpResponse.json(
+        {
+          title: 'Conflict',
+          status: 409,
+          detail: `Job ${job.id} is ${job.status} and can't be dismissed`,
+        },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      )
+    }
+    return HttpResponse.json(
+      {
+        ...job,
+        status: 'CANCELLED',
+        error: 'DISMISSED: dismissed by the user, so it will not be resumed',
+      },
+      { status: 202 },
+    )
   }),
 
   http.get('/api/jobs/:id/events', ({ params }) => {

@@ -6,6 +6,7 @@ import dev.joao.skeptic.app.mcp.McpJson;
 import dev.joao.skeptic.app.mcp.RejectingProposalSink;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.CompileErrorSource;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
@@ -20,7 +21,6 @@ import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
 import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.graph.GraphCodeIntel;
-import dev.joao.skeptic.mcp.nav.CompileErrorSource;
 import dev.joao.skeptic.mcp.nav.NavTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
@@ -73,7 +73,25 @@ class McpNavigationWiringTest {
                 new RejectingProposalSink(),
                 intel.orElse(null),
                 code.orElse(null),
-                errors);
+                errors.map(McpNavigationWiringTest::asToolSource));
+    }
+
+    /**
+     * The {@code core.code} port as {@code McpWiring.Ports} still takes it (the {@code mcp.nav} form, FIX-18), with
+     * the path passed through rather than filtered from every error.
+     */
+    private static dev.joao.skeptic.mcp.nav.CompileErrorSource asToolSource(CompileErrorSource source) {
+        return new dev.joao.skeptic.mcp.nav.CompileErrorSource() {
+            @Override
+            public List<CompileError> errors(CommitSha commit, int limit) {
+                return source.errors(commit, Optional.empty(), limit);
+            }
+
+            @Override
+            public List<CompileError> errors(CommitSha commit, Optional<RepoPath> path, int limit) {
+                return source.errors(commit, path, limit);
+            }
+        };
     }
 
     @Test
@@ -92,9 +110,13 @@ class McpNavigationWiringTest {
 
     @Test
     void theToolsReadTheCodeBeansAtTheReviewsCommits() {
-        CompileErrorSource errors = (commit, limit) -> commit.equals(HEAD)
-                ? List.of(new CompileErrorSource.CompileError(RepoPath.of("src/a/A.java"), 1, "incompatible types"))
-                : List.of();
+        List<Optional<RepoPath>> asked = new java.util.ArrayList<>();
+        CompileErrorSource errors = (commit, path, limit) -> {
+            asked.add(path);
+            return commit.equals(HEAD)
+                    ? List.of(new CompileErrorSource.CompileError(RepoPath.of("src/a/A.java"), 1, "incompatible types"))
+                    : List.of();
+        };
         ToolRegistry registry = McpWiring.tools(
                         ports(Optional.of(new GraphCodeIntel(facts)), Optional.of(facts), Optional.of(errors)),
                         new McpJson())
@@ -107,6 +129,11 @@ class McpNavigationWiringTest {
         JsonNode compile = success(registry.call(SCOPE, "compile_errors", args("{}")));
         assertThat(compile.get("errors")).hasSize(1);
         assertThat(compile.get("errors").get(0).get("message").asString()).isEqualTo("incompatible types");
+        success(registry.call(SCOPE, "compile_errors", args("{\"path\":\"src/a/A.java\"}")));
+        assertThat(asked)
+                .as("the path reaches the port")
+                .containsOnly(Optional.empty(), Optional.of(RepoPath.of("src/a/A.java")))
+                .endsWith(Optional.of(RepoPath.of("src/a/A.java")));
     }
 
     @Test

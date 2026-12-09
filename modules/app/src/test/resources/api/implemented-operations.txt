@@ -15,6 +15,7 @@ GET /api/jobs/{id}/replay-misses
 GET /api/meta
 GET /api/prs
 GET /api/prs/{n}
+GET /api/prs/{n}/closed-edits
 GET /api/prs/{n}/diff
 GET /api/prs/{n}/files
 GET /api/prs/{n}/findings
@@ -26,6 +27,7 @@ PATCH /api/findings/{key}
 POST /api/edits/{id}/undo
 POST /api/jobs
 POST /api/jobs/{id}/cancel
+POST /api/jobs/{id}/dismiss
 POST /api/jobs/{id}/resume
 POST /api/preflight
 POST /api/prs/{n}/export

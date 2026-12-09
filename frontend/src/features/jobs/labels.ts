@@ -1,0 +1,46 @@
+/**
+ * What the codes at the start of a job's error mean, for the Jobs screen. The error itself quotes files and tools
+ * and stays a text node: these are the app's own sentences beside it.
+ */
+const REASON_LABELS: Record<string, string> = {
+  DISMISSED: 'Dismissed: the job had stopped and can no longer be resumed.',
+  REVIEW_FILE_CHANGED:
+    'The review file changed since this review read it, so its resume stopped before claude ran and nothing was spent. Start a new review.',
+  PROMOTED_FILE_CHANGED:
+    'The review file changed after this review promoted it, so its findings were not merged. Settled when Skeptic started.',
+  MERGED_AT_START:
+    'The review file this review promoted was merged when Skeptic next started, so the review succeeded.',
+  REVIEW_RESUMABLE:
+    'A review of the PR can still be resumed, and an export now would make it conflict: resume it, start a new review, or dismiss it.',
+  LINTER_REJECTS_HUMAN_PASS:
+    'The linter rejects the human pass log entry an export writes, so the edits stay pending.',
+  PROMOTION_CONFLICT: 'The review file changed while the review ran, so its file was not promoted.',
+}
+
+/** The code a job error starts with, `CODE: reason`, or undefined. */
+export function reasonCode(error: string | undefined): string | undefined {
+  const match = /^([A-Z][A-Z0-9_]+):/.exec(error ?? '')
+  return match ? match[1] : undefined
+}
+
+/** What the error's code means, when the screen knows it. */
+export function reasonLabel(error: string | undefined): string | undefined {
+  const code = reasonCode(error)
+  return code ? REASON_LABELS[code] : undefined
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  dismissed: 'Dismissed',
+  settled: 'Status settled at start',
+  'review-superseded': 'Replaced a stopped review',
+  'review-outcome': 'Review outcome',
+  'review-merged': 'Review merged',
+  'export-outcome': 'Export outcome',
+  'export-skipped': 'Export skipped',
+  resumed: 'Resumed',
+}
+
+/** A readable name for an event type. An unknown type is shown as it is. */
+export function eventLabel(type: string): string {
+  return EVENT_LABELS[type] ?? type
+}

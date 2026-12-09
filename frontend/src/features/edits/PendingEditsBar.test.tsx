@@ -206,6 +206,89 @@ describe('PendingEditsBar', () => {
     expect(screen.queryByText(/Read-only review file/)).toBeNull()
   })
 
+  it('dismisses the stopped review that holds the export, then exports', async () => {
+    const review = '01JDREV0000000000000000001'
+    configure({
+      stoppedReviews: [
+        {
+          id: review,
+          type: 'REVIEW',
+          pr: PR,
+          status: 'BUDGET_EXCEEDED',
+          attempt: 1,
+          createdAt: '2026-12-07T09:00:00Z',
+        },
+      ],
+    })
+    renderBar(PR)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+
+    expect(
+      await within(bar()).findByText(/resume it, start a new review, or dismiss it/),
+    ).toBeInTheDocument()
+    expect(within(bar()).queryByText(/cancel it/)).toBeNull()
+    fireEvent.click(
+      await within(bar()).findByRole('button', { name: 'Dismiss the stopped review' }),
+    )
+
+    expect(await within(bar()).findByText(/Review .* dismissed/)).toBeInTheDocument()
+    expect(mock().state.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: `/api/jobs/${review}/dismiss`,
+      token: mock().state.token,
+    })
+    expect(within(bar()).queryByText(/can still be resumed/)).toBeNull()
+
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Export' }))
+    expect(await within(bar()).findByText('Exported to the review file')).toBeInTheDocument()
+  })
+
+  it('names the edits that lapsed, with their reason, as text', async () => {
+    configure({
+      closedEdits: {
+        [PR]: [
+          {
+            id: '01JDCLS0000000000000000001',
+            finding: '01JDED1T000000000000000001',
+            kind: 'severity',
+            payload: { severity: 'NIT' },
+            createdAt: '2026-12-07T09:00:00Z',
+            state: 'REPLACED',
+            lapsed: true,
+            reason: '<b>18287-B1</b> is no longer in the Findings section',
+            closedBy: '01JDREV0000000000000000002',
+            closedAt: '2026-12-07T09:30:00Z',
+          },
+          {
+            id: '01JDCLS0000000000000000002',
+            finding: '01JDED1T000000000000000001',
+            kind: 'text',
+            payload: {},
+            createdAt: '2026-12-07T08:00:00Z',
+            state: 'EXPORTED',
+            lapsed: false,
+            closedBy: '01JDEXP0000000000000000009',
+            closedAt: '2026-12-07T08:30:00Z',
+            exportedBy: '01JDEXP0000000000000000009',
+          },
+        ],
+      },
+    })
+    renderBar(PR)
+    await screen.findByRole('region', { name: 'Pending edits' })
+    const lapsed = await within(bar()).findByRole('list', { name: 'Lapsed edits' })
+    expect(within(lapsed).getAllByRole('listitem')).toHaveLength(1)
+    expect(lapsed).toHaveTextContent('18287-B1')
+    expect(lapsed).toHaveTextContent('Severity to NIT')
+    expect(lapsed).toHaveTextContent('<b>18287-B1</b> is no longer in the Findings section')
+    expect(lapsed.querySelector('b')).toBeNull()
+    expect(
+      within(lapsed).getByRole('link', { name: /01JDREV0000000000000000002/ }),
+    ).toHaveAttribute('href', '/jobs/01JDREV0000000000000000002')
+  })
+
   it('keeps following an export a restart interrupted until it ends', async () => {
     configure({ runningPolls: 1, interruptedPolls: 2 })
     renderBar(PR)

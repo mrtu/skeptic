@@ -24,6 +24,8 @@ export interface DiffWorkspaceProps {
   onOpenFinding: (key: string) => void
   /** Shown in the sidebar under the file tree. */
   sidebar?: ReactNode
+  /** Code navigation from the focused file (UI-4): the code screen, the symbol panel and the add-finding form. */
+  code?: Pick<DiffActions, 'navigateCode' | 'showSymbol' | 'addFinding'>
 }
 
 const NO_TARGETS: readonly ZoneTarget[] = []
@@ -39,6 +41,7 @@ export function DiffWorkspace({
   selectedFindingKey,
   onOpenFinding,
   sidebar,
+  code,
 }: DiffWorkspaceProps) {
   const files = usePrFiles(pr, head)
   const findings = usePrFindings(pr)
@@ -63,8 +66,8 @@ export function DiffWorkspace({
   }, [ordered, findings.data, hints.data, threads.data])
 
   const actions = useMemo<DiffActions>(
-    () => ({ selectedFindingKey, openFinding: onOpenFinding }),
-    [selectedFindingKey, onOpenFinding],
+    () => ({ selectedFindingKey, openFinding: onOpenFinding, ...code }),
+    [selectedFindingKey, onOpenFinding, code],
   )
 
   const markViewed = setViewed.mutate

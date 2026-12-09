@@ -6,6 +6,7 @@ type FindingEdit = components['schemas']['FindingEdit']
 type NewFinding = components['schemas']['NewFinding']
 type Job = components['schemas']['Job']
 type PendingEdit = components['schemas']['PendingEdit']
+type ClosedEdit = components['schemas']['ClosedEdit']
 type Problem = components['schemas']['Problem']
 type Severity = components['schemas']['Severity']
 type ResolverInfo = {
@@ -28,11 +29,20 @@ export interface EditsMockOptions {
   interruptedPolls?: number
   /** Ends export jobs with this status instead of SUCCEEDED. */
   jobOutcome?: { status: Job['status']; error?: string; outcome?: string }
+  /** Closed edits by PR, served by `/api/prs/{n}/closed-edits`, the most recently closed first. */
+  closedEdits?: Record<number, ClosedEdit[]>
+  /**
+   * Stopped reviews (BUDGET_EXCEEDED or INTERRUPTED). While one of a PR is stopped its export is refused with
+   * REVIEW_RESUMABLE, `/api/jobs?pr=` lists it and `/api/jobs/{id}/dismiss` ends it CANCELLED.
+   */
+  stoppedReviews?: Job[]
 }
 
 export interface EditsMockState {
   findings: Finding[]
   jobs: Map<string, { job: Job; polls: number }>
+  closedEdits: Record<number, ClosedEdit[]>
+  reviews: Job[]
   /** The token the mock accepts. Change it to act as an app restart. */
   token: string
   /** How many session tokens were issued. */
@@ -193,18 +203,33 @@ function nextFileId(findings: Finding[], pr: number, severity: Severity): string
   return `${prefix}${Math.max(0, ...used) + 1}`
 }
 
-function finishExport(state: EditsMockState, pr: number) {
+function finishExport(state: EditsMockState, pr: number, job: string) {
   for (const f of state.findings) {
     if (f.pr !== pr) continue
     if (f.origin === 'HUMAN' && !f.fileId) f.fileId = nextFileId(state.findings, pr, f.severity)
+    const exported: ClosedEdit[] = f.pendingEdits.map((e) => ({
+      ...e,
+      finding: f.key,
+      state: 'EXPORTED',
+      lapsed: false,
+      closedBy: job,
+      closedAt: '2026-12-07T10:05:00Z',
+      exportedBy: job,
+    }))
+    f.closedEdits = [...exported, ...(f.closedEdits ?? [])]
+    state.closedEdits[pr] = [...exported, ...(state.closedEdits[pr] ?? [])]
     f.pendingEdits = []
   }
 }
+
+const STOPPED = new Set<Job['status']>(['BUDGET_EXCEEDED', 'INTERRUPTED'])
 
 export function createEditsHandlers(options: EditsMockOptions = {}) {
   const state: EditsMockState = {
     findings: structuredClone(options.findings ?? seedFindings()),
     jobs: new Map(),
+    closedEdits: structuredClone(options.closedEdits ?? {}),
+    reviews: structuredClone(options.stoppedReviews ?? []),
     token: 'mock-edits-session-token-0000000000000001',
     sessions: 0,
     requests: [],
@@ -314,6 +339,18 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
       once(({ request, params }) => {
         if (!authorised(request, `/api/prs/${params.n}/export`, null)) return forbidden()
         const pr = Number(params.n)
+        const stopped = state.reviews.find((r) => r.pr === pr && STOPPED.has(r.status))
+        if (stopped) {
+          return problem(
+            409,
+            'Conflict',
+            `A review of PR ${pr} can still be resumed, so it can't be exported now`,
+            [
+              `Review ${stopped.id} ended ${stopped.status} and can be resumed: an export now would make it end PROMOTION_CONFLICT. Resume it, start a new review, which exports the edits first, or dismiss it, so it can no longer be resumed`,
+            ],
+            'REVIEW_RESUMABLE',
+          )
+        }
         const errors = lintFailing[pr]
         if (errors) {
           return problem(
@@ -338,6 +375,40 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
       }),
     ),
 
+    http.get('/api/prs/:n/closed-edits', ({ params }) =>
+      HttpResponse.json(state.closedEdits[Number(params.n)] ?? []),
+    ),
+
+    // The PR's reviews, for the export bar's dismiss
+    http.get('/api/jobs', ({ request }) => {
+      const pr = Number(new URL(request.url).searchParams.get('pr'))
+      return HttpResponse.json(state.reviews.filter((r) => r.pr === pr))
+    }),
+
+    http.post(
+      '/api/jobs/:id/dismiss',
+      once(({ request, params }) => {
+        if (!authorised(request, `/api/jobs/${params.id}/dismiss`, null)) return forbidden()
+        const index = state.reviews.findIndex((r) => r.id === params.id)
+        if (index < 0) return problem(404, 'Not Found', `No job ${String(params.id)}`)
+        const review = state.reviews[index]
+        if (!STOPPED.has(review.status)) {
+          return problem(
+            409,
+            'Conflict',
+            `Job ${review.id} is ${review.status} and can't be dismissed`,
+          )
+        }
+        const dismissed: Job = {
+          ...review,
+          status: 'CANCELLED',
+          error: 'DISMISSED: dismissed by the user, so it will not be resumed',
+        }
+        state.reviews[index] = dismissed
+        return HttpResponse.json(dismissed, { status: 202 })
+      }),
+    ),
+
     // Only export jobs started here. Others fall through to the jobs mocks.
     http.get(
       '/api/jobs/:id',
@@ -355,7 +426,7 @@ export function createEditsHandlers(options: EditsMockOptions = {}) {
           entry.job = { ...entry.job, status: outcome.status }
           if (outcome.error) entry.job.error = outcome.error
           if (outcome.outcome) (entry.job as Job & { outcome?: string }).outcome = outcome.outcome
-          if (outcome.status === 'SUCCEEDED') finishExport(state, entry.job.pr ?? 0)
+          if (outcome.status === 'SUCCEEDED') finishExport(state, entry.job.pr ?? 0, entry.job.id)
         }
         return HttpResponse.json(entry.job)
       }),

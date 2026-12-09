@@ -9,6 +9,7 @@ export type JobDetail = components['schemas']['JobDetail']
 export type Problem = components['schemas']['Problem']
 export type Severity = components['schemas']['Severity']
 export type PendingEdit = components['schemas']['PendingEdit']
+export type ClosedEdit = components['schemas']['ClosedEdit']
 
 export const SEVERITIES: readonly Severity[] = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
 
@@ -70,6 +71,33 @@ export async function exportPr(pr: number): Promise<Job> {
     params: { path: { n: pr } },
   })
   if (error !== undefined || !data) fail(response, error, 'The export was not started')
+  return data
+}
+
+/** GET `/api/prs/{n}/closed-edits`: the PR's edits that are no longer pending, the most recently closed first. */
+export async function listClosedEdits(pr: number): Promise<ClosedEdit[]> {
+  const { data, error, response } = await apiClient.GET('/api/prs/{n}/closed-edits', {
+    params: { path: { n: pr } },
+  })
+  if (error !== undefined || !data) fail(response, error, 'Could not load the closed edits')
+  return data
+}
+
+/** GET `/api/jobs?pr=`: the PR's jobs, newest first. */
+export async function listPrJobs(pr: number): Promise<Job[]> {
+  const { data, error, response } = await apiClient.GET('/api/jobs', {
+    params: { query: { pr, limit: 50 } },
+  })
+  if (error !== undefined || !data) fail(response, error, 'Could not load the jobs of the PR')
+  return data
+}
+
+/** POST `/api/jobs/{id}/dismiss`: ends a stopped job for good, so it can no longer be resumed (F13-5). */
+export async function dismissJob(id: string): Promise<Job> {
+  const { data, error, response } = await apiClient.POST('/api/jobs/{id}/dismiss', {
+    params: { path: { id } },
+  })
+  if (error !== undefined || !data) fail(response, error, 'The job was not dismissed')
   return data
 }
 

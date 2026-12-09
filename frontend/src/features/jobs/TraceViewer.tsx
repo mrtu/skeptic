@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { eventLabel } from './labels'
 
 type JobEvent = components['schemas']['JobEvent']
 
@@ -115,7 +116,9 @@ export function TraceViewer({ jobId, events }: TraceViewerProps) {
                   fontSize: '0.875rem',
                 }}
               >
-                <span style={{ fontWeight: 'bold', marginRight: '0.5rem' }}>{event.type}</span>
+                <span style={{ fontWeight: 'bold', marginRight: '0.5rem' }} title={event.type}>
+                  {eventLabel(event.type)}
+                </span>
                 <span>{event.summary}</span>
               </div>
             ))}

@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { components } from '../api/schema'
+import { DIFF_MOCK_FILE_COUNT, DIFF_MOCK_HEAD } from './diff'
 
 type Schemas = components['schemas']
 type CodeSymbol = Schemas['Symbol']
@@ -649,7 +650,73 @@ function symbolQuery(request: Request): string | undefined {
 const known = (symbol: string) =>
   SYMBOL_BY_ID.has(symbol) || REFERENCES.some((r) => r.target === symbol)
 
+/**
+ * The workspace mock PR's head (mocks/diff.ts) as an indexed commit, so F12 in the PR diff reaches the code
+ * screen: every position resolves to the class at the top of its own file. The files themselves are the diff
+ * mocks'. Navigation views answer empty.
+ */
+function workspaceIndex(): IndexState {
+  return { commit: DIFF_MOCK_HEAD, state: 'READY', files: DIFF_MOCK_FILE_COUNT, resolutionRate: 1 }
+}
+
+function workspaceSymbol(path: string): CodeSymbol {
+  const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.java$/, '')
+  return {
+    id: `io.netspring.polymon.experiments.${name}`,
+    kind: 'CLASS',
+    name,
+    signature: `public class ${name}`,
+    path,
+    lines: { start: 1, end: 1 },
+    namePosition: { line: 1, column: 1, endColumn: 1 + name.length },
+    modifiers: ['public'],
+    annotations: [],
+  }
+}
+
+const workspaceHandlers = [
+  http.get(`/api/code/${DIFF_MOCK_HEAD}/definition`, ({ request }) => {
+    const path = new URL(request.url).searchParams.get('path') ?? ''
+    if (!path.endsWith('.java')) return HttpResponse.json({ index: workspaceIndex() })
+    return HttpResponse.json({ index: workspaceIndex(), symbol: workspaceSymbol(path) })
+  }),
+  http.get(`/api/code/${DIFF_MOCK_HEAD}/hover`, () =>
+    HttpResponse.json({ index: workspaceIndex() }),
+  ),
+  http.get(`/api/code/${DIFF_MOCK_HEAD}/references`, () =>
+    HttpResponse.json({ index: workspaceIndex(), references: [], truncated: false }),
+  ),
+  ...(['callers', 'callees'] as const).map((view) =>
+    http.get(`/api/code/${DIFF_MOCK_HEAD}/${view}`, ({ request }) =>
+      HttpResponse.json({
+        index: workspaceIndex(),
+        symbol: new URL(request.url).searchParams.get('symbol') ?? '',
+        sites: [],
+        truncated: false,
+        declared: true,
+      }),
+    ),
+  ),
+  http.get(`/api/code/${DIFF_MOCK_HEAD}/overrides`, ({ request }) =>
+    HttpResponse.json({
+      index: workspaceIndex(),
+      symbol: new URL(request.url).searchParams.get('symbol') ?? '',
+      overrides: [],
+      truncated: false,
+    }),
+  ),
+  http.get(`/api/code/${DIFF_MOCK_HEAD}/entry-paths`, ({ request }) =>
+    HttpResponse.json({
+      index: workspaceIndex(),
+      symbol: new URL(request.url).searchParams.get('symbol') ?? '',
+      paths: [],
+      truncated: false,
+    }),
+  ),
+]
+
 export const codeHandlers = [
+  ...workspaceHandlers,
   http.get('/api/code/:sha/file', ({ params, request }) => {
     if (!isMockSha(params.sha)) return undefined
     const path = new URL(request.url).searchParams.get('path') ?? ''
@@ -794,15 +861,4 @@ export const codeHandlers = [
 
 export function codeMockFile(path: string): string[] {
   return FILES[path]
-}
-
-let installed: Promise<void> | undefined
-
-/**
- * Adds these handlers to the running browser worker, in front of the shared ones. Only needed until
- * `codeHandlers` is listed in `handlers.ts`, which belongs to the coordinator.
- */
-export function installCodeMocks(): Promise<void> {
-  installed ??= import('./browser').then(({ worker }) => worker.use(...codeHandlers))
-  return installed
 }

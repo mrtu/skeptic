@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from '@tanstack/react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { TraceViewer } from './TraceViewer'
 import { PermissionDenialsPanel } from './PermissionDenialsPanel'
 import { CanaryResultsPanel } from './CanaryResultsPanel'
 import { ReplayMissesPanel } from './ReplayMissesPanel'
+import { JobActions, JobEnding } from './JobActions'
 
 type JobEvent = components['schemas']['JobEvent']
 
@@ -24,32 +25,6 @@ export function JobDetailScreen() {
       })
       if (error) throw new Error('Failed to load job')
       return data
-    },
-  })
-
-  const cancelMutation = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await apiClient.POST('/api/jobs/{id}/cancel', {
-        params: { path: { id } },
-      })
-      if (error) throw new Error('Failed to cancel job')
-      return data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['jobs', id] })
-    },
-  })
-
-  const resumeMutation = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await apiClient.POST('/api/jobs/{id}/resume', {
-        params: { path: { id } },
-      })
-      if (error) throw new Error('Failed to resume job')
-      return data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['jobs', id] })
     },
   })
 
@@ -125,41 +100,10 @@ export function JobDetailScreen() {
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          {job.status === 'RUNNING' && (
-            <button
-              onClick={() => cancelMutation.mutate()}
-              disabled={cancelMutation.isPending}
-              style={{
-                padding: '0.5rem 1rem',
-                background: '#dc3545',
-                color: 'white',
-                border: 'none',
-                borderRadius: '4px',
-                cursor: 'pointer',
-              }}
-            >
-              Cancel
-            </button>
-          )}
-          {['INTERRUPTED', 'BUDGET_EXCEEDED'].includes(job.status) && (
-            <button
-              onClick={() => resumeMutation.mutate()}
-              disabled={resumeMutation.isPending}
-              style={{
-                padding: '0.5rem 1rem',
-                background: '#007bff',
-                color: 'white',
-                border: 'none',
-                borderRadius: '4px',
-                cursor: 'pointer',
-              }}
-            >
-              Resume
-            </button>
-          )}
-        </div>
+        <JobActions job={job} />
       </div>
+
+      <JobEnding error={job.error} outcome={job.outcome} />
 
       <div
         style={{

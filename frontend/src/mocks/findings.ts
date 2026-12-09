@@ -147,6 +147,25 @@ export const findingsHandlers = [
     return HttpResponse.json(finding)
   }),
 
+  // F13-2: an edit a review's own export closed because the review file had closed its finding
+  http.get('/api/prs/:n/closed-edits', () => {
+    return HttpResponse.json([
+      {
+        id: '01JDCLOSED1234567890ABCDEF',
+        finding: mockFindings[0].key,
+        kind: 'severity',
+        payload: { from: 'WARNING', severity: 'NIT' },
+        by: 'user',
+        createdAt: '2026-12-04T09:00:00Z',
+        state: 'REPLACED',
+        lapsed: true,
+        reason: `${mockFindings[0].fileId} is no longer in the Findings section and the log closes it`,
+        closedBy: '01JDJOB1234567890ABCDEFG',
+        closedAt: '2026-12-04T10:01:00Z',
+      },
+    ])
+  }),
+
   http.post('/api/prs/:n/export', () => {
     return HttpResponse.json({
       id: '01JDEXPORT1234567890ABCDEF',

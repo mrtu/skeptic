@@ -114,6 +114,52 @@ class InterruptedReviewResumeTest {
         }
     }
 
+    /**
+     * F9-3 wiring (FIX-16): the start-up settles the job row of a run whose promoted file changed before it was
+     * merged, through {@code JobQueue::settle}, so the job no longer reads as an ordinary failure.
+     */
+    @Test
+    void theStartUpSettlesTheJobOfARunWhosePromotedFileWasSuperseded() throws Exception {
+        String[] args = arguments();
+        JobId id;
+        Path promoted = Files.createDirectories(root.resolve("pr-analysis")).resolve("NO-ISSUE_pr_101_review.md");
+        Files.writeString(promoted, "# changed after the promotion\n");
+        try (ConfigurableApplicationContext first = start(args)) {
+            // No snapshot of PR 9001: the review ends FAILED at once, leaving an ended job row
+            JobQueue queue = first.getBean(JobQueue.class);
+            id = queue.enqueue(new dev.joao.skeptic.jobs.EnqueueRequest(
+                            dev.joao.skeptic.core.job.JobType.REVIEW,
+                            java.util.OptionalInt.of(9001),
+                            HEAD.hex(),
+                            "{}",
+                            dev.joao.skeptic.jobs.JobPriority.USER))
+                    .id();
+            await(
+                    "the review to end",
+                    () -> queue.findById(id).orElseThrow().status().isTerminal());
+            org.springframework.jdbc.core.simple.JdbcClient.create(first.getBean(javax.sql.DataSource.class))
+                    .sql("""
+                            INSERT OR REPLACE INTO review_run (job_id, pr, head_sha, merge_base, run_dir, status,
+                                promoted_path, promoted_sha256, started_at)
+                            VALUES (?, 9001, ?, ?, ?, 'INTERRUPTED', ?, ?, '2026-12-09T10:00:00Z')
+                            """)
+                    .params(
+                            id.value(),
+                            HEAD.hex(),
+                            MERGE_BASE.hex(),
+                            root.resolve("runs/gone").toString(),
+                            promoted.toString(),
+                            "0".repeat(64))
+                    .update();
+        }
+
+        try (ConfigurableApplicationContext second = start(args)) {
+            Job settled = second.getBean(JobQueue.class).findById(id).orElseThrow();
+            assertThat(settled.status()).isEqualTo(JobStatus.NEEDS_ATTENTION);
+            assertThat(settled.error()).hasValueSatisfying(e -> assertThat(e).startsWith("PROMOTED_FILE_CHANGED: "));
+        }
+    }
+
     private ConfigurableApplicationContext start(String[] args) {
         return new SpringApplicationBuilder(SkepticApplication.class, Replays.class)
                 .profiles("test")

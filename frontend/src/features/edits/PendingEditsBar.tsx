@@ -1,7 +1,14 @@
-import type { Finding, Job } from './api'
+import type { ClosedEdit, Finding, Job } from './api'
 import { ErrorMessage } from './ErrorMessage'
-import { exportEnded, useExport, type ReadOnlyReason, type Refusal } from './hooks'
-import { findingsWithPending, pendingCount } from './pending'
+import {
+  exportEnded,
+  useClosedEdits,
+  useDismissStoppedReview,
+  useExport,
+  type ReadOnlyReason,
+  type Refusal,
+} from './hooks'
+import { describePendingEdit, findingsWithPending, pendingCount } from './pending'
 
 interface PendingEditsBarProps {
   pr: number
@@ -43,7 +50,7 @@ function refusalLine(refusal: Refusal): string {
     case 'NOTHING_PENDING':
       return 'Nothing to export: the edits were written or undone meanwhile.'
     case 'REVIEW_RESUMABLE':
-      return 'A review of this PR can still be resumed. Resuming it after an export would conflict, so finish or cancel it first.'
+      return 'A review of this PR can still be resumed. Resuming it after an export would conflict, so resume it, start a new review, or dismiss it. A stopped review cannot be cancelled.'
     case 'HUMAN_PASS_UNSUPPORTED':
       return 'The linter does not accept a human pass yet.'
     case 'EXPORT_REFUSED':
@@ -51,6 +58,46 @@ function refusalLine(refusal: Refusal): string {
     default:
       return 'The export was refused.'
   }
+}
+
+/** How many lapsed edits the bar lists. The finding panel lists each finding's own. */
+const LAPSED_SHOWN = 10
+
+/**
+ * The edits an export closed because the review file had closed their finding (wave M2c review, F13-2), newest
+ * first: most often a review's own export, which leaves no export job on the page. The reason quotes the review
+ * file, so every value is a text node.
+ */
+export function LapsedEdits({
+  edits,
+  findings,
+  label = 'Lapsed edits',
+}: {
+  edits: readonly ClosedEdit[]
+  findings?: readonly Finding[]
+  label?: string
+}) {
+  const lapsed = edits.filter((e) => e.lapsed).slice(0, LAPSED_SHOWN)
+  if (lapsed.length === 0) return null
+  const name = (key: string) => {
+    const finding = findings?.find((f) => f.key === key)
+    return finding ? (finding.fileId ?? finding.title) : undefined
+  }
+  return (
+    <div className="lapsed-edits">
+      <strong>Lapsed: the review file had closed the finding</strong>
+      <ul aria-label={label}>
+        {lapsed.map((e) => (
+          <li key={e.id}>
+            {findings && <span className="lapsed-finding">{name(e.finding) ?? 'A finding'}: </span>}
+            <span className="lapsed-edit">{describePendingEdit(e)}</span>
+            {e.reason && <span className="lapsed-reason"> - {e.reason}</span>}{' '}
+            <a href={`/jobs/${encodeURIComponent(e.closedBy)}`}>job {e.closedBy}</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 function Reasons({ label, errors }: { label: string; errors: string[] }) {
@@ -72,6 +119,12 @@ function Reasons({ label, errors }: { label: string; errors: string[] }) {
  */
 export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: PendingEditsBarProps) {
   const { mutation, job, jobError, refusal } = useExport(pr, pollMs)
+  const closed = useClosedEdits(pr)
+  const dismiss = useDismissStoppedReview(pr)
+  const exportNow = () => {
+    dismiss.reset()
+    mutation.mutate()
+  }
   const count = pendingCount(findings)
   const touched = findingsWithPending(findings).length
   const lintFailure: ReadOnlyReason | undefined =
@@ -90,7 +143,7 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
           : `${plural(count, 'pending edit', 'pending edits')} on ${plural(touched, 'finding', 'findings')}`}
       </span>
 
-      <button type="button" disabled={disabled} onClick={() => mutation.mutate()}>
+      <button type="button" disabled={disabled} onClick={exportNow}>
         Export
       </button>
 
@@ -119,8 +172,35 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
             <div className="export-refusal-reason">{otherRefusal.reason}</div>
           )}
           <Reasons label="Reasons" errors={otherRefusal.errors} />
+          {otherRefusal.code === 'REVIEW_RESUMABLE' && (
+            <button
+              type="button"
+              disabled={dismiss.isPending}
+              onClick={() =>
+                dismiss.mutate(undefined, {
+                  // The refusal is answered: the next export is checked afresh
+                  onSuccess: () => mutation.reset(),
+                })
+              }
+            >
+              Dismiss the stopped review
+            </button>
+          )}
         </div>
       )}
+
+      {dismiss.data && (
+        <div role="status" className="review-dismissed">
+          <span>
+            Review {dismiss.data.id} dismissed: it can no longer be resumed, so the edits can be
+            exported.
+          </span>{' '}
+          <a href={`/jobs/${encodeURIComponent(dismiss.data.id)}`}>Open the job</a>
+        </div>
+      )}
+      <ErrorMessage error={dismiss.error} />
+
+      <LapsedEdits edits={closed.data ?? []} findings={findings} />
 
       {job && (
         <div role="status" className={`export-job export-job-${job.status.toLowerCase()}`}>

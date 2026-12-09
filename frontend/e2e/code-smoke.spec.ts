@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { collectServerErrors } from './server-errors'
 
 // The five-file repository from src/mocks/code.ts, served by MSW in the production build (`yarn e2e`)
 const SHA = 'c0de000000000000000000000000000000000001'
@@ -54,6 +55,7 @@ async function clickWord(
 
 test('open a file, go to definition, find callers and go back on the trail', async ({ page }) => {
   const violations = await collectViolations(page)
+  const serverErrors = collectServerErrors(page)
   const remote: string[] = []
   page.on('request', (request) => {
     if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
@@ -104,11 +106,13 @@ test('open a file, go to definition, find callers and go back on the trail', asy
   await expect(trail.getByRole('button', { name: 'Forward' })).toBeEnabled()
 
   expect(remote).toEqual([])
+  expect(serverErrors).toEqual([])
   expect(await violations()).toEqual([])
 })
 
 test('a commit that is not indexed says so plainly', async ({ page }) => {
   const violations = await collectViolations(page)
+  const serverErrors = collectServerErrors(page)
   await page.goto(`/code/${UNINDEXED}/${SERVICE}#L16`)
   await expect(page.locator('.code-editor .monaco-editor')).toBeVisible()
   await expect(page.locator('.code-main')).toContainText('is not indexed')
@@ -116,5 +120,6 @@ test('a commit that is not indexed says so plainly', async ({ page }) => {
   await clickWord(page, 'dao.load(orgId, id)', 'load')
   const panel = page.getByRole('complementary', { name: 'Symbol' })
   await expect(panel).toContainText('is not indexed, so code navigation has nothing to show here')
+  expect(serverErrors).toEqual([])
   expect(await violations()).toEqual([])
 })

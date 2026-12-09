@@ -45,6 +45,34 @@ describe('skill fields', () => {
     ])
   })
 
+  it('reads fields written with * bullets', () => {
+    const starred = [
+      '* **Where:** `a/B.java:3-4`',
+      '  * **What:** It is wrong.',
+      '* **Rule:** Correctness',
+    ].join('\n')
+    expect(fieldsOf('Title', starred)).toEqual({
+      title: 'Title',
+      where: '`a/B.java:3-4`',
+      what: 'It is wrong.',
+      failure: '',
+      rule: 'Correctness',
+    })
+  })
+
+  it('checks only the fields an edit changes when told which', () => {
+    // F14-1: a block with no Rule line and no Failure still takes an edit of What
+    const partial = { ...FULL, failure: '', rule: '' }
+    expect(problems(partial, 'WARNING', ['what'])).toEqual([])
+    expect(problems(partial, 'WARNING', [])).toEqual([])
+    expect(problems({ ...partial, what: '' }, 'WARNING', ['what'])).toEqual(['What is required'])
+    expect(problems({ ...partial, what: 'a\nb' }, 'WARNING', ['what'])).toEqual([
+      'What must be one line',
+    ])
+    expect(problems(partial, 'WARNING', ['rule'])).toEqual(['Rule is required'])
+    expect(problems(partial, 'WARNING')).toEqual(['Failure is required', 'Rule is required'])
+  })
+
   it('sends only what changed, trimmed', () => {
     expect(changed(FULL, { ...FULL, what: ' y ' })).toEqual({ what: 'y' })
     expect(changed(FULL, { ...FULL, title: ' T ' })).toEqual({})

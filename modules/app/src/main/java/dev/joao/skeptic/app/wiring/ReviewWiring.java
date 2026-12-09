@@ -30,9 +30,11 @@ import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.jobs.JobEventStream;
+import dev.joao.skeptic.jobs.JobHandler;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.reviewfile.lint.ReviewLint;
+import dev.joao.skeptic.workflows.export.ExportBeforeReview;
 import dev.joao.skeptic.workflows.review.ReplaySource;
 import dev.joao.skeptic.workflows.review.ReviewHandler;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
@@ -54,6 +56,7 @@ import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -267,12 +270,31 @@ public class ReviewWiring {
                         processes,
                         dataSource,
                         clock));
-        // Before the queue starts (JobsWiring starts it once every bean exists): no review runs yet, so a RUNNING
-        // run is one the previous process never finished
-        handler.markInterruptedRuns();
+        // The runs left RUNNING are marked once the queue exists and before it starts, by reviewStartUp
         log.info("REVIEW jobs registered: claude {}, settings schema {}", claude.executable(), claude.schemaSource());
         // Pending edits are exported first, under the PR writer lock the review holds (DESIGN §7.8 step 2, WF-3)
         return new JobHandlers.Registration(JobType.REVIEW, reviewExport.wrap(handler));
+    }
+
+    /**
+     * Marks the review runs the previous process never finished, once every bean exists and before the queue starts
+     * (JobsWiring starts it with the context's lifecycle): no review runs yet, so a RUNNING run is one that process
+     * left. The start-up settles the job row of each run it decided through {@link JobQueue#settle} (wave 4 review,
+     * F9-3): a run merged at start {@code SUCCEEDED}, one whose promoted file changed {@code NEEDS_ATTENTION}. It
+     * can't run in {@link #reviewRegistration}: the queue is built from the registrations.
+     */
+    @Bean
+    SmartInitializingSingleton reviewStartUp(ObjectProvider<JobHandlers> handlers, ObjectProvider<JobQueue> queue) {
+        return () -> handlers.getObject()
+                .handler(JobType.REVIEW)
+                .flatMap(ReviewWiring::reviewHandler)
+                .ifPresent(review -> review.markInterruptedRuns(queue.getObject()::settle));
+    }
+
+    /** The review handler behind the export a review runs first. */
+    static Optional<ReviewHandler> reviewHandler(JobHandler registered) {
+        JobHandler handler = registered instanceof ExportBeforeReview export ? export.review() : registered;
+        return handler instanceof ReviewHandler review ? Optional.of(review) : Optional.empty();
     }
 
     /**

@@ -1,13 +1,18 @@
 import { DiffEditor, type MonacoDiffEditor } from '@monaco-editor/react'
 // Monaco and its workers load with this lazy chunk, not with the entry bundle (U3-2)
 import '../../../monaco/setup'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSourceTexts } from '../api'
 import { editorZones, languageOf, type EditorZone } from '../model/placements'
 import type { PlacedZones } from '../model/zones'
 import type { DiffMode, FileDiff } from '../types'
 import { ZoneList } from './ZoneList'
+import { useDiffActions } from './DiffActions'
+import { codeHref } from '../../code/location'
+
+// The code feature's navigation module, loaded with this lazy chunk: Monaco never joins the entry bundle
+const loadDiffNavigation = () => import('../../code/monaco/diff')
 
 export interface FocusedDiffProps {
   pr: number
@@ -36,6 +41,55 @@ export default function FocusedDiff({ pr, head, mergeBase, diff, zones, mode }: 
     () => editorZones(zones.bySlot, mode, diff.hunks),
     [zones, mode, diff.hunks],
   )
+
+  // Code navigation on both sides (UI-4): F12, the context menu, the symbol panel and "Add finding here". The
+  // handlers are read through a ref, so a new callback from the workspace does not attach again
+  const actions = useDiffActions()
+  const latest = useRef(actions)
+  useEffect(() => {
+    latest.current = actions
+  })
+  const at = head ?? diff.head
+  const canAdd = actions.addFinding !== undefined
+  useEffect(() => {
+    if (!editor || !at) return
+    let detach: (() => void) | undefined
+    let gone = false
+    void loadDiffNavigation().then(({ attachDiffNavigation }) => {
+      if (gone) return
+      const base = mergeBase ?? diff.mergeBase
+      detach = attachDiffNavigation(editor, {
+        head: at,
+        ...(base ? { mergeBase: base } : {}),
+        path: diff.path,
+        ...(diff.basePath ? { basePath: diff.basePath } : {}),
+        onNavigate: (location) => {
+          const go = latest.current.navigateCode
+          if (go) go(location)
+          else window.location.assign(codeHref(location))
+        },
+        onAction: (action, position) => latest.current.showSymbol?.(action, position),
+        onCursor: (position) => latest.current.showSymbol?.('symbol', position),
+        ...(canAdd
+          ? {
+              onAddFinding: (lines: { start: number; end: number }) => {
+                const base = editor.getOriginalEditor().hasTextFocus()
+                latest.current.addFinding?.({
+                  path: base ? (diff.basePath ?? diff.path) : diff.path,
+                  side: base ? 'BASE' : 'HEAD',
+                  lines,
+                  head: at,
+                })
+              },
+            }
+          : {}),
+      })
+    })
+    return () => {
+      gone = true
+      detach?.()
+    }
+  }, [editor, at, mergeBase, diff.mergeBase, diff.path, diff.basePath, canAdd])
 
   useEffect(() => {
     if (!editor) return

@@ -35,13 +35,14 @@ const LABEL_OF: Record<string, FieldName> = {
 
 /**
  * The Where, What, Failure and Rule values of a finding's block in the review file (`Finding.body`), as the
- * skill writes them: `- **Where:** value`. A field the block does not have is blank. The body is untrusted, and
+ * skill writes them: `- **Where:** value`, or with a `*` bullet (F14-1). A field the block does not have is
+ * blank. The body is untrusted, and
  * the values only ever fill form inputs.
  */
 export function fieldsOf(title: string, body: string | undefined): SkillFields {
   const fields: SkillFields = { ...EMPTY_FIELDS, title }
   for (const line of (body ?? '').split(/\r?\n/)) {
-    const match = /^\s*-\s+\*\*(Where|What|Failure|Rule):\*\*\s?(.*)$/.exec(line)
+    const match = /^\s*[-*]\s+\*\*(Where|What|Failure|Rule):\*\*\s?(.*)$/.exec(line)
     if (!match) continue
     const name = LABEL_OF[match[1]]
     if (fields[name] === '') fields[name] = match[2].trim()
@@ -62,12 +63,18 @@ export function trimmed(fields: SkillFields): SkillFields {
 
 /**
  * Why the fields can't be sent, one line each, or none. Title, Where, What and Rule are required, and Failure
- * too unless the finding is a nitpick. No value may hold a line break.
+ * too unless the finding is a nitpick. No value may hold a line break. With `only`, just those fields are
+ * checked: an edit sends only the fields it changes, so a field the block never had is not asked for (F14-1).
  */
-export function problems(fields: SkillFields, severity: Severity): string[] {
+export function problems(
+  fields: SkillFields,
+  severity: Severity,
+  only?: readonly FieldName[],
+): string[] {
   const values = trimmed(fields)
   const found: string[] = []
   for (const name of FIELD_NAMES) {
+    if (only && !only.includes(name)) continue
     const value = values[name]
     const optional = name === 'failure' && severity === 'NIT'
     if (value === '' && !optional) found.push(`${FIELD_LABELS[name]} is required`)

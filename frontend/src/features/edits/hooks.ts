@@ -2,10 +2,14 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   addFinding,
+  dismissJob,
   EditError,
   editFinding,
   exportPr,
   getJob,
+  listClosedEdits,
+  listPrJobs,
+  type ClosedEdit,
   type Finding,
   type FindingEdit,
   type Job,
@@ -172,6 +176,7 @@ export function useExport(pr: number, pollMs = 1000) {
   useEffect(() => {
     if (status !== 'SUCCEEDED') return
     void client.invalidateQueries({ queryKey: findingsKey(pr) })
+    void client.invalidateQueries({ queryKey: closedEditsKey(pr) })
     void client.invalidateQueries({ queryKey: ['reviewFile', pr] })
   }, [client, pr, status, jobId])
 
@@ -181,4 +186,49 @@ export function useExport(pr: number, pollMs = 1000) {
     jobError: jobId ? job.error : null,
     refusal: refusalOf(mutation.error),
   }
+}
+
+/** The query key of the PR's closed edits. An export that succeeds fetches them again. */
+export function closedEditsKey(pr: number) {
+  return ['closedEdits', pr] as const
+}
+
+/**
+ * The PR's edits that are no longer pending (wave M2c review, F13-2). The bar names the ones that lapsed: a
+ * review's own export can close an edit with no export job on the page to say so.
+ */
+export function useClosedEdits(pr: number) {
+  return useQuery<ClosedEdit[], EditError | Error>({
+    queryKey: closedEditsKey(pr),
+    queryFn: () => listClosedEdits(pr),
+  })
+}
+
+const STOPPED = new Set<Job['status']>(['BUDGET_EXCEEDED', 'INTERRUPTED'])
+
+/** Whether a job stopped and can still be resumed or dismissed. */
+export function isStopped(job: Job): boolean {
+  return STOPPED.has(job.status)
+}
+
+/**
+ * Dismisses the PR's stopped review, the one a REVIEW_RESUMABLE refusal names, so it can no longer be resumed
+ * and the export can run (wave M2c review, F13-5). The newest stopped review of the PR is the one the app checks.
+ */
+export function useDismissStoppedReview(pr: number) {
+  const client = useQueryClient()
+  return useMutation<Job, EditError | Error, void>({
+    mutationFn: async () => {
+      const stopped = (await listPrJobs(pr)).find((j) => j.type === 'REVIEW' && isStopped(j))
+      if (!stopped) {
+        throw new Error(
+          'No stopped review of this PR was found: it was resumed or dismissed meanwhile. Export again.',
+        )
+      }
+      return dismissJob(stopped.id)
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['jobs'] })
+    },
+  })
 }

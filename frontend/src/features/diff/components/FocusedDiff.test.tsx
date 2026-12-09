@@ -16,6 +16,7 @@ import { placeZones, targetsForPath } from '../model/zones'
 import { renderWithQueries } from '../testing'
 import type { DiffMode } from '../types'
 import FocusedDiff from './FocusedDiff'
+import { DiffActionsContext, type DiffActions } from './DiffActions'
 
 interface FakeZone {
   afterLineNumber: number
@@ -28,6 +29,10 @@ class FakeCodeEditor {
   zones = new Map<string, FakeZone>()
   layouts: string[] = []
   private next = 0
+  focused = false
+  hasTextFocus() {
+    return this.focused
+  }
   changeViewZones(callback: (accessor: unknown) => void) {
     callback({
       addZone: (zone: FakeZone) => {
@@ -45,6 +50,18 @@ const editors = vi.hoisted(() => ({
   original: undefined as unknown,
   modified: undefined as unknown,
   props: undefined as Record<string, unknown> | undefined,
+}))
+
+// The navigation the code feature adds to the diff editor (UI-4), recorded rather than run
+const navigation = vi.hoisted(() => ({
+  calls: [] as { editor: unknown; options: Record<string, unknown> }[],
+  detached: 0,
+}))
+vi.mock('../../code/monaco/diff', () => ({
+  attachDiffNavigation: (editor: unknown, options: Record<string, unknown>) => {
+    navigation.calls.push({ editor, options })
+    return () => (navigation.detached += 1)
+  },
 }))
 
 // Monaco itself cannot load in happy-dom
@@ -82,6 +99,8 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 beforeEach(() => {
   editors.original = new FakeCodeEditor()
   editors.modified = new FakeCodeEditor()
+  navigation.calls = []
+  navigation.detached = 0
   ManualResizeObserver.callbacks = []
   vi.stubGlobal('ResizeObserver', ManualResizeObserver)
 })
@@ -204,5 +223,78 @@ describe('FocusedDiff', () => {
     renderFile(21)
     await screen.findByTestId('monaco')
     expect(editors.props?.original).toBe(diffMockFile(21).base!.join('\n'))
+  })
+})
+
+function renderWithActions(index: number, actions: Partial<DiffActions>) {
+  const { diff } = diffMockFile(index)
+  const zones = placeZones(diff.hunks, [])
+  return renderWithQueries(
+    <DiffActionsContext.Provider value={{ openFinding: () => {}, ...actions }}>
+      <FocusedDiff
+        pr={DIFF_MOCK_PR}
+        head={DIFF_MOCK_HEAD}
+        mergeBase={DIFF_MOCK_BASE}
+        diff={diff}
+        zones={zones}
+        mode="split"
+      />
+    </DiffActionsContext.Provider>,
+  )
+}
+
+describe('FocusedDiff code navigation', () => {
+  it('attaches navigation on mount, at the head and the merge-base, and detaches on unmount', async () => {
+    const { unmount } = renderWithActions(21, {})
+    await waitFor(() => expect(navigation.calls).toHaveLength(1))
+    const { options } = navigation.calls[0]
+    const file = diffMockFile(21).diff
+    expect(options).toMatchObject({
+      head: DIFF_MOCK_HEAD,
+      mergeBase: DIFF_MOCK_BASE,
+      path: file.path,
+      basePath: file.basePath,
+    })
+    unmount()
+    expect(navigation.detached).toBe(1)
+  })
+
+  it('takes a jump to the code screen through the workspace', async () => {
+    const went: unknown[] = []
+    renderWithActions(0, { navigateCode: (location) => went.push(location) })
+    await waitFor(() => expect(navigation.calls).toHaveLength(1))
+    const onNavigate = navigation.calls[0].options.onNavigate as (l: unknown) => void
+    const target = { sha: DIFF_MOCK_HEAD, path: 'a/B.java', line: 12, column: 3 }
+    onNavigate(target)
+    expect(went).toEqual([target])
+  })
+
+  it('adds a finding on the side the user is in', async () => {
+    const added: unknown[] = []
+    renderWithActions(21, { addFinding: (selection) => added.push(selection) })
+    await waitFor(() => expect(navigation.calls).toHaveLength(1))
+    const onAddFinding = navigation.calls[0].options.onAddFinding as (l: {
+      start: number
+      end: number
+    }) => void
+    onAddFinding({ start: 3, end: 5 })
+    ;(editors.original as FakeCodeEditor).focused = true
+    onAddFinding({ start: 7, end: 7 })
+    const file = diffMockFile(21).diff
+    expect(added).toEqual([
+      { path: file.path, side: 'HEAD', lines: { start: 3, end: 5 }, head: DIFF_MOCK_HEAD },
+      { path: file.basePath, side: 'BASE', lines: { start: 7, end: 7 }, head: DIFF_MOCK_HEAD },
+    ])
+  })
+
+  it('offers no add when the workspace takes no finding, and shows symbols in the panel', async () => {
+    const shown: unknown[] = []
+    renderWithActions(0, { showSymbol: (action, position) => shown.push([action, position]) })
+    await waitFor(() => expect(navigation.calls).toHaveLength(1))
+    const { options } = navigation.calls[0]
+    expect(options.onAddFinding).toBeUndefined()
+    const position = { sha: DIFF_MOCK_HEAD, path: 'a/B.java', line: 1, column: 1 }
+    ;(options.onAction as (a: string, p: unknown) => void)('callers', position)
+    expect(shown).toEqual([['callers', position]])
   })
 })

@@ -41,6 +41,12 @@ final class FakeJobs {
         throw new UnsupportedOperationException();
     };
 
+    /** What {@link Queue#dismiss} answers (F13-5). */
+    java.util.function.BiPredicate<JobId, String> dismiss = (id, reason) -> false;
+
+    /** What {@link Queue#settle} answers. */
+    java.util.function.BiPredicate<JobId, dev.joao.skeptic.core.job.JobStatus> settle = (id, to) -> false;
+
     final Queue queue = new Queue();
     final Events events = new Events();
 
@@ -82,13 +88,18 @@ final class FakeJobs {
 
     /** Stores an event without telling listeners. */
     JobEvent store(JobId job, String type) {
+        return store(job, type, type);
+    }
+
+    /** Stores an event with its summary without telling listeners. */
+    JobEvent store(JobId job, String type, String summary) {
         long sequence = stored.stream()
                         .filter(e -> e.job().equals(job))
                         .mapToLong(JobEvent::sequence)
                         .max()
                         .orElse(0)
                 + 1;
-        JobEvent event = new JobEvent(job, sequence, T0, type, type, OptionalLong.empty());
+        JobEvent event = new JobEvent(job, sequence, T0, type, summary, OptionalLong.empty());
         stored.add(event);
         return event;
     }
@@ -139,6 +150,16 @@ final class FakeJobs {
         }
 
         @Override
+        public boolean dismiss(JobId id, String reason) {
+            return FakeJobs.this.dismiss.test(id, reason);
+        }
+
+        @Override
+        public boolean settle(JobId id, dev.joao.skeptic.core.job.JobStatus to, String reason) {
+            return FakeJobs.this.settle.test(id, to);
+        }
+
+        @Override
         public List<StageResult> stages(JobId id) {
             return List.of();
         }
@@ -156,7 +177,7 @@ final class FakeJobs {
     final class Events implements JobEventStream {
         @Override
         public JobEvent emit(JobId job, String type, String summary, OptionalLong traceOffset) {
-            JobEvent event = store(job, type);
+            JobEvent event = store(job, type, summary);
             notifyListeners(event);
             return event;
         }

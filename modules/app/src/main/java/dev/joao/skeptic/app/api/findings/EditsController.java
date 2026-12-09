@@ -237,7 +237,8 @@ public class EditsController {
         return FindingJson.of(
                 view,
                 bodies,
-                edits.pending(key).stream().map(FindingJson.PendingEditJson::of).toList());
+                edits.pending(key).stream().map(FindingJson.PendingEditJson::of).toList(),
+                edits.closed(key).stream().map(FindingJson.ClosedEditJson::of).toList());
     }
 
     private FindingView finding(String key) {

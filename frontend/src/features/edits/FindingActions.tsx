@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { SEVERITIES, type Finding, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
-import { changed, fieldsOf, payload, problems, type SkillFields } from './fields'
+import { changed, fieldsOf, payload, problems, type FieldName, type SkillFields } from './fields'
 import { useEditFinding } from './hooks'
 import { canAccept, canVoid, describePendingEdit } from './pending'
 import { REASON_MAX } from './limits'
+import { LapsedEdits } from './PendingEditsBar'
 import { SkillFieldInputs } from './SkillFieldInputs'
 
 interface FindingActionsProps {
@@ -31,6 +32,7 @@ export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
   return (
     <section className="finding-actions" aria-label="Edit finding">
       <PendingList finding={finding} />
+      <LapsedEdits edits={finding.closedEdits ?? []} />
 
       {blocked !== undefined && (
         <div role="status" className="edits-blocked">
@@ -93,7 +95,7 @@ export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
             const text = changed(before, after)
             if (Object.keys(text).length > 0) run({ text })
           }}
-          unchangedDisabled
+          onlyChanged
         />
       )}
       {mode === 'accept' && (
@@ -169,16 +171,17 @@ function FieldsForm(props: {
   submit: string
   finding: Finding
   busy: boolean
-  unchangedDisabled?: boolean
+  /** An edit: only the fields that changed are sent, so only they are checked, and nothing changed is no edit. */
+  onlyChanged?: boolean
   onCancel: () => void
   onSubmit: (before: SkillFields, after: SkillFields) => void
 }) {
   const [before] = useState(() => fieldsOf(props.finding.title, props.finding.body))
   const [fields, setFields] = useState(before)
-  const missing = problems(fields, props.finding.severity)
-  const unchanged = Object.keys(changed(before, fields)).length === 0
-  const disabled =
-    missing.length > 0 || props.busy || (props.unchangedDisabled === true && unchanged)
+  const edited = Object.keys(changed(before, fields)) as FieldName[]
+  const missing = problems(fields, props.finding.severity, props.onlyChanged ? edited : undefined)
+  const unchanged = edited.length === 0
+  const disabled = missing.length > 0 || props.busy || (props.onlyChanged === true && unchanged)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()

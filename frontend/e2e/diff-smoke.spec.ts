@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { collectServerErrors } from './server-errors'
 
 // The 40-file mock PR from src/mocks/diff.ts, served by MSW in the production build (`yarn e2e`)
 const PR = 18340
+const HEAD = 'c0ffee0000000000000000000000000000018340'
 const FILES = 40
 const BLOCKER_PATH =
   'polymon/src/main/java/io/netspring/polymon/experiments/Experiment00Service.java'
@@ -22,6 +24,7 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   page,
 }) => {
   const violations = await collectViolations(page)
+  const serverErrors = collectServerErrors(page)
   const remote: string[] = []
   page.on('request', (request) => {
     if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
@@ -74,6 +77,20 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
     await page.evaluate(() => (window as unknown as { __diffXss?: boolean }).__diffXss),
   ).toBeUndefined()
 
+  // Code navigation in the diff (UI-4): F12 on a call in the head side lands on the code screen
+  const line = focused.locator('.editor.modified .view-line', { hasText: 'computeNew' }).first()
+  await expect(line).toBeVisible()
+  const box = await line.boundingBox()
+  if (!box) throw new Error('No line to click')
+  const text = (await line.textContent()) ?? ''
+  const at = text.indexOf('computeNew')
+  await page.mouse.click(box.x + ((at + 3) * box.width) / text.length, box.y + box.height / 2)
+  await page.keyboard.press('F12')
+  await expect(page).toHaveURL(new RegExp(`/code/${HEAD}/${FOCUS_PATH}#L1`))
+  await expect(page.locator('.code-path')).toHaveText(FOCUS_PATH)
+  await expect(page.getByRole('navigation', { name: 'Trail' }).locator('li')).not.toHaveCount(0)
+
   expect(remote).toEqual([])
+  expect(serverErrors).toEqual([])
   expect(await violations()).toEqual([])
 })

@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.finding.FindingOrigin;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.finding.FlowStep;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.FindingFileId;
@@ -13,7 +14,9 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditPayload;
+import dev.joao.skeptic.findings.edits.EditState;
 import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.HumanFinding;
 import dev.joao.skeptic.findings.edits.PendingEdit;
@@ -45,7 +48,8 @@ public record FindingJson(
         FindingStatus status,
         List<AnchorJson> anchors,
         List<FlowJson> flow,
-        List<PendingEditJson> pendingEdits) {
+        List<PendingEditJson> pendingEdits,
+        List<ClosedEditJson> closedEdits) {
 
     /** The contract's {@code Anchor}. */
     public record AnchorJson(
@@ -120,8 +124,52 @@ public record FindingJson(
         }
     }
 
-    /** A finding with the bodies of the review file's finding blocks and its pending edits. */
+    /**
+     * The contract's {@code ClosedEdit}: an edit that is no longer pending, how and when it ended (wave M2c review,
+     * F13-2). {@code lapsed} with its {@code reason} for one an export closed because the review file had closed its
+     * finding, which is how a lapse inside a review's own export reaches the user. Payload and reason are untrusted.
+     */
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record ClosedEditJson(
+            String id,
+            String finding,
+            String kind,
+            Map<String, Object> payload,
+            String by,
+            Instant createdAt,
+            EditState state,
+            boolean lapsed,
+            Optional<String> reason,
+            String closedBy,
+            Instant closedAt,
+            Optional<String> exportedBy) {
+
+        public static ClosedEditJson of(ClosedEdit closed) {
+            PendingEdit edit = closed.edit();
+            return new ClosedEditJson(
+                    edit.id().value(),
+                    edit.finding().value(),
+                    edit.kind().name().toLowerCase(Locale.ROOT),
+                    PendingEditJson.payload(edit.payload()),
+                    edit.by(),
+                    edit.createdAt(),
+                    closed.state(),
+                    closed.lapsed(),
+                    closed.reason(),
+                    closed.closedBy(),
+                    closed.closedAt(),
+                    closed.exportedBy().map(JobId::value));
+        }
+    }
+
+    /** A finding with the bodies of the review file's finding blocks and its pending edits, and no closed ones. */
     public static FindingJson of(FindingView view, Map<String, String> bodies, List<PendingEditJson> pending) {
+        return of(view, bodies, pending, List.of());
+    }
+
+    /** A finding with the bodies of the review file's finding blocks, its pending edits and its closed ones. */
+    public static FindingJson of(
+            FindingView view, Map<String, String> bodies, List<PendingEditJson> pending, List<ClosedEditJson> closed) {
         Optional<String> fileId = view.fileId().map(FindingFileId::toString);
         return new FindingJson(
                 view.key().value(),
@@ -135,7 +183,8 @@ public record FindingJson(
                 view.status(),
                 view.anchors().stream().map(FindingJson::anchor).toList(),
                 view.flow().stream().map(FindingJson::flow).toList(),
-                pending);
+                pending,
+                closed);
     }
 
     static AnchorJson anchor(Anchor anchor) {

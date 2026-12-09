@@ -131,6 +131,39 @@ class DiffHelpersTest {
                 .isEqualTo(fingerprints.of(diff, gone));
     }
 
+    /** F14-2: a read that failed once (a git timeout under load) is asked again, never kept as {@code missing}. */
+    @Test
+    void aFileGitCouldNotReadIsNotKeptAsMissing() {
+        java.util.concurrent.atomic.AtomicBoolean failing = new java.util.concurrent.atomic.AtomicBoolean(true);
+        List<String> reads = new ArrayList<>();
+        GitObjects flaky = (GitObjects) Proxy.newProxyInstance(
+                GitObjects.class.getClassLoader(), new Class<?>[] {GitObjects.class}, (proxy, method, args) -> {
+                    reads.add(method.getName());
+                    if (failing.get() && method.getName().equals("blobSize")) {
+                        return java.util.OptionalLong.empty();
+                    }
+                    if (failing.get() && method.getName().equals("blob")) {
+                        return Optional.empty();
+                    }
+                    try {
+                        return method.invoke(GIT, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        Fingerprints fingerprints = new Fingerprints(flaky);
+        PrDiff diff = GIT.diff(GIT.sha("base"), GIT.sha("head"));
+        FileDiff service = diff.file(RepoPath.of(WorkspaceFixture.SERVICE)).orElseThrow();
+
+        assertThat(fingerprints.of(diff, service)).isEqualTo("head:missing");
+        failing.set(false);
+        String read = fingerprints.of(diff, service);
+        assertThat(read).startsWith("head:").isNotEqualTo("head:missing");
+        int afterRead = reads.size();
+        assertThat(fingerprints.of(diff, service)).isEqualTo(read);
+        assertThat(reads).as("a real fingerprint is kept").hasSize(afterRead);
+    }
+
     @Test
     void aDiffIsTooLargePastTheLineOrByteLimit() {
         assertThat(DiffController.tooLarge(added(DiffController.MAX_CHANGED_LINES, "x")))

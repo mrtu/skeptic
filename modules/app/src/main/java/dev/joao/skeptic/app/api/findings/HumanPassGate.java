@@ -11,8 +11,11 @@ import java.util.Optional;
 @FunctionalInterface
 public interface HumanPassGate {
 
-    /** What the user is told while edits and exports are off. */
-    String UNSUPPORTED = "The linter does not accept a human pass yet: your skill needs the SKL-2 change";
+    /**
+     * How the user is told edits and exports are off because the linter rejects a human pass. The gate adds the
+     * linter's own errors (F13-4): a rejection is not always the missing SKL-2 change.
+     */
+    String UNSUPPORTED = "The linter rejects the human pass log entry an export writes, so edits and exports are off";
 
     /** Why edits and exports are off, or empty when the linter accepts a human pass. */
     Optional<String> refusal();

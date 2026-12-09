@@ -14,12 +14,6 @@ const SHA = /^[0-9a-f]{40}$/
 export const Route = createFileRoute('/code/$sha/$')({
   validateSearch: (search: Record<string, unknown>): { base?: string } =>
     typeof search.base === 'string' && SHA.test(search.base) ? { base: search.base } : {},
-  loader: async () => {
-    // The code mocks join the worker until `codeHandlers` is listed in mocks/handlers.ts
-    if (import.meta.env.VITE_USE_MOCK === '1') {
-      await (await import('../mocks/code')).installCodeMocks()
-    }
-  },
   component: CodeRoute,
 })
 

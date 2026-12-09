@@ -87,6 +87,73 @@ class JobsControllerTest {
         assertThat(detail.recentEvents().getLast().sequence()).isEqualTo(JobsController.RECENT_EVENTS + 10);
     }
 
+    /**
+     * F13-2: a running review's outcome says how its own export ended, even once the export's event is out of the
+     * latest events, and says why it was skipped.
+     */
+    @Test
+    void aReviewsOutcomeCarriesItsExportBeforeItEnds() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.RUNNING));
+        fake.events.emit(
+                ID,
+                "export-outcome",
+                "succeeded: EXPORTED: 1 edit(s) written. 1 edit(s) lapsed: 7-W2 is no longer in the Findings",
+                java.util.OptionalLong.empty());
+        for (int i = 1; i <= JobsController.RECENT_EVENTS + 10; i++) {
+            fake.events.emit(ID, "tool", "call " + i, java.util.OptionalLong.empty());
+        }
+
+        assertThat(controller.get(ID.value()).outcome())
+                .hasValueSatisfying(outcome -> assertThat(outcome)
+                        .startsWith("export before the review: ")
+                        .contains("1 edit(s) lapsed: 7-W2"));
+
+        fake.events.emit(
+                ID,
+                "review-outcome",
+                "succeeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed",
+                java.util.OptionalLong.empty());
+        assertThat(controller.get(ID.value()).outcome())
+                .hasValue("succeeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed");
+    }
+
+    @Test
+    void aReviewWhoseExportWasSkippedSaysWhy() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.RUNNING));
+        fake.events.emit(
+                ID,
+                "export-skipped",
+                "2 pending edit(s) stay pending: the linter does not accept the human pass",
+                java.util.OptionalLong.empty());
+
+        assertThat(controller.get(ID.value()).outcome())
+                .hasValue("export before the review: skipped: 2 pending edit(s) stay pending: the linter does not"
+                        + " accept the human pass");
+    }
+
+    /** F13-5: the dismiss is the queue's answer, 202 with the job or 409. */
+    @Test
+    void aDismissIsWhatTheQueueSays() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.BUDGET_EXCEEDED));
+        fake.dismiss = (id, reason) -> false;
+        assertThatThrownBy(() -> controller.dismiss(ID.value()))
+                .isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getBody().getDetail()).contains("BUDGET_EXCEEDED", "can't be dismissed");
+                });
+
+        List<String> reasons = new java.util.ArrayList<>();
+        fake.dismiss = (id, reason) -> {
+            reasons.add(reason);
+            fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.CANCELLED));
+            return true;
+        };
+        ResponseEntity<JobJson> response = controller.dismiss(ID.value());
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(response.getBody().status()).isEqualTo(JobStatus.CANCELLED);
+        assertThat(reasons).containsExactly(JobsController.DISMISSED_BY_USER);
+    }
+
     @Test
     void theListIsTheQueuesLatestJobsUpToTheLimit() {
         for (int i = 1; i <= 5; i++) {

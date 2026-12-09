@@ -2,13 +2,14 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { FindingActions } from './FindingActions'
+import { seedFindings } from '../../mocks/edits'
 import { renderWithClient, useEditsServer, WithFindings } from './test-utils'
 
 const PR = 18287
 const OPEN = '01JDED1T000000000000000001'
 const DRAFT = '01JDED1T000000000000000002'
 
-const { server, mock } = useEditsServer()
+const { server, mock, configure } = useEditsServer()
 
 function renderFinding(key: string) {
   return renderWithClient(
@@ -150,6 +151,83 @@ describe('FindingActions', () => {
       text: { title: 'New title', what: 'The DAO drops `orgId`.' },
     })
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  })
+
+  it('saves a one-field edit of a block that lacks other fields, written with * bullets', async () => {
+    const [open] = seedFindings()
+    configure({
+      findings: [
+        {
+          ...open,
+          body: [
+            '* **Where:** `polymon/dao/ExperimentDao.java:40-44`',
+            '* **Raised:** 2026-12-01 · **Status:** Open',
+            '* **What:** The DAO call drops the `orgId` filter.',
+          ].join('\n'),
+        },
+      ],
+    })
+    renderFinding(OPEN)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+
+    const form = screen.getByRole('form', { name: 'Edit finding text' })
+    const save = within(form).getByRole('button', { name: 'Save' })
+    expect(within(form).getByLabelText('What')).toHaveValue(
+      'The DAO call drops the `orgId` filter.',
+    )
+    expect(within(form).getByLabelText('Rule')).toHaveValue('')
+    // Nothing changed yet, and the blank Failure and Rule the block never had are not asked for
+    expect(save).toBeDisabled()
+    expect(within(form).queryByRole('list', { name: 'Missing fields' })).toBeNull()
+
+    fill(form, { What: 'The DAO drops `orgId`.' })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+
+    expect(await screen.findByText('Title or text edited')).toBeInTheDocument()
+    expect(lastRequest().body).toEqual({ text: { what: 'The DAO drops `orgId`.' } })
+  })
+
+  it('shows the edits of the finding that lapsed, with the reason, as text', async () => {
+    const [open] = seedFindings()
+    configure({
+      findings: [
+        {
+          ...open,
+          closedEdits: [
+            {
+              id: '01JDCLS0000000000000000001',
+              finding: open.key,
+              kind: 'void',
+              payload: { reason: 'Not a bug' },
+              createdAt: '2026-12-07T09:00:00Z',
+              state: 'REPLACED',
+              lapsed: true,
+              reason: 'the review <i>fixed</i> it',
+              closedBy: '01JDREV0000000000000000002',
+              closedAt: '2026-12-07T09:30:00Z',
+            },
+            {
+              id: '01JDCLS0000000000000000002',
+              finding: open.key,
+              kind: 'severity',
+              payload: { severity: 'NIT' },
+              createdAt: '2026-12-07T08:00:00Z',
+              state: 'UNDONE',
+              lapsed: false,
+              closedBy: 'user',
+              closedAt: '2026-12-07T08:30:00Z',
+            },
+          ],
+        },
+      ],
+    })
+    renderFinding(OPEN)
+    const lapsed = await screen.findByRole('list', { name: 'Lapsed edits' })
+    expect(within(lapsed).getAllByRole('listitem')).toHaveLength(1)
+    expect(lapsed).toHaveTextContent('Voided - Not a bug')
+    expect(lapsed).toHaveTextContent('the review <i>fixed</i> it')
+    expect(lapsed.querySelector('i')).toBeNull()
   })
 
   it('disables every action and says why when the app takes no edits', async () => {
