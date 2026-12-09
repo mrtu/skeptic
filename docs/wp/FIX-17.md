@@ -29,7 +29,7 @@ owns:
   - "frontend/src/routes/code.$sha.$.tsx"
   - "frontend/e2e/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the app and frontend findings of `docs/reviews/waveM2c-review-fable.md` (FIX-14 section, the app sides of F13-2, F13-4, F13-5, and X-2), wiring what FIX-16 exposes.
@@ -44,6 +44,14 @@ status: todo
 - **F14-2:** never cache a `missing` fingerprint.
 - **UI-4 wiring (M3):** add `codeHandlers` to `mocks/handlers.ts` and drop the route loader's mock workaround. `FocusedDiff` calls `loadDiffNavigation()` then `attachDiffNavigation(editor, {head, mergeBase, path, basePath, onNavigate})` in `onMount`, `onNavigate` linking to `codeHref(...)`. Mount the trail bar and symbol panel in the PR workspace sidebar (DESIGN §11.2). "Add finding here" gets the workspace's add-finding handler. A Playwright step: F12 in the PR diff lands on the code screen.
 - **X-2:** the export operation's text says `NEEDS_ATTENTION` for the codes that end that way.
+
+**FIX-16 exposed (wire all of it):**
+- `PendingEdits.closed(pr)` and `closed(key)` return `ClosedEdit(edit, state, closedBy, closedAt, exportedBy, reason)`, newest first. Serve and show them, with `lapsed()` and `reason`.
+- `FindingsModule.linterProbe(lint, skillDir, clock, executor)` replaces the bean in `FindingsApiConfig`, on a background executor. `humanPass()` never blocks, the jobs use `humanPass(Duration)`. Show `HumanPass.errors()` or `detail()` instead of the fixed SKL-2 sentence. Then remove the old `linterProbe(lint, script)` call.
+- `ReviewWiring`: `handler.markInterruptedRuns(queue::settle)` instead of `markInterruptedRuns()`.
+- `JobQueue.dismiss(id, reason)` (false when the job is not stopped or is running) behind the dismiss endpoint and button. The refusal text says "resume, start a new review, or dismiss it".
+- New reason code `REVIEW_FILE_CHANGED` (FAILED), events `dismissed`, `settled`, `review-superseded`, job error prefix `DISMISSED:`. Add them to the contract and the UI's labels.
+- `JobQueue.dismiss` and `settle` are default methods that throw: override them in the app's fakes that get called.
 
 **Acceptance:** OpenAPI contract tests, Vitest for the UI changes, the coverage lists updated. `bin/check` green.
 
