@@ -1,0 +1,294 @@
+.code-screen {
+  font-family: system-ui, sans-serif;
+}
+
+.code-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.code-path {
+  font-size: 1rem;
+  font-family: ui-monospace, monospace;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.code-sha {
+  color: #57606a;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.code-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(260px, 360px);
+  gap: 1rem;
+  align-items: start;
+}
+
+.code-main {
+  min-width: 0;
+}
+
+.code-editor {
+  border: 1px solid #d0d7de;
+}
+
+.code-trail,
+.code-panel {
+  position: sticky;
+  top: 0;
+  max-height: 90vh;
+  overflow: auto;
+  font-size: 13px;
+}
+
+.code-trail-buttons {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.code-trail-title {
+  color: #57606a;
+  margin-left: 0.25rem;
+}
+
+.code-trail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.code-trail-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.code-trail-list button[aria-current='location'] {
+  background: #ddf4ff;
+  font-weight: 600;
+}
+
+.code-trail-where {
+  color: #57606a;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.code-panel-section {
+  border-top: 1px solid #d0d7de;
+  padding: 0.4rem 0;
+}
+
+.code-panel-section > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.code-panel-body {
+  padding-top: 0.4rem;
+}
+
+.code-symbol-kind {
+  margin: 0;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.code-symbol-name {
+  font-size: 15px;
+  margin: 0 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.code-signature {
+  background: #f6f8fa;
+  padding: 0.4rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 0.4rem;
+}
+
+.code-javadoc {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 0.4rem;
+}
+
+.code-site-list,
+.code-hierarchy-level,
+.code-entry-paths,
+.code-overlay-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.code-hierarchy-level .code-hierarchy-level {
+  padding-left: 1rem;
+}
+
+.code-site,
+.code-hierarchy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 2px 0;
+  border-left: 2px solid transparent;
+}
+
+.code-site-link {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  cursor: pointer;
+  text-align: left;
+  color: #0969da;
+  overflow-wrap: anywhere;
+}
+
+.code-site-name {
+  font-family: ui-monospace, monospace;
+  margin-right: 0.3rem;
+}
+
+.code-site-where,
+.code-depth {
+  color: #57606a;
+  font-size: 12px;
+}
+
+/* Name-based edges are dashed (DESIGN §9.4) */
+.code-confidence-name,
+.code-confidence-name > .code-hierarchy-row {
+  border-left: 2px dashed #bf8700;
+}
+
+.code-via,
+.code-name-match,
+.code-entry-badge,
+.code-note-inline {
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.code-via {
+  background: #fff8c5;
+  color: #6f4f00;
+}
+
+.code-name-match {
+  border: 1px dashed #bf8700;
+  color: #6f4f00;
+}
+
+.code-entry-badge {
+  background: #ddf4ff;
+  color: #0550ae;
+}
+
+.code-note-inline {
+  background: #eaeef2;
+  color: #57606a;
+}
+
+.code-entry-steps {
+  margin: 0.2rem 0 0.5rem;
+  padding-left: 1.2rem;
+}
+
+.code-hierarchy-toggle {
+  width: 1.2rem;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.code-hierarchy-direction {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.4rem;
+}
+
+.code-hierarchy-direction button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.code-index-notice {
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  margin: 0 0 0.5rem;
+}
+
+.code-index-none {
+  background: #fff8c5;
+  border: 1px solid #d4a72c;
+}
+
+.code-index-partial {
+  background: #f6f8fa;
+  border: 1px dashed #d4a72c;
+}
+
+.code-empty,
+.code-truncated {
+  font-weight: 600;
+  margin: 0.2rem 0;
+}
+
+.code-truncated {
+  color: #9a6700;
+}
+
+.code-empty-reasons {
+  margin: 0.2rem 0;
+  padding-left: 1.2rem;
+  color: #57606a;
+}
+
+.code-note,
+.code-loading {
+  color: #57606a;
+  margin: 0.2rem 0;
+}
+
+.code-error {
+  color: #cf222e;
+}
+
+.code-overlay-notes li {
+  margin: 0.3rem 0;
+}
+
+.code-overlay-kind {
+  display: block;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.code-overlay-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-overlay-stale .code-overlay-text {
+  color: #57606a;
+  text-decoration: line-through;
+}

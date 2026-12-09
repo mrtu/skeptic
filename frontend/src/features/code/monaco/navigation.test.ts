@@ -1,0 +1,409 @@
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CODE_MOCK_SHA, RESOLVER_PATH, SERVICE_PATH, codeHandlers } from '../../../mocks/code'
+import { bindingOf } from '../providers'
+
+/** A stand-in for the parts of Monaco the module uses: Monaco itself cannot load in happy-dom. */
+const fake = vi.hoisted(() => {
+  class Uri {
+    readonly scheme: string
+    readonly authority: string
+    readonly path: string
+    constructor(scheme: string, authority: string, path: string) {
+      this.scheme = scheme
+      this.authority = authority
+      this.path = path
+    }
+    static from(parts: { scheme: string; authority: string; path: string }) {
+      return new Uri(parts.scheme, parts.authority, parts.path)
+    }
+    toString() {
+      return `${this.scheme}://${this.authority}${this.path}`
+    }
+  }
+  const models = new Map<string, { uri: Uri; value: string; language: string }>()
+  const state = {
+    providers: [] as [string, string][],
+    opener: undefined as
+      | undefined
+      | {
+          openCodeEditor(source: { getId(): string }, resource: Uri, selection?: unknown): boolean
+        },
+  }
+  const KeyMod = {
+    CtrlCmd: 1 << 11,
+    Shift: 1 << 10,
+    Alt: 1 << 9,
+    WinCtrl: 1 << 8,
+    chord: (first: number, second: number) => (first | (second << 16)) >>> 0,
+  }
+  const KeyCode = { KeyH: 38, KeyI: 39, KeyK: 41, F12: 70, Minus: 88 }
+  const register = (kind: string) => (language: string) => {
+    state.providers.push([kind, language])
+    return { dispose() {} }
+  }
+  const monaco = {
+    Uri,
+    KeyMod,
+    KeyCode,
+    languages: {
+      registerDefinitionProvider: register('definition'),
+      registerHoverProvider: register('hover'),
+      registerReferenceProvider: register('references'),
+      registerImplementationProvider: register('implementation'),
+    },
+    editor: {
+      getModel: (uri: Uri) => models.get(uri.toString()) ?? null,
+      createModel: (value: string, language: string, uri: Uri) => {
+        const model = { uri, value, language }
+        models.set(uri.toString(), model)
+        return model
+      },
+      registerEditorOpener: (opener: typeof state.opener) => {
+        state.opener = opener
+        return { dispose() {} }
+      },
+    },
+  }
+  return { Uri, models, state, monaco, KeyMod, KeyCode }
+})
+
+vi.mock('monaco-editor/esm/vs/editor/editor.api.js', () => fake.monaco)
+vi.mock('../../../monaco/setup', () => ({}))
+
+const { attachCodeNavigation, ensureModel, installCodeProviders } = await import('./navigation')
+const { attachDiffNavigation } = await import('./diff')
+
+const server = setupServer(...codeHandlers)
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+afterEach(() => server.resetHandlers())
+afterAll(() => server.close())
+
+type Listener = (event: { source: string }) => void
+
+interface Action {
+  id: string
+  label: string
+  keybindings?: number[]
+  contextMenuGroupId?: string
+  run(editor: FakeEditor): void
+}
+
+let nextId = 0
+
+/** Records what the module adds to an editor, and lets the test move the cursor and fire events. */
+class FakeEditor {
+  readonly id = `editor-${nextId++}`
+  model: { uri: InstanceType<typeof fake.Uri> } | null
+  position = { lineNumber: 14, column: 20 }
+  selection = { startLineNumber: 3, endLineNumber: 5 }
+  actions = new Map<string, Action>()
+  triggered: string[] = []
+  cursorListeners: Listener[] = []
+  modelListeners: (() => void)[] = []
+  focusListeners: (() => void)[] = []
+  constructor(model: FakeEditor['model']) {
+    this.model = model
+  }
+  getId() {
+    return this.id
+  }
+  getModel() {
+    return this.model
+  }
+  getPosition() {
+    return this.position
+  }
+  getSelection() {
+    return this.selection
+  }
+  trigger(_source: string, id: string) {
+    this.triggered.push(id)
+  }
+  addAction(action: Action) {
+    this.actions.set(action.id, action)
+    return { dispose: () => this.actions.delete(action.id) }
+  }
+  private listen<T>(list: T[], listener: T) {
+    list.push(listener)
+    return { dispose: () => list.splice(list.indexOf(listener), 1) }
+  }
+  onDidChangeCursorPosition(listener: Listener) {
+    return this.listen(this.cursorListeners, listener)
+  }
+  onDidChangeModel(listener: () => void) {
+    return this.listen(this.modelListeners, listener)
+  }
+  onDidFocusEditorText(listener: () => void) {
+    return this.listen(this.focusListeners, listener)
+  }
+  run(id: string) {
+    this.actions.get(id)!.run(this)
+  }
+}
+
+const codeModel = (path: string) => ({
+  uri: fake.Uri.from({ scheme: 'skeptic-code', authority: CODE_MOCK_SHA, path: `/${path}` }),
+})
+
+function attach(
+  editor: FakeEditor,
+  options: Partial<Parameters<typeof attachCodeNavigation>[1]> = {},
+) {
+  const handlers = {
+    onNavigate: vi.fn(),
+    onAction: vi.fn(),
+    onCursor: vi.fn(),
+    onBack: vi.fn(),
+    onForward: vi.fn(),
+    ...options,
+  }
+  const detach = attachCodeNavigation(
+    editor as unknown as Parameters<typeof attachCodeNavigation>[0],
+    handlers,
+  )
+  return { handlers, detach }
+}
+
+beforeEach(() => fake.models.clear())
+
+describe('code navigation on a Monaco editor', () => {
+  it('registers the Java providers and the opener once', () => {
+    installCodeProviders()
+    attach(new FakeEditor(codeModel(SERVICE_PATH))).detach()
+    attach(new FakeEditor(codeModel(SERVICE_PATH))).detach()
+    expect(fake.state.providers).toEqual([
+      ['definition', 'java'],
+      ['hover', 'java'],
+      ['references', 'java'],
+      ['implementation', 'java'],
+    ])
+    expect(fake.state.opener).toBeDefined()
+  })
+
+  it('adds the §11.3 menu with its shortcuts', () => {
+    const editor = new FakeEditor(codeModel(SERVICE_PATH))
+    const { detach } = attach(editor)
+    const { KeyMod, KeyCode } = fake
+    const keys = (id: string) => editor.actions.get(`skeptic.${id}`)?.keybindings
+    expect(keys('findCallers')).toEqual([KeyMod.Shift | KeyCode.F12])
+    expect(keys('callHierarchy')).toEqual([KeyMod.Alt | KeyMod.Shift | KeyCode.KeyH])
+    expect(keys('overrides')).toEqual([KeyMod.CtrlCmd | KeyCode.F12])
+    expect(keys('docs')).toEqual([
+      KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyI),
+    ])
+    expect(keys('back')).toEqual([KeyMod.WinCtrl | KeyCode.Minus])
+    expect(keys('forward')).toEqual([KeyMod.WinCtrl | KeyMod.Shift | KeyCode.Minus])
+    const menu = [...editor.actions.values()]
+      .filter((a) => a.contextMenuGroupId === 'navigation')
+      .map((a) => a.label)
+    expect(menu).toEqual([
+      'Docs and signature',
+      'Find callers',
+      'Call hierarchy',
+      'Show callees',
+      'Implementations and overrides',
+      'Trace to entry points',
+    ])
+    detach()
+    expect(editor.actions.size).toBe(0)
+  })
+
+  it('offers compare with base and add finding only when the host handles them', () => {
+    const editor = new FakeEditor(codeModel(SERVICE_PATH))
+    const onCompareWithBase = vi.fn()
+    const onAddFinding = vi.fn()
+    attach(editor, { onCompareWithBase, onAddFinding })
+    editor.run('skeptic.compareWithBase')
+    expect(onCompareWithBase).toHaveBeenCalled()
+    editor.run('skeptic.addFinding')
+    expect(onAddFinding).toHaveBeenCalledWith({ start: 3, end: 5 })
+    const plain = new FakeEditor(codeModel(SERVICE_PATH))
+    attach(plain)
+    expect(plain.actions.has('skeptic.compareWithBase')).toBe(false)
+    expect(plain.actions.has('skeptic.addFinding')).toBe(false)
+  })
+
+  it('runs each panel action at the cursor', () => {
+    const editor = new FakeEditor(codeModel(RESOLVER_PATH))
+    const { handlers } = attach(editor)
+    const here = { sha: CODE_MOCK_SHA, path: RESOLVER_PATH, line: 14, column: 20 }
+    const expected: [string, string][] = [
+      ['findCallers', 'callers'],
+      ['callHierarchy', 'hierarchy'],
+      ['callees', 'callees'],
+      ['overrides', 'overrides'],
+      ['entryPaths', 'entryPaths'],
+      ['docs', 'symbol'],
+    ]
+    for (const [id, action] of expected) {
+      editor.run(`skeptic.${id}`)
+      expect(handlers.onAction).toHaveBeenLastCalledWith(action, here)
+    }
+    // Docs also shows the hover, overrides also peeks the implementations
+    expect(editor.triggered).toEqual([
+      'editor.action.peekImplementation',
+      'editor.action.showHover',
+    ])
+    editor.run('skeptic.back')
+    editor.run('skeptic.forward')
+    expect(handlers.onBack).toHaveBeenCalledTimes(1)
+    expect(handlers.onForward).toHaveBeenCalledTimes(1)
+  })
+
+  it('binds a model without a code URI, such as a side of the diff editor, until detached', () => {
+    const model = { uri: new fake.Uri('inmemory', 'model', '/3') }
+    const editor = new FakeEditor(model)
+    const { handlers, detach } = attach(editor, {
+      binding: { sha: CODE_MOCK_SHA, path: SERVICE_PATH },
+    })
+    expect(bindingOf(model)).toEqual({ sha: CODE_MOCK_SHA, path: SERVICE_PATH })
+    editor.run('skeptic.findCallers')
+    expect(handlers.onAction).toHaveBeenCalledWith(
+      'callers',
+      expect.objectContaining({ path: SERVICE_PATH }),
+    )
+    // A new model in the same editor is bound instead
+    const next = { uri: new fake.Uri('inmemory', 'model', '/4') }
+    editor.model = next
+    editor.modelListeners.forEach((l) => l())
+    expect(bindingOf(model)).toBeUndefined()
+    expect(bindingOf(next)).toEqual({ sha: CODE_MOCK_SHA, path: SERVICE_PATH })
+    detach()
+    expect(bindingOf(next)).toBeUndefined()
+  })
+
+  it('does nothing at a position that is not code at a commit', () => {
+    const editor = new FakeEditor({ uri: new fake.Uri('inmemory', 'model', '/9') })
+    const { handlers } = attach(editor)
+    editor.run('skeptic.findCallers')
+    expect(handlers.onAction).not.toHaveBeenCalled()
+  })
+
+  it('opens a jump to another file through the host', () => {
+    const editor = new FakeEditor(codeModel(RESOLVER_PATH))
+    const { handlers, detach } = attach(editor)
+    const opener = fake.state.opener!
+    const target = codeModel(SERVICE_PATH).uri
+    const range = { startLineNumber: 15, startColumn: 21, endLineNumber: 15, endColumn: 29 }
+    expect(opener.openCodeEditor(editor, target, range)).toBe(true)
+    expect(handlers.onNavigate).toHaveBeenCalledWith({
+      sha: CODE_MOCK_SHA,
+      path: SERVICE_PATH,
+      line: 15,
+      column: 21,
+    })
+    expect(opener.openCodeEditor(editor, target, { lineNumber: 4, column: 2 })).toBe(true)
+    expect(handlers.onNavigate).toHaveBeenLastCalledWith({
+      sha: CODE_MOCK_SHA,
+      path: SERVICE_PATH,
+      line: 4,
+      column: 2,
+    })
+    // A peek's own embedded editor is not attached: the last focused editor takes the jump
+    expect(opener.openCodeEditor({ getId: () => 'peek' }, target)).toBe(true)
+    expect(handlers.onNavigate).toHaveBeenLastCalledWith({ sha: CODE_MOCK_SHA, path: SERVICE_PATH })
+    // Not code at a commit: Monaco handles it
+    expect(opener.openCodeEditor(editor, new fake.Uri('inmemory', 'model', '/1'))).toBe(false)
+    detach()
+    expect(opener.openCodeEditor(editor, target, range)).toBe(false)
+  })
+
+  it('follows only the user moving the cursor', () => {
+    const editor = new FakeEditor(codeModel(RESOLVER_PATH))
+    const { handlers } = attach(editor)
+    editor.cursorListeners.forEach((l) => l({ source: 'api' }))
+    expect(handlers.onCursor).not.toHaveBeenCalled()
+    editor.cursorListeners.forEach((l) => l({ source: 'mouse' }))
+    editor.cursorListeners.forEach((l) => l({ source: 'keyboard' }))
+    expect(handlers.onCursor).toHaveBeenCalledTimes(2)
+    expect(handlers.onCursor).toHaveBeenCalledWith({
+      sha: CODE_MOCK_SHA,
+      path: RESOLVER_PATH,
+      line: 14,
+      column: 20,
+    })
+  })
+})
+
+describe('ensureModel', () => {
+  it('loads a file into its own model once', async () => {
+    let fetched = 0
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) => {
+        fetched++
+        return HttpResponse.json({
+          commit: params.sha,
+          path: SERVICE_PATH,
+          binary: false,
+          content: 'public class ExperimentService {}',
+        })
+      }),
+    )
+    expect(await ensureModel(CODE_MOCK_SHA, SERVICE_PATH)).toBe(true)
+    const once = fetched
+    expect(once).toBeGreaterThan(0)
+    expect(await ensureModel(CODE_MOCK_SHA, SERVICE_PATH)).toBe(true)
+    // The second call finds the model and asks the app nothing
+    expect(fetched).toBe(once)
+    expect(fake.models.size).toBe(1)
+    const model = fake.models.get(`skeptic-code://${CODE_MOCK_SHA}/${SERVICE_PATH}`)!
+    expect(model.language).toBe('java')
+    expect(model.value).toContain('public class ExperimentService')
+  })
+
+  it('creates no model for a binary file and fails for a missing one', async () => {
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        HttpResponse.json({ commit: params.sha, path: 'a.png', binary: true }),
+      ),
+    )
+    expect(await ensureModel(CODE_MOCK_SHA, 'a.png')).toBe(false)
+    expect(fake.models.size).toBe(0)
+    server.resetHandlers()
+    await expect(ensureModel(CODE_MOCK_SHA, 'no/such.java')).rejects.toMatchObject({ status: 404 })
+  })
+})
+
+describe('attachDiffNavigation', () => {
+  const BASE = 'ba5e000000000000000000000000000000000001'
+  const diffEditor = (modified: FakeEditor, original: FakeEditor) =>
+    ({
+      getModifiedEditor: () => modified,
+      getOriginalEditor: () => original,
+    }) as unknown as Parameters<typeof attachDiffNavigation>[0]
+
+  it('binds the head to the modified side and the merge-base to the original', () => {
+    const modified = new FakeEditor({ uri: new fake.Uri('inmemory', 'model', '/m') })
+    const original = new FakeEditor({ uri: new fake.Uri('inmemory', 'model', '/o') })
+    const detach = attachDiffNavigation(diffEditor(modified, original), {
+      head: CODE_MOCK_SHA,
+      mergeBase: BASE,
+      path: SERVICE_PATH,
+      basePath: 'old/Path.java',
+      onNavigate: vi.fn(),
+    })
+    expect(bindingOf(modified.model!)).toEqual({ sha: CODE_MOCK_SHA, path: SERVICE_PATH })
+    expect(bindingOf(original.model!)).toEqual({ sha: BASE, path: 'old/Path.java' })
+    // No panel to show them in, so no panel actions
+    expect(modified.actions.has('skeptic.findCallers')).toBe(false)
+    detach()
+    expect(bindingOf(modified.model!)).toBeUndefined()
+    expect(bindingOf(original.model!)).toBeUndefined()
+  })
+
+  it('leaves the original side alone without a merge-base', () => {
+    const modified = new FakeEditor({ uri: new fake.Uri('inmemory', 'model', '/m2') })
+    const original = new FakeEditor({ uri: new fake.Uri('inmemory', 'model', '/o2') })
+    attachDiffNavigation(diffEditor(modified, original), {
+      head: CODE_MOCK_SHA,
+      path: SERVICE_PATH,
+      onNavigate: vi.fn(),
+      onAction: vi.fn(),
+    })
+    expect(bindingOf(original.model!)).toBeUndefined()
+    expect(original.actions.size).toBe(0)
+    expect(modified.actions.has('skeptic.findCallers')).toBe(true)
+  })
+})

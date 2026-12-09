@@ -1,0 +1,808 @@
+import { http, HttpResponse } from 'msw'
+import type { components } from '../api/schema'
+
+type Schemas = components['schemas']
+type CodeSymbol = Schemas['Symbol']
+type CallSite = Schemas['CallSite']
+type IndexState = Schemas['IndexState']
+type Reference = Schemas['Reference']
+type ReferenceKind = Schemas['ReferenceKind']
+type Confidence = Schemas['Confidence']
+type EntryPoint = Schemas['EntryPoint']
+
+/**
+ * A five-file Java repository for code navigation (UI-4), shaped by contracts/openapi.yaml. The handlers answer
+ * only for the commits below and fall through to the other mocks otherwise. Some Javadoc is hostile on purpose:
+ * it must reach the page only as text.
+ */
+export const CODE_MOCK_SHA = 'c0de000000000000000000000000000000000001'
+/** The same files at a commit whose index is `NOT_INDEXED`. */
+export const CODE_MOCK_UNINDEXED_SHA = 'c0de000000000000000000000000000000000002'
+
+const P = 'io.netspring.polymon.experiments'
+const G = 'io.netspring.polymon.handlers.graphql'
+
+export const SERVICE_PATH =
+  'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentService.java'
+export const DAO_PATH = 'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentDao.java'
+export const JDBI_PATH =
+  'polymon/src/main/java/io/netspring/polymon/experiments/JdbiExperimentDao.java'
+export const RESOLVER_PATH =
+  'polymon/src/main/java/io/netspring/polymon/handlers/graphql/ExperimentResolver.java'
+export const TEST_PATH =
+  'polymon/src/test/java/io/netspring/polymon/experiments/ExperimentServiceTest.java'
+
+export const HOSTILE_JAVADOC_MARK = 'window.__codeXss'
+
+const FILES: Record<string, string[]> = {
+  [SERVICE_PATH]: [
+    `package ${P};`,
+    '',
+    '/** Loads and saves experiments for one organisation. */',
+    'public class ExperimentService {',
+    '  private final ExperimentDao dao;',
+    '',
+    '  public ExperimentService(ExperimentDao dao) {',
+    '    this.dao = dao;',
+    '  }',
+    '',
+    '  /**',
+    '   * Finds an experiment by id, scoped to the organisation.',
+    '   * <b>Never</b> unscoped. <img src=x onerror="window.__codeXss=true">',
+    '   */',
+    '  public Experiment findById(long orgId, long id) {',
+    '    return dao.load(orgId, id);',
+    '  }',
+    '',
+    '  public void save(Experiment experiment) {',
+    '    dao.save(experiment);',
+    '  }',
+    '',
+    '  /** Kept for the old admin page. [click](javascript:window.__codeXss=true) */',
+    '  public void purgeArchived() {',
+    '  }',
+    '}',
+  ],
+  [DAO_PATH]: [
+    `package ${P};`,
+    '',
+    '/** Storage for experiments. */',
+    'public interface ExperimentDao {',
+    '  Experiment load(long orgId, long id);',
+    '',
+    '  void save(Experiment experiment);',
+    '}',
+  ],
+  [JDBI_PATH]: [
+    `package ${P};`,
+    '',
+    'public class JdbiExperimentDao implements ExperimentDao {',
+    '  @Override',
+    '  public Experiment load(long orgId, long id) {',
+    '    return null;',
+    '  }',
+    '',
+    '  @Override',
+    '  public void save(Experiment experiment) {',
+    '  }',
+    '}',
+  ],
+  [RESOLVER_PATH]: [
+    `package ${G};`,
+    '',
+    `import ${P}.Experiment;`,
+    `import ${P}.ExperimentService;`,
+    '',
+    'public class ExperimentResolver {',
+    '  private final ExperimentService service;',
+    '',
+    '  public ExperimentResolver(ExperimentService service) {',
+    '    this.service = service;',
+    '  }',
+    '',
+    '  public Experiment experiment(long orgId, long id) {',
+    '    return service.findById(orgId, id);',
+    '  }',
+    '',
+    '  public void updateExperiment(Experiment experiment) {',
+    '    service.save(experiment);',
+    '  }',
+    '}',
+  ],
+  [TEST_PATH]: [
+    `package ${P};`,
+    '',
+    'class ExperimentServiceTest {',
+    '  private final ExperimentService service = new ExperimentService(new JdbiExperimentDao());',
+    '',
+    '  @Test',
+    '  void findsById() {',
+    '    service.findById(1L, 2L);',
+    '  }',
+    '}',
+  ],
+}
+
+export const SYMBOLS = {
+  service: `${P}.ExperimentService`,
+  serviceCtor: `${P}.ExperimentService#<init>(${P}.ExperimentDao)`,
+  findById: `${P}.ExperimentService#findById(long,long)`,
+  save: `${P}.ExperimentService#save(${P}.Experiment)`,
+  purgeArchived: `${P}.ExperimentService#purgeArchived()`,
+  dao: `${P}.ExperimentDao`,
+  daoLoad: `${P}.ExperimentDao#load(long,long)`,
+  daoSave: `${P}.ExperimentDao#save(${P}.Experiment)`,
+  jdbi: `${P}.JdbiExperimentDao`,
+  jdbiLoad: `${P}.JdbiExperimentDao#load(long,long)`,
+  jdbiSave: `${P}.JdbiExperimentDao#save(${P}.Experiment)`,
+  resolver: `${G}.ExperimentResolver`,
+  resolverQuery: `${G}.ExperimentResolver#experiment(long,long)`,
+  resolverMutation: `${G}.ExperimentResolver#updateExperiment(${P}.Experiment)`,
+  test: `${P}.ExperimentServiceTest`,
+  testCase: `${P}.ExperimentServiceTest#findsById()`,
+} as const
+
+/** The 1-based column of `name` on a line, after `from` characters. */
+function columnOf(path: string, line: number, name: string, from = 0): number {
+  const at = FILES[path][line - 1].indexOf(name, from)
+  if (at < 0) throw new Error(`No ${name} on ${path}:${line}`)
+  return at + 1
+}
+
+interface Declaration {
+  id: string
+  kind: CodeSymbol['kind']
+  name: string
+  path: string
+  start: number
+  end: number
+  signature: string
+  javadoc?: string
+  enclosing?: string
+  entryPoint?: Omit<EntryPoint, 'symbol'>
+}
+
+const DECLARATIONS: Declaration[] = [
+  {
+    id: SYMBOLS.service,
+    kind: 'CLASS',
+    name: 'ExperimentService',
+    path: SERVICE_PATH,
+    start: 4,
+    end: 26,
+    signature: 'public class ExperimentService',
+    javadoc: 'Loads and saves experiments for one organisation.',
+  },
+  {
+    id: SYMBOLS.serviceCtor,
+    kind: 'CONSTRUCTOR',
+    name: 'ExperimentService',
+    path: SERVICE_PATH,
+    start: 7,
+    end: 9,
+    signature: 'public ExperimentService(ExperimentDao dao)',
+    enclosing: SYMBOLS.service,
+  },
+  {
+    id: SYMBOLS.findById,
+    kind: 'METHOD',
+    name: 'findById',
+    path: SERVICE_PATH,
+    start: 15,
+    end: 17,
+    signature: 'public Experiment findById(long orgId, long id)',
+    javadoc:
+      'Finds an experiment by id, scoped to the organisation.\n<b>Never</b> unscoped. <img src=x onerror="window.__codeXss=true">',
+    enclosing: SYMBOLS.service,
+  },
+  {
+    id: SYMBOLS.save,
+    kind: 'METHOD',
+    name: 'save',
+    path: SERVICE_PATH,
+    start: 19,
+    end: 21,
+    signature: 'public void save(Experiment experiment)',
+    enclosing: SYMBOLS.service,
+  },
+  {
+    id: SYMBOLS.purgeArchived,
+    kind: 'METHOD',
+    name: 'purgeArchived',
+    path: SERVICE_PATH,
+    start: 24,
+    end: 25,
+    signature: 'public void purgeArchived()',
+    javadoc: 'Kept for the old admin page. [click](javascript:window.__codeXss=true)',
+    enclosing: SYMBOLS.service,
+  },
+  {
+    id: SYMBOLS.dao,
+    kind: 'INTERFACE',
+    name: 'ExperimentDao',
+    path: DAO_PATH,
+    start: 4,
+    end: 8,
+    signature: 'public interface ExperimentDao',
+    javadoc: 'Storage for experiments.',
+  },
+  {
+    id: SYMBOLS.daoLoad,
+    kind: 'METHOD',
+    name: 'load',
+    path: DAO_PATH,
+    start: 5,
+    end: 5,
+    signature: 'Experiment load(long orgId, long id)',
+    enclosing: SYMBOLS.dao,
+  },
+  {
+    id: SYMBOLS.daoSave,
+    kind: 'METHOD',
+    name: 'save',
+    path: DAO_PATH,
+    start: 7,
+    end: 7,
+    signature: 'void save(Experiment experiment)',
+    enclosing: SYMBOLS.dao,
+  },
+  {
+    id: SYMBOLS.jdbi,
+    kind: 'CLASS',
+    name: 'JdbiExperimentDao',
+    path: JDBI_PATH,
+    start: 3,
+    end: 12,
+    signature: 'public class JdbiExperimentDao implements ExperimentDao',
+  },
+  {
+    id: SYMBOLS.jdbiLoad,
+    kind: 'METHOD',
+    name: 'load',
+    path: JDBI_PATH,
+    start: 5,
+    end: 7,
+    signature: 'public Experiment load(long orgId, long id)',
+    enclosing: SYMBOLS.jdbi,
+  },
+  {
+    id: SYMBOLS.jdbiSave,
+    kind: 'METHOD',
+    name: 'save',
+    path: JDBI_PATH,
+    start: 10,
+    end: 11,
+    signature: 'public void save(Experiment experiment)',
+    enclosing: SYMBOLS.jdbi,
+  },
+  {
+    id: SYMBOLS.resolver,
+    kind: 'CLASS',
+    name: 'ExperimentResolver',
+    path: RESOLVER_PATH,
+    start: 6,
+    end: 20,
+    signature: 'public class ExperimentResolver',
+  },
+  {
+    id: SYMBOLS.resolverQuery,
+    kind: 'METHOD',
+    name: 'experiment',
+    path: RESOLVER_PATH,
+    start: 13,
+    end: 15,
+    signature: 'public Experiment experiment(long orgId, long id)',
+    enclosing: SYMBOLS.resolver,
+    entryPoint: {
+      kind: 'GRAPHQL_QUERY',
+      displayName: 'GraphQL query experiment',
+      crossCutting: false,
+    },
+  },
+  {
+    id: SYMBOLS.resolverMutation,
+    kind: 'METHOD',
+    name: 'updateExperiment',
+    path: RESOLVER_PATH,
+    start: 17,
+    end: 19,
+    signature: 'public void updateExperiment(Experiment experiment)',
+    enclosing: SYMBOLS.resolver,
+    entryPoint: {
+      kind: 'GRAPHQL_MUTATION',
+      displayName: 'GraphQL mutation updateExperiment',
+      crossCutting: false,
+    },
+  },
+  {
+    id: SYMBOLS.test,
+    kind: 'CLASS',
+    name: 'ExperimentServiceTest',
+    path: TEST_PATH,
+    start: 3,
+    end: 10,
+    signature: 'class ExperimentServiceTest',
+  },
+  {
+    id: SYMBOLS.testCase,
+    kind: 'METHOD',
+    name: 'findsById',
+    path: TEST_PATH,
+    start: 7,
+    end: 9,
+    signature: 'void findsById()',
+    enclosing: SYMBOLS.test,
+    entryPoint: {
+      kind: 'TEST',
+      displayName: 'Test ExperimentServiceTest#findsById',
+      crossCutting: false,
+    },
+  },
+]
+
+function toSymbol(d: Declaration): CodeSymbol {
+  const column = columnOf(d.path, d.start, d.name)
+  return {
+    id: d.id,
+    kind: d.kind,
+    name: d.name,
+    signature: d.signature,
+    ...(d.javadoc ? { javadoc: d.javadoc } : {}),
+    path: d.path,
+    lines: { start: d.start, end: d.end },
+    namePosition: { line: d.start, column, endColumn: column + d.name.length },
+    ...(d.enclosing ? { enclosing: d.enclosing } : {}),
+    modifiers: d.signature.startsWith('public') ? ['public'] : [],
+    annotations: [],
+    ...(d.entryPoint ? { entryPoint: { symbol: d.id, ...d.entryPoint } } : {}),
+  }
+}
+
+const SYMBOL_BY_ID = new Map(DECLARATIONS.map((d) => [d.id, toSymbol(d)]))
+
+interface Use {
+  from: string
+  target: string
+  kind: ReferenceKind
+  path: string
+  line: number
+  name: string
+  confidence: Confidence
+  /** Which occurrence of `name` on the line, from 0. */
+  nth?: number
+}
+
+const USES: Use[] = [
+  {
+    from: SYMBOLS.service,
+    target: SYMBOLS.dao,
+    kind: 'TYPE_USE',
+    path: SERVICE_PATH,
+    line: 5,
+    name: 'ExperimentDao',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.serviceCtor,
+    target: SYMBOLS.dao,
+    kind: 'TYPE_USE',
+    path: SERVICE_PATH,
+    line: 7,
+    name: 'ExperimentDao',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.findById,
+    target: SYMBOLS.daoLoad,
+    kind: 'CALL',
+    path: SERVICE_PATH,
+    line: 16,
+    name: 'load',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.save,
+    target: SYMBOLS.daoSave,
+    kind: 'CALL',
+    path: SERVICE_PATH,
+    line: 20,
+    name: 'save',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.jdbi,
+    target: SYMBOLS.dao,
+    kind: 'TYPE_USE',
+    path: JDBI_PATH,
+    line: 3,
+    name: 'ExperimentDao',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.resolver,
+    target: SYMBOLS.service,
+    kind: 'TYPE_USE',
+    path: RESOLVER_PATH,
+    line: 7,
+    name: 'ExperimentService',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.resolverQuery,
+    target: SYMBOLS.findById,
+    kind: 'CALL',
+    path: RESOLVER_PATH,
+    line: 14,
+    name: 'findById',
+    confidence: 'RESOLVED',
+  },
+  // A receiver that did not resolve: matched by name only, drawn dashed
+  {
+    from: SYMBOLS.resolverMutation,
+    target: SYMBOLS.save,
+    kind: 'CALL',
+    path: RESOLVER_PATH,
+    line: 18,
+    name: 'save',
+    confidence: 'NAME',
+  },
+  {
+    from: SYMBOLS.test,
+    target: SYMBOLS.service,
+    kind: 'TYPE_USE',
+    path: TEST_PATH,
+    line: 4,
+    name: 'ExperimentService',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.test,
+    target: SYMBOLS.serviceCtor,
+    kind: 'CONSTRUCTOR_CALL',
+    path: TEST_PATH,
+    line: 4,
+    name: 'ExperimentService',
+    confidence: 'RESOLVED',
+    nth: 1,
+  },
+  {
+    from: SYMBOLS.test,
+    target: SYMBOLS.jdbi,
+    kind: 'CONSTRUCTOR_CALL',
+    path: TEST_PATH,
+    line: 4,
+    name: 'JdbiExperimentDao',
+    confidence: 'RESOLVED',
+  },
+  {
+    from: SYMBOLS.testCase,
+    target: SYMBOLS.findById,
+    kind: 'CALL',
+    path: TEST_PATH,
+    line: 8,
+    name: 'findById',
+    confidence: 'RESOLVED',
+  },
+]
+
+function useColumn(use: Use): number {
+  let from = 0
+  let column = 0
+  for (let i = 0; i <= (use.nth ?? 0); i++) {
+    column = columnOf(use.path, use.line, use.name, from)
+    from = column
+  }
+  return column
+}
+
+const REFERENCES: Reference[] = USES.map((use) => {
+  const column = useColumn(use)
+  return {
+    from: use.from,
+    target: use.target,
+    kind: use.kind,
+    path: use.path,
+    line: use.line,
+    column,
+    endLine: use.line,
+    endColumn: column + use.name.length,
+    confidence: use.confidence,
+  }
+})
+
+/** Overridden method → its overrides. */
+const OVERRIDES: Record<string, string[]> = {
+  [SYMBOLS.daoLoad]: [SYMBOLS.jdbiLoad],
+  [SYMBOLS.daoSave]: [SYMBOLS.jdbiSave],
+}
+
+/** Callers of these stop at a limit in the mock, to show the truncated state. */
+const TRUNCATED_CALLERS = new Set<string>([SYMBOLS.daoSave])
+
+const CALL_KINDS = new Set<ReferenceKind>(['CALL', 'SUPER_CALL', 'CONSTRUCTOR_CALL', 'METHOD_REF'])
+
+/** Direct call sites into a symbol, with a call to an overridden method counted for its overrides too. */
+function directCallers(symbol: string): Omit<CallSite, 'depth'>[] {
+  const sites: Omit<CallSite, 'depth'>[] = []
+  for (const ref of REFERENCES) {
+    if (!CALL_KINDS.has(ref.kind)) continue
+    if (ref.target === symbol) {
+      sites.push(site(ref, symbol))
+    } else if (ref.kind !== 'SUPER_CALL' && OVERRIDES[ref.target]?.includes(symbol)) {
+      sites.push({ ...site(ref, symbol), confidence: 'DISPATCH', via: ref.target })
+    }
+  }
+  return sites
+}
+
+function site(ref: Reference, callee: string): Omit<CallSite, 'depth'> {
+  const entry = SYMBOL_BY_ID.get(ref.from)?.entryPoint
+  return {
+    caller: ref.from,
+    callee,
+    path: ref.path,
+    line: ref.line,
+    kind: ref.kind,
+    confidence: ref.confidence,
+    ...(entry ? { callerEntryPoint: entry } : {}),
+  }
+}
+
+/** Breadth first, stopping at entry points, as the app does. */
+function callersOf(symbol: string, depth: number): CallSite[] {
+  const out: CallSite[] = []
+  const seen = new Set([symbol])
+  let frontier = [symbol]
+  for (let level = 1; level <= depth && frontier.length > 0; level++) {
+    const next: string[] = []
+    for (const target of frontier) {
+      for (const s of directCallers(target)) {
+        out.push({ ...s, depth: level })
+        if (!seen.has(s.caller) && !s.callerEntryPoint) {
+          seen.add(s.caller)
+          next.push(s.caller)
+        }
+      }
+    }
+    frontier = next
+  }
+  return out
+}
+
+function entryPathsOf(symbol: string): Schemas['EntryPath'][] {
+  // Reverse breadth first: one shortest path per entry point
+  const paths: Schemas['EntryPath'][] = []
+  const seen = new Set([symbol])
+  let frontier: { symbol: string; steps: CallSite[] }[] = [{ symbol, steps: [] }]
+  for (let level = 1; level <= 8 && frontier.length > 0; level++) {
+    const next: typeof frontier = []
+    for (const node of frontier) {
+      for (const s of directCallers(node.symbol)) {
+        if (seen.has(s.caller)) continue
+        seen.add(s.caller)
+        const steps = [{ ...s, depth: level }, ...node.steps]
+        if (s.callerEntryPoint) paths.push({ entryPoint: s.callerEntryPoint, steps })
+        else next.push({ symbol: s.caller, steps })
+      }
+    }
+    frontier = next
+  }
+  return paths
+}
+
+export const EMPTY_REASONS = [
+  'Not proof of dead code: the index sees only calls written in Java source at this commit.',
+  'Reflection: code called by name at run time (Class.forName, Method.invoke, Jackson, JDBI) has no call edge.',
+  'Spring or framework wiring: beans, @Bean methods, listeners, GraphQL and servlet wiring call it without a call in the source.',
+  'Unresolved types: a call whose receiver type did not resolve is matched by name only, or lost. 99.8% of call sites resolved at this commit',
+  'Callers outside the indexed Java sources: generated code, other languages and other repositories.',
+]
+
+function indexOf(sha: string): IndexState {
+  return sha === CODE_MOCK_SHA
+    ? { commit: sha, state: 'READY', files: 5, resolutionRate: 0.998, unresolvedTypes: {} }
+    : { commit: sha, state: 'NOT_INDEXED' }
+}
+
+const isMockSha = (sha: unknown) => sha === CODE_MOCK_SHA || sha === CODE_MOCK_UNINDEXED_SHA
+const notFound = () => HttpResponse.json({ title: 'Not found', status: 404 }, { status: 404 })
+const badRequest = () => HttpResponse.json({ title: 'Bad request', status: 400 }, { status: 400 })
+
+/** The symbol declared or used at a 1-based position, as the index would find it. */
+export function symbolAt(path: string, line: number, column: number): CodeSymbol | undefined {
+  for (const symbol of SYMBOL_BY_ID.values()) {
+    const name = symbol.namePosition!
+    if (
+      symbol.path === path &&
+      name.line === line &&
+      column >= name.column &&
+      column < name.endColumn
+    ) {
+      return symbol
+    }
+  }
+  const ref = REFERENCES.find(
+    (r) =>
+      r.path === path &&
+      r.line === line &&
+      column >= r.column &&
+      column < (r.endColumn ?? r.column),
+  )
+  return ref && SYMBOL_BY_ID.get(ref.target)
+}
+
+function position(request: Request) {
+  const params = new URL(request.url).searchParams
+  const path = params.get('path') ?? ''
+  const line = Number(params.get('line'))
+  const column = Number(params.get('col'))
+  if (!FILES[path] || !(line >= 1) || !(column >= 1)) return undefined
+  return { path, line, column }
+}
+
+function symbolQuery(request: Request): string | undefined {
+  const symbol = new URL(request.url).searchParams.get('symbol')
+  return symbol && /^\S{1,2048}$/.test(symbol) ? symbol : undefined
+}
+
+/** A symbol the ready index neither declares nor records a call to is a 404. */
+const known = (symbol: string) =>
+  SYMBOL_BY_ID.has(symbol) || REFERENCES.some((r) => r.target === symbol)
+
+export const codeHandlers = [
+  http.get('/api/code/:sha/file', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const path = new URL(request.url).searchParams.get('path') ?? ''
+    const lines = FILES[path]
+    if (!lines) return notFound()
+    return HttpResponse.json({
+      commit: params.sha as string,
+      path,
+      binary: false,
+      content: lines.join('\n') + '\n',
+      language: 'java',
+      indexed: params.sha === CODE_MOCK_SHA,
+    })
+  }),
+
+  http.get('/api/code/:sha/definition', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const at = position(request)
+    if (!at) return badRequest()
+    const index = indexOf(params.sha as string)
+    const symbol = index.state === 'READY' ? symbolAt(at.path, at.line, at.column) : undefined
+    return HttpResponse.json({ index, ...(symbol ? { symbol } : {}) })
+  }),
+
+  http.get('/api/code/:sha/hover', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const at = position(request)
+    if (!at) return badRequest()
+    const index = indexOf(params.sha as string)
+    const symbol = index.state === 'READY' ? symbolAt(at.path, at.line, at.column) : undefined
+    return HttpResponse.json({
+      index,
+      ...(symbol
+        ? {
+            hover: {
+              symbol,
+              signature: symbol.signature,
+              ...(symbol.javadoc ? { javadoc: symbol.javadoc } : {}),
+            },
+          }
+        : {}),
+    })
+  }),
+
+  http.get('/api/code/:sha/references', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const at = position(request)
+    if (!at) return badRequest()
+    const index = indexOf(params.sha as string)
+    const symbol = index.state === 'READY' ? symbolAt(at.path, at.line, at.column) : undefined
+    const references = symbol
+      ? REFERENCES.filter((r) => r.target === symbol.id).sort(
+          (a, b) => a.path.localeCompare(b.path) || a.line - b.line,
+        )
+      : []
+    return HttpResponse.json({
+      index,
+      ...(symbol ? { symbol: symbol.id } : {}),
+      references,
+      truncated: false,
+    })
+  }),
+
+  http.get('/api/code/:sha/callers', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const symbol = symbolQuery(request)
+    if (!symbol) return badRequest()
+    const index = indexOf(params.sha as string)
+    if (index.state !== 'READY') {
+      return HttpResponse.json({ index, symbol, sites: [], truncated: false })
+    }
+    if (!known(symbol)) return notFound()
+    const depth = Number(new URL(request.url).searchParams.get('depth') ?? 3)
+    const sites = callersOf(symbol, depth)
+    return HttpResponse.json({
+      index,
+      symbol,
+      sites,
+      truncated: TRUNCATED_CALLERS.has(symbol),
+      declared: SYMBOL_BY_ID.has(symbol),
+      ...(sites.length === 0 ? { emptyReasons: EMPTY_REASONS } : {}),
+    })
+  }),
+
+  http.get('/api/code/:sha/callees', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const symbol = symbolQuery(request)
+    if (!symbol) return badRequest()
+    const index = indexOf(params.sha as string)
+    if (index.state !== 'READY') {
+      return HttpResponse.json({ index, symbol, sites: [], truncated: false })
+    }
+    if (!known(symbol)) return notFound()
+    const sites: CallSite[] = REFERENCES.filter(
+      (r) => r.from === symbol && CALL_KINDS.has(r.kind),
+    ).map((r) => ({ ...site(r, r.target), depth: 1 }))
+    return HttpResponse.json({
+      index,
+      symbol,
+      sites,
+      truncated: false,
+      declared: SYMBOL_BY_ID.has(symbol),
+    })
+  }),
+
+  http.get('/api/code/:sha/overrides', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const symbol = symbolQuery(request)
+    if (!symbol) return badRequest()
+    const index = indexOf(params.sha as string)
+    if (index.state !== 'READY') {
+      return HttpResponse.json({ index, symbol, overrides: [], truncated: false })
+    }
+    if (!known(symbol)) return notFound()
+    const up = Object.entries(OVERRIDES)
+      .filter(([, below]) => below.includes(symbol))
+      .map(([above]) => above)
+    const ids = [...up, ...(OVERRIDES[symbol] ?? [])]
+    const overrides = ids.map((id) => SYMBOL_BY_ID.get(id)!)
+    return HttpResponse.json({ index, symbol, overrides, truncated: false })
+  }),
+
+  http.get('/api/code/:sha/entry-paths', ({ params, request }) => {
+    if (!isMockSha(params.sha)) return undefined
+    const symbol = symbolQuery(request)
+    if (!symbol) return badRequest()
+    const index = indexOf(params.sha as string)
+    if (index.state !== 'READY') {
+      return HttpResponse.json({ index, symbol, paths: [], truncated: false })
+    }
+    if (!known(symbol)) return notFound()
+    const paths = entryPathsOf(symbol)
+    return HttpResponse.json({
+      index,
+      symbol,
+      paths,
+      truncated: false,
+      ...(paths.length === 0 ? { emptyReasons: EMPTY_REASONS } : {}),
+    })
+  }),
+]
+
+export function codeMockFile(path: string): string[] {
+  return FILES[path]
+}
+
+let installed: Promise<void> | undefined
+
+/**
+ * Adds these handlers to the running browser worker, in front of the shared ones. Only needed until
+ * `codeHandlers` is listed in `handlers.ts`, which belongs to the coordinator.
+ */
+export function installCodeMocks(): Promise<void> {
+  installed ??= import('./browser').then(({ worker }) => worker.use(...codeHandlers))
+  return installed
+}

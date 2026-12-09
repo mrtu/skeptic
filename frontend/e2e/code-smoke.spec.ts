@@ -1,0 +1,120 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// The five-file repository from src/mocks/code.ts, served by MSW in the production build (`yarn e2e`)
+const SHA = 'c0de000000000000000000000000000000000001'
+const UNINDEXED = 'c0de000000000000000000000000000000000002'
+const SERVICE = 'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentService.java'
+const RESOLVER =
+  'polymon/src/main/java/io/netspring/polymon/handlers/graphql/ExperimentResolver.java'
+
+async function collectViolations(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __violations: string[] }
+    w.__violations = []
+    document.addEventListener('securitypolicyviolation', (e) => {
+      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
+    })
+  })
+  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
+}
+
+/** The rendered line of the editor that holds `text`. */
+const editorLine = (page: Page, text: string) =>
+  page.locator('.code-editor .view-line', { hasText: text })
+
+/**
+ * Clicks the middle of a word on a rendered line. Monaco merges tokens of one colour into one span, so the word
+ * is found by its offset in the line's text, in the editor's monospace character width.
+ */
+async function clickWord(
+  page: Page,
+  text: string,
+  word: string,
+  button: 'left' | 'right' = 'left',
+) {
+  const line = editorLine(page, text)
+  const span = line.locator(':scope > span')
+  // The editor may still be scrolling to the line: wait until it has settled with a box
+  await expect(span).toBeVisible()
+  let box: Awaited<ReturnType<typeof span.boundingBox>> = null
+  await expect
+    .poll(async () => {
+      const before = box
+      box = await span.boundingBox()
+      return box !== null && before !== null && box.x === before.x && box.y === before.y
+    })
+    .toBe(true)
+  const content = (await line.textContent()) ?? ''
+  if (!box || content.length === 0) throw new Error(`No line with ${text}`)
+  const at = content.indexOf(word)
+  if (at < 0) throw new Error(`No ${word} in ${content}`)
+  const width = box.width / content.length
+  await page.mouse.click(box.x + (at + word.length / 2) * width, box.y + box.height / 2, { button })
+}
+
+test('open a file, go to definition, find callers and go back on the trail', async ({ page }) => {
+  const violations = await collectViolations(page)
+  const remote: string[] = []
+  page.on('request', (request) => {
+    if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
+  })
+
+  // Open a file at a line
+  const response = await page.goto(`/code/${SHA}/${RESOLVER}#L14`)
+  expect(response?.headers()['content-security-policy']).toContain("script-src 'self'")
+  await expect(page.locator('.code-path')).toHaveText(RESOLVER)
+  await expect(page.locator('.code-editor .monaco-editor')).toBeVisible()
+  const call = editorLine(page, 'service.findById(orgId, id)')
+  await expect(call).toBeVisible()
+
+  // Go to definition (F12) on the call: the declaration opens in its own file
+  await clickWord(page, 'service.findById(orgId, id)', 'findById')
+  await page.keyboard.press('F12')
+  await expect(page.locator('.code-path')).toHaveText(SERVICE)
+  await expect(page).toHaveURL(new RegExp(`/code/${SHA}/${SERVICE}#L15C`))
+  const declaration = editorLine(page, 'public Experiment findById(long orgId, long id)')
+  await expect(declaration).toBeVisible()
+
+  // Find callers from the context menu: the panel lists them, with the entry point and test they are
+  await clickWord(page, 'public Experiment findById(long orgId, long id)', 'findById', 'right')
+  await page.getByRole('menuitem', { name: /Find callers/ }).click()
+  const panel = page.getByRole('complementary', { name: 'Symbol' })
+  await expect(panel.locator('.code-symbol-name')).toHaveText(
+    'ExperimentService.findById(long, long)',
+  )
+  const callers = panel.locator('.code-panel-callers')
+  await expect(callers.locator('.code-site')).toHaveCount(2)
+  await expect(callers).toContainText('ExperimentResolver.experiment(long, long)')
+  await expect(callers).toContainText('GraphQL query experiment')
+  await expect(callers).toContainText('ExperimentServiceTest.findsById()')
+
+  // Hostile Javadoc stays text
+  await expect(panel.locator('.code-javadoc')).toContainText('<img src=x onerror=')
+  expect(
+    await page.evaluate(() => (window as unknown as { __codeXss?: boolean }).__codeXss),
+  ).toBeUndefined()
+
+  // Back on the trail returns to the call
+  const trail = page.getByRole('navigation', { name: 'Trail' })
+  await expect(trail.locator('li')).toHaveCount(2)
+  await trail.getByRole('button', { name: 'Back' }).click()
+  await expect(page.locator('.code-path')).toHaveText(RESOLVER)
+  await expect(page).toHaveURL(new RegExp(`/code/${SHA}/${RESOLVER}#L14$`))
+  await expect(editorLine(page, 'service.findById(orgId, id)')).toBeVisible()
+  await expect(trail.getByRole('button', { name: 'Forward' })).toBeEnabled()
+
+  expect(remote).toEqual([])
+  expect(await violations()).toEqual([])
+})
+
+test('a commit that is not indexed says so plainly', async ({ page }) => {
+  const violations = await collectViolations(page)
+  await page.goto(`/code/${UNINDEXED}/${SERVICE}#L16`)
+  await expect(page.locator('.code-editor .monaco-editor')).toBeVisible()
+  await expect(page.locator('.code-main')).toContainText('is not indexed')
+  await expect(editorLine(page, 'dao.load(orgId, id)')).toBeVisible()
+  await clickWord(page, 'dao.load(orgId, id)', 'load')
+  const panel = page.getByRole('complementary', { name: 'Symbol' })
+  await expect(panel).toContainText('is not indexed, so code navigation has nothing to show here')
+  expect(await violations()).toEqual([])
+})

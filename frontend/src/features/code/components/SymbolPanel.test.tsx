@@ -1,0 +1,325 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  CODE_MOCK_SHA,
+  CODE_MOCK_UNINDEXED_SHA,
+  DAO_PATH,
+  EMPTY_REASONS,
+  JDBI_PATH,
+  RESOLVER_PATH,
+  SERVICE_PATH,
+  SYMBOLS,
+  TEST_PATH,
+  codeHandlers,
+  codeMockFile,
+} from '../../../mocks/code'
+import { renderWithQueries } from '../../diff/testing'
+import type { CodePosition } from '../types'
+import { SymbolPanel, type PanelFocus } from './SymbolPanel'
+
+const server = setupServer(...codeHandlers)
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+afterEach(() => server.resetHandlers())
+afterAll(() => server.close())
+
+function at(path: string, line: number, name: string, sha = CODE_MOCK_SHA): CodePosition {
+  const index = codeMockFile(path)[line - 1].indexOf(name)
+  if (index < 0) throw new Error(`${name} not on ${path}:${line}`)
+  return { sha, path, line, column: index + 2 }
+}
+
+function renderPanel(target: CodePosition | undefined, focus?: PanelFocus) {
+  const onNavigate = vi.fn()
+  const view = renderWithQueries(
+    <SymbolPanel target={target} focus={focus} onNavigate={onNavigate} />,
+  )
+  return { ...view, onNavigate }
+}
+
+const section = (name: string) =>
+  screen.getByText(name, { selector: 'summary' }).closest('details') as HTMLElement
+
+describe('SymbolPanel', () => {
+  it('asks for a click when it has no position', () => {
+    renderPanel(undefined)
+    expect(screen.getByText('Click a name in the code to see its symbol here.')).toBeTruthy()
+  })
+
+  it('shows the signature, and hostile Javadoc as text', async () => {
+    const { container } = renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    expect(await screen.findByText('ExperimentService.findById(long, long)')).toBeTruthy()
+    expect(container.querySelector('.code-signature')?.textContent).toBe(
+      'public Experiment findById(long orgId, long id)',
+    )
+    const javadoc = container.querySelector('.code-javadoc')!
+    expect(javadoc.textContent).toContain('<img src=x onerror="window.__codeXss=true">')
+    expect(javadoc.textContent).toContain('<b>Never</b>')
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('lists callers with their entry points, and tests apart', async () => {
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    const callers = await waitFor(() => {
+      const list = section('Callers').querySelectorAll('.code-site')
+      expect(list).toHaveLength(2)
+      return section('Callers')
+    })
+    expect(within(callers).getByText('ExperimentResolver.experiment(long, long)')).toBeTruthy()
+    expect(within(callers).getByText('GraphQL query experiment')).toBeTruthy()
+    expect(within(callers).getByText('ExperimentServiceTest.findsById()')).toBeTruthy()
+    const tests = section('Tests')
+    await waitFor(() =>
+      expect(within(tests).getByText('Test ExperimentServiceTest#findsById')).toBeTruthy(),
+    )
+    // The GraphQL path is an entry point, not a test
+    expect(within(tests).queryByText('GraphQL query experiment')).toBeNull()
+  })
+
+  it('navigates to a call site when a caller is clicked', async () => {
+    const { onNavigate } = renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    const caller = await screen.findByText('ExperimentResolver.experiment(long, long)')
+    fireEvent.click(caller)
+    expect(onNavigate).toHaveBeenCalledWith({
+      sha: CODE_MOCK_SHA,
+      path: RESOLVER_PATH,
+      line: 14,
+      label: 'ExperimentResolver.experiment(long, long)',
+    })
+  })
+
+  it('marks a dispatch caller with "via" and lists overrides', async () => {
+    renderPanel(at(JDBI_PATH, 5, 'load'))
+    const callers = await waitFor(() => {
+      expect(section('Callers').querySelector('.code-site')).not.toBeNull()
+      return section('Callers')
+    })
+    const row = callers.querySelector(`[data-symbol="${SYMBOLS.findById}"]`)!
+    expect(row.classList).toContain('code-confidence-dispatch')
+    expect(within(row as HTMLElement).getByText('via ExperimentDao.load(long, long)')).toBeTruthy()
+    const overrides = section('Overrides')
+    await waitFor(() =>
+      expect(within(overrides).getByText('ExperimentDao.load(long, long)')).toBeTruthy(),
+    )
+  })
+
+  it('marks a name-only caller', async () => {
+    renderPanel(at(SERVICE_PATH, 19, 'save'))
+    const row = await waitFor(() => {
+      const found = section('Callers').querySelector(`[data-symbol="${SYMBOLS.resolverMutation}"]`)
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(row.classList).toContain('code-confidence-name')
+    expect(within(row).getByText('name match')).toBeTruthy()
+  })
+
+  it('says "no callers found" with the reasons, never dead code', async () => {
+    renderPanel(at(SERVICE_PATH, 24, 'purgeArchived'))
+    const callers = await waitFor(() => {
+      expect(within(section('Callers')).getByText('No callers found.')).toBeTruthy()
+      return section('Callers')
+    })
+    const reasons = within(callers).getByRole('list', { name: 'Possible reasons' })
+    expect(
+      within(reasons)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(EMPTY_REASONS)
+  })
+
+  it('falls back to its own reasons when the app sent none', async () => {
+    server.use(
+      http.get('/api/code/:sha/callers', () =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'READY' },
+          symbol: SYMBOLS.purgeArchived,
+          sites: [],
+          truncated: false,
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 24, 'purgeArchived'))
+    await waitFor(() =>
+      expect(within(section('Callers')).getByText(/Not proof of dead code/)).toBeTruthy(),
+    )
+  })
+
+  it('says when the list was cut at a limit', async () => {
+    renderPanel(at(DAO_PATH, 7, 'save'))
+    await waitFor(() =>
+      expect(
+        within(section('Callers')).getByText(
+          'More callers exist than are listed: the search stopped at a limit.',
+        ),
+      ).toBeTruthy(),
+    )
+  })
+
+  it('says when the index has no declaration, and when a symbol is cross-cutting', async () => {
+    server.use(
+      http.get('/api/code/:sha/callers', () =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'READY' },
+          symbol: SYMBOLS.findById,
+          sites: [
+            {
+              caller: SYMBOLS.resolverQuery,
+              callee: SYMBOLS.findById,
+              path: RESOLVER_PATH,
+              line: 14,
+              kind: 'CALL',
+              confidence: 'RESOLVED',
+              depth: 1,
+            },
+          ],
+          truncated: false,
+          declared: false,
+          crossCutting: { wraps: 42, kind: 'GraphQL wrapper' },
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    await waitFor(() =>
+      expect(
+        within(section('Callers')).getByText(/has no declaration of this symbol/),
+      ).toBeTruthy(),
+    )
+    expect(
+      within(section('Callers')).getByText(/wraps 42 entry points \(GraphQL wrapper\)/),
+    ).toBeTruthy()
+  })
+
+  it('says plainly when the commit is not indexed, with no lists', async () => {
+    renderPanel(at(SERVICE_PATH, 16, 'load', CODE_MOCK_UNINDEXED_SHA))
+    expect(await screen.findByText(/is not indexed, so code navigation has nothing/)).toBeTruthy()
+    expect(screen.queryByText('Callers')).toBeNull()
+  })
+
+  it('says not indexed in a list whose own answer is not ready, not "no callers"', async () => {
+    server.use(
+      http.get('/api/code/:sha/callers', () =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'INDEXING' },
+          symbol: SYMBOLS.findById,
+          sites: [],
+          truncated: false,
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    await waitFor(() =>
+      expect(within(section('Callers')).getByText(/is being indexed/)).toBeTruthy(),
+    )
+    expect(within(section('Callers')).queryByText('No callers found.')).toBeNull()
+  })
+
+  it('shows a partial index on the symbol', async () => {
+    server.use(
+      http.get('/api/code/:sha/definition', () =>
+        HttpResponse.json({
+          index: { commit: CODE_MOCK_SHA, state: 'READY', resolutionRate: 0.8 },
+          symbol: {
+            id: SYMBOLS.purgeArchived,
+            kind: 'METHOD',
+            name: 'purgeArchived',
+            signature: 'public void purgeArchived()',
+            path: SERVICE_PATH,
+            lines: { start: 24, end: 25 },
+          },
+        }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 24, 'purgeArchived'))
+    expect(
+      (await screen.findAllByText(/Partial index: 80.0% of call sites resolved/)).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('says there is no indexed symbol at a blank spot', async () => {
+    renderPanel(at(SERVICE_PATH, 3, 'Loads'))
+    expect(await screen.findByText(/No indexed symbol here/)).toBeTruthy()
+  })
+
+  it('says the index does not know a symbol on a 404', async () => {
+    server.use(http.get('/api/code/:sha/callers', () => new HttpResponse(null, { status: 404 })))
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    await waitFor(() =>
+      expect(
+        within(section('Callers')).getByText(
+          'The index does not know this symbol at this commit, so it has no callers.',
+        ),
+      ).toBeTruthy(),
+    )
+  })
+
+  it('opens the focused section, and loads it only then', async () => {
+    let asked = 0
+    server.use(
+      http.get('/api/code/:sha/references', () => {
+        asked++
+        return undefined
+      }),
+    )
+    const target = at(SERVICE_PATH, 15, 'findById')
+    const view = renderPanel(target)
+    await screen.findByText('ExperimentService.findById(long, long)')
+    expect(section('References').hasAttribute('open')).toBe(false)
+    expect(asked).toBe(0)
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <SymbolPanel
+          target={target}
+          focus={{ section: 'references', nonce: 1 }}
+          onNavigate={view.onNavigate}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(section('References').hasAttribute('open')).toBe(true))
+    await waitFor(() => expect(within(section('References')).getAllByRole('button').length).toBe(2))
+    expect(asked).toBeGreaterThan(0)
+    expect(
+      within(section('References')).getByText('ExperimentServiceTest.findsById()'),
+    ).toBeTruthy()
+  })
+
+  it('traces entry points with their steps', async () => {
+    renderPanel(at(DAO_PATH, 5, 'load'), { section: 'entryPaths', nonce: 1 })
+    const paths = await waitFor(() => {
+      expect(within(section('Entry points')).getByText('GraphQL query experiment')).toBeTruthy()
+      return section('Entry points')
+    })
+    const steps = within(paths)
+      .getAllByRole('listitem')
+      .filter((li) => li.closest('ol'))
+    expect(steps.map((li) => li.getAttribute('data-symbol'))).toEqual([
+      SYMBOLS.resolverQuery,
+      SYMBOLS.findById,
+    ])
+  })
+
+  it('shows the call hierarchy one level at a time', async () => {
+    const { onNavigate } = renderPanel(at(DAO_PATH, 5, 'load'), { section: 'hierarchy', nonce: 1 })
+    const hierarchy = await waitFor(() => {
+      expect(
+        within(section('Call hierarchy')).getByText('ExperimentService.findById(long, long)'),
+      ).toBeTruthy()
+      return section('Call hierarchy')
+    })
+    fireEvent.click(
+      within(hierarchy).getByRole('button', {
+        name: 'Expand ExperimentService.findById(long, long)',
+      }),
+    )
+    await waitFor(() =>
+      expect(within(hierarchy).getByText('ExperimentServiceTest.findsById()')).toBeTruthy(),
+    )
+    fireEvent.click(within(hierarchy).getByText('ExperimentServiceTest.findsById()'))
+    expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ path: TEST_PATH, line: 8 }))
+    fireEvent.click(within(hierarchy).getByRole('button', { name: 'Callees' }))
+    await waitFor(() => expect(within(hierarchy).getByText('No callees found.')).toBeTruthy())
+  })
+})

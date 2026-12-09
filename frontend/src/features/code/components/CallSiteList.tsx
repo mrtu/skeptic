@@ -1,0 +1,157 @@
+import { CodeError } from '../api'
+import { fileName } from '../location'
+import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
+import type { TrailEntry } from '../trail'
+import type { CallSite, CallSites } from '../types'
+import { IndexNotice, notReady } from './IndexNotice'
+
+export type Navigate = (location: TrailEntry) => void
+
+/** Why an empty search is not dead code, when the app sent no reasons of its own (DESIGN §9.4). */
+export const FALLBACK_REASONS = [
+  'Not proof of dead code: the index sees only calls written in Java source at this commit.',
+  'Reflection, Spring or framework wiring and unresolved types all call code without a call edge.',
+]
+
+/** One call site: who calls whom, where, how sure the index is, and the "via" mark of a dispatch call. */
+export function CallSiteRow({
+  sha,
+  site,
+  other,
+  onNavigate,
+}: {
+  sha: string
+  site: CallSite
+  other: 'caller' | 'callee'
+  onNavigate: Navigate
+}) {
+  const symbol = site[other]
+  const via = viaLabel(site)
+  const entry = site.callerEntryPoint
+  return (
+    <li
+      className={`code-site code-confidence-${site.confidence.toLowerCase()}`}
+      data-symbol={symbol}
+    >
+      <button
+        type="button"
+        className="code-site-link"
+        title={`${symbol}\n${site.path}:${site.line}`}
+        onClick={() =>
+          onNavigate({ sha, path: site.path, line: site.line, label: shortSymbol(symbol) })
+        }
+      >
+        <span className="code-site-name">{shortSymbol(symbol)}</span>
+        <span className="code-site-where">
+          {fileName(site.path)}:{site.line}
+        </span>
+      </button>
+      {via && (
+        <span className="code-via" title={confidenceLabel(site.confidence)}>
+          {via}
+        </span>
+      )}
+      {site.confidence === 'NAME' && (
+        <span className="code-name-match" title={confidenceLabel(site.confidence)}>
+          name match
+        </span>
+      )}
+      {other === 'caller' && entry && (
+        <span className="code-entry-badge" title={entry.displayName}>
+          {entry.displayName}
+        </span>
+      )}
+      {site.depth > 1 && <span className="code-depth">{site.depth} hops</span>}
+    </li>
+  )
+}
+
+/** A failed read, said plainly. A 404 is the index not knowing the symbol, not a broken app. */
+export function CodeErrorNotice({ error, what }: { error: Error; what: string }) {
+  if (error instanceof CodeError && error.status === 404) {
+    return (
+      <p className="code-empty" role="status">
+        The index does not know this symbol at this commit, so it has no {what}.
+      </p>
+    )
+  }
+  return (
+    <p className="code-error" role="alert">
+      {error.message}
+    </p>
+  )
+}
+
+/** Why an empty list is not an answer that the code is unused. */
+export function EmptyReasons({ reasons }: { reasons: string[] | undefined }) {
+  const list = reasons && reasons.length > 0 ? reasons : FALLBACK_REASONS
+  return (
+    <ul className="code-empty-reasons" aria-label="Possible reasons">
+      {list.map((reason, i) => (
+        <li key={i}>{reason}</li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * Callers or callees as the app answered them, with every state said plainly: not indexed, nothing found and
+ * why, a list cut at a limit, an undeclared symbol and a cross-cutting one.
+ */
+export function CallSiteList({
+  sha,
+  result,
+  direction,
+  onNavigate,
+}: {
+  sha: string
+  result: CallSites
+  direction: 'callers' | 'callees'
+  onNavigate: Navigate
+}) {
+  if (notReady(result.index)) return <IndexNotice index={result.index} />
+  const other = direction === 'callers' ? 'caller' : 'callee'
+  return (
+    <div className="code-sites">
+      <IndexNotice index={result.index} />
+      {result.declared === false && (
+        <p className="code-note">
+          The index has no declaration of this symbol (a JDK, library or unresolved one), so only
+          calls written in the indexed sources are listed.
+        </p>
+      )}
+      {result.crossCutting && (
+        <p className="code-note">
+          Cross-cutting: this symbol wraps {result.crossCutting.wraps ?? 'many'} entry points
+          {result.crossCutting.kind ? ` (${result.crossCutting.kind})` : ''}, so they are not traced
+          one by one.
+        </p>
+      )}
+      {result.sites.length === 0 ? (
+        <>
+          <p className="code-empty" role="status">
+            No {direction} found.
+          </p>
+          {direction === 'callers' && <EmptyReasons reasons={result.emptyReasons} />}
+        </>
+      ) : (
+        <ul className="code-site-list">
+          {result.sites.map((site, i) => (
+            <CallSiteRow
+              key={`${site[other]}:${site.path}:${site.line}:${i}`}
+              sha={sha}
+              site={site}
+              other={other}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </ul>
+      )}
+      {result.truncated && (
+        <p className="code-truncated" role="status">
+          More {direction} exist than are listed: the search stopped at a limit.
+        </p>
+      )}
+    </div>
+  )
+}
