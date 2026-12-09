@@ -6,6 +6,9 @@ module: app
 owns:
   - "modules/app/src/*/java/dev/joao/skeptic/app/api/code/**"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/CodeWiring.java"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/McpWiring.java"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/ReviewWiring.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/**"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/code/**"
   - "modules/app/src/test/resources/api/**"
   - "contracts/openapi.yaml"
@@ -20,6 +23,8 @@ status: ready
 **Consumes (do not edit):** `core.code`, `graph`, `index`. APP-3's `CodeController` is merged: extend it in your package, keeping its pinned-commit and path checks for every new endpoint.
 
 **Deliver:** the `/api/code/{sha}/definition`, `hover`, `references`, `callers`, `callees`, `overrides`, `entry-paths`, `graph-diff` endpoints per the contract, with the index status on every answer (not indexed, indexing, failed, ready), truncation flags, confidence and "via" marks, and the "no callers found" reasons. `CodeWiring` builds `SqliteCodeFacts` and `GraphCodeIntel` beans for the app. Contract additions for what the contract lacks (index status, truncation).
+
+- Register MCP-3's navigation tools in `McpWiring.tools(...)` with `NavTools.register(...)`, using your `CodeIntel` and `CodeFacts` beans and a `CompileErrorSource` over the index store, flag off for `plan`, `unit` and `overlay`. Update `ReviewWiring.serverTools` so the start-up check expects the nine new tools.
 
 **Acceptance:** OpenAPI contract test for every endpoint, a refusal test for a commit no synced PR pinned, not-indexed and truncated cases, coverage lists updated.
 
