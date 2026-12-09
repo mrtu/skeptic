@@ -236,7 +236,7 @@
       "name": "compile_errors",
       "kind": "read",
       "feature": "impact",
-      "description": "Compile errors at head that are not at the merge-base, from the index. Pass a path to get errors in one file only, or omit to get all new errors.",
+      "description": "Compile errors at head that are not at the merge-base, from the index. An error is matched by file and message, so moved code does not make an old error new. Pass a path to get errors in one file only, or omit to get all new errors. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -245,6 +245,9 @@
             "type": "string",
             "description": "Repository-relative path. Omit to get all new compile errors."
           }
+        },
+        "validation": {
+          "path": {"maxLength": 1024}
         }
       },
       "outputSchema": {
@@ -264,7 +267,12 @@
                 "kind": {"type": "string"}
               }
             }
-          }
+          },
+          "base": {"type": "string"},
+          "head": {"type": "string"},
+          "path": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -272,7 +280,7 @@
       "name": "tests_for",
       "kind": "read",
       "feature": "impact",
-      "description": "Tests that reference a path or symbol, from the index, or by name pattern when no index exists. Returns test methods with their containing classes.",
+      "description": "Test methods at head that reference a path or symbol, directly or through calls up to 4 deep, from the index. When head has no usable index, test classes are matched by file name instead: byName is true and testMethod is *.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -287,7 +295,9 @@
           }
         },
         "validation": {
-          "oneOf": ["path", "symbol"]
+          "oneOf": ["path", "symbol"],
+          "path": {"maxLength": 1024},
+          "symbol": {"maxLength": 2048}
         }
       },
       "outputSchema": {
@@ -304,10 +314,16 @@
                 "testMethod": {"type": "string"},
                 "path": {"type": "string"},
                 "line": {"type": "integer", "minimum": 1},
-                "referenceKind": {"type": "string"}
+                "referenceKind": {"type": "string"},
+                "depth": {"type": "integer", "minimum": 1}
               }
             }
-          }
+          },
+          "byName": {"type": "boolean"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -511,7 +527,7 @@
       "name": "symbol",
       "kind": "read",
       "feature": "navigation",
-      "description": "Find symbols by name or id at head. Returns id, signature, Javadoc and location.",
+      "description": "Find Java symbols whose simple name or id contains the query, at the review's head, or its merge-base with side BASE. Returns id, kind, signature, Javadoc and location. truncated means more symbols match. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -522,16 +538,16 @@
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           },
           "limit": {
             "type": "integer",
-            "description": "Maximum results (1-50)"
+            "description": "Maximum results (1-50). Default 20"
           }
         },
         "required": ["query"],
         "validation": {
-          "query": {"minLength": 2},
+          "query": {"minLength": 2, "maxLength": 512},
           "side": {"allowedValues": ["BASE", "HEAD"]},
           "limit": {"minimum": 1, "maximum": 50}
         }
@@ -554,7 +570,11 @@
                 "kind": {"type": "string"}
               }
             }
-          }
+          },
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -562,7 +582,7 @@
       "name": "definition",
       "kind": "read",
       "feature": "navigation",
-      "description": "The declaration of the symbol at a position.",
+      "description": "The declaration of the symbol used or declared at a position. A use of a JDK, library or unresolved symbol returns its id and a note, without a location. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -581,14 +601,15 @@
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           }
         },
         "required": ["path", "line", "col"],
         "validation": {
           "line": {"minimum": 1},
           "col": {"minimum": 1},
-          "side": {"allowedValues": ["BASE", "HEAD"]}
+          "side": {"allowedValues": ["BASE", "HEAD"]},
+          "path": {"maxLength": 1024}
         }
       },
       "outputSchema": {
@@ -598,7 +619,12 @@
           "signature": {"type": "string"},
           "path": {"type": "string"},
           "line": {"type": "integer", "minimum": 1},
-          "javadoc": {"type": "string"}
+          "javadoc": {"type": "string"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "kind": {"type": "string"},
+          "confidence": {"type": "string"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -606,26 +632,27 @@
       "name": "callers",
       "kind": "read",
       "feature": "navigation",
-      "description": "Callers breadth first up to depth, stopping at entry points. Dispatch edges are marked via the interface method.",
+      "description": "Callers breadth first up to depth, stopping at entry points. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. An empty list comes with emptyReasons: no callers found is never proof of dead code. truncated means more callers exist. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "symbol": {
             "type": "string",
-            "description": "Symbol id, fqn#method(paramErasures)"
+            "description": "Symbol id, fqn#method(paramErasures), as the symbol tool returns it"
           },
           "depth": {
             "type": "integer",
-            "description": "Maximum depth (1-8)"
+            "description": "Maximum depth (1-8). Default 3"
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           }
         },
         "required": ["symbol"],
         "validation": {
+          "symbol": {"maxLength": 2048},
           "depth": {"minimum": 1, "maximum": 8},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
@@ -647,14 +674,20 @@
                 "kind": {"type": "string"},
                 "confidence": {"type": "string"},
                 "via": {"type": "string"},
-                "depth": {"type": "integer"}
+                "depth": {"type": "integer"},
+                "note": {"type": "string"}
               }
             }
           },
           "emptyReasons": {
             "type": "array",
             "items": {"type": "string"}
-          }
+          },
+          "symbol": {"type": "string"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -662,22 +695,23 @@
       "name": "callees",
       "kind": "read",
       "feature": "navigation",
-      "description": "Direct callees, including method references.",
+      "description": "Direct callees in source order, including method references. Every site has its confidence (resolved, dispatch through the via method, or name: matched by name only) and a note when it is not resolved. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "symbol": {
             "type": "string",
-            "description": "Symbol id, fqn#method(paramErasures)"
+            "description": "Symbol id, fqn#method(paramErasures), as the symbol tool returns it"
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           }
         },
         "required": ["symbol"],
         "validation": {
+          "symbol": {"maxLength": 2048},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
       },
@@ -698,10 +732,16 @@
                 "kind": {"type": "string"},
                 "confidence": {"type": "string"},
                 "via": {"type": "string"},
-                "depth": {"type": "integer"}
+                "depth": {"type": "integer"},
+                "note": {"type": "string"}
               }
             }
-          }
+          },
+          "symbol": {"type": "string"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -709,22 +749,23 @@
       "name": "overrides",
       "kind": "read",
       "feature": "navigation",
-      "description": "Methods the symbol overrides and every override of it.",
+      "description": "overridden lists the methods the symbol overrides, nearest first, library methods included. overrides lists every indexed override of it, transitively. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "symbol": {
             "type": "string",
-            "description": "Symbol id, fqn#method(paramErasures)"
+            "description": "Symbol id, fqn#method(paramErasures), as the symbol tool returns it"
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           }
         },
         "required": ["symbol"],
         "validation": {
+          "symbol": {"maxLength": 2048},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
       },
@@ -739,7 +780,12 @@
           "overrides": {
             "type": "array",
             "items": {"type": "string"}
-          }
+          },
+          "symbol": {"type": "string"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -747,26 +793,27 @@
       "name": "paths_to_entry_points",
       "kind": "read",
       "feature": "navigation",
-      "description": "One shortest call path per entry point that reaches the symbol.",
+      "description": "One shortest call path per entry point that reaches the symbol. Steps run from the entry point down: symbol calls `calls` at path:line, with confidence and via marks. An empty list comes with emptyReasons. truncated means more entry points may reach it. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "symbol": {
             "type": "string",
-            "description": "Symbol id, fqn#method(paramErasures)"
+            "description": "Symbol id, fqn#method(paramErasures), as the symbol tool returns it"
           },
           "maxDepth": {
             "type": "integer",
-            "description": "Maximum path depth (1-12)"
+            "description": "Maximum path depth (1-12). Default 8"
           },
           "side": {
             "type": "string",
-            "description": "BASE or HEAD"
+            "description": "BASE (the merge-base) or HEAD. Default HEAD"
           }
         },
         "required": ["symbol"],
         "validation": {
+          "symbol": {"maxLength": 2048},
           "maxDepth": {"minimum": 1, "maximum": 12},
           "side": {"allowedValues": ["BASE", "HEAD"]}
         }
@@ -790,13 +837,30 @@
                     "properties": {
                       "symbol": {"type": "string"},
                       "path": {"type": "string"},
-                      "line": {"type": "integer", "minimum": 1}
+                      "line": {"type": "integer", "minimum": 1},
+                      "calls": {"type": "string"},
+                      "kind": {"type": "string"},
+                      "confidence": {"type": "string"},
+                      "via": {"type": "string"},
+                      "note": {"type": "string"}
                     }
                   }
-                }
+                },
+                "entrySymbol": {"type": "string"},
+                "entryKind": {"type": "string"},
+                "crossCutting": {"type": "boolean"}
               }
             }
-          }
+          },
+          "emptyReasons": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "symbol": {"type": "string"},
+          "side": {"type": "string"},
+          "commit": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
@@ -804,7 +868,7 @@
       "name": "call_graph_diff",
       "kind": "read",
       "feature": "impact",
-      "description": "Call graph edges added and removed between merge-base and head, optionally for one symbol.",
+      "description": "Call graph edges added and removed between the review's merge-base and head, optionally from or to one symbol. truncated means the lists are incomplete: pass a symbol to narrow the diff. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -813,6 +877,9 @@
             "type": "string",
             "description": "Symbol id, fqn#method(paramErasures). Omit to get all edges changed."
           }
+        },
+        "validation": {
+          "symbol": {"maxLength": 2048}
         }
       },
       "outputSchema": {
@@ -842,7 +909,12 @@
                 "kind": {"type": "string"}
               }
             }
-          }
+          },
+          "symbol": {"type": "string"},
+          "base": {"type": "string"},
+          "head": {"type": "string"},
+          "truncated": {"type": "boolean"},
+          "note": {"type": "string"}
         }
       }
     },
