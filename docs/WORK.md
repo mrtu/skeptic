@@ -107,7 +107,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
 | THR-6 | THR | yes | todo |  | Frontend: finding detail, thread, composer, proposal cards |
 | THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
-| THR-8 | THR | yes | todo |  | Whole-file restore from export backups (if wanted) |
+| THR-8 | THR | yes | deferred |  | Whole-file restore from export backups (if wanted) |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | done | 87d9934 |  |
 | UX-3 | UX | yes | done | fa1f755 |  |

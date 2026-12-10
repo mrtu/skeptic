@@ -17,7 +17,7 @@ owns:
   - "frontend/e2e/restore*.spec.ts"
   - "fixtures/workflows/**"
 sec: true
-status: todo
+status: deferred
 ---
 
 **Goal:** restore a PR's review file to an earlier version from the backups Skeptic already keeps (`docs/design/finding-threads.md` §5.2), as a new event, never by rewriting history. Only if the user answers yes to Q6. It replaces the review file, so it is security-sensitive.

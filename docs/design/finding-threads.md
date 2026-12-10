@@ -295,3 +295,11 @@ Additive, in one commit with fakes and mocks, so THR-1 and THR-3 can start in pa
 - **Q7.** PR-level and line-level threads (`ask` on a line or symbol) next, or not at all?
 - **Q8.** Accepting a stale proposal: allowed after a confirmation that shows what changed (recommended), or refused until the agent is asked again?
 - **Q9.** "Send" asks the agent every time, with "Note" to post without asking (recommended), or the reverse?
+
+## Decisions (user, 2026-12-10)
+
+- **Lane:** replies run in their own AI lane, in parallel with a running review. Both count against the PR head's cap.
+- **Model and budget:** the review's model (`claude-opus-5-5`) at medium effort, at most 2 USD per reply (not the 1 USD low-effort default of DESIGN's `ask`).
+- **Re-reviews:** do not read threads or rejected proposals. Only accepted decisions reach a re-review, through the review file.
+- **Whole-file restore (THR-8):** later, only if per-finding rollback proves not enough.
+- **Defaults taken without asking:** reuse `JobType.ASK` (target FINDING), reopen with the same id when the linter accepts it, else a new id, a stale proposal can be accepted after a confirmation, "Send" asks the agent and "Note" posts without asking. PR-level and line-level threads come later.
