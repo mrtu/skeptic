@@ -305,7 +305,7 @@ class OverlayReaderTest {
                             if (method.getName().equals("resolve") && !fetched.get()) {
                                 return Optional.empty();
                             }
-                            return method.invoke(fixture.git, args);
+                            return method.invoke(fixture.objects, args);
                         });
         OverlayReader reader = new OverlayReader(fixture.checkout, git, fixture.facts, fixture.clock);
         assertThat(reader.overlayCommit()).isEmpty();
@@ -516,9 +516,7 @@ class OverlayReaderTest {
                 .isEqualTo(1);
         assertThat(reader.status().errors())
                 .extracting(OverlayStatus.LoadError::message)
-                .contains(
-                        "module escape has no usable scope path and is ignored",
-                        "module absolute has no usable scope path and is ignored");
+                .contains("2 modules without a usable scope path are ignored: escape, absolute");
     }
 
     @Test

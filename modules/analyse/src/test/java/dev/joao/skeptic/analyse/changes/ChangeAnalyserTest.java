@@ -122,15 +122,15 @@ class ChangeAnalyserTest {
     }
 
     @Test
-    void anAnnotationArgumentChangeFallsBackToBody() {
+    void anAnnotationArgumentChangeIsAnnotations() {
         Scenario s = Scenario.of(
                 Map.of(FOO, src("class Foo {", "  @Timed(name = \"a(\")", "  int bar(int x) { return x; }", "}")),
                 Map.of(FOO, src("class Foo {", "  @Timed(name = \"b(\")", "  int bar(int x) { return x; }", "}")));
         s.base().type("a.Foo", FOO, 1, 4).method(BAR, 2, 3, "int bar(int x)", "Timed");
         s.head().type("a.Foo", FOO, 1, 4).method(BAR, 2, 3, "int bar(int x)", "Timed");
 
-        // The annotation's arguments changed: neither body nor signature, so the textual fallback says BODY
-        assertThat(only(s.analyse()).kinds()).containsExactly(ChangeKind.BODY);
+        // The annotation's arguments changed, compared as normalised annotation text
+        assertThat(only(s.analyse()).kinds()).containsExactly(ChangeKind.ANNOTATIONS);
     }
 
     @Test

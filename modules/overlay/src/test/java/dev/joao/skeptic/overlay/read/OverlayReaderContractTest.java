@@ -26,7 +26,7 @@ class OverlayReaderContractTest extends OverlayQueryContract {
 
     @Override
     protected OverlayQuery noOverlay() {
-        return new OverlayReader(tempDir.resolve("no-such-checkout"), fixture.git, fixture.facts, fixture.clock);
+        return new OverlayReader(tempDir.resolve("no-such-checkout"), fixture.objects, fixture.facts, fixture.clock);
     }
 
     @Override

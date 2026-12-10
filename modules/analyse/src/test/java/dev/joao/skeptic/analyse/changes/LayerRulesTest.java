@@ -315,6 +315,66 @@ class LayerRulesTest {
     }
 
     @Test
+    void aTestNameCountsUnlessTheIndexSaysTheFileHoldsNoTest() {
+        RepoPath ab = RepoPath.of("polymon/stats/ABTest.java");
+        assertThat(RULES.layer(ab).name()).isEqualTo("tests");
+        assertThat(RULES.layer(ab, java.util.Optional.empty()).name()).isEqualTo("tests");
+        assertThat(RULES.layer(ab, java.util.Optional.of(true)).name()).isEqualTo("tests");
+        assertThat(RULES.layer(ab, java.util.Optional.of(false)).name()).isEqualTo("other");
+        // A test directory says so whatever the index finds
+        assertThat(RULES.layer(RepoPath.of("polymon/src/test/java/a/Fixture.java"), java.util.Optional.of(false))
+                        .name())
+                .isEqualTo("tests");
+        assertThat(RULES.layer(RepoPath.of("polymon/services/ABTest.java"), java.util.Optional.of(false))
+                        .name())
+                .isEqualTo("services");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "polymon/docs/DocsHandler.java, other",
+        "firewatch/src/docs/Viewer.tsx, frontend",
+        "polymon/docs/guide.txt, docs",
+        "firewatch/src/migrations/cacheV2.ts, frontend",
+        "firewatch/src/migration/state.js, frontend",
+        "opal/migrations/V2__x.sql, migrations",
+        "polymon/db/migrations/Mig.java, migrations"
+    })
+    void codeUnderDocsAndFrontendMigrationsKeepTheirOwnLayer(String path, String expected) {
+        assertThat(layer(path)).isEqualTo(expected);
+    }
+
+    @Test
+    void exceptAndTestNamePathsAreRead() {
+        LayerRules rules = LayerRules.parse("""
+                {"layers": [{"name": "t", "weight": 0.5, "testOnly": true, "paths": ["**/test/**"],
+                             "testNamePaths": ["*Check.java"], "except": ["**/test/data/**"]}],
+                 "fallback": {"name": "x", "weight": 1}, "references": []}
+                """);
+
+        assertThat(rules.layer(RepoPath.of("a/FooCheck.java")).name()).isEqualTo("t");
+        assertThat(rules.layer(RepoPath.of("a/FooCheck.java"), java.util.Optional.of(false))
+                        .name())
+                .isEqualTo("x");
+        assertThat(rules.layer(RepoPath.of("a/test/data/Foo.java")).name()).isEqualTo("x");
+        assertThat(rules.layer(RepoPath.of("a/test/Foo.java")).name()).isEqualTo("t");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"layers\": [{\"name\": \"a\", \"weight\": 1, \"paths\": [\"*\"], \"testNamePaths\": [\"*T.java\"]}],"
+                        + " \"fallback\": {\"name\": \"x\", \"weight\": 1}, \"references\": []}",
+                "{\"layers\": [{\"name\": \"a\", \"weight\": 1, \"paths\": [\"*\"], \"except\": \"*.java\"}],"
+                        + " \"fallback\": {\"name\": \"x\", \"weight\": 1}, \"references\": []}",
+                "{\"layers\": [{\"name\": \"a\", \"weight\": 1, \"paths\": [\"*\"], \"except\": [3]}],"
+                        + " \"fallback\": {\"name\": \"x\", \"weight\": 1}, \"references\": []}"
+            })
+    void badExceptOrTestNamePathsAreRefused(String json) {
+        assertThatThrownBy(() -> LayerRules.parse(json)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void flagsAreRead() {
         LayerRules rules = LayerRules.parse("""
                 {"layers": [{"name": "t", "weight": 0.5, "testOnly": true, "paths": ["*Test.java"]},

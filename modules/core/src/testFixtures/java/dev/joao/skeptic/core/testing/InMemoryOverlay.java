@@ -65,10 +65,12 @@ public final class InMemoryOverlay implements OverlayQuery {
                 .toList();
     }
 
+    /** The module's notes but contract and logic, which stay per symbol as the reader keeps them. */
     @Override
     public List<OverlayNote> forModule(String module, CommitSha viewed) {
         return notes.stream()
                 .filter(n -> n.module().equals(module))
+                .filter(n -> !n.kind().equals("contract") && !n.kind().equals("logic"))
                 .map(n -> at(n, viewed))
                 .toList();
     }

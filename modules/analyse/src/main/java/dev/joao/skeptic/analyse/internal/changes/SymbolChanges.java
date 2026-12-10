@@ -3,9 +3,10 @@ package dev.joao.skeptic.analyse.internal.changes;
 import dev.joao.skeptic.analyse.changes.ChangeKind;
 import dev.joao.skeptic.analyse.changes.ChangedSymbol;
 import dev.joao.skeptic.analyse.changes.FileHunk;
-import dev.joao.skeptic.analyse.changes.LayerRules;
+import dev.joao.skeptic.analyse.changes.Layer;
 import dev.joao.skeptic.analyse.internal.changes.Declarations.Declaration;
 import dev.joao.skeptic.core.code.SymbolFact;
+import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.git.ChangeType;
 import dev.joao.skeptic.core.git.DiffLine;
 import dev.joao.skeptic.core.git.FileDiff;
@@ -26,7 +27,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Maps the hunks of a diff to the named symbols they touch at each side and classifies each change (DESIGN §6.3).
@@ -38,39 +42,58 @@ final class SymbolChanges {
             .thenComparingInt(s -> s.location().lines().start())
             .thenComparing(ChangedSymbol::id);
 
-    /** The named symbols one side's hunks touch, by id, each with the hunks that touch it. */
+    /**
+     * The named symbols one side's hunks touch, by id, each with the hunks that touch it. Hunks are known by their
+     * position in the diff, never hashed by content.
+     */
     private static final class Touched {
         private final Map<SymbolId, SymbolFact> facts = new TreeMap<>();
-        private final Map<SymbolId, Set<FileHunk>> hunks = new HashMap<>();
+        private final Map<SymbolId, Set<Integer>> hunks = new HashMap<>();
+        private final Set<SymbolId> outside = new HashSet<>();
 
-        void add(SymbolFact symbol, Optional<FileHunk> hunk) {
+        void add(SymbolFact symbol, Optional<Integer> hunk) {
             facts.putIfAbsent(symbol.id(), symbol);
-            Set<FileHunk> set = hunks.computeIfAbsent(symbol.id(), k -> new HashSet<>());
+            Set<Integer> set = hunks.computeIfAbsent(symbol.id(), k -> new TreeSet<>());
             hunk.ifPresent(set::add);
         }
 
-        Set<FileHunk> hunks(SymbolId id) {
+        Set<Integer> hunks(SymbolId id) {
             return hunks.getOrDefault(id, Set.of());
         }
     }
 
     private final SideFacts base;
     private final SideFacts head;
-    private final LayerRules rules;
-    private final Map<FileHunk, Integer> hunkOrder = new HashMap<>();
+    private final Function<RepoPath, Layer> layers;
+    private final Predicate<RepoPath> symbolsKnown;
+    private final List<FileHunk> hunkList = new ArrayList<>();
+    private final Map<RepoPath, RepoPath> renamed = new HashMap<>();
+    private final Map<SymbolId, SymbolId> movedTypes = new HashMap<>();
     private final Touched baseTouched = new Touched();
     private final Touched headTouched = new Touched();
     private final List<ChangedSymbol> out = new ArrayList<>();
 
-    private SymbolChanges(SideFacts base, SideFacts head, LayerRules rules) {
+    private SymbolChanges(
+            SideFacts base, SideFacts head, Function<RepoPath, Layer> layers, Predicate<RepoPath> symbolsKnown) {
         this.base = base;
         this.head = head;
-        this.rules = rules;
+        this.layers = layers;
+        this.symbolsKnown = symbolsKnown;
     }
 
-    /** The changed symbols of the diff, sorted by file, first line and id. */
-    static List<ChangedSymbol> of(PrDiff diff, SideFacts base, SideFacts head, LayerRules rules) {
-        SymbolChanges changes = new SymbolChanges(base, head, rules);
+    /**
+     * The changed symbols of the diff, sorted by file, first line and id.
+     *
+     * @param layers the layer of a file at either side
+     * @param symbolsKnown false for a diff path whose symbols the index may have skipped: nothing of it is listed
+     */
+    static List<ChangedSymbol> of(
+            PrDiff diff,
+            SideFacts base,
+            SideFacts head,
+            Function<RepoPath, Layer> layers,
+            Predicate<RepoPath> symbolsKnown) {
+        SymbolChanges changes = new SymbolChanges(base, head, layers, symbolsKnown);
         for (FileDiff file : diff.files()) {
             changes.touch(file);
         }
@@ -86,21 +109,35 @@ final class SymbolChanges {
     }
 
     private void touch(FileDiff file) {
-        if (!isJava(file)) {
+        if (!isJava(file) || !symbolsKnown.test(file.path())) {
             return;
         }
+        if (file.change() == ChangeType.RENAMED
+                && file.basePath().isPresent()
+                && file.headPath().isPresent()) {
+            renamed.put(file.basePath().get(), file.headPath().get());
+        }
         for (Hunk hunk : file.hunks()) {
-            FileHunk fileHunk = new FileHunk(file.path(), hunk);
-            hunkOrder.putIfAbsent(fileHunk, hunkOrder.size());
+            int index = hunkList.size();
+            hunkList.add(new FileHunk(file.path(), hunk));
+            Optional<Integer> at = Optional.of(index);
             for (DiffLine line : hunk.lines()) {
                 if (line.kind() == DiffLine.Kind.REMOVED && file.basePath().isPresent()) {
-                    base.file(file.basePath().get())
-                            .ownerAt(line.baseLine().orElseThrow())
-                            .ifPresent(s -> baseTouched.add(s, Optional.of(fileHunk)));
+                    touchLine(
+                            base,
+                            baseTouched,
+                            file.basePath().get(),
+                            line.baseLine().orElseThrow(),
+                            line,
+                            at);
                 } else if (line.kind() == DiffLine.Kind.ADDED && file.headPath().isPresent()) {
-                    head.file(file.headPath().get())
-                            .ownerAt(line.headLine().orElseThrow())
-                            .ifPresent(s -> headTouched.add(s, Optional.of(fileHunk)));
+                    touchLine(
+                            head,
+                            headTouched,
+                            file.headPath().get(),
+                            line.headLine().orElseThrow(),
+                            line,
+                            at);
                 }
             }
         }
@@ -110,6 +147,28 @@ final class SymbolChanges {
         }
         if (file.change() == ChangeType.RENAMED) {
             file.basePath().ifPresent(p -> base.file(p).topLevel().forEach(s -> baseTouched.add(s, Optional.empty())));
+        }
+    }
+
+    /**
+     * Touches every named symbol that owns the line. A line of code outside every declaration (a package or import)
+     * touches the file's top-level types instead, since it can change what their names mean. A blank or comment line
+     * there touches nothing.
+     */
+    private static void touchLine(
+            SideFacts side, Touched touched, RepoPath path, int lineNumber, DiffLine line, Optional<Integer> hunk) {
+        SideFacts.FileSymbols symbols = side.file(path);
+        List<SymbolFact> owners = symbols.ownersAt(lineNumber);
+        if (!owners.isEmpty()) {
+            owners.forEach(s -> touched.add(s, hunk));
+            return;
+        }
+        if (Declarations.normalise(line.text(), false).isEmpty()) {
+            return;
+        }
+        for (SymbolFact type : symbols.topLevel()) {
+            touched.add(type, hunk);
+            touched.outside.add(type.id());
         }
     }
 
@@ -135,7 +194,8 @@ final class SymbolChanges {
         }
         match(unpairedBase, unpairedHead, this::signatureChanged, ChangeKind.SIGNATURE);
         match(unpairedBase, unpairedHead, this::renamed, ChangeKind.RENAMED);
-        match(unpairedBase, unpairedHead, this::moved, ChangeKind.MOVED);
+        match(unpairedBase, unpairedHead, this::movedType, ChangeKind.MOVED);
+        match(unpairedBase, unpairedHead, this::movedMember, ChangeKind.MOVED);
         for (SymbolFact b : unpairedBase.values()) {
             out.add(new ChangedSymbol(
                     Optional.of(b.id()),
@@ -145,7 +205,7 @@ final class SymbolChanges {
                     Optional.of(b.location()),
                     Optional.empty(),
                     hunks(baseTouched.hunks(b.id()), Set.of()),
-                    rules.layer(b.location().path())));
+                    layers.apply(b.location().path())));
         }
         for (SymbolFact h : unpairedHead.values()) {
             out.add(new ChangedSymbol(
@@ -156,13 +216,13 @@ final class SymbolChanges {
                     Optional.empty(),
                     Optional.of(h.location()),
                     hunks(Set.of(), headTouched.hunks(h.id())),
-                    rules.layer(h.location().path())));
+                    layers.apply(h.location().path())));
         }
     }
 
     /**
-     * Pairs each unpaired base symbol, in id order, with the first unpaired head symbol the test accepts, preferring
-     * one that shares a hunk with it.
+     * Pairs each unpaired base symbol, in id order, with the unpaired head symbol the test accepts, preferring one
+     * that shares a hunk with it, then one with an equal body, then the nearest declaration, then the smallest id.
      */
     private void match(
             Map<SymbolId, SymbolFact> unpairedBase,
@@ -174,10 +234,16 @@ final class SymbolChanges {
             Optional<SymbolFact> h = unpairedHead.values().stream()
                     .filter(c -> test.test(b, c))
                     .min(Comparator.comparing((SymbolFact c) -> !shareHunk(b, c))
+                            .thenComparing(c -> !equalBodies(b, c))
+                            .thenComparingInt(c -> Math.abs(c.location().lines().start()
+                                    - b.location().lines().start()))
                             .thenComparing(SymbolFact::id));
             if (h.isPresent()) {
                 it.remove();
                 unpairedHead.remove(h.get().id());
+                if (b.id().isType() && kind == ChangeKind.MOVED) {
+                    movedTypes.put(b.id(), h.get().id());
+                }
                 emit(b, h.get(), EnumSet.of(kind));
             }
         }
@@ -196,25 +262,54 @@ final class SymbolChanges {
                 && shareHunk(b, h);
     }
 
-    /** A method of the same type with the same parameters and an equal body under a new name. */
+    /** A method of the same type with the same parameters and an equal body that says something, under a new name. */
     private boolean renamed(SymbolFact b, SymbolFact h) {
         return b.kind() == h.kind()
                 && b.kind().isCallable()
                 && b.id().typeName().equals(h.id().typeName())
                 && parameters(b.id()).equals(parameters(h.id()))
                 && !memberName(b.id()).equals(memberName(h.id()))
-                && equalBodies(b, h);
+                && equalInformativeBodies(b, h);
     }
 
-    /** The same member under another type, or a type of the same simple name elsewhere, with an equal body. */
-    private boolean moved(SymbolFact b, SymbolFact h) {
-        if (b.kind() != h.kind()) {
+    /**
+     * A type of the same kind and simple name elsewhere: in the file git paired as a rename, or with an equal own body
+     * that says something, or with the same members.
+     */
+    private boolean movedType(SymbolFact b, SymbolFact h) {
+        if (!b.id().isType()
+                || !h.id().isType()
+                || b.kind() != h.kind()
+                || !b.name().equals(h.name())) {
             return false;
         }
-        boolean sameName = b.id().isType()
-                ? b.name().equals(h.name())
-                : b.id().member().equals(h.id().member()) && !b.id().typeName().equals(h.id().typeName());
-        return sameName && equalBodies(b, h);
+        if (h.location().path().equals(renamed.get(b.location().path()))) {
+            return true;
+        }
+        if (equalInformativeBodies(b, h)) {
+            return true;
+        }
+        Set<String> members = base.file(b.location().path()).memberNames(b);
+        return !members.isEmpty()
+                && members.equals(head.file(h.location().path()).memberNames(h));
+    }
+
+    /**
+     * The same member under another type, with an equal body that says something. A constructor moves only with its
+     * type, since every type's constructors share names.
+     */
+    private boolean movedMember(SymbolFact b, SymbolFact h) {
+        if (b.id().isType() || b.kind() != h.kind()) {
+            return false;
+        }
+        if (!b.id().member().equals(h.id().member()) || b.id().typeName().equals(h.id().typeName())) {
+            return false;
+        }
+        if (b.kind() == SymbolKind.CONSTRUCTOR
+                && !SymbolId.of(h.id().typeName()).equals(movedTypes.get(SymbolId.of(b.id().typeName())))) {
+            return false;
+        }
+        return equalInformativeBodies(b, h);
     }
 
     private boolean equalBodies(SymbolFact b, SymbolFact h) {
@@ -223,6 +318,12 @@ final class SymbolChanges {
         return db.isPresent()
                 && dh.isPresent()
                 && db.get().body().equals(dh.get().body());
+    }
+
+    /** Equal bodies that carry information: an empty body, {@code {}} or {@code ;} pairs nothing. */
+    private boolean equalInformativeBodies(SymbolFact b, SymbolFact h) {
+        return equalBodies(b, h)
+                && base.declaration(b).filter(Declaration::informativeBody).isPresent();
     }
 
     private static String memberName(SymbolId id) {
@@ -253,13 +354,13 @@ final class SymbolChanges {
                 Optional.of(b.location()),
                 Optional.of(h.location()),
                 hunks(baseTouched.hunks(b.id()), headTouched.hunks(h.id())),
-                rules.layer(h.location().path())));
+                layers.apply(h.location().path())));
     }
 
     /**
      * What differs between the two declarations. When nothing does by the facts and the normalised code, a textual
      * difference (comments, or source that can't be read) counts as {@link ChangeKind#BODY}, unless the pair already
-     * has a kind.
+     * has a kind, and so does a type touched by a line of code outside every declaration.
      */
     private Set<ChangeKind> differences(SymbolFact b, SymbolFact h, boolean classified) {
         Set<ChangeKind> kinds = EnumSet.noneOf(ChangeKind.class);
@@ -269,11 +370,14 @@ final class SymbolChanges {
         if (!b.modifiers().equals(h.modifiers())) {
             kinds.add(ChangeKind.VISIBILITY);
         }
-        if (!sorted(b.annotations()).equals(sorted(h.annotations()))) {
-            kinds.add(ChangeKind.ANNOTATIONS);
-        }
         Optional<Declaration> db = base.declaration(b);
         Optional<Declaration> dh = head.declaration(h);
+        if (!Annotations.same(b.annotations(), h.annotations())
+                || (db.isPresent()
+                        && dh.isPresent()
+                        && !db.get().annotations().equals(dh.get().annotations()))) {
+            kinds.add(ChangeKind.ANNOTATIONS);
+        }
         String tailB = db.map(Declaration::tail).orElse("");
         String tailH = dh.map(Declaration::tail).orElse("");
         if (!Declarations.shape(b).equals(Declarations.shape(h)) || !tailB.equals(tailH)) {
@@ -284,26 +388,29 @@ final class SymbolChanges {
                 kinds.add(ChangeKind.BODY);
             } else if (!classified
                     && kinds.isEmpty()
-                    && !db.get().raw().equals(dh.get().raw())) {
-                // Only comments changed: the nearest kind there is.
+                    && !base.sharesLines(b)
+                    && !head.sharesLines(h)
+                    && !db.get().rawWithoutAnnotations().equals(dh.get().rawWithoutAnnotations())) {
+                // Only comments changed: the nearest kind there is. Not for a declaration sharing its lines with
+                // siblings, whose text holds theirs too.
                 kinds.add(ChangeKind.BODY);
             }
         } else if (!classified && kinds.isEmpty()) {
             // A hunk touched it and the source can't be compared: say it changed rather than drop it.
             kinds.add(ChangeKind.BODY);
         }
+        if (!classified
+                && kinds.isEmpty()
+                && (baseTouched.outside.contains(b.id()) || headTouched.outside.contains(h.id()))) {
+            // An import or other line outside every declaration changed: what the type's names mean may have
+            kinds.add(ChangeKind.BODY);
+        }
         return kinds;
     }
 
-    private static List<String> sorted(List<String> values) {
-        return values.stream().sorted().toList();
-    }
-
-    private List<FileHunk> hunks(Set<FileHunk> baseHunks, Set<FileHunk> headHunks) {
-        Set<FileHunk> all = new HashSet<>(baseHunks);
+    private List<FileHunk> hunks(Set<Integer> baseHunks, Set<Integer> headHunks) {
+        Set<Integer> all = new TreeSet<>(baseHunks);
         all.addAll(headHunks);
-        return all.stream()
-                .sorted(Comparator.comparingInt(h -> hunkOrder.getOrDefault(h, Integer.MAX_VALUE)))
-                .toList();
+        return all.stream().map(hunkList::get).toList();
     }
 }

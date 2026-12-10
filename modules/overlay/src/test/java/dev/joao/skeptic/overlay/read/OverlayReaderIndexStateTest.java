@@ -54,15 +54,15 @@ class OverlayReaderIndexStateTest {
 
     @Test
     void aReadyIndexJoinsThroughTheIndex() {
-        OverlayReader reader =
-                new OverlayReader(fixture.checkout, fixture.git, facts(false, IndexStatus.State.READY), fixture.clock);
+        OverlayReader reader = new OverlayReader(
+                fixture.checkout, fixture.objects, facts(false, IndexStatus.State.READY), fixture.clock);
         assertThat(reader.symbol(ADD_INTS, fixture.overlay()).getFirst().join()).isEqualTo(JoinKind.INDEX);
     }
 
     @Test
     void aBusyIndexFallsBackToTheName() {
-        OverlayReader reader =
-                new OverlayReader(fixture.checkout, fixture.git, facts(true, IndexStatus.State.READY), fixture.clock);
+        OverlayReader reader = new OverlayReader(
+                fixture.checkout, fixture.objects, facts(true, IndexStatus.State.READY), fixture.clock);
         SymbolOverlay add = reader.symbol(ADD_INTS, fixture.overlay()).getFirst();
         assertThat(add.join()).isEqualTo(JoinKind.NAME);
         assertThat(add.ambiguous()).isFalse();
@@ -72,7 +72,7 @@ class OverlayReaderIndexStateTest {
     @Test
     void aCommitStillIndexingFallsBackToTheName() {
         OverlayReader reader = new OverlayReader(
-                fixture.checkout, fixture.git, facts(false, IndexStatus.State.INDEXING), fixture.clock);
+                fixture.checkout, fixture.objects, facts(false, IndexStatus.State.INDEXING), fixture.clock);
         assertThat(reader.symbol(ADD_INTS, fixture.overlay()).getFirst().join()).isEqualTo(JoinKind.NAME);
     }
 }

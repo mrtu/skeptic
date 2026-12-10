@@ -126,6 +126,61 @@ class DeclarationsTest {
     }
 
     @Test
+    void doubledPlusAndMinusKeepTheirSpace() {
+        assertThat(Declarations.normalise("x + ++y", false)).isNotEqualTo(Declarations.normalise("x++ + y", false));
+        assertThat(Declarations.normalise("a - -b", false)).isEqualTo("a- -b");
+        assertThat(Declarations.normalise("a + -b", false)).isEqualTo("a+-b");
+        assertThat(Declarations.normalise("a  +  b", false)).isEqualTo("a+b");
+    }
+
+    @Test
+    void aFieldSharingItsDeclarationEndsAtTheNextComma() {
+        SymbolFact a = fact(SymbolKind.FIELD, "a.Foo#a", "a", "int a");
+        String source = "int a = f(1, 2), b = new int[] {3, 4};";
+
+        assertThat(Declarations.of(a, source, true).body()).isEqualTo("=f(1,2)");
+        assertThat(Declarations.of(a, source, false).body()).isEqualTo("=f(1,2),b=new int[]{3,4};");
+        SymbolFact b = fact(SymbolKind.FIELD, "a.Foo#b", "b", "int[] b");
+        assertThat(Declarations.of(b, source, true).body()).isEqualTo("=new int[]{3,4}");
+        assertThat(Declarations.of(b, "int a, b;", true).body()).isEmpty();
+    }
+
+    @Test
+    void anEnumConstantsBodyIsItsArgumentsAndClassBody() {
+        SymbolFact on = fact(SymbolKind.FIELD, "a.Mode#ON", "ON", "ON");
+        SymbolFact off = fact(SymbolKind.FIELD, "a.Mode#OFF", "OFF", "OFF");
+        String source = "ON(\"a, b\", 1), OFF { int x() { return 2; } };";
+
+        assertThat(Declarations.of(on, source, true).body()).isEqualTo("(\"a, b\",1)");
+        assertThat(Declarations.of(off, source, true).body()).isEqualTo("{int x(){return 2;}}");
+        assertThat(Declarations.of(on, "ON, OFF;", true).body()).isEmpty();
+    }
+
+    @Test
+    void leadingAnnotationsAreKeptApartWithSimpleNamesAndSorted() {
+        SymbolFact run = fact(SymbolKind.METHOD, "a.Foo#run()", "run", "void run()");
+
+        Declaration d = Declarations.of(
+                run,
+                "/** Doc. */\n// note\n@org.x.Timed( name = \"a\" )\n@Deprecated\n@ unusual\nvoid run() { go(); }\n");
+
+        assertThat(d.annotations()).containsExactly("@", "@Deprecated", "@Timed(name=\"a\")");
+        assertThat(d.rawWithoutAnnotations()).isEqualTo("/**Doc.*///note unusual void run(){go();}");
+        assertThat(Declarations.of(run, "@Bad(unclosed void run() {}").annotations())
+                .isEmpty();
+        assertThat(Declarations.of(run, "void run() {}").annotations()).isEmpty();
+    }
+
+    @Test
+    void aBodyIsInformativeWhenItHoldsMoreThanBracesAndSemicolons() {
+        assertThat(new Declaration("", "", "").informativeBody()).isFalse();
+        assertThat(new Declaration("", "", "{}").informativeBody()).isFalse();
+        assertThat(new Declaration("", "", "{ ; }").informativeBody()).isFalse();
+        assertThat(new Declaration("", "", "{x();}").informativeBody()).isTrue();
+        assertThat(new Declaration("", "", "=1").informativeBody()).isTrue();
+    }
+
+    @Test
     void theShapeLeavesOutModifiersAndNames() {
         assertThat(Declarations.shape(fact(
                         SymbolKind.METHOD,

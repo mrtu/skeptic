@@ -105,6 +105,43 @@ class ChangeTypesTest {
     }
 
     @Test
+    void symbolsAreCompleteOnlyWhenEveryFilesSymbolsAreKnown() {
+        ChangedFile known = file(true);
+        ChangedFile unknown = file(false);
+        ChangeSet complete = new ChangeSet(
+                BASE, HEAD, IndexAvailability.READY, IndexAvailability.READY, 0, 0, List.of(known), List.of());
+        ChangeSet partial = new ChangeSet(
+                BASE, HEAD, IndexAvailability.READY, IndexAvailability.READY, 0, 2, List.of(known, unknown), List.of());
+        ChangeSet notIndexed = new ChangeSet(
+                BASE, HEAD, IndexAvailability.READY, IndexAvailability.INDEXING, List.of(known), List.of());
+
+        assertThat(complete.symbolsComplete()).isTrue();
+        assertThat(partial.symbolsAvailable()).isTrue();
+        assertThat(partial.symbolsComplete()).isFalse();
+        assertThat(partial.headSkippedUnits()).isEqualTo(2);
+        assertThat(notIndexed.symbolsComplete()).isFalse();
+        assertThat(notIndexed.baseSkippedUnits()).isZero();
+        assertThatThrownBy(() -> new ChangeSet(
+                        BASE, HEAD, IndexAvailability.READY, IndexAvailability.READY, -1, 0, List.of(), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ChangeSet(
+                        BASE, HEAD, IndexAvailability.READY, IndexAvailability.READY, 0, -1, List.of(), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static ChangedFile file(boolean symbolsKnown) {
+        return new ChangedFile(
+                RepoPath.of("a/Foo.java"),
+                Optional.of(RepoPath.of("a/Foo.java")),
+                dev.joao.skeptic.core.git.ChangeType.MODIFIED,
+                LAYER,
+                true,
+                symbolsKnown,
+                List.of(),
+                List.of());
+    }
+
+    @Test
     void availabilityFollowsTheIndexStatus() {
         assertThat(IndexAvailability.of(Optional.empty())).isEqualTo(IndexAvailability.NOT_INDEXED);
         assertThat(IndexAvailability.of(Optional.of(status(IndexStatus.State.READY))))

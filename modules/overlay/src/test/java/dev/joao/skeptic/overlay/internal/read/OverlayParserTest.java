@@ -79,8 +79,8 @@ class OverlayParserTest {
         assertThat(decls.getFirst().scopes()).containsExactly("a/");
         assertThat(problems)
                 .containsExactly(
-                        "a module without a name is ignored",
-                        "module a is listed twice, the second is ignored",
+                        "1 modules without a name are ignored",
+                        "1 modules listed twice, only the first of each is kept: a",
                         "1 modules past the limit of 2 are ignored");
     }
 

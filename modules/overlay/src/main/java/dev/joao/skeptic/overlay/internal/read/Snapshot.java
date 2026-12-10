@@ -49,15 +49,25 @@ public record Snapshot(
     public record Located(ModuleData module, Entry entry) {}
 
     /**
-     * The overlay commit and the modules that disagree with it.
+     * The overlay commit, each module's own commit, and the modules that disagree with the overlay commit.
      *
-     * @param hashes whether any module has a {@code sourceHash}, so an unresolved commit is worth retrying
+     * @param commit the commit most modules' {@code sourceHash} resolves to
+     * @param byModule each module's own resolved {@code sourceHash}, which its notes are judged stale against. A
+     *     module without one is missing
+     * @param unresolved whether some module's {@code sourceHash} did not resolve, so it is worth retrying
      */
-    public record CommitInfo(Optional<CommitSha> commit, List<String> issues, boolean hashes) {
-        public static final CommitInfo NONE = new CommitInfo(Optional.empty(), List.of(), false);
+    public record CommitInfo(
+            Optional<CommitSha> commit, Map<String, CommitSha> byModule, List<String> issues, boolean unresolved) {
+        public static final CommitInfo NONE = new CommitInfo(Optional.empty(), Map.of(), List.of(), false);
 
         public CommitInfo {
+            byModule = Map.copyOf(byModule);
             issues = List.copyOf(issues);
+        }
+
+        /** The commit the module's notes were written at, empty when its {@code sourceHash} is missing or unknown. */
+        public Optional<CommitSha> of(String module) {
+            return Optional.ofNullable(byModule.get(module));
         }
     }
 

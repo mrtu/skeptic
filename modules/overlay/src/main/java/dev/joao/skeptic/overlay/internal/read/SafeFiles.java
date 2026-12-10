@@ -6,7 +6,9 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -64,16 +66,29 @@ public final class SafeFiles {
         if (refusal != null) {
             return refusal;
         }
-        // Bounded again here: the file may have grown since its size was checked
-        try (InputStream in = Files.newInputStream(r.real())) {
-            byte[] bytes = in.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBytes + 1));
-            if (bytes.length > maxBytes) {
-                return new Refused("larger than " + maxBytes + " bytes");
-            }
-            return new Content(bytes);
+        // Opened without following a link, since the real path has none left: a link swapped in since the check fails
+        try (InputStream in = Files.newInputStream(r.real(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            return readBounded(in, maxBytes)
+                    .<Read>map(Content::new)
+                    .orElseGet(() -> new Refused("larger than " + maxBytes + " bytes"));
         } catch (IOException e) {
             return new Refused("unreadable: " + e.getClass().getSimpleName());
         }
+    }
+
+    /** At most {@code maxBytes} from the stream, or empty when it holds more: the file may have grown since its stat. */
+    static Optional<byte[]> readBounded(InputStream in, long maxBytes) throws IOException {
+        byte[] bytes = in.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBytes + 1));
+        return bytes.length > maxBytes ? Optional.empty() : Optional.of(bytes);
+    }
+
+    /**
+     * The real path of a file that may be read, to tell two names of one file apart. Empty for a file that is
+     * missing or refused.
+     */
+    public Optional<Path> realPath(String relative) {
+        Resolved r = resolve(relative);
+        return r.read() == null ? Optional.of(r.real()) : Optional.empty();
     }
 
     /** The file's modification time and size, or a marker for a missing or refused file. Never reads content. */

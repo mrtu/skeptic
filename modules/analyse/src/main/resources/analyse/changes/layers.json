@@ -13,20 +13,19 @@
         "**/test/**",
         "**/tests/**",
         "**/__tests__/**",
-        "*Test.java",
-        "*Tests.java",
-        "*IT.java",
         "*.test.ts",
         "*.test.tsx",
         "*.spec.ts",
         "*.spec.tsx"
-      ]
+      ],
+      "testNamePaths": ["*Test.java", "*Tests.java", "*IT.java"]
     },
     {
       "name": "docs",
       "weight": 0.2,
       "docsOnly": true,
-      "paths": ["*.md", "*.adoc", "*.rst", "**/docs/**"]
+      "paths": ["*.md", "*.adoc", "*.rst", "**/docs/**"],
+      "except": ["*.java", "*.kt", "*.scala", "*.ts", "*.tsx", "*.js", "*.jsx", "*.py", "*.go", "*.sql", "*.graphql", "*.graphqls"]
     },
     {
       "name": "build",
@@ -48,7 +47,8 @@
     {
       "name": "migrations",
       "weight": 3.0,
-      "paths": ["**/migrations/**", "**/migration/**", "V[0-9]*__*.java", "V[0-9]*__*.sql"]
+      "paths": ["**/migrations/**", "**/migration/**", "V[0-9]*__*.java", "V[0-9]*__*.sql"],
+      "except": ["firewatch/**", "*.ts", "*.tsx", "*.js", "*.jsx"]
     },
     {
       "name": "frontend",

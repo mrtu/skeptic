@@ -147,6 +147,10 @@ public abstract class OverlayQueryContract {
                 .contains(tuple("finding", OPEN_FINDING), tuple("flag", GET_BY_ID_FLAG), tuple("route", ROUTE));
         assertThat(notes).noneMatch(n -> n.text().contains(FIXED_FINDING_ID));
         assertThat(notes).allSatisfy(n -> assertThat(n.module()).isEqualTo("polymon"));
+        assertThat(notes)
+                .as("contract and logic stay per symbol")
+                .extracting(OverlayNote::kind)
+                .doesNotContain("contract", "logic");
     }
 
     @Test

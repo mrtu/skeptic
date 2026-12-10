@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Reads the overlay checkout (DESIGN §9.6): {@code global-index.yaml} and each module's {@code .ai/index.json},
@@ -41,7 +42,8 @@ import java.util.Set;
  * <p>Everything read is untrusted (DESIGN §14): files are size-capped and never read through a link out of the
  * checkout, entry counts are capped, and text is cleaned of control characters and cut.
  *
- * <p>Thread-safe. Queries share one immutable state, swapped on reload.
+ * <p>Thread-safe. Queries share one immutable state, swapped on reload. A reload runs in one query at a time, outside
+ * any lock the other queries need, so they answer from the last state meanwhile.
  */
 public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     private final Clock clock;
@@ -50,7 +52,13 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     private final SymbolJoin join;
     private final Staleness staleness;
 
-    private Optional<Snapshot> state = Optional.empty();
+    /** Held while loading, never by a query that has a state to answer from. */
+    private final ReentrantLock reloadLock = new ReentrantLock();
+
+    /** Guards {@link #lastCheck}, and is held only to read and set it. */
+    private final Object checkLock = new Object();
+
+    private volatile Optional<Snapshot> state = Optional.empty();
     private Instant lastCheck = Instant.MIN;
 
     /**
@@ -70,26 +78,74 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         this(checkout, git, facts, clock, OverlayLimits.defaults());
     }
 
-    /** The state to answer from, loading or reloading first when due. */
-    private synchronized Snapshot current() {
+    /**
+     * The state to answer from, loading or reloading first when due. Only the first load makes a query wait. A reload
+     * runs in the one query that found it due, outside any lock other queries take: they answer from the last state
+     * meanwhile.
+     */
+    private Snapshot current() {
+        Optional<Snapshot> s = state;
+        if (s.isEmpty()) {
+            return firstLoad();
+        }
         Instant now = clock.instant();
-        if (state.isEmpty()) {
+        if (!due(now) || !reloadLock.tryLock()) {
+            return s.get();
+        }
+        try {
+            Snapshot next = refreshed(state.orElseThrow(), now);
+            state = Optional.of(next);
+            return next;
+        } finally {
+            reloadLock.unlock();
+        }
+    }
+
+    private Snapshot firstLoad() {
+        reloadLock.lock();
+        try {
+            Optional<Snapshot> s = state;
+            if (s.isPresent()) {
+                return s.get();
+            }
+            Instant now = clock.instant();
+            synchronized (checkLock) {
+                lastCheck = now;
+            }
+            Snapshot loaded = loader.load(Optional.empty(), now);
+            state = Optional.of(loaded);
+            return loaded;
+        } finally {
+            reloadLock.unlock();
+        }
+    }
+
+    /**
+     * Whether a check is due, marking it done when it is. A clock set back before the last check restarts the
+     * interval from now, so a clock that went back never stops reloads.
+     */
+    private boolean due(Instant now) {
+        synchronized (checkLock) {
+            if (now.isBefore(lastCheck)) {
+                lastCheck = now;
+                return false;
+            }
+            if (now.isBefore(lastCheck.plus(limits.reloadInterval()))) {
+                return false;
+            }
             lastCheck = now;
-            state = Optional.of(loader.load(Optional.empty(), now));
-            return state.get();
+            return true;
         }
-        Snapshot s = state.get();
-        if (now.isBefore(lastCheck.plus(limits.reloadInterval()))) {
-            return s;
-        }
-        lastCheck = now;
+    }
+
+    private Snapshot refreshed(Snapshot s, Instant now) {
         if (!loader.stamps(s).equals(s.stamps())) {
-            s = loader.load(Optional.of(s), now);
-        } else if (s.commit().commit().isEmpty() && s.commit().hashes()) {
-            // The main clone may have fetched the overlay commit since
-            s = s.withCommit(loader.commit(s.modules()));
+            return loader.load(Optional.of(s), now);
         }
-        state = Optional.of(s);
+        if (s.commit().unresolved()) {
+            // The main clone may have fetched a module's commit since
+            return s.withCommit(loader.commit(s.modules()));
+        }
         return s;
     }
 
@@ -149,7 +205,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         if (m.isEmpty()) {
             return List.of();
         }
-        Optional<CommitSha> commit = s.commit().commit();
+        Optional<CommitSha> commit = s.commit().of(module);
         Set<OverlayNote> notes = new LinkedHashSet<>();
         for (Entry e : m.get().entries()) {
             for (FlagData f : e.flags()) {
@@ -182,15 +238,16 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
      */
     public List<SymbolOverlay> symbol(SymbolId symbol, CommitSha viewed) {
         Snapshot s = current();
-        Optional<CommitSha> commit = s.commit().commit();
+        Optional<OverlaySymbolName> asked = OverlaySymbolName.parse(symbol.value());
         List<SymbolOverlay> out = new ArrayList<>();
         for (SymbolJoin.Match m : join.matches(s, symbol, viewed)) {
             Entry e = m.entry();
             String module = m.module().decl().name();
+            Optional<CommitSha> commit = s.commit().of(module);
             List<OverlayFlag> flags =
                     e.flags().stream().map(f -> flag(commit, e, f, viewed)).toList();
             List<OverlayFinding> findings = m.module().findings().stream()
-                    .filter(f -> OverlayFinding.isOpen(f.status()) && sameSymbol(f, e))
+                    .filter(f -> OverlayFinding.isOpen(f.status()) && sameSymbol(f, e, asked))
                     .map(f -> finding(commit, module, f, viewed))
                     .toList();
             out.add(new SymbolOverlay(
@@ -213,7 +270,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     /** One module: scope, provenance, dependencies, flags, open findings and surfaces. Empty for an unknown module. */
     public Optional<ModuleOverlay> module(String name, CommitSha viewed) {
         Snapshot s = current();
-        Optional<CommitSha> commit = s.commit().commit();
+        Optional<CommitSha> commit = s.commit().of(name);
         return s.module(name)
                 .map(m -> new ModuleOverlay(
                         name,
@@ -282,10 +339,16 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 f.stale());
     }
 
-    private static boolean sameSymbol(FindingData f, Entry e) {
+    /**
+     * Whether a finding is on the entry's symbol and, when it names parameters, on the overload asked for: an entry
+     * without parameters joins every overload, a finding written for one does not.
+     */
+    private static boolean sameSymbol(FindingData f, Entry e, Optional<OverlaySymbolName> asked) {
         return f.symbol()
                 .flatMap(OverlaySymbolName::parse)
-                .filter(n -> n.key().equals(e.name().key()) && n.sameParams(e.name()))
+                .filter(n -> n.key().equals(e.name().key())
+                        && n.sameParams(e.name())
+                        && asked.map(n::sameParams).orElse(true))
                 .isPresent();
     }
 

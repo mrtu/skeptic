@@ -19,9 +19,10 @@ import java.util.Optional;
  *
  * <p>With the viewed commit indexed, an entry matches when its type and member name match, its file is the symbol's
  * file (or, when it names no file, the file lies in its module's scope), and its parameters match when it gives any.
- * An entry without parameters goes to every overload, marked ambiguous. Without an index, for a symbol the index
- * does not hold, or when no entry's file matches (the code moved), only type, member name and any parameters are
- * compared, and the match says so.
+ * An entry without parameters goes to every overload, marked ambiguous. Without an index, or for a symbol the index
+ * does not hold, only type, member name and any parameters are compared, and the match says so. When no entry's
+ * file matches, the code may have moved: entries are matched by name then too, except those whose file still holds
+ * code at the viewed commit.
  */
 public final class SymbolJoin {
     private final CodeFacts facts;
@@ -81,9 +82,23 @@ public final class SymbolJoin {
             }
             out.add(new Match(c.module(), e, e.file().or(() -> Optional.of(path)), JoinKind.INDEX, ambiguous));
         }
-        // A type and member of that name exist, but in another file than the entry says: the code moved since the
-        // overlay was written. Show the entries as a guess rather than hide them
-        return out.isEmpty() ? byName(candidates, name) : out;
+        if (!out.isEmpty()) {
+            return out;
+        }
+        // A type and member of that name exist, but in another file than the entry says: the code may have moved
+        // since the overlay was written. Show such an entry as a guess, but only when its file holds no code any
+        // more. While it does, the entry is about that file's declaration, not this one
+        List<Located> moved = candidates.stream()
+                .filter(c -> c.entry()
+                        .file()
+                        .filter(file -> holdsCode(f, viewed, file))
+                        .isEmpty())
+                .toList();
+        return byName(moved, name);
+    }
+
+    private static boolean holdsCode(CodeFacts f, CommitSha viewed, RepoPath file) {
+        return !f.symbolsIn(viewed, file).isEmpty();
     }
 
     private static long overloads(CodeFacts f, CommitSha viewed, RepoPath path, OverlaySymbolName name) {

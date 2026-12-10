@@ -39,19 +39,105 @@ final class Declarations {
      * @param tail what follows the name and parameters up to the body: throws for a method, type parameters, extends,
      *     implements and record components for a type
      * @param body the code from the opening brace, or a field's initialiser, comments dropped
+     * @param annotations the leading annotations as written, normalised, with simple type names, sorted
+     * @param rawWithoutAnnotations {@code raw} with the leading annotations left out, so their order is no change
      */
-    record Declaration(String raw, String tail, String body) {}
+    record Declaration(String raw, String tail, String body, List<String> annotations, String rawWithoutAnnotations) {
+        Declaration {
+            annotations = List.copyOf(annotations);
+        }
+
+        Declaration(String raw, String tail, String body) {
+            this(raw, tail, body, List.of(), raw);
+        }
+
+        /** Whether the body says anything: not empty, and more than braces and semicolons. */
+        boolean informativeBody() {
+            return body.chars().anyMatch(c -> c != '{' && c != '}' && c != ';' && !Character.isWhitespace(c));
+        }
+    }
 
     /** Splits a declaration's own source text (members nested in it already left out). */
     static Declaration of(SymbolFact symbol, String source) {
+        return of(symbol, source, false);
+    }
+
+    /**
+     * Splits a declaration's own source text. When it shares its lines with siblings ({@code int a = 1, b = 2;} or
+     * {@code ON(1), OFF(2);}), a field's body ends at the next top-level comma.
+     */
+    static Declaration of(SymbolFact symbol, String source, boolean shared) {
+        List<int[]> spans = annotationSpans(source);
+        List<String> annotations = new ArrayList<>();
+        StringBuilder rest = new StringBuilder(source.length());
+        int from = 0;
+        for (int[] span : spans) {
+            annotations.add(simpleNamed(normalise(source.substring(span[0], span[1]), false)));
+            rest.append(source, from, span[0]).append(' ');
+            from = span[1];
+        }
+        rest.append(source, from, source.length());
+        annotations.sort(null);
         String raw = normalise(source, true);
         String code = normalise(source, false);
         int start = afterAnnotations(code);
-        return switch (symbol.kind()) {
+        Declaration split = switch (symbol.kind()) {
             case METHOD, CONSTRUCTOR -> callable(raw, code, start, callableName(symbol));
-            case FIELD -> field(raw, code, start, symbol.name());
+            case FIELD -> field(raw, code, start, symbol.name(), shared);
             default -> type(raw, code, start, symbol.name());
         };
+        return new Declaration(split.raw(), split.tail(), split.body(), annotations, normalise(rest.toString(), true));
+    }
+
+    /**
+     * The spans of the annotations that open a declaration, after any leading comments, each with its arguments.
+     * Stops at the first thing that is not an annotation, or at arguments that never close.
+     */
+    private static List<int[]> annotationSpans(String source) {
+        List<int[]> spans = new ArrayList<>();
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
+            } else if (source.startsWith("//", i)) {
+                int end = source.indexOf('\n', i);
+                i = end < 0 ? source.length() : end + 1;
+            } else if (source.startsWith("/*", i)) {
+                int end = source.indexOf("*/", i + 2);
+                i = end < 0 ? source.length() : end + 2;
+            } else if (c == '@' && !source.startsWith("@interface", i)) {
+                int start = i++;
+                while (i < source.length() && (isWord(source.charAt(i)) || source.charAt(i) == '.')) {
+                    i++;
+                }
+                int open = i;
+                while (open < source.length() && Character.isWhitespace(source.charAt(open))) {
+                    open++;
+                }
+                if (open < source.length() && source.charAt(open) == '(') {
+                    int close = closing(source, open);
+                    if (close < 0) {
+                        return spans;
+                    }
+                    i = close + 1;
+                }
+                spans.add(new int[] {start, i});
+            } else {
+                return spans;
+            }
+        }
+        return spans;
+    }
+
+    /** {@code @org.junit.Test(x)} as {@code @Test(x)}: a qualified and a simple name of one annotation compare equal. */
+    private static String simpleNamed(String annotation) {
+        int end = 1;
+        while (end < annotation.length() && (isWord(annotation.charAt(end)) || annotation.charAt(end) == '.')) {
+            end++;
+        }
+        String name = annotation.substring(1, end);
+        return "@" + name.substring(name.lastIndexOf('.') + 1) + annotation.substring(end);
     }
 
     /**
@@ -140,14 +226,40 @@ final class Declarations {
         return new Declaration(raw, tail, code.charAt(body) == '{' ? code.substring(body) : "");
     }
 
-    private static Declaration field(String raw, String code, int start, String name) {
+    private static Declaration field(String raw, String code, int start, String name, boolean shared) {
         Matcher m = wordPattern(name).matcher(code);
         if (!m.find(start)) {
             return new Declaration(raw, "", code);
         }
+        if (m.end() < code.length() && (code.charAt(m.end()) == '(' || code.charAt(m.end()) == '{')) {
+            // An enum constant: its arguments and class body, up to the next constant
+            return new Declaration(raw, "", code.substring(m.end(), endOfItem(code, m.end())));
+        }
         int equals = firstOf(code, m.end(), "=;,");
         boolean initialised = equals >= 0 && code.charAt(equals) == '=';
-        return new Declaration(raw, "", initialised ? code.substring(equals) : "");
+        if (!initialised) {
+            return new Declaration(raw, "", "");
+        }
+        return new Declaration(
+                raw, "", shared ? code.substring(equals, endOfItem(code, equals)) : code.substring(equals));
+    }
+
+    /** The index of the comma or semicolon ending the item at {@code from}, outside brackets and literals, or the end. */
+    private static int endOfItem(String code, int from) {
+        int depth = 0;
+        for (int i = from; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '"' || c == '\'') {
+                i = literalEnd(code, i);
+            } else if (c == '(' || c == '{' || c == '[') {
+                depth++;
+            } else if (c == ')' || c == '}' || c == ']') {
+                depth--;
+            } else if (depth <= 0 && (c == ',' || c == ';')) {
+                return i;
+            }
+        }
+        return code.length();
     }
 
     private static Declaration type(String raw, String code, int start, String name) {
@@ -267,7 +379,7 @@ final class Declarations {
                 space = true;
                 i++;
             } else {
-                if (space && !out.isEmpty() && isWord(out.charAt(out.length() - 1)) && isWord(c)) {
+                if (space && !out.isEmpty() && joins(out.charAt(out.length() - 1), c)) {
                     out.append(' ');
                 }
                 space = false;
@@ -276,6 +388,14 @@ final class Declarations {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Whether whitespace between the two characters carries meaning: between two word characters, and between two
+     * {@code +} or two {@code -}, so {@code x + ++y} and {@code x++ + y} stay apart.
+     */
+    private static boolean joins(char before, char after) {
+        return (isWord(before) && isWord(after)) || (before == after && (after == '+' || after == '-'));
     }
 
     private static boolean isWord(char c) {

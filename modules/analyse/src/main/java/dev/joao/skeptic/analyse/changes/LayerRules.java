@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -26,7 +27,23 @@ public final class LayerRules {
     private static final String RESOURCE = "/analyse/changes/layers.json";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-    private record Rule(Layer layer, List<Glob> globs) {}
+    /**
+     * @param globs paths the layer applies to
+     * @param testNames paths that name a test, such as {@code *Test.java}, which count only when the index does not
+     *     say the file holds no test method
+     * @param except paths the rule never applies to, such as code under a {@code docs} directory
+     */
+    private record Rule(Layer layer, List<Glob> globs, List<Glob> testNames, List<Glob> except) {
+        boolean matches(RepoPath path, Optional<Boolean> holdsTests) {
+            if (except.stream().anyMatch(g -> g.matches(path))) {
+                return false;
+            }
+            if (globs.stream().anyMatch(g -> g.matches(path))) {
+                return true;
+            }
+            return holdsTests.orElse(true) && testNames.stream().anyMatch(g -> g.matches(path));
+        }
+    }
 
     private record Reference(String reference, List<Glob> globs) {}
 
@@ -72,7 +89,11 @@ public final class LayerRules {
             if (!names.add(layer.name())) {
                 throw new IllegalArgumentException("layer named twice: " + layer.name());
             }
-            rules.add(new Rule(layer, globs(node)));
+            List<Glob> testNames = optionalGlobs(node, "testNamePaths");
+            if (!testNames.isEmpty() && !layer.testOnly()) {
+                throw new IllegalArgumentException("testNamePaths on a layer that is not test-only: " + node);
+            }
+            rules.add(new Rule(layer, globs(node), testNames, optionalGlobs(node, "except")));
         }
         Layer fallback = layer(object(root, "fallback"));
         if (names.contains(fallback.name())) {
@@ -85,10 +106,21 @@ public final class LayerRules {
         return new LayerRules(rules, fallback, references);
     }
 
-    /** The layer of the first rule matching the path, or the fallback layer. */
+    /** The layer of the first rule matching the path, or the fallback layer, by the path alone. */
     public Layer layer(RepoPath path) {
+        return layer(path, Optional.empty());
+    }
+
+    /**
+     * The layer of the first rule matching the path, or the fallback layer.
+     *
+     * @param holdsTests whether the index lists a test method in the file, absent when it can't tell (not indexed,
+     *     or not a Java file it holds). When false, a test-only rule's {@code testNamePaths} do not match, so
+     *     {@code ABTest.java} without tests is not a test
+     */
+    public Layer layer(RepoPath path, Optional<Boolean> holdsTests) {
         for (Rule rule : rules) {
-            if (rule.globs().stream().anyMatch(g -> g.matches(path))) {
+            if (rule.matches(path, holdsTests)) {
                 return rule.layer();
             }
         }
@@ -150,6 +182,20 @@ public final class LayerRules {
         }
         if (globs.isEmpty()) {
             throw new IllegalArgumentException("a rule without paths: " + node);
+        }
+        return globs;
+    }
+
+    private static List<Glob> optionalGlobs(JsonNode node, String field) {
+        if (node.get(field) == null) {
+            return List.of();
+        }
+        List<Glob> globs = new ArrayList<>();
+        for (JsonNode glob : array(node, field)) {
+            if (!glob.isString()) {
+                throw new IllegalArgumentException("a path glob is not text: " + node);
+            }
+            globs.add(Glob.of(glob.asString()));
         }
         return globs;
     }

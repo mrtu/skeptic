@@ -16,6 +16,7 @@ Changes, impact, signals, risk and plan.
   - its status and base path
   - its `Layer`
   - whether it holds Java symbols
+  - whether its symbols are known (`symbolsKnown`): false when a side is not indexed, or when a side's index skipped files (`skippedUnits`) and lists no symbol in this Java file, so it may be one it skipped. Such a file's symbols are left out rather than read as removed or added
   - the project `CLAUDE.md` files that apply to it: the root one and the one in every directory above it, as they exist at the merge-base, root first
   - the `/code-review` skill references its path names
 - `symbols`: the named symbols the hunks touch, each a `ChangedSymbol` with:
@@ -24,12 +25,13 @@ Changes, impact, signals, risk and plan.
   - the layer of its file
   - sorted by file, then first line, then id
 - `baseIndex` and `headIndex`: whether each side is indexed, and if not, why (`NOT_INDEXED`, `INDEXING`, `FAILED`). When either side is not `READY`, `symbols` is empty and `symbolsAvailable()` is false. The files and their layers are still listed. An empty symbol list without that flag never means "no symbol changed".
+- `baseSkippedUnits` and `headSkippedUnits`: the files each ready side's index could not extract. `symbolsComplete()` is true only when both sides are ready and every file's symbols are known.
 
 ### Mapping hunks to symbols
 
-- Each removed line maps to the innermost declaration around it at the merge-base, and each added line to the one at the head.
+- Each removed line maps to the innermost declaration around it at the merge-base, and each added line to the one at the head: the shortest, then the deepest. Every declaration tied for innermost is touched, such as enum constants or record components on one line.
 - A lambda or anonymous class rolls up to the nearest named member outside it, as the graph diff does. Lambdas and anonymous classes are never listed.
-- A line outside every method belongs to the type or field around it. A line outside every declaration (package, imports) belongs to none.
+- A line outside every method belongs to the type or field around it. A line of code outside every declaration (package, imports) touches the file's top-level types at that side, and a type touched so with nothing else changed is `BODY`, since what its names mean may have changed. A blank or comment line there touches nothing.
 - A renamed file's top-level types count as touched at both sides, and a copied file's at the head, so a move with no changed line still shows.
 
 ### Pairing and kinds
@@ -39,18 +41,23 @@ Touched symbols are paired in this order:
 1. **Same id at both sides.** The kinds are what differs:
    - `MOVED`: another file.
    - `VISIBILITY`: the modifiers.
-   - `ANNOTATIONS`: the annotations, ignoring their order.
+   - `ANNOTATIONS`: the annotations, ignoring their order. The index's names are compared by simple name, since one side may have resolved `org.junit.jupiter.api.Test` where the other wrote `Test`, and qualified names must agree where both sides qualify. The annotations' normalised text is compared too, so a changed argument counts.
    - `SIGNATURE`: the declared shape from the index's signature (return type, field type, parameter types, type kind and type parameters, ignoring modifiers and parameter names), or the source between the parameters and the body (throws), or between a type's name and its body (extends, implements, record components).
-   - `BODY`: the normalised body, which is the code from the opening brace, or a field's initialiser.
-   - When none of these differ, a change to comments or Javadoc counts as `BODY`, and so does a declaration whose source can't be read (over 4 MiB). A change of formatting alone drops the symbol.
+   - `BODY`: the normalised body, which is the code from the opening brace, a field's initialiser, or an enum constant's arguments and class body. When a declaration shares its lines with a sibling (`int a = 1, b = 2;`, `ON(1), OFF(2);`), its body ends at the next top-level comma.
+   - When none of these differ, a change to comments or Javadoc counts as `BODY`, unless the declaration shares its lines with a sibling, and so does a declaration whose source can't be read (over 4 MiB). A change of formatting alone drops the symbol.
 2. **`SIGNATURE`:** a removed and an added member of the same type and name, touched by the same hunk. A changed parameter list changes the id (DESIGN §9.3), so a parameter type change is one change with both ids.
 3. **`RENAMED`:** a removed and an added method of the same type and parameters, with another name and an equal normalised body.
-4. **`MOVED`:** a removed and an added member with the same name and parameters under another type, or a type with the same simple name under another package, with an equal normalised body.
-5. What is left is `ADDED` or `REMOVED`.
+4. **`MOVED`, types:** a removed and an added type of the same kind and simple name elsewhere, in the file git paired as a rename, or with an equal own body, or with the same member names.
+5. **`MOVED`, members:** a removed and an added member with the same name and parameters under another type, with an equal normalised body. A constructor moves only with its type.
+6. What is left is `ADDED` or `REMOVED`.
 
-Passes 2 to 4 also add whatever else differs, such as `BODY`, `VISIBILITY` and `ANNOTATIONS`. Each takes base symbols in id order and prefers a head symbol that shares a hunk.
+An equal body counts only when it says something: an empty body, `{}` or `;` (abstract methods, fields without an initialiser, empty constructors) pairs nothing.
 
-Normalised means comments dropped and whitespace squeezed outside string literals. A type's text leaves out its named members, so adding a method changes the method and not the class.
+Passes 2 to 5 also add whatever else differs, such as `BODY`, `VISIBILITY` and `ANNOTATIONS`. Each takes base symbols in id order and prefers a head symbol that shares a hunk, then one with an equal body, then the nearest declaration, then the smallest id.
+
+Hunks are kept by their position in the diff, so mapping one hunk takes time in proportion to its lines.
+
+Normalised means comments dropped and whitespace squeezed outside string literals, except between two word characters and between two `+` or two `-`. A type's text leaves out its named members, so adding a method changes the method and not the class.
 
 ### Layer rules
 
@@ -58,10 +65,10 @@ Normalised means comments dropped and whitespace squeezed outside string literal
 
 - **`layers`:** ordered rules, each with a name, a weight for the risk formula (DESIGN §6.6) and its path globs. `testOnly` and `docsOnly` mark the layers the risk formula discounts. The first rule with a matching glob wins, so the order is part of the rules:
   1. `generated`
-  2. `tests` (test-only)
-  3. `docs` (docs-only)
+  2. `tests` (test-only). Test directories always, and names such as `*Test.java` (`testNamePaths`) unless the index lists the file's symbols and none is a test method, so `ABTest.java` holding no test is not a test
+  3. `docs` (docs-only), except code files under a `docs` directory
   4. `build` (`BUILD`, `*.bzl`, `maven_install.json`, `package.json`)
-  5. `migrations`
+  5. `migrations`, except frontend code (`firewatch/`, `.ts`, `.js`), whose `migrations` directories are not database migrations
   6. `frontend` (`firewatch/`)
   7. `graphql`
   8. `rest`
@@ -69,6 +76,7 @@ Normalised means comments dropped and whitespace squeezed outside string literal
   10. `services`
   11. `model`
   12. `config`
+- **`except`:** paths a rule never matches. **`testNamePaths`:** on a test-only layer, the names above.
 - **`fallback`:** the layer of a path no rule matches (`other`).
 - **`references`:** skill references with their path globs. Every matching rule applies.
 

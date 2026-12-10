@@ -18,12 +18,13 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
+import tools.jackson.dataformat.yaml.YAMLParser;
 
 /**
  * Parses the overlay's files into {@link ModuleData} parts. Unknown keys are ignored, and a few spellings of each key
@@ -34,7 +35,11 @@ public final class OverlayParser {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final YAMLMapper YAML = YAMLMapper.builder().build();
     private static final Pattern HASH = Pattern.compile("[0-9a-f]{7,40}");
-    private static final Pattern FILE_LINE = Pattern.compile("([^\\s:()\\[\\]]+\\.[A-Za-z0-9]+):(\\d{1,9})");
+    private static final int MAX_LINE_DIGITS = 9;
+
+    /** The surface kinds a note may carry, so a file can't make a surface read as a contract or a flag. */
+    private static final Set<String> SURFACE_KINDS = Set.of("route", "gql-type", "gql-field");
+
     private static final int MAX_MODULE_NAME = 200;
 
     private final int maxEntries;
@@ -63,49 +68,105 @@ public final class OverlayParser {
 
     // --- global-index.yaml
 
-    /** The modules of {@code global-index.yaml}, in file order, without duplicates. */
+    /**
+     * The modules of {@code global-index.yaml}, in file order, without duplicates. Problems are counted per kind, so
+     * a file of many bad modules gives a few errors, never one per module.
+     */
     public List<Decl> globalIndex(byte[] yaml, int maxModules, Consumer<String> problems) {
+        rejectAliases(yaml);
         JsonNode root = readTree(YAML, yaml, "YAML");
         JsonNode modules = root.path("modules");
-        List<Optional<Decl>> decls = new ArrayList<>();
+        List<Decl> decls = new ArrayList<>();
+        Tally nameless = new Tally("modules without a name are ignored");
+        Tally noScope = new Tally("modules without a usable scope path are ignored");
         if (modules.isArray()) {
             for (JsonNode m : modules) {
-                decls.add(decl(m, Optional.empty(), problems));
+                decl(m, Optional.empty(), nameless, noScope).ifPresent(decls::add);
             }
         } else if (modules.isObject()) {
             for (Map.Entry<String, JsonNode> e : modules.properties()) {
-                decls.add(decl(e.getValue(), Optional.of(e.getKey()), problems));
+                decl(e.getValue(), Optional.of(e.getKey()), nameless, noScope).ifPresent(decls::add);
             }
         } else {
             throw new MalformedFileException("no modules list");
         }
         List<Decl> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        Tally twice = new Tally("modules listed twice, only the first of each is kept");
         int over = 0;
-        for (Optional<Decl> d : decls) {
-            if (d.isEmpty()) {
-                continue;
-            }
-            if (!seen.add(d.get().name())) {
-                problems.accept("module " + d.get().name() + " is listed twice, the second is ignored");
+        for (Decl d : decls) {
+            if (!seen.add(d.name())) {
+                twice.add(d.name());
             } else if (out.size() < maxModules) {
-                out.add(d.get());
+                out.add(d);
             } else {
                 over++;
             }
         }
+        nameless.report(problems);
+        noScope.report(problems);
+        twice.report(problems);
         if (over > 0) {
             problems.accept(over + " modules past the limit of " + maxModules + " are ignored");
         }
         return out;
     }
 
-    private Optional<Decl> decl(JsonNode node, Optional<String> key, Consumer<String> problems) {
+    /** A count of one kind of problem, with the first few names it concerns. */
+    static final class Tally {
+        private static final int EXAMPLES = 5;
+
+        private final String what;
+        private final List<String> names = new ArrayList<>();
+        private int count;
+
+        Tally(String what) {
+            this.what = what;
+        }
+
+        void add() {
+            count++;
+        }
+
+        void add(String name) {
+            if (names.size() < EXAMPLES) {
+                names.add(name);
+            }
+            count++;
+        }
+
+        void report(Consumer<String> problems) {
+            if (count == 0) {
+                return;
+            }
+            String more = count > names.size() ? ", …" : "";
+            String examples = names.isEmpty() ? "" : ": " + String.join(", ", names) + more;
+            problems.accept(count + " " + what + examples);
+        }
+    }
+
+    /**
+     * Refuses YAML with an alias. Aliases are never expanded, so one would read as the anchor's name, such as
+     * {@code scopePath: *base} as a scope {@code base/}. One pass over the tokens.
+     */
+    private static void rejectAliases(byte[] yaml) {
+        try (JsonParser parser = YAML.createParser(yaml)) {
+            while (parser.nextToken() != null) {
+                if (parser instanceof YAMLParser y && y.isCurrentAlias()) {
+                    throw new MalformedFileException("aliases are not supported");
+                }
+            }
+        } catch (JacksonException e) {
+            throw new MalformedFileException("not valid YAML (line " + lineOf(e) + ")");
+        }
+    }
+
+    private Optional<Decl> decl(JsonNode node, Optional<String> key, Tally nameless, Tally noScope) {
         Optional<String> name = key.map(k -> Text.cleanLine(k, MAX_MODULE_NAME))
                 .filter(s -> !s.isEmpty())
                 .or(() -> line(node, MAX_MODULE_NAME, "name", "module", "id"));
         if (name.isEmpty()) {
-            problems.accept("a module without a name is ignored");
+            nameless.add();
             return Optional.empty();
         }
         List<String> scopes = new ArrayList<>();
@@ -126,7 +187,7 @@ public final class OverlayParser {
         }
         List<String> distinct = scopes.stream().distinct().toList();
         if (distinct.isEmpty()) {
-            problems.accept("module " + name.get() + " has no usable scope path and is ignored");
+            noScope.add(name.get());
             return Optional.empty();
         }
         Optional<String> dir = line(node, Text.MAX_NAME_CHARS, "dir", "directory", "overlayDir")
@@ -252,7 +313,8 @@ public final class OverlayParser {
                 break;
             }
             if (e.isString()) {
-                evidence(e.stringValue()).ifPresent(evidence::add);
+                // Cut first: the search must never see an unbounded string
+                evidence(Text.cleanLine(e.stringValue(), Text.MAX_NAME_CHARS)).ifPresent(evidence::add);
             } else {
                 evidenceOf(e).ifPresent(evidence::add);
             }
@@ -284,14 +346,24 @@ public final class OverlayParser {
     public List<SurfaceData> surfaces(byte[] json, String module, Consumer<String> problems) {
         JsonNode root = readTree(JSON, json, "JSON");
         Capped<SurfaceData> out = new Capped<>();
+        Tally unknown = new Tally("surfaces of an unknown kind are ignored");
+        Consumer<JsonNode> listed = s -> {
+            Optional<String> kind = line(s, 100, "kind");
+            if (kind.isPresent() && !SURFACE_KINDS.contains(kind.get())) {
+                unknown.add(kind.get());
+            } else {
+                out.offer(surface(s, Optional.empty(), module));
+            }
+        };
         if (root.isArray()) {
-            root.forEach(s -> out.offer(surface(s, Optional.empty(), module)));
+            root.forEach(listed);
         } else {
-            object(root).path("surfaces").forEach(s -> out.offer(surface(s, Optional.empty(), module)));
+            object(root).path("surfaces").forEach(listed);
             root.path("routes").forEach(s -> out.offer(surface(s, Optional.of("route"), module)));
             root.path("gqlFields").forEach(s -> out.offer(surface(s, Optional.of("gql-field"), module)));
             root.path("gqlTypes").forEach(s -> out.offer(surface(s, Optional.of("gql-type"), module)));
         }
+        unknown.report(problems);
         return out.finish(problems, "surfaces", "without a kind, file, line or name");
     }
 
@@ -384,20 +456,79 @@ public final class OverlayParser {
 
     // --- helpers
 
-    /** The first {@code file:line} in the text. */
+    /**
+     * The first {@code file:line} in the text: a run of path characters ending in a dot and an extension of ASCII
+     * letters and digits, a colon, and one to nine digits, with a line of at least 1. One pass over the text, each
+     * character looked at a bounded number of times, so its time is linear whatever the input.
+     */
     static Optional<OverlayEvidence> evidence(String text) {
-        Matcher m = FILE_LINE.matcher(text);
-        while (m.find()) {
-            try {
-                int line = Integer.parseInt(m.group(2));
-                if (line >= 1) {
-                    return Optional.of(new OverlayEvidence(RepoPath.of(m.group(1)), line));
+        int runStart = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c != ':') {
+                if (!isPathChar(c)) {
+                    runStart = i + 1;
                 }
-            } catch (IllegalArgumentException e) {
-                // not a path or line: try the next match
+                continue;
             }
+            Optional<OverlayEvidence> found = fileLineAt(text, runStart, i);
+            if (found.isPresent()) {
+                return found;
+            }
+            runStart = i + 1;
         }
         return Optional.empty();
+    }
+
+    /** The {@code file:line} whose path runs from {@code start} to the colon at {@code colon}, if it is one. */
+    private static Optional<OverlayEvidence> fileLineAt(String text, int start, int colon) {
+        int ext = colon;
+        while (ext > start && isAsciiAlphanumeric(text.charAt(ext - 1))) {
+            ext--;
+        }
+        // An extension of one character at least, after a dot that has a path character before it
+        if (ext == colon || ext - 1 <= start || text.charAt(ext - 1) != '.') {
+            return Optional.empty();
+        }
+        int end = colon + 1;
+        while (end < text.length() && end - colon - 1 < MAX_LINE_DIGITS && isAsciiDigit(text.charAt(end))) {
+            end++;
+        }
+        if (end == colon + 1) {
+            return Optional.empty();
+        }
+        int line = Integer.parseInt(text.substring(colon + 1, end));
+        if (line < 1) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new OverlayEvidence(RepoPath.of(text.substring(start, colon)), line));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Characters a path of evidence may hold: anything but whitespace, colons, parentheses and brackets. */
+    private static boolean isPathChar(char c) {
+        return c != ' '
+                && c != '\t'
+                && c != '\n'
+                && c != '\u000B'
+                && c != '\f'
+                && c != '\r'
+                && c != ':'
+                && c != '('
+                && c != ')'
+                && c != '['
+                && c != ']';
+    }
+
+    private static boolean isAsciiAlphanumeric(char c) {
+        return isAsciiDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
     /** Collects items up to the entry limit, counting what was dropped and what was past the limit. */
