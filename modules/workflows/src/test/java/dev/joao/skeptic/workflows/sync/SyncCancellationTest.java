@@ -120,8 +120,8 @@ final class SyncCancellationTest {
         leftovers.addAll(pids(pidFile));
         await(
                 "the script to exit",
-                () -> ProcessHandle.of(script).isEmpty()
-                        || !ProcessHandle.of(script).orElseThrow().isAlive());
+                // One lookup: the script may exit between two, which made orElseThrow fail under load
+                () -> ProcessHandle.of(script).map(h -> !h.isAlive()).orElse(true));
 
         context.cancel();
 
