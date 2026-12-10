@@ -55,6 +55,59 @@ public abstract class SubmissionSinkContract {
         org.junit.jupiter.api.Assumptions.abort("this store can't mark a finding merged");
     }
 
+    /**
+     * Does to the draft {@code key} what a user's edit does: it now has a pending edit (an accept, a retitle or a new
+     * severity), which makes it the user's (F16-1, N19-1). {@link InMemoryFindings} does it itself, another store that
+     * can't is skipped by the tests that need it.
+     */
+    protected void userEdits(Findings store, FindingKey key) {
+        if (store.sink() instanceof InMemoryFindings fake) {
+            fake.userEdits(key);
+            return;
+        }
+        org.junit.jupiter.api.Assumptions.abort("this store can't give a draft a pending edit");
+    }
+
+    @Test
+    void aDraftWithAPendingEditOutlivesItsJobsDiscard() {
+        SubmissionResult draft =
+                findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
+        FindingKey key = FindingKey.of(((SubmissionResult.Accepted) draft).key());
+        userEdits(findings, key);
+
+        assertThat(findings.sink().discardDrafts(scope.job())).isZero();
+
+        assertThat(findings.query().finding(key)).isPresent();
+    }
+
+    @Test
+    void anotherJobsSubmissionNeverTakesADraftWithAPendingEdit() {
+        SubmissionResult draft =
+                findings.sink().submitFinding(scope, finding(W1, Introduced.INTRODUCED, primary(3, "  long b;")));
+        FindingKey kept = FindingKey.of(((SubmissionResult.Accepted) draft).key());
+        userEdits(findings, kept);
+        findings.sink().discardDrafts(scope.job());
+        ReviewScope next =
+                new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of());
+        FindingSubmission theNextReviews = new FindingSubmission(
+                W1,
+                W1.letter(),
+                "the next review's",
+                Introduced.PRE_EXISTING,
+                List.of(primary(1, "class Svc {")),
+                List.of());
+
+        SubmissionResult result = findings.sink().submitFinding(next, theNextReviews);
+
+        assertThat(result).isInstanceOf(SubmissionResult.Accepted.class);
+        FindingKey fresh = FindingKey.of(((SubmissionResult.Accepted) result).key());
+        assertThat(fresh).isNotEqualTo(kept);
+        FindingView usersDraft = findings.query().finding(kept).orElseThrow();
+        assertThat(usersDraft.title()).isEqualTo("b overflows");
+        assertThat(usersDraft.fileId()).as("it gave up the id").isEmpty();
+        assertThat(findings.query().finding(fresh).orElseThrow().fileId()).contains(W1);
+    }
+
     static final PrNumber PR = PrNumber.of(101);
     static final RepoPath SVC = RepoPath.of("Svc.java");
     static final FindingFileId W1 = new FindingFileId(PR, Severity.WARNING, 1);

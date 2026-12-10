@@ -265,10 +265,15 @@ public final class CodeFixture {
             forced.clear();
             prunedAround.clear();
             busy = false;
+            ONLY_MAIN.set(false);
         }
 
         @Override
         public Optional<IndexStatus> status(CommitSha commit) {
+            if (busy) {
+                // A read outside a snapshot finds the pool busy too, as SqliteCodeFacts' own reads do
+                throw new IndexBusyException("every read connection is busy", new RuntimeException("timeout"));
+            }
             if (outside && prunedAround.contains(commit)) {
                 return Optional.empty();
             }
@@ -338,7 +343,14 @@ public final class CodeFixture {
 
         @Override
         public List<EntryPointFact> entryPoints(CommitSha commit) {
-            return facts.entryPoints(commit);
+            List<EntryPointFact> all = facts.entryPoints(commit);
+            return ONLY_MAIN.get()
+                    ? all.stream().filter(e -> e.kind() == EntryPointKind.MAIN).toList()
+                    : all;
         }
+
+        /** While set, the index records only {@code main} entry points, as until IDX-2. Shared by a snapshot's view. */
+        static final java.util.concurrent.atomic.AtomicBoolean ONLY_MAIN =
+                new java.util.concurrent.atomic.AtomicBoolean();
     }
 }

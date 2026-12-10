@@ -26,6 +26,7 @@ import dev.joao.skeptic.graph.internal.diff.EdgeDiff;
 import dev.joao.skeptic.graph.internal.paths.EntryPaths;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
 import dev.joao.skeptic.graph.internal.query.CallerSearch;
+import dev.joao.skeptic.graph.internal.query.Deadline;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -137,11 +138,44 @@ public final class GraphCodeIntel implements CodeIntel {
     }
 
     private static Optional<SymbolFact> definition(CodeFacts f, CommitSha commit, RepoPath path, int line, int column) {
+        return at(f, commit, path, line, column)
+                .flatMap(found ->
+                        found.declaration().or(() -> found.reference().flatMap(r -> f.symbol(commit, r.target()))));
+    }
+
+    /** What a position is on: a reference, else a declaration's name. */
+    private record At(Optional<ReferenceFact> reference, Optional<SymbolFact> declaration) {
+        Optional<SymbolId> target() {
+            return reference.map(ReferenceFact::target).or(() -> declaration.map(SymbolFact::id));
+        }
+    }
+
+    /**
+     * The reference or declaration name at the position. Ranges end exclusive and the editor sends its caret as it is,
+     * so a caret just after a name, where a double-click leaves it, is on that name when nothing starts there, as
+     * IntelliJ takes it (wave M3b review, N20-4).
+     */
+    private static Optional<At> at(CodeFacts f, CommitSha commit, RepoPath path, int line, int column) {
         Optional<ReferenceFact> reference = f.referenceAt(commit, path, line, column);
         if (reference.isPresent()) {
-            return f.symbol(commit, reference.get().target());
+            return Optional.of(new At(reference, Optional.empty()));
         }
-        return declaredAt(f, commit, path, line, column);
+        Optional<SymbolFact> declared = declaredAt(f, commit, path, line, column);
+        if (declared.isPresent()) {
+            return Optional.of(new At(Optional.empty(), declared));
+        }
+        if (column <= 1) {
+            return Optional.empty();
+        }
+        Optional<ReferenceFact> before = f.referenceAt(commit, path, line, column - 1)
+                .filter(r -> r.endLine() == line && r.endColumn() == column);
+        if (before.isPresent()) {
+            return Optional.of(new At(before, Optional.empty()));
+        }
+        return f.symbolAt(commit, path, line, column - 1)
+                .flatMap(id -> f.symbol(commit, id))
+                .filter(s -> s.namePosition().line() == line && s.namePosition().endColumn() == column)
+                .map(s -> new At(Optional.empty(), Optional.of(s)));
     }
 
     /**
@@ -161,9 +195,7 @@ public final class GraphCodeIntel implements CodeIntel {
 
     @Override
     public Optional<SymbolId> target(CommitSha commit, RepoPath path, int line, int column) {
-        return facts.snapshot(f -> f.referenceAt(commit, path, line, column)
-                .map(ReferenceFact::target)
-                .or(() -> declaredAt(f, commit, path, line, column).map(SymbolFact::id)));
+        return facts.snapshot(f -> at(f, commit, path, line, column).flatMap(At::target));
     }
 
     @Override
@@ -190,7 +222,8 @@ public final class GraphCodeIntel implements CodeIntel {
                     symbol,
                     Math.min(depth, limits.maxDepth()),
                     entryPoints(f, commit).symbols(),
-                    limits.maxResults());
+                    limits.maxResults(),
+                    Deadline.after(limits.maxTime()));
             return new CallerResult(search.sites(), search.truncated() || clamped(graph, depth, search));
         });
     }
@@ -249,7 +282,12 @@ public final class GraphCodeIntel implements CodeIntel {
             }
             CallGraph graph = new CallGraph(f, commit);
             CallerSearch.Result search = CallerSearch.search(
-                    graph, symbol, Math.min(maxDepth, limits.maxDepth()), known.symbols(), limits.maxNodes());
+                    graph,
+                    symbol,
+                    Math.min(maxDepth, limits.maxDepth()),
+                    known.symbols(),
+                    limits.maxNodes(),
+                    Deadline.after(limits.maxTime()));
             PathResult paths = EntryPaths.from(search, known.facts(), limits.maxResults());
             return new PathResult(
                     paths.paths(),
@@ -267,28 +305,33 @@ public final class GraphCodeIntel implements CodeIntel {
      */
     @Override
     public GraphDiff graphDiff(CommitSha base, CommitSha head, Optional<SymbolId> symbol) {
-        return facts.snapshot(f -> {
-            if (symbol.isPresent()) {
-                return EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges());
-            }
-            DiffKey key = new DiffKey(base, head);
-            Optional<IndexStatus> baseStatus = f.status(base);
-            Optional<IndexStatus> headStatus = f.status(head);
-            // Parallel first calls of one pair wait for the first to compute it, then answer what it kept (F18-4)
-            synchronized (caches.lockFor(key)) {
+        if (symbol.isPresent()) {
+            return facts.snapshot(f -> EdgeDiff.between(
+                    f, base, head, symbol, limits.maxResults(), limits.maxEdges(), Deadline.after(limits.maxTime())));
+        }
+        DiffKey key = new DiffKey(base, head);
+        // Parallel first calls of one pair wait for the first to compute it, then answer what it kept (F18-4). They
+        // wait before they open their snapshot, so a waiting call holds no read connection (wave M3b review, NX-1)
+        synchronized (caches.lockFor(key)) {
+            return facts.snapshot(f -> {
+                Optional<IndexStatus> baseStatus = f.status(base);
+                Optional<IndexStatus> headStatus = f.status(head);
                 Optional<GraphDiff> kept = keptDiff(key, baseStatus, headStatus);
                 if (kept.isPresent()) {
                     return kept.get();
                 }
-                GraphDiff diff = EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges());
-                if (diff.notReady().isEmpty()) {
+                Deadline deadline = Deadline.after(limits.maxTime());
+                GraphDiff diff =
+                        EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges(), deadline);
+                // A diff cut at its time is not kept: the next call may have the time to finish it
+                if (diff.notReady().isEmpty() && !deadline.expired()) {
                     synchronized (caches.diffs) {
                         caches.diffs.put(key, new KeptDiff(baseStatus, headStatus, diff));
                     }
                 }
                 return diff;
-            }
-        });
+            });
+        }
     }
 
     /** The kept diff of the pair, if it was read from the runs these statuses name. */
@@ -392,10 +435,6 @@ public final class GraphCodeIntel implements CodeIntel {
         String type = test.id().typeName();
         String simple = type.substring(type.lastIndexOf('.') + 1);
         return new EntryPointFact(
-                test.id(),
-                EntryPointKind.TEST,
-                "Test " + simple + "#" + test.name(),
-                false,
-                Map.of("from", "annotation"));
+                test.id(), EntryPointKind.TEST, "Test " + simple + "#" + test.name(), false, EntryPaths.BY_ANNOTATION);
     }
 }

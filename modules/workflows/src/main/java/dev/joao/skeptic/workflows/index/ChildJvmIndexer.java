@@ -44,6 +44,9 @@ final class ChildJvmIndexer {
     /** The job was cancelled and the child terminated. Its run may be left indexing. */
     record Cancelled() implements Result {}
 
+    /** The child's stdout, in the job's directory. */
+    static final String LOG = "index.log";
+
     private final ProcessRunner runner;
     private final IndexSettings.ChildJvm child;
 
@@ -72,12 +75,17 @@ final class ChildJvmIndexer {
         ProcessSpec spec = ProcessSpec.of(command(commit, source, report, config))
                 .in(jobDir)
                 .openStdin()
-                .stdoutToFile(jobDir.resolve("index.log"))
+                .stdoutToFile(jobDir.resolve(LOG))
+                .maxFileBytes(IndexSettings.LOG_BYTES)
                 .timeout(child.timeout())
                 .build();
         RunningProcess process = runner.start(spec);
         StderrTail stderr = new StderrTail(process.stderr());
-        Thread drain = Thread.ofVirtual().name("index-stderr-" + process.pid()).start(stderr);
+        // A platform thread: a blocking read on a virtual one can pin its carrier (X-2, wave M3b review N20-7)
+        Thread drain = Thread.ofPlatform()
+                .name("index-stderr-" + process.pid())
+                .daemon()
+                .start(stderr);
         long deadline = System.nanoTime() + child.timeout().toNanos();
         try {
             Optional<Integer> exit = Optional.empty();

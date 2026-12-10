@@ -64,6 +64,7 @@ public final class TestIndexMains {
     /** Exits 1 with a message and no report. */
     public static final class Crash {
         public static void main(String[] args) {
+            System.out.println("the index starts and reads its arguments");
             System.err.println("boom: the index could not start");
             System.exit(1);
         }

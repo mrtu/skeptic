@@ -144,7 +144,20 @@ final class CountingCodeFacts implements CodeFacts {
     @Override
     public <T> T snapshot(Function<CodeFacts, T> query) {
         count("snapshot");
-        return query.apply(view.orElse(this));
+        mostOpen.accumulateAndGet(open.incrementAndGet(), Math::max);
+        try {
+            return query.apply(view.orElse(this));
+        } finally {
+            open.decrementAndGet();
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger open = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger mostOpen = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** The most snapshots open at once, each a read connection a real index holds. */
+    int mostSnapshotsOpen() {
+        return mostOpen.get();
     }
 
     @Override

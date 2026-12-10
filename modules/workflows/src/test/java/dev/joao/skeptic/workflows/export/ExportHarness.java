@@ -92,6 +92,7 @@ final class ExportHarness implements AutoCloseable {
     final Map<JobId, Job> jobs = new ConcurrentHashMap<>();
     final ProcessRunner processes = ProcessRunners.jdk();
     final GitObjects git;
+    final dev.joao.skeptic.core.git.DiffSource diffs;
     final FindingsModule.Store findings;
     final PendingEdits edits;
     final Path reviewsDir;
@@ -110,7 +111,8 @@ final class ExportHarness implements AutoCloseable {
         Path repo = fixtureRepo();
         GitModule module = new GitModule(processes);
         this.git = module.objects(repo);
-        this.findings = FindingsModule.store(db.dataSource(), git, module.diffs(repo), ids);
+        this.diffs = module.diffs(repo, git);
+        this.findings = FindingsModule.store(db.dataSource(), git, diffs, ids);
         this.edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, clock);
         this.exporter = FindingsModule.exporter(
                 db.dataSource(), edits, (file, pr, version, previous) -> lint.lint(file, pr, version, previous), clock);
@@ -313,6 +315,54 @@ final class ExportHarness implements AutoCloseable {
         return recorded(edits.changeSeverity(key("101-W1"), Severity.BLOCKER, "joao"));
     }
 
+    /**
+     * Changes 101-W1 to a Blocker, exports it with a process that dies after the rename and before its store commits
+     * (E-5), then undoes the edit: the file says Blocker, the store Warning, the attempt is {@code STAGED} and nothing
+     * is pending (wave M3b review, N19-3).
+     */
+    JobId attemptLeftStagedWithNothingPending() {
+        PendingEdit severity = severityOfW1();
+        JobId crashed = exportJob();
+        Exporter dies = FindingsModule.exporter(
+                db.dataSource(),
+                edits,
+                (file, pr, version, previous) -> lint.lint(file, pr, version, previous),
+                clock,
+                (staged, target, previous) -> {
+                    FindingsModule.promoter().promote(staged, target, previous);
+                    throw new IllegalStateException("killed after the rename");
+                });
+        try {
+            dies.export(new dev.joao.skeptic.findings.export.ExportRequest(
+                    PR, target(), crashed, dev.joao.skeptic.reviewfile.edit.LogEntryKind.HUMAN_PASS));
+            throw new AssertionError("the export did not die");
+        } catch (IllegalStateException expected) {
+            // As a killed process
+        }
+        assertThat(fileText()).contains("- **Severity:** Blocker");
+        assertThat(recorded(edits.undo(severity.id(), "joao")).id()).isEqualTo(severity.id());
+        assertThat(edits.pending(PR)).isEmpty();
+        assertThat(attempt(crashed)).isEqualTo("STAGED");
+        assertThat(severityOfW1InTheStore()).isEqualTo("WARNING");
+        return crashed;
+    }
+
+    String attempt(JobId job) {
+        return db.jdbc()
+                .sql("SELECT state FROM export_attempt WHERE job_id = ?")
+                .param(job.value())
+                .query(String.class)
+                .single();
+    }
+
+    String severityOfW1InTheStore() {
+        return db.jdbc()
+                .sql("SELECT current_severity FROM finding WHERE key = ?")
+                .param(key("101-W1").value())
+                .query(String.class)
+                .single();
+    }
+
     /** Adds a Suggestion on line 3 of {@code scripts/build.sh} at the head. */
     PendingEdit addSuggestion() {
         return recorded(edits.add(
@@ -440,8 +490,17 @@ final class ExportHarness implements AutoCloseable {
         return runBase.resolve(reviewJob.value()).resolve("work/previous.md");
     }
 
+    /** Closes the database and the git readers, so no {@code git cat-file} outlives the test (N20-7). */
     @Override
     public void close() {
-        db.close();
+        try {
+            if (git instanceof AutoCloseable readers) {
+                readers.close();
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("could not close the git readers", e);
+        } finally {
+            db.close();
+        }
     }
 }

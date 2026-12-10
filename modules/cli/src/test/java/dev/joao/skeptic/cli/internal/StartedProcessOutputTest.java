@@ -49,6 +49,25 @@ final class StartedProcessOutputTest {
         }
     }
 
+    /**
+     * Wave M3b review, smaller: the file was opened before the process was built, so a {@code RuntimeException} there
+     * (an environment value with a NUL) left the stream open, and the file truncated for a process that never ran.
+     */
+    @Test
+    void aProcessThatCannotBeBuiltLeavesItsStdoutFileAlone() throws Exception {
+        Path log = tempDir.resolve("kept.log");
+        Files.writeString(log, "the last run's log");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> runner.start(ProcessSpec.of("true")
+                        .in(tempDir)
+                        .env(java.util.Map.of("BROKEN", "a\u0000b"))
+                        .stdoutToFile(log)
+                        .build()))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(log).hasContent("the last run's log");
+    }
+
     @Test
     void aStartedProcessKeepsTheFirstMaxFileBytesAndStillRunsToTheEnd() throws Exception {
         Path log = tempDir.resolve("capped.log");

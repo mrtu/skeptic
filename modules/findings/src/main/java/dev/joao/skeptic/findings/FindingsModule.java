@@ -90,12 +90,21 @@ public final class FindingsModule {
      * Use one exporter per app: its per-PR lock is held in the instance.
      */
     public static Exporter exporter(DataSource dataSource, PendingEdits edits, ExportLint lint, Clock clock) {
+        return exporter(dataSource, edits, lint, clock, promoter());
+    }
+
+    /**
+     * {@link #exporter(DataSource, PendingEdits, ExportLint, Clock)} with its own promoter: for a test that stops an
+     * export after the rename and before its store commits, as a killed process would (E-5).
+     */
+    public static Exporter exporter(
+            DataSource dataSource, PendingEdits edits, ExportLint lint, Clock clock, Promoter promoter) {
         return new ExporterImpl(
                 JdbcClient.create(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
                 edits,
                 lint,
-                promoter(),
+                promoter,
                 clock,
                 new PrLocks());
     }

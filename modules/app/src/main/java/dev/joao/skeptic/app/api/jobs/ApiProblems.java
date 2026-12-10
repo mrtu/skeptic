@@ -49,7 +49,7 @@ public class ApiProblems extends ResponseEntityExceptionHandler {
                 HttpStatus.CONFLICT, "NO_HANDLER", "No handler for " + type + " jobs yet, so the job can't resume");
     }
 
-    private static ErrorResponseException coded(HttpStatus status, String code, String detail) {
+    static ErrorResponseException coded(HttpStatus status, String code, String detail) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setProperty(CODE, code);
         return new ErrorResponseException(status, problem, null);

@@ -19,12 +19,16 @@ import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.workflows.internal.index.ReportJson;
 import dev.joao.skeptic.workflows.internal.index.Trees;
 import dev.joao.skeptic.workflows.review.JobLookup;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -65,6 +69,7 @@ public final class IndexHandler implements JobHandler {
     static final int MAX_REASON = 2048;
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final System.Logger LOG = System.getLogger(IndexHandler.class.getName());
 
     /**
      * What the handler reads and writes through.
@@ -126,7 +131,7 @@ public final class IndexHandler implements JobHandler {
             // The queue runs one index at a time (WF4-1): a handler never waits for another index, which would hold
             // a worker. Only a caller outside the queue can find the run taken
             if (!running.tryLock()) {
-                throw failed("INDEX_BUSY", "another index runs: one index runs at a time");
+                throw failed("INDEX_RUNNING", "another index runs: one index runs at a time");
             }
             try {
                 index(job, commit, reindex, jobDir, context);
@@ -190,18 +195,22 @@ public final class IndexHandler implements JobHandler {
                 IndexReport report = reported.report();
                 ports.events().emit(job, "index-report", cut(ReportJson.summary(report)));
                 if (report.state() != IndexStatus.State.READY) {
+                    keepLog(job, jobDir);
                     throw failed("INDEX_FAILED", report.error().orElse("the run failed"));
                 }
                 context.completeStage(INDEX, Optional.of(ReportJson.write(report)));
             }
             case ChildJvmIndexer.Died died -> {
-                // Only one run at a time, so the run left indexing is this one
-                failInterrupted();
+                // Only one run at a time, so the run left indexing is this one. It failed, with why: a scheduler
+                // does not index it again by itself (NX-3)
+                store.failIndexing(cut(died.reason()), ports.clock().instant());
                 ports.events().emit(job, "index-report", cut("FAILED: " + died.reason()));
+                keepLog(job, jobDir);
                 throw failed("INDEX_PROCESS_FAILED", died.reason());
             }
             case ChildJvmIndexer.Cancelled cancelled -> {
-                failInterrupted();
+                // Stopped, not failed: the next sync or nightly indexes it again (wave M3b review, NX-3)
+                store.failIndexing(IndexStore.CANCELLED, ports.clock().instant());
                 ports.events().emit(job, "index-cancelled", "Cancelled: the index process was stopped.");
             }
         }
@@ -213,6 +222,34 @@ public final class IndexHandler implements JobHandler {
                     new JavaIndexer(ports.indexDb(), ports.processes(), ports.clock(), config).index(commit, source));
         } catch (RuntimeException e) {
             return new ChildJvmIndexer.Died("The index failed: " + e);
+        }
+    }
+
+    /**
+     * Keeps a failed run's child log as {@code <log dir>/<job id>.log}, then the newest {@link IndexSettings#LOGS_KEPT}
+     * only (wave M3b review, N20-6): the job's directory goes however the job ends. A log that can't be kept is
+     * logged, never a second failure.
+     */
+    private void keepLog(JobId job, Path jobDir) {
+        Path log = jobDir.resolve(ChildJvmIndexer.LOG);
+        if (!Files.isRegularFile(log)) {
+            return;
+        }
+        try {
+            Path dir = Files.createDirectories(settings.logDir());
+            Files.copy(log, dir.resolve(job.value() + ".log"), StandardCopyOption.REPLACE_EXISTING);
+            List<Path> logs;
+            try (Stream<Path> files = Files.list(dir)) {
+                logs = files.filter(p -> p.getFileName().toString().endsWith(".log"))
+                        .sorted(Comparator.comparing((Path p) -> p.getFileName().toString())
+                                .reversed())
+                        .toList();
+            }
+            for (Path older : logs.subList(Math.min(IndexSettings.LOGS_KEPT, logs.size()), logs.size())) {
+                Files.deleteIfExists(older);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Could not keep the log of index job " + job, e);
         }
     }
 

@@ -35,7 +35,12 @@ public final class CodeJson {
         NOT_INDEXED,
         INDEXING,
         FAILED,
-        READY
+        READY,
+        /**
+         * The index was too busy to say (only {@code /file}, which git serves whatever the index does, wave M3b
+         * review, NX-1). Ask again: it says nothing about whether the commit is indexed.
+         */
+        UNKNOWN
     }
 
     /**
@@ -80,6 +85,17 @@ public final class CodeJson {
 
         boolean ready() {
             return state == State.READY;
+        }
+
+        /** The state of a commit whose index could not be read in time (NX-1). */
+        static IndexStateJson unknown(CommitSha commit) {
+            return new IndexStateJson(
+                    commit.hex(),
+                    State.UNKNOWN,
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty());
         }
 
         /** The packages with the most unresolved call sites, most first, then by name. */

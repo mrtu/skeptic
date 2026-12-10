@@ -58,15 +58,27 @@ public final class PrExport {
 
     /** Runs the export for {@code pr} as {@code job}. Emits {@code export-started} and, on a conflict, the diff. */
     public Attempt run(PrNumber pr, JobId job) throws IOException {
-        List<PendingEdit> pending = edits.pending(pr);
-        if (pending.isEmpty()) {
-            return new Attempt.NoPendingEdits();
-        }
         Optional<ReviewFiles.ExistingReview> existing;
         try {
             existing = ReviewFiles.existing(reviewsDir, pr);
         } catch (ReviewFiles.AmbiguousReviewFile e) {
-            return new Attempt.AmbiguousFile(String.valueOf(e.getMessage()));
+            return edits.pending(pr).isEmpty()
+                    ? new Attempt.NoPendingEdits()
+                    : new Attempt.AmbiguousFile(String.valueOf(e.getMessage()));
+        }
+        if (existing.isPresent()) {
+            // An earlier export that promoted the file and died before its store committed is completed first, also
+            // when every edit it wrote was undone since and nothing is pending (wave M3b review, N19-3)
+            Path file = reviewsDir.resolve(existing.get().name());
+            Optional<ExportResult.Exported> recovered = exporter.recover(new ExportRequest(pr, file, job, kind));
+            if (recovered.isPresent() && edits.pending(pr).isEmpty()) {
+                events.emit(job, "export-recovered", "completed an export of PR " + pr.value() + " that stopped");
+                return new Attempt.Ran(file, recovered.get());
+            }
+        }
+        List<PendingEdit> pending = edits.pending(pr);
+        if (pending.isEmpty()) {
+            return new Attempt.NoPendingEdits();
         }
         if (existing.isEmpty()) {
             return new Attempt.NoReviewFile(pending.size());

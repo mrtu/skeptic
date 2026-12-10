@@ -115,6 +115,21 @@ class ExportBeforeReviewTest {
     }
 
     @Test
+    void aReviewStartCompletesAnAttemptLeftStagedWithNothingPending() throws Exception {
+        // Wave M3b review, N19-3: otherwise the review merges over a store that never learnt what the file says, and
+        // a later export completes the old attempt over the review's values
+        JobId crashed = h.attemptLeftStagedWithNothingPending();
+        JobId job = h.reviewJob();
+
+        h.exportBefore(review).handle(job, "{}", context);
+
+        assertThat(h.attempt(crashed)).isEqualTo("DONE");
+        assertThat(h.severityOfW1InTheStore()).isEqualTo("BLOCKER");
+        assertThat(review.jobs).containsExactly(job);
+        assertThat(eventTypes(job)).contains("export-outcome");
+    }
+
+    @Test
     void aReadOnlyFileIsReviewedWithTheEditsStillPending() throws Exception {
         PendingEdit edit = h.severityOfW1();
         h.lint = (file, pr, version, prev) ->

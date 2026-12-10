@@ -30,7 +30,93 @@ class JobsControllerTest {
             fake.queue,
             fake.events,
             JobHandlers.of(List.of(new JobHandlers.Registration(JobType.ANALYSE, new NoOp()))),
-            new InMemoryPrSnapshots());
+            new InMemoryPrSnapshots(),
+            new dev.joao.skeptic.app.api.prs.PrHeads(new InMemoryPrSnapshots()),
+            new dev.joao.skeptic.core.testing.InMemoryCodeFacts());
+
+    private static final String PINNED = "1".repeat(40);
+    private static final String INDEXED = "2".repeat(40);
+    private static final String NOWHERE = "3".repeat(40);
+
+    /** A controller with an INDEX handler, over PR 7 synced at {@link #PINNED} and an index run of {@link #INDEXED}. */
+    private JobsController indexing() {
+        InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
+        dev.joao.skeptic.core.model.CommitSha head = dev.joao.skeptic.core.model.CommitSha.of(PINNED);
+        dev.joao.skeptic.core.model.CommitSha base = dev.joao.skeptic.core.model.CommitSha.of("4".repeat(40));
+        dev.joao.skeptic.core.model.PrNumber pr = dev.joao.skeptic.core.model.PrNumber.of(7);
+        snapshots.save(new dev.joao.skeptic.core.pr.PrSnapshot(
+                pr,
+                "t",
+                "a",
+                "https://example/pull/7",
+                "master",
+                head,
+                base,
+                base,
+                java.time.Instant.EPOCH,
+                new dev.joao.skeptic.core.pr.PrContext(
+                        pr, "t", "a", "", "open", "master", base, List.of(), List.of(), List.of(), List.of())));
+        dev.joao.skeptic.core.testing.InMemoryCodeFacts facts = new dev.joao.skeptic.core.testing.InMemoryCodeFacts();
+        facts.at(dev.joao.skeptic.core.model.CommitSha.of(INDEXED)).type("x.A", "A.java", 1, 2);
+        return new JobsController(
+                fake.queue,
+                fake.events,
+                JobHandlers.of(List.of(new JobHandlers.Registration(JobType.INDEX, new NoOp()))),
+                snapshots,
+                new dev.joao.skeptic.app.api.prs.PrHeads(snapshots),
+                facts);
+    }
+
+    private static NewJobs.NewJob index(String head) {
+        return new NewJobs.NewJob(JobType.INDEX, null, head, Map.of());
+    }
+
+    /**
+     * Wave M3b review, N21-4: an INDEX job was taken for any 40-hex commit, each an export and a child JVM, though the
+     * code endpoints read only pinned commits. It needs a head a synced PR pinned, or one with an index run.
+     */
+    @Test
+    void anIndexJobNeedsAHeadAPrPinnedOrOneWithAnIndexRun() {
+        JobsController controller = indexing();
+        fake.submit =
+                request -> new Enqueued(fake.put(FakeJobs.job(ID.value(), JobType.INDEX, 1, JobStatus.QUEUED)), true);
+
+        assertThatThrownBy(() -> controller.create(index(NOWHERE)))
+                .isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getBody().getProperties()).containsEntry(ApiProblems.CODE, "INDEX_NOT_PINNED");
+                });
+        assertThatThrownBy(() -> controller.create(index(null)))
+                .isInstanceOfSatisfying(
+                        ErrorResponseException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(controller.create(index(PINNED)).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(controller.create(index("4".repeat(40))).getStatusCode())
+                .as("the merge-base the PR pinned")
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(controller.create(index(INDEXED)).getStatusCode())
+                .as("master's tip, indexed by the nightly")
+                .isEqualTo(HttpStatus.ACCEPTED);
+    }
+
+    /** N21-4: queued INDEX jobs are capped, so a page that holds the token cannot queue them without end. */
+    @Test
+    void queuedIndexJobsAreCapped() {
+        JobsController controller = indexing();
+        for (int i = 0; i < JobsController.MAX_QUEUED_INDEX; i++) {
+            fake.put(FakeJobs.job("01J000000000000000000000%02d".formatted(i), JobType.INDEX, 1, JobStatus.QUEUED));
+        }
+        fake.submit =
+                request -> new Enqueued(fake.put(FakeJobs.job(ID.value(), JobType.INDEX, 1, JobStatus.QUEUED)), true);
+
+        assertThatThrownBy(() -> controller.create(index(PINNED)))
+                .isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getBody().getProperties()).containsEntry(ApiProblems.CODE, "INDEX_QUEUE_FULL");
+                });
+        fake.status(JobId.of("01J00000000000000000000000"), JobStatus.SUCCEEDED);
+        assertThat(controller.create(index(PINNED)).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
 
     @Test
     void anIdenticalJobThatAnotherRequestCreatedIsAnsweredWith200() {
@@ -78,7 +164,12 @@ class JobsControllerTest {
         }
         FakeJobs.Events limitedOnly = fake.events;
         JobsController reading = new JobsController(
-                fake.queue, new FailingAfter(limitedOnly), JobHandlers.of(List.of()), new InMemoryPrSnapshots());
+                fake.queue,
+                new FailingAfter(limitedOnly),
+                JobHandlers.of(List.of()),
+                new InMemoryPrSnapshots(),
+                new dev.joao.skeptic.app.api.prs.PrHeads(new InMemoryPrSnapshots()),
+                new dev.joao.skeptic.core.testing.InMemoryCodeFacts());
 
         JobsController.JobDetail detail = reading.get(ID.value());
 

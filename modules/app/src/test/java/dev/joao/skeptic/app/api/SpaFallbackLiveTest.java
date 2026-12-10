@@ -38,6 +38,8 @@ class SpaFallbackLiveTest {
                 "/jobs",
                 "/jobs/01JABCDEFGHJKMNPQRSTVWXYZ0",
                 "/code/0123456789abcdef0123456789abcdef01234567/polymon/src/main/java/a/B.java",
+                // The header links it on every page: a reload or a direct open is the page too (wave M3b review, NC-1)
+                "/dev/monaco",
             })
     void everyClientRouteGetsThePage(String path) throws IOException {
         Response r = get(path);

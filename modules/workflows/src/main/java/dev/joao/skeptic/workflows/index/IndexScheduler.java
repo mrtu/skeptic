@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.index.IndexReport;
 import dev.joao.skeptic.index.IndexStore;
 import dev.joao.skeptic.jobs.EnqueueRequest;
 import dev.joao.skeptic.jobs.Enqueued;
@@ -151,15 +152,25 @@ public final class IndexScheduler implements AutoCloseable {
     /**
      * Enqueues the index of each commit not {@code READY} and whose latest run did not fail (WF4-4: a commit that
      * times out, or has no Java file, would get a new run after every sync and every night). A failed commit is
-     * indexed again only when asked, with {@code {"reindex": true}}. Returns those enqueued.
+     * indexed again only when asked, with {@code {"reindex": true}}, and the skip is logged. A run that was only
+     * stopped ({@link IndexStore#onlyStopped}: cancelled, interrupted, or {@code index.db} busy) is not a failure and
+     * is enqueued again (wave M3b review, NX-3, NX-4). Returns those enqueued.
      */
     public List<CommitSha> enqueue(Set<CommitSha> commits, JobPriority priority) {
         JobQueue queue = ports.queue().get();
         List<CommitSha> enqueued = new ArrayList<>();
         for (CommitSha commit : commits) {
-            Optional<IndexStatus.State> state = store.report(commit).map(r -> r.state());
-            if (state.isPresent()
-                    && (state.get() == IndexStatus.State.READY || state.get() == IndexStatus.State.FAILED)) {
+            Optional<IndexReport> report = store.report(commit);
+            if (report.isPresent() && report.get().state() == IndexStatus.State.READY) {
+                continue;
+            }
+            if (report.isPresent()
+                    && report.get().state() == IndexStatus.State.FAILED
+                    && !IndexStore.onlyStopped(report.get())) {
+                log.log(
+                        System.Logger.Level.INFO,
+                        "Index of " + commit.shortHex() + " not enqueued: its latest run failed ("
+                                + report.get().error().orElse("no reason") + "). Index it again by hand");
                 continue;
             }
             Enqueued result =

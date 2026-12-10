@@ -118,7 +118,7 @@ final class ReviewHarness implements AutoCloseable {
         Path repo = fixtureRepo();
         GitModule module = new GitModule(processes);
         this.git = module.objects(repo);
-        this.diffs = module.diffs(repo);
+        this.diffs = module.diffs(repo, git);
         this.findings = FindingsModule.store(db.dataSource(), git, diffs, ids);
         this.submissions = findings.submissions();
         this.runs = ReviewRuns.sqlite(db.dataSource(), findings.query());
@@ -469,9 +469,18 @@ final class ReviewHarness implements AutoCloseable {
         }
     }
 
+    /** Closes the database and the git readers, so no {@code git cat-file} outlives the test (N20-7). */
     @Override
     public void close() {
-        db.close();
+        try {
+            if (git instanceof AutoCloseable readers) {
+                readers.close();
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("could not close the git readers", e);
+        } finally {
+            db.close();
+        }
     }
 
     /** The in-memory issuer, recording what was issued and revoked. */

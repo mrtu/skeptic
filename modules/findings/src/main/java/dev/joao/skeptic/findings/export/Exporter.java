@@ -30,6 +30,16 @@ public interface Exporter {
     ExportResult export(ExportRequest request);
 
     /**
+     * Completes an earlier export of the PR that promoted its file and died before its store committed (E-5), and
+     * nothing else: no pending edit is written. For a caller that would otherwise answer "nothing pending" without
+     * running the export, since the attempt's edits may all have been undone since (wave M3b review, N19-3). Reads no
+     * file and runs no lint when the PR has no such attempt.
+     *
+     * @return the completed attempt, empty when there was none to complete or the file can't be read
+     */
+    Optional<ExportResult.Exported> recover(ExportRequest request);
+
+    /**
      * Why an export of the file as it is now would be refused before any edit is applied: {@link ExportResult.ReadOnly}
      * for a file that fails the lint, {@link ExportResult.Refused} for a missing file or a linter that could not run.
      * Empty when the file can take an export. For the UI's read-only flag. Runs the lint.

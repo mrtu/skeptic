@@ -1,6 +1,7 @@
 package dev.joao.skeptic.index;
 
 import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.CompileErrorSource;
 import dev.joao.skeptic.core.code.Confidence;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
@@ -169,6 +170,17 @@ public final class SqliteCodeFacts implements CodeFacts {
         }
     }
 
+    /**
+     * The store's compile errors through these facts' connection: a snapshot's own, or the pool's, where a wait past
+     * its timeout is {@link IndexBusyException} (N20-1).
+     */
+    @Override
+    public Optional<CompileErrorSource> compileErrors() {
+        return Optional.of((commit, path, limit) -> store.compileErrors(commit, path, limit).stream()
+                .map(e -> new CompileErrorSource.CompileError(e.path(), e.line(), e.message()))
+                .toList());
+    }
+
     @Override
     public Optional<IndexStatus> status(CommitSha commit) {
         return store.report(commit).map(IndexReport::status);
@@ -317,6 +329,20 @@ public final class SqliteCodeFacts implements CodeFacts {
                                 .query(REFERENCE)
                                 .list()))
                 .orElse(List.of());
+    }
+
+    /** Whether a commit has a reference to a name: one probe of the index, no row read or sorted. */
+    static final String REFERENCED = "SELECT EXISTS (SELECT 1 FROM reference WHERE commit_id = ? AND target_id = ?)";
+
+    @Override
+    public boolean isReferenced(CommitSha commit, SymbolId id) {
+        return ready(commit)
+                .flatMap(c -> nameId(c, id)
+                        .map(n -> jdbc.sql(REFERENCED)
+                                .params(c, n)
+                                .query(Boolean.class)
+                                .single()))
+                .orElse(false);
     }
 
     /** {@link #referencesTo(CommitSha, SymbolId)} cut in the query, so a hot symbol's references are never all read. */

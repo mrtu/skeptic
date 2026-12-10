@@ -344,9 +344,9 @@ public class CodeIntelController {
         return f.symbol(commit, id).isPresent();
     }
 
-    /** True when the index recorded at least one use of the symbol, read as one row. */
+    /** True when the index recorded at least one use of the symbol, an {@code EXISTS} that sorts nothing. */
     private static boolean referenced(CodeFacts f, CommitSha commit, SymbolId id) {
-        return !f.referencesTo(commit, id, 1).isEmpty();
+        return f.isReferenced(commit, id);
     }
 
     /**

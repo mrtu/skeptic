@@ -33,12 +33,16 @@ import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 
 /**
  * The {@code index} job (DESIGN §5.1, §9.2): {@code index.db}, the handler, the scheduler that enqueues an index after
@@ -60,8 +64,9 @@ import org.springframework.context.annotation.Configuration;
  *       content_addressable/sha256} when it exists, else the JDK only
  *   <li>{@code skeptic.index.max-heap} ({@code 4g}), {@code skeptic.index.timeout} ({@code 15m}),
  *       {@code skeptic.index.in-process} ({@code false}, for development only)
- *   <li>{@code skeptic.index.nightly-at} ({@code 03:00}, local time by the {@link Clock}, also after a sleep)
- *   <li>{@code skeptic.index.readers} ({@code 4}) read connections, each waited for at most
+ *   <li>{@code skeptic.index.nightly-at} ({@code 03:00}, UTC: the {@link Clock} bean is {@code Clock.systemUTC()}, also
+ *       after a sleep)
+ *   <li>{@code skeptic.index.readers} read connections, each waited for at most
  *       {@code skeptic.index.read-timeout} ({@code 2s}) before a read answers busy
  * </ul>
  *
@@ -73,8 +78,15 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(IndexWiring.IndexProperties.class)
 public class IndexWiring {
 
-    /** Read connections to {@code index.db}, by default. */
+    /** Read connections to {@code index.db} of {@link IndexDatabase#open(Path)}. */
     static final int DEFAULT_READERS = 4;
+
+    /**
+     * Read connections the MCP tools can never all take (wave M3b review, NX-1): by default the pool has
+     * {@code skeptic.mcp.max-concurrent-calls} plus these, so a file read, a hover or F12 always finds one while a
+     * review's tool calls each hold one for their whole call.
+     */
+    static final int READERS_FOR_THE_UI = 2;
 
     /** How long a read waits for a free read connection before it is busy, by default. */
     static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(2);
@@ -88,8 +100,9 @@ public class IndexWiring {
      * @param maxHeap the child JVM's {@code -Xmx}
      * @param timeout the longest one index may run
      * @param inProcess index in the app's JVM, for development only
-     * @param nightlyAt the local time of the nightly index and prune
-     * @param readers read connections to {@code index.db}, so a hover never waits behind an agent's long search
+     * @param nightlyAt the time of the nightly index and prune, in UTC as the app's {@link Clock} reads it
+     * @param readers read connections to {@code index.db}, so a hover never waits behind an agent's long search.
+     *     Absent, {@code skeptic.mcp.max-concurrent-calls} plus {@link #READERS_FOR_THE_UI} (NX-1)
      * @param readTimeout the longest a read waits for a free read connection before it answers busy (503 in the API,
      *     {@code index_busy} in the MCP tools)
      */
@@ -104,10 +117,10 @@ public class IndexWiring {
             @DefaultValue("15m") Duration timeout,
             @DefaultValue("false") boolean inProcess,
             @DefaultValue("03:00") LocalTime nightlyAt,
-            @DefaultValue("4") int readers,
+            @Nullable Integer readers,
             @DefaultValue("2s") Duration readTimeout) {
         public IndexProperties {
-            if (readers < 1) {
+            if (readers != null && readers < 1) {
                 throw new IllegalArgumentException("skeptic.index.readers must be at least 1: " + readers);
             }
             if (timeout.isNegative() || timeout.isZero()) {
@@ -130,8 +143,26 @@ public class IndexWiring {
                     IndexSettings.ChildJvm.DEFAULT_TIMEOUT,
                     false,
                     LocalTime.of(3, 0),
-                    DEFAULT_READERS,
+                    null,
                     DEFAULT_READ_TIMEOUT);
+        }
+
+        /**
+         * The read connections to open: {@code readers} when set, else more than the MCP transport runs tool calls at
+         * once, so the UI always finds one (NX-1).
+         */
+        int readers(SkepticProperties.Mcp mcp) {
+            if (readers == null) {
+                return mcp.maxConcurrentCalls() + READERS_FOR_THE_UI;
+            }
+            if (readers <= mcp.maxConcurrentCalls()) {
+                log.warn(
+                        "skeptic.index.readers ({}) is not above skeptic.mcp.max-concurrent-calls ({}): a review's tool"
+                                + " calls can hold every read connection, and the code screen then answers busy",
+                        readers,
+                        mcp.maxConcurrentCalls());
+            }
+            return readers;
         }
     }
 
@@ -181,7 +212,13 @@ public class IndexWiring {
     /** Opened whether or not the index job runs: the code endpoints and MCP tools read it either way. */
     @Bean(destroyMethod = "close")
     IndexDatabase indexDatabase(SkepticProperties skeptic, IndexProperties index) {
-        return IndexDatabase.open(skeptic.dataDir().resolve("index.db"), index.readers(), index.readTimeout());
+        return IndexDatabase.open(
+                skeptic.dataDir().resolve("index.db"), index.readers(skeptic.mcp()), index.readTimeout());
+    }
+
+    /** Where a failed index run's log is kept, the newest few (N20-6): under the data directory, which outlives runs. */
+    static Path logDir(SkepticProperties skeptic) {
+        return skeptic.dataDir().resolve("index-logs").toAbsolutePath().normalize();
     }
 
     static IndexSettings settings(SkepticProperties skeptic, IndexDatabase database, IndexProperties index) {
@@ -194,7 +231,7 @@ public class IndexWiring {
         }
         if (index.inProcess()) {
             log.warn("skeptic.index.in-process: indexes run in the app's JVM, uncapped and not cancellable");
-            return new IndexSettings(runRoot, indexer, new IndexSettings.InProcess());
+            return new IndexSettings(runRoot, indexer, new IndexSettings.InProcess(), logDir(skeptic));
         }
         String recorderClasspath = skeptic.sync().recorderClasspath();
         String classpath = recorderClasspath != null && !recorderClasspath.isBlank()
@@ -210,7 +247,8 @@ public class IndexWiring {
                         database.file(),
                         index.maxHeap(),
                         index.timeout(),
-                        List.of()));
+                        List.of()),
+                logDir(skeptic));
     }
 
     /** The configured cache, else Bazel's default on macOS when it exists. */
@@ -222,9 +260,23 @@ public class IndexWiring {
         return Files.isDirectory(fallback) ? Optional.of(fallback) : Optional.empty();
     }
 
+    /**
+     * {@code skeptic.index.enabled} as {@link IndexProperties} binds it, so {@code on}, {@code yes} and {@code 1} turn
+     * the job on as they turn the bound flag on. A condition that compares the text with {@code true} left the job off
+     * for them without a word (wave M3b review, N20-5). Absent means on.
+     */
+    static final class IndexEnabled implements Condition {
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            return !Boolean.FALSE.equals(Binder.get(context.getEnvironment())
+                    .bind("skeptic.index.enabled", Boolean.class)
+                    .orElse(Boolean.TRUE));
+        }
+    }
+
     /** The index job, its scheduler and the nightly run, unless {@code skeptic.index.enabled} is {@code false}. */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnProperty(name = "skeptic.index.enabled", havingValue = "true", matchIfMissing = true)
+    @Conditional(IndexEnabled.class)
     static class Job {
         @Bean
         IndexSettings indexSettings(SkepticProperties skeptic, IndexDatabase database, IndexProperties index) {

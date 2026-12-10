@@ -316,9 +316,32 @@ public final class SqlitePendingEdits implements PendingEdits {
                         .update();
             } else {
                 close(edit, "UNDONE", by);
+                deleteIfNoOnesDraft(e.edit().finding());
             }
             return new EditOutcome.Recorded(e.edit());
         });
+    }
+
+    /**
+     * A draft kept past its jobs' discards only for the user's edit (F16-1) goes once its last pending edit is undone:
+     * no later discard would remove it (wave M3b review, N19-2). A draft a job still holds stays for that job.
+     */
+    private void deleteIfNoOnesDraft(FindingKey finding) {
+        String orphan = """
+                SELECT f.key FROM finding f
+                WHERE f.key = ? AND f.origin = 'SUBMISSION' AND f.status = 'DRAFT'
+                    AND EXISTS (SELECT 1 FROM finding_submission s WHERE s.finding_key = f.key)
+                    AND NOT EXISTS (SELECT 1 FROM finding_submission s WHERE s.finding_key = f.key AND s.discarded = 0)
+                    AND NOT EXISTS (SELECT 1 FROM pending_edit p WHERE p.finding_key = f.key AND p.state = 'PENDING')
+                """;
+        for (String table : List.of("finding_anchor", "finding_flow")) {
+            jdbc.sql("DELETE FROM " + table + " WHERE finding_key IN (" + orphan + ")")
+                    .param(finding.value())
+                    .update();
+        }
+        jdbc.sql("DELETE FROM finding WHERE key IN (" + orphan + ")")
+                .param(finding.value())
+                .update();
     }
 
     private record Stored(PendingEdit edit, String state) {}

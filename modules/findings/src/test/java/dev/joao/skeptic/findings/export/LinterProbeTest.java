@@ -307,6 +307,36 @@ class LinterProbeTest {
     }
 
     @Test
+    void anyExceptionFromTheExecutorAnswersUnknownAndFreesTheKey() {
+        // Wave M3b review, smaller: not only a rejection. Before, the exception left the key "being probed" for good
+        List<Thread> ranOn = new java.util.concurrent.CopyOnWriteArrayList<>();
+        DocumentedRulesLint rules = new DocumentedRulesLint();
+        ExportLint recording = (file, pr, skill, previous) -> {
+            ranOn.add(Thread.currentThread());
+            return rules.lint(file, pr, skill, previous);
+        };
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.Executor failsOnce = task -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new IllegalStateException("broken");
+            }
+            task.run();
+        };
+        LinterProbe probe = FindingsModule.linterProbe(
+                recording, skill(), new dev.joao.skeptic.core.testing.MutableClock(), failsOnce);
+
+        LinterProbe.HumanPass first = probe.humanPass();
+
+        assertThat(first.support()).isEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(first.detail()).contains("could not be started").contains("broken");
+        assertThat(ranOn).isEmpty();
+        assertThat(probe.humanPass(WAIT).support())
+                .as("the next wait probes")
+                .isNotEqualTo(LinterProbe.Support.UNKNOWN);
+        assertThat(ranOn).isNotEmpty();
+    }
+
+    @Test
     void aSkillWithoutTheLinterIsUnknown() throws IOException {
         Path skill = skill();
         Files.delete(skill.resolve("scripts/review_lint.py"));

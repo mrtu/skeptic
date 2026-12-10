@@ -37,7 +37,6 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
@@ -199,8 +198,9 @@ public final class HumanPassProbe implements LinterProbe {
             CompletableFuture<HumanPass> started = answer;
             try {
                 executor.execute(() -> run(key, started));
-            } catch (RejectedExecutionException e) {
-                // Never on the caller's thread, which may be a request's (F16-5)
+            } catch (RuntimeException e) {
+                // Never on the caller's thread, which may be a request's (F16-5). Any exception, not only a
+                // rejection, or the key would stay "being probed" (wave M3b review)
                 finish(
                         started,
                         new HumanPass(

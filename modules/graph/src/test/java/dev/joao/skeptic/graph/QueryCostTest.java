@@ -6,6 +6,7 @@ import static dev.joao.skeptic.graph.Facts.s;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.testing.InMemoryCodeFacts;
@@ -85,6 +86,79 @@ class QueryCostTest {
         assertThat(counted.calls("referencesOfKinds"))
                 .as("both commits read by one caller only")
                 .isEqualTo(2);
+        // Wave M3b review, NX-1: the callers that wait for the first take no read connection while they wait
+        assertThat(counted.mostSnapshotsOpen()).as("snapshots open at once").isEqualTo(1);
+    }
+
+    /**
+     * Wave M3b review, N20-2: only the MCP runner interrupts, so a REST search, or a diff whose call already timed out,
+     * read on to the end. Past its time a search ends, cut, and says so.
+     */
+    @Test
+    void aSearchPastItsTimeEndsTruncated() {
+        GraphCodeIntel late =
+                new GraphCodeIntel(counted, new GraphLimits(16, 1_000, 1_000, 2_000_000, Duration.ofNanos(1)));
+
+        var callers = late.searchCallers(C, s(HOT), 3);
+        var paths = late.searchPaths(C, s(HOT), 3);
+        GraphDiff whole = late.graphDiff(D, C, Optional.empty());
+        GraphDiff ofOne = late.graphDiff(D, C, Optional.of(s(HOT)));
+
+        assertThat(callers.truncated()).isTrue();
+        assertThat(callers.sites()).hasSizeLessThan(10);
+        assertThat(paths.truncated()).isTrue();
+        assertThat(whole.truncated()).isTrue();
+        assertThat(ofOne.truncated()).isTrue();
+        GraphCodeIntel inTime =
+                new GraphCodeIntel(counted, new GraphLimits(16, 1_000, 1_000, 2_000_000, Duration.ofMinutes(1)));
+        assertThat(inTime.searchCallers(C, s(HOT), 3).truncated()).isFalse();
+        assertThat(inTime.graphDiff(D, C, Optional.empty()).truncated()).isFalse();
+    }
+
+    @Test
+    void theDefaultTimeIsWithinAToolCallsTimeout() {
+        assertThat(GraphLimits.DEFAULT.maxTime()).isPositive().isLessThan(Duration.ofSeconds(30));
+    }
+
+    /**
+     * N20-2: the interrupt was checked when the count of distinct edges hit a multiple of 1,024, so a commit whose
+     * edges repeat was never checked again. Edges offered are counted now.
+     */
+    @Test
+    void aWholeCommitDiffOfRepeatedEdgesStillStopsOnAnInterrupt() {
+        dev.joao.skeptic.core.code.ReferenceFact one =
+                memory.references(C).findFirst().orElseThrow();
+        CodeFacts repeating = (CodeFacts) java.lang.reflect.Proxy.newProxyInstance(
+                CodeFacts.class.getClassLoader(), new Class<?>[] {CodeFacts.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("references") && args.length == 2) {
+                        java.util.concurrent.atomic.AtomicInteger read =
+                                new java.util.concurrent.atomic.AtomicInteger();
+                        return java.util.stream.Stream.generate(() -> one)
+                                .limit(5_000)
+                                .peek(r -> {
+                                    if (read.incrementAndGet() == 10) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                });
+                    }
+                    if (method.isDefault() && !method.getName().equals("snapshot")) {
+                        return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                    }
+                    if (method.getName().equals("snapshot")) {
+                        @SuppressWarnings("unchecked")
+                        java.util.function.Function<CodeFacts, Object> query =
+                                (java.util.function.Function<CodeFacts, Object>) args[0];
+                        return query.apply((CodeFacts) proxy);
+                    }
+                    try {
+                        return method.invoke(memory, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+
+        assertThatThrownBy(() -> new GraphCodeIntel(repeating, GraphLimits.DEFAULT).graphDiff(D, C, Optional.empty()))
+                .isInstanceOf(CancellationException.class);
     }
 
     @Test

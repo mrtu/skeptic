@@ -116,6 +116,28 @@ class IndexStoreTest {
     }
 
     @Test
+    void failIndexingKeepsTheReasonGivenAndSaysWhichRunsWereOnlyStopped() {
+        long cancelled = store.begin(B, Instant.EPOCH);
+
+        assertThat(store.failIndexing(IndexStore.CANCELLED, Instant.EPOCH.plusSeconds(1)))
+                .isEqualTo(1);
+
+        IndexReport report = store.run(cancelled).orElseThrow();
+        assertThat(report.state()).isEqualTo(IndexStatus.State.FAILED);
+        assertThat(report.error()).contains("cancelled");
+        assertThat(IndexStore.onlyStopped(report)).isTrue();
+        long timedOut = store.begin(B, Instant.EPOCH.plusSeconds(2));
+        store.failed(timedOut, "ran longer than PT15M", Instant.EPOCH.plusSeconds(3));
+        assertThat(IndexStore.onlyStopped(store.run(timedOut).orElseThrow())).isFalse();
+        long busy = store.begin(B, Instant.EPOCH.plusSeconds(4));
+        store.failed(busy, "[SQLITE_BUSY] The database file is locked (database is locked)", Instant.EPOCH);
+        assertThat(IndexStore.onlyStopped(store.run(busy).orElseThrow())).isTrue();
+        store.begin(B, Instant.EPOCH.plusSeconds(5));
+        store.failInterrupted(Instant.EPOCH.plusSeconds(6));
+        assertThat(IndexStore.onlyStopped(store.report(B).orElseThrow())).isTrue();
+    }
+
+    @Test
     void failInterruptedMarksLeftoverRunsFailedAndDropsTheirRows() {
         fixture.index(A, SOURCE);
         long id = store.begin(B, Instant.EPOCH);

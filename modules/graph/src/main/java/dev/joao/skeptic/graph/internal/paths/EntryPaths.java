@@ -29,6 +29,9 @@ public final class EntryPaths {
             .thenComparing(p -> p.entryPoint().symbol())
             .thenComparing(p -> p.entryPoint().displayName());
 
+    /** The detail of a {@code TEST} entry point added for its test annotation, not recorded by the index. */
+    public static final Map<String, String> BY_ANNOTATION = Map.of("from", "annotation");
+
     private EntryPaths() {}
 
     /** The paths, sorted shortest first and cut at {@code maxPaths}, truncated when cut or when the search was. */
@@ -46,8 +49,20 @@ public final class EntryPaths {
                 paths.add(new EntryPath(entryPoint, stepsDown(symbol, search.target(), siteOf)));
             }
         }
-        return new PathResult(
-                paths.stream().sorted(ORDER).limit(maxPaths).toList(), search.truncated() || paths.size() > maxPaths);
+        // A cut list keeps the recorded entry points ahead of tests found by annotation, which can be many more, so a
+        // symbol reached by a thousand tests keeps its main path (wave M3b review, N20-3). The kept paths are still
+        // listed shortest first
+        List<EntryPath> kept = paths.stream()
+                .sorted(Comparator.comparing(EntryPaths::foundByAnnotation).thenComparing(ORDER))
+                .limit(maxPaths)
+                .sorted(ORDER)
+                .toList();
+        return new PathResult(kept, search.truncated() || paths.size() > maxPaths);
+    }
+
+    /** A test entry point added for its test annotation, not one the index recorded. */
+    private static boolean foundByAnnotation(EntryPath path) {
+        return BY_ANNOTATION.equals(path.entryPoint().detail());
     }
 
     private static List<CallSite> stepsDown(SymbolId from, SymbolId target, Map<SymbolId, CallSite> siteOf) {

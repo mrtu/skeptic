@@ -528,6 +528,7 @@ paths:
               schema: { $ref: '#/components/schemas/Job' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/jobs/{id}:
     parameters: [{ $ref: '#/components/parameters/JobId' }]
@@ -735,8 +736,10 @@ paths:
       description: >
         Only commits a synced PR head pinned (its head, merge-base and base tip) are read: any other commit is a 404.
         A path that could leave the repository is a 400. `index` is the commit's index state, so the editor can say
-        navigation has nothing to show on a commit that is not indexed. Every code endpoint answers 503 with code
-        `INDEX_BUSY` and `Retry-After` when the index's read connections all stay busy: that is never an empty result.
+        navigation has nothing to show on a commit that is not indexed. Every other code endpoint answers 503 with
+        code `INDEX_BUSY` and `Retry-After` when the index's read connections all stay busy: that is never an empty
+        result. This one is served by git whatever the index does, so it answers 200 then, with `index.state`
+        `UNKNOWN` (wave M3b review, NX-1).
       responses:
         '200':
           description: OK
@@ -745,7 +748,6 @@ paths:
               schema: { $ref: '#/components/schemas/SourceFile' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/code/{sha}/definition:
     parameters: &position
@@ -1121,7 +1123,11 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Unavailable:
-      description: A dependency is missing, for example no claude executable
+      description: A dependency is missing, for example no claude executable, or the code index is busy
+      headers:
+        Retry-After:
+          description: Seconds to wait before asking again. Sent with `INDEX_BUSY`
+          schema: { type: integer, minimum: 1 }
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1190,7 +1196,13 @@ components:
             DIFF_UNAVAILABLE (503 from /api/prs/{n}/files, /diff and /viewed) - git can't give the head's diff: over
             16 MiB of `git diff` output, a timeout or a git failure, `errors` says which. Kept for ten minutes, then
             git is asked again. From PUT /viewed also when git can't give the file at the head, twice: the mark is not
-            stored, try again
+            stored, try again.
+            INDEX_BUSY (503 from the code endpoints but /file, with `Retry-After`) - every read connection of the code
+            index stayed busy past its timeout. Not an empty result: try again shortly.
+            INDEX_NOT_PINNED (400 from POST /api/jobs) - an INDEX job's head is not a commit a synced PR pinned, nor
+            one with an index run.
+            INDEX_QUEUE_FULL (409 from POST /api/jobs) - the most INDEX jobs are queued already: try again once some
+            ran
         errors:
           type: array
           items: { type: string }
@@ -1659,10 +1671,13 @@ components:
         params:
           type: object
           description: >
-            Per type, e.g. REVIEW: {effort, model}, INDEX: {commit}, ASK: {question, anchor}. SYNC: {baseRef,
+            Per type, e.g. REVIEW: {effort, model}, INDEX: {reindex}, ASK: {question, anchor}. SYNC: {baseRef,
             stackParents, oldBase, oldHead}, all optional. oldBase and oldHead come together, as full commit SHAs: the
             previous review's Base SHA and Reviewed at head, when its review file is not in the reviews directory.
-            Unknown SYNC params are refused with 400.
+            Unknown SYNC params are refused with 400. An INDEX job indexes its `head`, which must be a commit a synced
+            PR pinned or one with an index run (400 `INDEX_NOT_PINNED`), with `{"reindex": true}` to index a commit
+            again whatever its state. At most 20 INDEX jobs are queued at once (409 `INDEX_QUEUE_FULL`) (wave M3b
+            review, N21-4, N21-7).
           additionalProperties: true
     Job:
       type: object
@@ -1685,7 +1700,9 @@ components:
             dismissed a stopped job, which ended CANCELLED), REVIEW_FILE_CHANGED (FAILED: a resumed review found the
             PR's review file changed since its run read it, so it stopped before spending anything),
             PROMOTED_FILE_CHANGED (NEEDS_ATTENTION, settled at start: the file the review promoted changed before its
-            findings were merged), MERGED_AT_START (SUCCEEDED, settled at start). Quotes files and tools, so untrusted
+            findings were merged), MERGED_AT_START (SUCCEEDED, settled at start), INDEX_RUNNING (FAILED: an INDEX job
+            run beside another index, which only a caller outside the queue can do. Named INDEX_BUSY before the wave
+            M3b review, which the code API keeps for a busy read pool). Quotes files and tools, so untrusted
         costUsd: { type: number }
     JobDetail:
       allOf:
@@ -1767,7 +1784,8 @@ components:
           allOf: [{ $ref: '#/components/schemas/IndexState' }]
           description: >
             The commit's index state. The app always sends it (UI4-1): anything but `READY` means navigation has
-            nothing to show for this file, which the editor says instead of reading it as nothing found
+            nothing to show for this file, which the editor says instead of reading it as nothing found. `UNKNOWN`
+            when the index was too busy to say: the file is served all the same, never a 503 (NX-1)
         indexed:
           type: boolean
           deprecated: true
@@ -1928,7 +1946,11 @@ components:
         commit: { $ref: '#/components/schemas/CommitSha' }
         state:
           type: string
-          enum: [NOT_INDEXED, INDEXING, FAILED, READY]
+          enum: [NOT_INDEXED, INDEXING, FAILED, READY, UNKNOWN]
+          description: >
+            `UNKNOWN` only on `SourceFile.index`: every read connection of the index stayed busy, so the file was
+            served without its index state (wave M3b review, NX-1). It says nothing about whether the commit is
+            indexed: ask again. The other answers never carry it, they are a 503 `INDEX_BUSY` instead
         files: { type: integer, minimum: 0, description: Java files indexed. Absent when not indexed }
         resolutionRate:
           type: number

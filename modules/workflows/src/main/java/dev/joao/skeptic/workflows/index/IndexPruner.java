@@ -1,5 +1,6 @@
 package dev.joao.skeptic.workflows.index;
 
+import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.git.GitObjects;
@@ -36,8 +37,8 @@ import javax.sql.DataSource;
  *   <li>the head and merge-base of every open review (queued, running, or resumable: interrupted or over budget), and
  *       its PR's finding anchors. A review with no head keeps its PR's latest snapshot's (WF4-4)
  *   <li>the commits of queued and running index jobs
- *   <li>master: its tip and the latest two tips the nightly recorded ({@link MasterTips}, WF4-3), so the facts of the
- *       previous nightly stay while the new one indexes. A merge-base of a PR is on master too, and is not one of them
+ *   <li>master: its tip, the newest tip the nightly recorded and the latest two recorded whose index is ready
+ *       ({@link MasterTips}, WF4-3, N19-4), so the facts of the previous nightly stay while the new one indexes. A merge-base of a PR is on master too, and is not one of them
  * </ul>
  *
  * <p>Everything else is deleted, except a run that is indexing, which {@link IndexStore#prune} never touches.
@@ -166,8 +167,10 @@ public final class IndexPruner {
     }
 
     /**
-     * Master's tip and the latest two tips the nightly recorded, newest first (WF4-3). When git fails, the tip is
-     * left out and the recorded tips are kept all the same.
+     * Master's tip, the newest tip the nightly recorded (the one being indexed) and the latest {@value #READY_TIPS}
+     * recorded tips whose index is {@code READY}, newest first (WF4-3). A tip is recorded when it is enqueued, so one
+     * whose index failed must not push the last ready one out (wave M3b review, N19-4). When git fails, the tip is left
+     * out and the recorded tips are kept all the same.
      */
     List<CommitSha> master() {
         List<CommitSha> kept = new ArrayList<>();
@@ -176,13 +179,29 @@ public final class IndexPruner {
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.WARNING, "Could not resolve " + MASTER + ", keeping the recorded tips only", e);
         }
-        for (CommitSha tip : ports.tips().latest(2)) {
-            if (!kept.contains(tip)) {
-                kept.add(tip);
+        List<CommitSha> recorded = ports.tips().latest(MasterTips.RECORDED);
+        if (!recorded.isEmpty() && !kept.contains(recorded.getFirst())) {
+            kept.add(recorded.getFirst());
+        }
+        int ready = 0;
+        for (CommitSha tip : recorded) {
+            if (ready == READY_TIPS) {
+                break;
+            }
+            if (store.report(tip)
+                    .filter(r -> r.state() == IndexStatus.State.READY)
+                    .isPresent()) {
+                ready++;
+                if (!kept.contains(tip)) {
+                    kept.add(tip);
+                }
             }
         }
         return kept;
     }
+
+    /** How many of master's ready indexes the prune keeps, besides the one being indexed. */
+    static final int READY_TIPS = 2;
 
     static boolean isOpen(PrSnapshot snapshot) {
         return !CLOSED_STATES.contains(snapshot.context().state().strip().toUpperCase(Locale.ROOT));

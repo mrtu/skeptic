@@ -34,6 +34,11 @@ class ReviewFileLintTest {
         }
 
         @Override
+        public Optional<ExportResult.Exported> recover(ExportRequest request) {
+            throw new AssertionError("no export here");
+        }
+
+        @Override
         public Optional<ExportResult> refusal(PrNumber pr, Path reviewFile) {
             calls++;
             return answers.isEmpty() ? Optional.empty() : answers.removeFirst();

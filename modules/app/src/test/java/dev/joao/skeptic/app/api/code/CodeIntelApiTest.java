@@ -624,6 +624,28 @@ class CodeIntelApiTest {
         assertThat(answer.has("coverageNotes")).as("REST is recorded too").isFalse();
     }
 
+    /**
+     * Wave M3b review, N20-8: over an index that records only {@code main}, as every index until IDX-2, the answer says
+     * what its entry points leave out. Nothing pinned this note.
+     */
+    @Test
+    void entryPathsOverAnIndexOfMainOnlySayWhatTheEntryPointsLeaveOut() {
+        CodeFixture.StatusOverride.ONLY_MAIN.set(true);
+        // A status of its own, so the entry points cached for the status as it was are read again
+        CODE.force(sha("head"), IndexStatus.State.READY, 0.987654, Map.of());
+
+        JsonNode found = ok("entry-paths", "head", "symbol=" + q(CodeFixture.deep(0)));
+        JsonNode none = ok("entry-paths", "head", "symbol=" + q(CodeFixture.LONELY));
+
+        assertThat(strings(found.get("entryPointKinds"))).containsExactly("MAIN");
+        assertThat(found.get("paths")).isNotEmpty();
+        assertThat(strings(found.get("coverageNotes")))
+                .anySatisfy(n -> assertThat(n).startsWith("Entry points: the index at this commit records only main"))
+                .anySatisfy(n -> assertThat(n).startsWith("Tests: methods annotated @Test"));
+        assertThat(strings(none.get("emptyReasons")))
+                .anySatisfy(n -> assertThat(n).startsWith("Entry points: the index at this commit records only main"));
+    }
+
     @Test
     void theIndexStateNamesTheSkippedFilesSoAFullListCanBeFlagged() {
         CODE.forceSkipped(sha("head"), 3);
@@ -678,6 +700,24 @@ class CodeIntelApiTest {
                 .exchange()
                 .getResponse();
         assertThat(raw.getHeader("Retry-After")).isEqualTo("1");
+    }
+
+    /**
+     * Wave M3b review, NX-1: git serves the file whatever the index does, so a busy index never costs the editor its
+     * file. The index state is {@code UNKNOWN} then, which says to ask again, not that the commit is not indexed.
+     */
+    @Test
+    void aFileIsServedWhileTheIndexIsBusyWithItsStateUnknown() {
+        CODE.busy = true;
+
+        JsonNode file = ok("file", "head", "path=" + q(SERVICE));
+
+        assertThat(file.get("content").asString()).contains("service line 1");
+        assertThat(file.get("index").get("state").asString()).isEqualTo("UNKNOWN");
+        assertThat(file.get("index").get("commit").asString())
+                .isEqualTo(sha("head").hex());
+        assertThat(file.get("index").has("files")).isFalse();
+        assertThat(file.get("indexed").asBoolean()).isFalse();
     }
 
     // ---------------------------------------------------------------- helpers

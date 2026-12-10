@@ -37,6 +37,14 @@ public final class GitModule {
     }
 
     /**
+     * A {@link DiffSource} over the repository that reads blobs through {@code objects}, so closing those objects
+     * closes every reader the two hold (wave M3b review, N20-7).
+     */
+    public DiffSource diffs(Path repoPath, GitObjects objects) {
+        return new RealDiffSource(runner, repoPath, objects);
+    }
+
+    /**
      * Returns a {@link LineMapper} implementation over the given repository path.
      */
     public LineMapper lines(Path repoPath) {

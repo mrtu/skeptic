@@ -194,6 +194,63 @@ class IndexSchedulerTest {
         assertThat(indexJobs()).extracting(j -> j.headSha().orElseThrow()).containsExactly(MERGE_BASE.hex());
     }
 
+    @Test
+    void aCancelledOrInterruptedRunIsNotAFailureAndIsEnqueuedAgain() {
+        // Wave M3b review, NX-3: a cancel failed the run, and a failed commit was never indexed again by itself
+        CommitSha other = CommitSha.of("4".repeat(40));
+        store.begin(HEAD, clock.instant());
+        assertThat(store.failIndexing(IndexStore.CANCELLED, clock.instant())).isEqualTo(1);
+        store.begin(MERGE_BASE, clock.instant());
+        assertThat(store.failInterrupted(clock.instant())).isEqualTo(1);
+        store.failed(store.begin(other, clock.instant()), "ran longer than PT15M", clock.instant());
+
+        assertThat(scheduler.enqueue(new java.util.LinkedHashSet<>(List.of(HEAD, MERGE_BASE, other)), JobPriority.USER))
+                .containsExactly(HEAD, MERGE_BASE);
+    }
+
+    @Test
+    void aRunThatFailedOnABusyIndexDatabaseIsEnqueuedAgain() {
+        // NX-4: a prune beside an index child can hold index.db past the child's busy timeout. Not the commit's fault
+        long run = store.begin(HEAD, clock.instant());
+        store.failed(
+                run,
+                "The index process exited with status 1 without a report: org.sqlite.SQLiteException:"
+                        + " [SQLITE_BUSY] The database file is locked (database is locked)",
+                clock.instant());
+
+        assertThat(scheduler.enqueue(Set.of(HEAD), JobPriority.USER)).containsExactly(HEAD);
+    }
+
+    @Test
+    void aSkippedFailedCommitIsLogged() {
+        // NX-3: the skip was silent, so a head left unindexed said nothing anywhere
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(IndexScheduler.class.getName());
+        List<String> logged = new CopyOnWriteArrayList<>();
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                logged.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        logger.addHandler(handler);
+        try {
+            store.failed(store.begin(HEAD, clock.instant()), "ran longer than PT15M", clock.instant());
+
+            scheduler.enqueue(Set.of(HEAD), JobPriority.USER);
+        } finally {
+            logger.removeHandler(handler);
+        }
+
+        assertThat(logged)
+                .anySatisfy(m -> assertThat(m).contains(HEAD.shortHex()).contains("ran longer than PT15M"));
+    }
+
     /** A SYNC handler that pins the head, as the real one does, and saves the snapshot, or fails. */
     private JobHandler sync(boolean fail) {
         return new JobHandler() {

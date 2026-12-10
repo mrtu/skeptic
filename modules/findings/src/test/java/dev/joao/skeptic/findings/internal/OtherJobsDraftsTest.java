@@ -155,6 +155,106 @@ class OtherJobsDraftsTest {
         assertThat(store.query().findings(PR)).isEmpty();
     }
 
+    @Test
+    void anotherJobsSubmissionOfTheSameIdNeverTakesADraftWithAPendingEdit() {
+        // Wave M3b review, N19-1: the user accepted the stopped review's B1, dismissed it and started a new review,
+        // which submits its own B1. The accept stays on the finding the user saw, not on the new review's
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        FindingKey kept = only(B1).key();
+        assertThat(edits.accept(kept, text(), "joao")).isInstanceOf(EditOutcome.Recorded.class);
+        store.submissions().discardDrafts(cancelled.job());
+
+        ReviewScope next = scope("01J00000000000000000000005");
+        FindingSubmission theNextReviews = new FindingSubmission(
+                B1,
+                B1.letter(),
+                "the next review's",
+                Introduced.PRE_EXISTING,
+                List.of(new AnchorInput(Side.HEAD, SVC, LineRange.line(1), "class Svc {", AnchorRole.PRIMARY)),
+                List.of());
+        SubmissionResult result = store.submissions().submitFinding(next, theNextReviews);
+
+        assertThat(result).isInstanceOf(SubmissionResult.Accepted.class);
+        assertThat(((SubmissionResult.Accepted) result).key()).isNotEqualTo(kept.value());
+        FindingView usersDraft = store.query().findings(PR).stream()
+                .filter(f -> f.key().equals(kept))
+                .findFirst()
+                .orElseThrow();
+        assertThat(usersDraft.title()).isEqualTo("submitted");
+        assertThat(usersDraft.fileId()).as("it gave up the id").isEmpty();
+        assertThat(usersDraft.anchors())
+                .singleElement()
+                .satisfies(a -> assertThat(a.lines()).isEqualTo(LineRange.line(3)));
+        assertThat(only(B1).title()).isEqualTo("the next review's");
+        assertThat(only(B1).key()).isNotEqualTo(kept);
+        assertThat(edits.pending(PR))
+                .singleElement()
+                .satisfies(e -> assertThat(e.finding()).isEqualTo(kept));
+        assertThat(store.query().submissions(next.job())).hasSize(1);
+    }
+
+    @Test
+    void theSameJobResubmittingItsDraftWithAPendingEditStillReshapesIt() {
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        FindingKey key = only(B1).key();
+        assertThat(edits.changeSeverity(key, Severity.NIT, "joao")).isInstanceOf(EditOutcome.Recorded.class);
+
+        accept(cancelled, submission(B1, Introduced.PRE_EXISTING, 2, "  int a;"));
+
+        assertThat(store.query().findings(PR)).singleElement().satisfies(f -> {
+            assertThat(f.key()).isEqualTo(key);
+            assertThat(f.anchors())
+                    .singleElement()
+                    .satisfies(a -> assertThat(a.lines()).isEqualTo(LineRange.line(2)));
+        });
+    }
+
+    @Test
+    void undoingTheLastPendingEditOfADraftWhoseJobsAllDiscardedDeletesIt() {
+        // Wave M3b review, N19-2: the review is dismissed while the user's accept keeps its draft. Undoing the
+        // accept leaves a draft no job holds, so it goes then: there is no later discard to remove it
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        FindingKey key = only(B1).key();
+        EditOutcome accepted = edits.accept(key, text(), "joao");
+        EditOutcome severity = edits.changeSeverity(key, Severity.NIT, "joao");
+        store.submissions().discardDrafts(cancelled.job());
+
+        assertThat(edits.undo(((EditOutcome.Recorded) severity).edit().id(), "joao"))
+                .isInstanceOf(EditOutcome.Recorded.class);
+        assertThat(store.query().findings(PR)).as("the accept still holds it").hasSize(1);
+
+        assertThat(edits.undo(((EditOutcome.Recorded) accepted).edit().id(), "joao"))
+                .isInstanceOf(EditOutcome.Recorded.class);
+
+        assertThat(store.query().findings(PR)).isEmpty();
+        assertThat(db.jdbc()
+                        .sql("SELECT COUNT(*) FROM finding_anchor")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(db.jdbc()
+                        .sql("SELECT COUNT(*) FROM finding_flow")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(edits.closed(PR)).hasSize(2);
+    }
+
+    @Test
+    void undoingTheEditOfADraftAJobStillHoldsKeepsIt() {
+        accept(cancelled, submission(B1, Introduced.INTRODUCED, 3, "  long b;"));
+        PendingEdits edits = FindingsModule.pendingEdits(db.dataSource(), git, ids, new MutableClock());
+        EditOutcome accepted = edits.accept(only(B1).key(), text(), "joao");
+
+        assertThat(edits.undo(((EditOutcome.Recorded) accepted).edit().id(), "joao"))
+                .isInstanceOf(EditOutcome.Recorded.class);
+
+        assertThat(store.query().findings(PR)).as("the job may still resume").hasSize(1);
+    }
+
     private static FindingText text() {
         return new FindingText("accepted", "`Svc.java:3`", "b is long", Optional.of("it overflows"), "rule");
     }

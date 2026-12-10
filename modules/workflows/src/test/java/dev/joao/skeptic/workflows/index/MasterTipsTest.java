@@ -92,6 +92,48 @@ class MasterTipsTest {
     }
 
     @Test
+    void aFailedNightlyNeverCostsTheLastReadyMasterIndex() {
+        // Wave M3b review, N19-4: tips are recorded when enqueued, so Wednesday kept m4 and m3, whose index failed,
+        // and pruned m2, the only ready index of master
+        assertThat(scheduler.nightly().enqueued()).containsExactly(repo.sha("m2"));
+        ready(repo.sha("m2"));
+        indexJobsSucceeded();
+        tip.set(repo.sha("m3"));
+        assertThat(scheduler.nightly().enqueued()).containsExactly(repo.sha("m3"));
+        failed(repo.sha("m3"));
+        indexJobsSucceeded();
+        tip.set(repo.sha("m4"));
+
+        IndexScheduler.Nightly wednesday = scheduler.nightly();
+
+        assertThat(wednesday.pruned().keep()).contains(repo.sha("m2"), repo.sha("m4"));
+        assertThat(wednesday.pruned().pruned()).containsExactly(repo.sha("m3"));
+        assertThat(store.commits()).containsExactly(repo.sha("m2"));
+    }
+
+    @Test
+    void theLatestTwoReadyTipsAndTheOneBeingIndexedAreKept() {
+        for (String m : List.of("m1", "m2", "m3")) {
+            tip.set(repo.sha(m));
+            scheduler.nightly();
+            ready(repo.sha(m));
+            indexJobsSucceeded();
+        }
+        tip.set(repo.sha("m4"));
+
+        IndexScheduler.Nightly next = scheduler.nightly();
+
+        assertThat(next.pruned().pruned()).containsExactly(repo.sha("m1"));
+        assertThat(next.pruned().keep()).contains(repo.sha("m2"), repo.sha("m3"), repo.sha("m4"));
+    }
+
+    private void failed(CommitSha commit) {
+        long id = store.begin(commit, clock.instant());
+        store.failed(id, "javac ran out of memory", clock.instant());
+        clock.advance(Duration.ofSeconds(1));
+    }
+
+    @Test
     void whenGitFailsTheNightlySkipsMasterAndKeepsTheTipsItRecorded() {
         scheduler.nightly();
         ready(repo.sha("m2"));

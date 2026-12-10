@@ -56,6 +56,11 @@ public final class OpenApiContract {
         return INSTANCE;
     }
 
+    /** The node at a JSON pointer into the contract, missing when there is none. */
+    public tools.jackson.databind.JsonNode at(String pointer) {
+        return document.at(pointer);
+    }
+
     /** Every operation in the contract, as {@code "GET /api/jobs/{id}"}. */
     public Set<String> operations() {
         Set<String> operations = new TreeSet<>();

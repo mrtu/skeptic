@@ -157,6 +157,8 @@ public final class TestsForHandler implements ToolHandler {
         Map<SymbolId, Hit> hits = new LinkedHashMap<>();
         for (SymbolId target : targets) {
             for (ReferenceFact ref : facts.referencesTo(head, target)) {
+                // A timed-out call is interrupted: it stops here too, not only in the caller search (N20-2)
+                stopIfInterrupted();
                 testAround(head, ref.from(), isTest)
                         .ifPresent(test -> keep(hits, new Hit(test, Nav.wire(ref.kind()), 1)));
             }
@@ -299,5 +301,11 @@ public final class TestsForHandler implements ToolHandler {
         String member = id.member();
         int paren = member.indexOf('(');
         return paren < 0 ? member : member.substring(0, paren);
+    }
+
+    private static void stopIfInterrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.util.concurrent.CancellationException("tests_for was interrupted");
+        }
     }
 }

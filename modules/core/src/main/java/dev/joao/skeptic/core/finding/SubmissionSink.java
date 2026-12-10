@@ -41,7 +41,10 @@ public interface SubmissionSink {
      * finding a review merged is left alone, and so are the job's recorded submissions, so a merge of its file later
      * (a re-merge at start) still has them. A draft another job also submitted and has not discarded stays, as that
      * job may still resume: the last of them to discard removes it (F11-2). A job that submits again after its
-     * discard holds its drafts again.
+     * discard holds its drafts again. A draft with a pending edit (accepted, retitled, reweighted) is the user's and
+     * stays whatever discards it (F16-1): another job's submission of its id gets a finding of its own, and the kept
+     * draft gives up the id (N19-1). Once its last pending edit is undone with every job that submitted it discarded,
+     * the draft goes (N19-2).
      *
      * @return how many findings were removed
      */

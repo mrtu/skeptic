@@ -121,4 +121,22 @@ public interface CodeFacts {
     default <T> T snapshot(Function<CodeFacts, T> query) {
         return query.apply(this);
     }
+
+    /**
+     * The compile errors of the index these facts read, read as these facts read: in a {@link #snapshot}, through the
+     * snapshot's own connection, so a caller holding one never waits for a second (wave M3b review, N20-1), and a pool
+     * that stays busy is {@link IndexBusyException}. Empty for facts that hold no compile errors: a caller then uses
+     * its own {@link CompileErrorSource}.
+     */
+    default Optional<CompileErrorSource> compileErrors() {
+        return Optional.empty();
+    }
+
+    /**
+     * Whether the index recorded at least one use of {@code id} at the commit. The default reads one reference, an
+     * implementation answers without reading or sorting any (wave M3b review).
+     */
+    default boolean isReferenced(CommitSha commit, SymbolId id) {
+        return !referencesTo(commit, id, 1).isEmpty();
+    }
 }

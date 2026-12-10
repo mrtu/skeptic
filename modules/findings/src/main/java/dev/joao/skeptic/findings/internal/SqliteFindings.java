@@ -126,6 +126,17 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                 .query((rs, rowNum) -> new Existing(
                         FindingKey.of(rs.getString("key")), rs.getString("origin"), rs.getString("status")))
                 .optional();
+        if (existing.isPresent()
+                && existing.get().isLiveDraft()
+                && isTheUsersOnly(existing.get().key(), scope.job())) {
+            // A draft another job wrote and the user edited is theirs: this job's finding never takes it over, or the
+            // accept would sit on text the user never saw. It gives up the file id, which an export never needs for
+            // a draft (wave M3b review, N19-1)
+            jdbc.sql("UPDATE finding SET file_id = NULL WHERE key = ?")
+                    .param(existing.get().key().value())
+                    .update();
+            existing = Optional.empty();
+        }
 
         FindingKey key = existing.map(Existing::key).orElseGet(() -> FindingKey.of(ids.next()));
 
@@ -179,6 +190,19 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                 .update();
 
         return new SubmissionResult.Accepted(key.value());
+    }
+
+    /** The draft has a pending edit and this job never submitted it. */
+    private boolean isTheUsersOnly(FindingKey draft, JobId job) {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM pending_edit WHERE finding_key = ? AND state = 'PENDING')
+                            AND NOT EXISTS (SELECT 1 FROM finding_submission WHERE finding_key = ? AND job_id = ?)
+                        """)
+                .param(draft.value())
+                .param(draft.value())
+                .param(job.value())
+                .query(Boolean.class)
+                .single();
     }
 
     /** A finding the PR already has for a submitted id. */

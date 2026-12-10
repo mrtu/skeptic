@@ -102,6 +102,23 @@ public final class ExporterImpl implements Exporter {
         }
     }
 
+    @Override
+    public Optional<ExportResult.Exported> recover(ExportRequest request) {
+        PrLocks.Held held = locks.lock(request.pr());
+        try {
+            if (staged(request.pr()).isEmpty()) {
+                return Optional.empty();
+            }
+            ReadOrRefused read = read(request.pr(), request.reviewFile());
+            if (read.refused().isPresent()) {
+                return Optional.empty();
+            }
+            return recover(request, read.read().orElseThrow());
+        } finally {
+            held.close();
+        }
+    }
+
     private ExportResult exportLocked(ExportRequest request) {
         PrNumber pr = request.pr();
         List<PendingEdit> pending = edits.pending(pr);
@@ -341,8 +358,12 @@ public final class ExporterImpl implements Exporter {
                 .list();
     }
 
+    /**
+     * Ends an attempt. Only a {@code STAGED} attempt needs the file it read and the one it staged, so an ended one
+     * keeps neither: a copy of the review file per export would otherwise grow without end (wave M3b review).
+     */
     private void attemptState(JobId job, String state) {
-        jdbc.sql("UPDATE export_attempt SET state = ? WHERE job_id = ?")
+        jdbc.sql("UPDATE export_attempt SET state = ?, previous = X'', staged = NULL WHERE job_id = ?")
                 .param(state)
                 .param(job.value())
                 .update();

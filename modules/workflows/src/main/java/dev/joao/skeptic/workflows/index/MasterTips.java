@@ -7,11 +7,14 @@ import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * The tips of master the nightly enqueued, newest last (wave M3 review, WF4-3). The pruner keeps the latest two, so
- * the facts of the previous nightly stay while the new one indexes. A PR's merge-base is on master too, which is why
+ * The tips of master the nightly enqueued, newest last (wave M3 review, WF4-3). The pruner keeps the newest and the
+ * latest two whose index is ready (N19-4), so the facts of the previous nightly stay while the new one indexes. A PR's merge-base is on master too, which is why
  * master's index can't be told from git alone.
  */
 public interface MasterTips {
+    /** How many tips are kept recorded, newest first: enough to find the last two ready after a run of failures. */
+    int RECORDED = 10;
+
     /** Records {@code tip} as the nightly's, unless it is the latest recorded already. */
     void record(CommitSha tip);
 
@@ -35,7 +38,7 @@ public interface MasterTips {
                         .update();
                 // Only the newest few matter
                 jdbc.sql("DELETE FROM index_master_tip WHERE id NOT IN"
-                                + " (SELECT id FROM index_master_tip ORDER BY id DESC LIMIT 10)")
+                                + " (SELECT id FROM index_master_tip ORDER BY id DESC LIMIT " + RECORDED + ")")
                         .update();
             }
 

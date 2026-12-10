@@ -5,6 +5,7 @@ import dev.joao.skeptic.app.api.code.CodeJson.IndexStateJson;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.PrHeads;
 import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.IndexBusyException;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -83,7 +84,13 @@ public class CodeController {
         if (size.isEmpty()) {
             throw ApiProblems.notFound("No file " + path + " at " + commit.shortHex());
         }
-        IndexStateJson index = IndexStateJson.of(commit, facts.status(commit));
+        IndexStateJson index;
+        try {
+            index = IndexStateJson.of(commit, facts.status(commit));
+        } catch (IndexBusyException e) {
+            // Git serves the file whatever the index does: a busy index never costs the editor its file (NX-1)
+            index = IndexStateJson.unknown(commit);
+        }
         if (size.getAsLong() > MAX_CONTENT_BYTES) {
             return new SourceFileJson(commit, repoPath, false, Optional.empty(), Optional.of(true), index);
         }

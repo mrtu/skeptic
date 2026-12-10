@@ -94,8 +94,14 @@ public final class NavTools {
                 case "overrides" -> inSnapshot(facts, intel, (i, f) -> new OverridesHandler(i, f, mapper));
                 case "paths_to_entry_points" -> inSnapshot(facts, intel, (i, f) -> new PathsHandler(i, f, mapper));
                 case "call_graph_diff" -> inSnapshot(facts, intel, (i, f) -> new GraphDiffHandler(i, f, mapper));
+                // The snapshot's own compile errors when its facts hold them, read on its connection: the call
+                // already holds a reader and must not wait for a second (wave M3b review, N20-1)
                 case "compile_errors" ->
-                    inSnapshot(facts, intel, (i, f) -> new CompileErrorsHandler(errors, f, mapper));
+                    inSnapshot(
+                            facts,
+                            intel,
+                            (i, f) -> new CompileErrorsHandler(
+                                    errors.map(e -> f.compileErrors().orElse(e)), f, mapper));
                 case "tests_for" -> inSnapshot(facts, intel, (i, f) -> new TestsForHandler(i, f, git, mapper));
                 default -> new NotYetHandler(name);
             };

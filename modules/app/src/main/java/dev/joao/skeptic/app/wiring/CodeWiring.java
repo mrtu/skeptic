@@ -39,10 +39,26 @@ public class CodeWiring {
         return new GraphCodeIntel(facts, limits);
     }
 
-    /** The index's compile errors for the {@code compile_errors} MCP tool, read on the query pool. */
+    /**
+     * The index's compile errors for the {@code compile_errors} MCP tool, read on the query pool through the facts, so
+     * a pool that stays busy is {@code IndexBusyException} as for every other index read (wave M3b review, N20-1). The
+     * tool reads a snapshot's own when it has one.
+     */
     @Bean
-    CompileErrorSource compileErrorSource(IndexDatabase database) {
-        return compileErrors(new IndexStore(database.reads()));
+    CompileErrorSource compileErrorSource(CodeFacts facts, IndexDatabase database) {
+        return facts.compileErrors()
+                .<CompileErrorSource>map(source -> new CompileErrorSource() {
+                    @Override
+                    public List<CompileError> errors(CommitSha commit, int limit) {
+                        return errors(commit, Optional.empty(), limit);
+                    }
+
+                    @Override
+                    public List<CompileError> errors(CommitSha commit, Optional<RepoPath> path, int limit) {
+                        return source.errors(commit, path, limit);
+                    }
+                })
+                .orElseGet(() -> compileErrors(new IndexStore(database.reads())));
     }
 
     /**

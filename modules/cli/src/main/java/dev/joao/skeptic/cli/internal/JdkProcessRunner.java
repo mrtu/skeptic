@@ -245,6 +245,8 @@ public final class JdkProcessRunner implements ProcessRunner {
      */
     @Override
     public RunningProcess start(ProcessSpec spec) {
+        // Built first: a RuntimeException here leaves no stream open and the file as it was (wave M3b review)
+        ProcessBuilder pb = buildProcess(spec);
         Optional<OutputStream> file = Optional.empty();
         if (spec.stdoutFile().isPresent()) {
             try {
@@ -255,7 +257,6 @@ public final class JdkProcessRunner implements ProcessRunner {
             }
         }
         try {
-            ProcessBuilder pb = buildProcess(spec);
             Process process;
             try {
                 process = startProcess(pb, spec.executable());

@@ -312,11 +312,19 @@ public class ReviewWiring {
                 .orElse(List.of());
     }
 
-    /** {@code core} always, plus the flags of the tool groups the addendum knows that are switched on. */
+    /**
+     * {@code core} always, plus the flags of the tool groups the addendum knows that are switched on. Navigation is on
+     * by the same predicate that serves its tools ({@link McpWiring#navigation}: absent is on), so the addendum names
+     * exactly the tools served (wave M3b review, NX-2). {@code impact} and {@code overlay} have no tools yet and stay
+     * off unless set.
+     */
     static Set<String> featureKeys(SkepticProperties skeptic) {
         Set<String> keys = new LinkedHashSet<>();
         keys.add("core");
-        for (String key : List.of("navigation", "impact", "overlay")) {
+        if (McpWiring.navigation(skeptic)) {
+            keys.add("navigation");
+        }
+        for (String key : List.of("impact", "overlay")) {
             if (Boolean.TRUE.equals(skeptic.features().get(key))) {
                 keys.add(key);
             }

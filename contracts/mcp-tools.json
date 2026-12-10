@@ -280,7 +280,7 @@
       "name": "tests_for",
       "kind": "read",
       "feature": "impact",
-      "description": "Test methods at head that reference a path or symbol, directly or through calls up to 4 deep, from the index. testsFrom says what counted as a test: entry_points (the index's test entry points), test_annotations (methods annotated @Test, while the index has no test entry points) or file_names. When head has no usable index, or no annotated test reaches it, test classes are matched by file name instead: byName is true and testMethod is *. A file listing that finds no Java file is an error (unavailable), never an empty result.",
+      "description": "Test methods at head that reference a path or symbol, directly or through calls up to 4 deep, from the index. testsFrom says what counted as a test: entry_points (the index's test entry points), test_annotations (methods annotated @Test, while the index has no test entry points) or file_names. When head has no usable index, or no annotated test reaches it, test classes are matched by file name instead: byName is true and testMethod is *. A file listing that finds no Java file is an error (unavailable), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -583,7 +583,7 @@
       "name": "definition",
       "kind": "read",
       "feature": "navigation",
-      "description": "The declaration of the symbol used or declared at a position. A use of a JDK, library or unresolved symbol returns its id and a note, without a location. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
+      "description": "The declaration of the symbol at a position: the one a reference there names, or the declaration whose name is there. A position just after a name, with nothing starting there, is on that name. Anywhere else in a body (a local, a parameter, a keyword) has no definition, not the enclosing method. A use of a JDK, library or unresolved symbol returns its id and a note, without a location. A commit whose index is missing, running or failed is an error (not_indexed, indexing, index_failed), never an empty result. An index too busy to read in time is index_busy: try again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

@@ -121,6 +121,21 @@ class CatFileBatchTest {
         }
     }
 
+    /**
+     * Wave M3b review, N20-7: grep's stderr reader was the last pipe reader of git on a virtual thread, which a blocking
+     * read can pin to its carrier (X-2).
+     */
+    @Test
+    void grepsStderrIsReadOnAPlatformThread() throws InterruptedException {
+        RealGitObjects.StderrHead head = RealGitObjects.StderrHead.start(new java.io.ByteArrayInputStream(
+                "fatal: bad pattern".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        assertThat(head.text()).isEqualTo("fatal: bad pattern");
+        assertThat(head.reader().isVirtual()).isFalse();
+        assertThat(head.reader().isDaemon()).isTrue();
+        assertThat(head.reader().getName()).startsWith("git-stderr-");
+    }
+
     @Test
     void multiLineRequestsAreRefused() {
         try (CatFileBatch batch = new CatFileBatch(ProcessRunners.jdk(), repo)) {

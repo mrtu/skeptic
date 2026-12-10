@@ -96,6 +96,35 @@ class BackgroundIndexTest {
                         indexes.subList(1, 10).stream().map(Job::id).toList());
     }
 
+    @Test
+    void anExportQueuedAfterAnIndexRunsFirstWhenOneWorkerFrees() {
+        // Wave M3b review, N19-5: one at a time alone frees a worker, so only this scenario pins "claimed last". Both
+        // workers busy, an index queued before an export: the worker that frees takes the export
+        List<CountDownLatch> syncs = List.of(new CountDownLatch(1), new CountDownLatch(1));
+        register();
+        queue.registerHandler(JobType.SYNC, Handlers.deterministic((job, params, context) -> {
+            started.add(job);
+            int pr = queue.findById(job).orElseThrow().prNumber().orElseThrow();
+            syncs.get(pr - 1).await(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        }));
+        queue.start();
+        for (int pr = 1; pr <= 2; pr++) {
+            queue.enqueue(new EnqueueRequest(JobType.SYNC, OptionalInt.of(pr), "", "{}", JobPriority.USER));
+            clock.advance(Duration.ofSeconds(1));
+        }
+        await("both workers to be busy", () -> started.size() == 2);
+        Job index = index(1);
+        clock.advance(Duration.ofSeconds(1));
+        Job export = queue.enqueue(new EnqueueRequest(JobType.EXPORT, OptionalInt.of(7), "", "{}", JobPriority.USER));
+
+        syncs.getFirst().countDown();
+
+        // The worker runs the export, then the index, which waits for release
+        await("the freed worker to take both", () -> started.size() == 4);
+        assertThat(started.subList(2, 4)).containsExactly(export.id(), index.id());
+        syncs.getLast().countDown();
+    }
+
     private static void await(String what, BooleanSupplier condition) {
         long deadline = System.nanoTime() + WAIT.toNanos();
         while (!condition.getAsBoolean()) {

@@ -138,6 +138,8 @@ class IndexWiringTest {
         assertThat(child.classpath()).isEqualTo("/app/classes:/app/lib/*");
         assertThat(child.indexDb()).isEqualTo(database.file());
         assertThat(child.java()).isEqualTo(Path.of(System.getProperty("java.home"), "bin", "java"));
+        // A failed run's log is kept under the data directory, not the run root (wave M3b review, N20-6)
+        assertThat(settings.logDir()).isEqualTo(DATA.resolve("index-logs").toAbsolutePath());
     }
 
     @Test
@@ -147,6 +149,29 @@ class IndexWiringTest {
             assertThat(task.isRunning()).isTrue();
         });
         assertThat(dailyTasks).hasSizeGreaterThanOrEqualTo(2);
+    }
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("nightlyIndex")
+    DailyTask nightly;
+
+    @Autowired
+    java.time.Clock clock;
+
+    /**
+     * Wave M3b review, N20-8: the nightly is a wall-clock task due at {@code skeptic.index.nightly-at} by the app's clock,
+     * not a fixed-rate delay that drifts with every sleep (WF4-5). Nothing pinned the bean.
+     */
+    @Test
+    void theNightlyIsDueAtItsTimeByTheAppsClock() {
+        java.time.ZonedDateTime due = nightly.nextDue().orElseThrow();
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.now(clock);
+
+        assertThat(due.toLocalTime()).isEqualTo(java.time.LocalTime.of(3, 0));
+        assertThat(due.getZone()).isEqualTo(clock.getZone());
+        assertThat(due).isAfter(now);
+        assertThat(Duration.between(now, due)).isLessThanOrEqualTo(Duration.ofDays(1));
+        assertThat(nightly.period()).isEqualTo(Duration.ofDays(1));
     }
 
     @Test

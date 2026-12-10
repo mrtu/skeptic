@@ -108,6 +108,39 @@ class ExportCrashTest {
                 .isEqualTo(second.value());
     }
 
+    @Test
+    void anAttemptThatLeftStagedKeepsNoCopyOfTheFile() {
+        // Wave M3b review, smaller: a copy of the review file per attempt, never pruned. Only a STAGED attempt needs
+        // its bytes, to tell whether it promoted
+        f = new ExportFixture(dir);
+        f.add(Severity.WARNING, "Loader reads twice");
+        JobId crashed = f.job();
+        assertThatThrownBy(() -> f.exporter(rules, new PrLocks(), new DiesAfterPromoting())
+                        .export(ExportRequest.humanPass(PR, f.reviewFile, crashed)))
+                .hasMessageContaining("killed");
+        assertThat(copies(crashed)).as("a staged attempt keeps both").isEqualTo(2);
+        f.add(Severity.NIT, "Names are long");
+        JobId next = f.job();
+
+        assertThat(f.exporter(rules).export(ExportRequest.humanPass(PR, f.reviewFile, next)))
+                .isInstanceOf(ExportResult.Exported.class);
+
+        assertThat(attempt(crashed)).isEqualTo("DONE");
+        assertThat(attempt(next)).isEqualTo("DONE");
+        assertThat(copies(crashed)).isZero();
+        assertThat(copies(next)).isZero();
+    }
+
+    /** How many copies of the review file the attempt keeps: the file it read and the one it staged. */
+    private int copies(JobId job) {
+        return f.jdbc()
+                .sql("SELECT (CASE WHEN length(previous) > 0 THEN 1 ELSE 0 END)"
+                        + " + (CASE WHEN staged IS NOT NULL THEN 1 ELSE 0 END) FROM export_attempt WHERE job_id = ?")
+                .param(job.value())
+                .query(Integer.class)
+                .single();
+    }
+
     private String attempt(JobId job) {
         return f.jdbc()
                 .sql("SELECT state FROM export_attempt WHERE job_id = ?")

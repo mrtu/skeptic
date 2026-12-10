@@ -55,6 +55,20 @@ class ExportHandlerTest {
     }
 
     @Test
+    void anAttemptLeftStagedIsCompletedByTheNextExportJobWithNothingPending() throws Exception {
+        // Wave M3b review, N19-3: the job answered NOTHING_PENDING before the exporter could recover the attempt, so
+        // the store kept Warning while the file said Blocker
+        JobId crashed = h.attemptLeftStagedWithNothingPending();
+        JobId job = h.exportJob();
+
+        h.handler().handle(job, "{}", context);
+
+        assertThat(h.attempt(crashed)).isEqualTo("DONE");
+        assertThat(h.severityOfW1InTheStore()).isEqualTo("BLOCKER");
+        assertThat(h.edits.pending(PR)).isEmpty();
+    }
+
+    @Test
     void anExportWritesTheEditsAsAHumanPassThatLintsCleanAndMarksThemExportedByTheJob() throws Exception {
         PendingEdit severity = h.severityOfW1();
         PendingEdit added = h.addSuggestion();

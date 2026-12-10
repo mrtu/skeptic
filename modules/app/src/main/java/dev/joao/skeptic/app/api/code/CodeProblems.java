@@ -2,6 +2,8 @@ package dev.joao.skeptic.app.api.code;
 
 import dev.joao.skeptic.core.code.IndexBusyException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,6 +18,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  * an empty list and never as the 500 a wait without end used to become.
  */
 @Slf4j
+// Ahead of WorkspaceProblems, which advises these controllers too and inherits a handler for Exception: the busy
+// answer must not depend on scan order (wave M3b review)
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(basePackageClasses = CodeProblems.class)
 public class CodeProblems {
 

@@ -77,13 +77,28 @@ class NavigationTest {
     }
 
     /**
+     * Wave M3b review, N20-4: ranges end exclusive and Monaco sends the caret as it is, so a caret just after a name
+     * (where a double-click leaves it) was on nothing. It is on that name when nothing starts there.
+     */
+    @Test
+    void aPositionJustAfterANameIsOnThatName() {
+        assertThat(intel.definition(C, DOC, 5, 19)).contains(HELPER_FACT);
+        assertThat(intel.target(C, DOC, 5, 19)).contains(s(HELPER));
+        assertThat(intel.hover(C, DOC, 5, 19)).map(h -> h.symbol().id()).contains(s(HELPER));
+        assertThat(intel.target(C, DOC, 14, 23)).contains(s(HELPER));
+        // Where another reference starts, that one wins
+        at.reference(ref(RUN, SIZE, ReferenceKind.CALL, "Doc.java", 5, 19, Confidence.RESOLVED));
+        assertThat(intel.target(C, DOC, 5, 19)).contains(s(SIZE));
+    }
+
+    /**
      * Off any reference, a position is a declaration only on that declaration's name: a local, a parameter or a
      * keyword in a body is not the enclosing method (APP4-5).
      */
     @Test
     void besideAReferenceInABodyThereIsNoDefinition() {
         assertThat(intel.definition(C, DOC, 5, 8)).isEmpty();
-        assertThat(intel.definition(C, DOC, 5, 19)).isEmpty();
+        assertThat(intel.definition(C, DOC, 5, 20)).isEmpty();
         assertThat(intel.definition(C, DOC, 13, 1)).isEmpty();
         assertThat(intel.definition(C, DOC, 2, 1)).isEmpty();
         assertThat(intel.hover(C, DOC, 13, 1)).isEmpty();
@@ -95,7 +110,10 @@ class NavigationTest {
         assertThat(intel.definition(C, DOC, 14, 17)).contains(HELPER_FACT);
         assertThat(intel.definition(C, DOC, 14, 22)).contains(HELPER_FACT);
         assertThat(intel.definition(C, DOC, 14, 16)).isEmpty();
-        assertThat(intel.definition(C, DOC, 14, 23)).isEmpty();
+        // Just after the name (its exclusive end), where a double-click leaves the caret and nothing starts: the name,
+        // as IntelliJ takes it (wave M3b review, N20-4)
+        assertThat(intel.definition(C, DOC, 14, 23)).contains(HELPER_FACT);
+        assertThat(intel.definition(C, DOC, 14, 24)).isEmpty();
         // InMemoryCodeFacts puts a type's or method's name at column 1 of its first line
         assertThat(intel.definition(C, DOC, 1, 1)).map(SymbolFact::id).contains(s("x.Doc"));
         assertThat(intel.definition(C, DOC, 3, 2)).map(SymbolFact::id).contains(s(RUN));
@@ -112,6 +130,10 @@ class NavigationTest {
         assertThat(intel.definition(C, DOC, 4, 11)).map(SymbolFact::id).contains(first.id());
         assertThat(intel.definition(C, DOC, 4, 26)).map(SymbolFact::id).contains(second.id());
         assertThat(intel.definition(C, DOC, 4, 12))
+                .as("just after the first's name")
+                .map(SymbolFact::id)
+                .contains(first.id());
+        assertThat(intel.definition(C, DOC, 4, 13))
                 .as("inside the first, off its name")
                 .isEmpty();
         assertThat(intel.definition(C, DOC, 4, 9)).as("in run(), off its name").isEmpty();

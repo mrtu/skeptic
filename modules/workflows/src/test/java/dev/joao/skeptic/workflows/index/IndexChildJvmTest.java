@@ -58,6 +58,35 @@ class IndexChildJvmTest {
         assertThat(context.stages()).containsOnlyKeys(IndexHandler.EXPORT, IndexHandler.INDEX);
         assertThat(h.events.types(job)).containsExactly("index-export", "index-started", "index-report");
         assertThat(h.jobDir(job)).doesNotExist();
+        assertThat(h.child(TestIndexMains.Real.class, "256m", LONG).logDir())
+                .as("a ready run keeps no log")
+                .doesNotExist();
+    }
+
+    /**
+     * Wave M3b review, N20-6: the child's stdout lived only in the job's directory, deleted however the job ended, so
+     * a failed index left only 4 KiB of stderr. A failed run's log is kept under the log directory, the newest few.
+     */
+    @Test
+    void aFailedRunKeepsItsLogTheNewestFewOnly() throws Exception {
+        h = new IndexHarness(temp);
+        IndexSettings settings = h.child(TestIndexMains.Crash.class, "64m", LONG);
+        Files.createDirectories(settings.logDir());
+        for (int i = 0; i < IndexSettings.LOGS_KEPT + 2; i++) {
+            Files.writeString(settings.logDir().resolve("01J0000000000000000000%04d.log".formatted(i)), "older");
+        }
+        JobId job = h.job(h.sha("head").hex());
+
+        assertThatThrownBy(() -> h.handler(settings).handle(job, "{}", new IndexJobContext()))
+                .isInstanceOf(JobOutcomeException.class);
+
+        Path kept = settings.logDir().resolve(job.value() + ".log");
+        assertThat(kept).content().contains("the index starts and reads its arguments");
+        try (var logs = Files.list(settings.logDir())) {
+            assertThat(logs.toList()).hasSize(IndexSettings.LOGS_KEPT).contains(kept);
+        }
+        assertThat(h.jobDir(job)).doesNotExist();
+        assertThat(IndexSettings.LOG_BYTES).isLessThanOrEqualTo(16L * 1024 * 1024);
     }
 
     @Test
@@ -91,7 +120,8 @@ class IndexChildJvmTest {
 
         assertReadyFactsKept(head);
         assertNothingIndexing();
-        assertThat(interruptedRuns()).isEqualTo(1);
+        // A child that died failed: its reason is kept, so the scheduler does not index it again by itself (NX-3)
+        assertThat(failedRuns()).singleElement().asString().startsWith("The index process ran out of memory");
         assertThat(h.events.types(job)).contains("index-report");
     }
 
@@ -139,6 +169,10 @@ class IndexChildJvmTest {
 
         CompletableFuture<Void> run = runAsync(handler, job, "{\"reindex\": true}", context);
         long pid = childPid(job);
+        // The child's stderr is read on a platform thread, which getAllStackTraces lists and a virtual one it does not
+        // (wave M3b review, N20-7)
+        assertThat(Thread.getAllStackTraces().keySet())
+                .anySatisfy(t -> assertThat(t.getName()).isEqualTo("index-stderr-" + pid));
         context.cancel();
         run.get();
 
@@ -148,7 +182,8 @@ class IndexChildJvmTest {
         assertReadyFactsKept(head);
         assertNothingIndexing();
         // The child began its run before it hung: marked failed, its rows gone
-        assertThat(interruptedRuns()).isEqualTo(1);
+        // Cancelled, not failed: the next sync or nightly indexes it again (wave M3b review, NX-3)
+        assertThat(failedRuns()).containsExactly(dev.joao.skeptic.index.IndexStore.CANCELLED);
         assertThat(h.jobDir(job)).doesNotExist();
     }
 
@@ -171,7 +206,7 @@ class IndexChildJvmTest {
                         () -> secondRun.get(10, java.util.concurrent.TimeUnit.SECONDS)))
                 .hasCauseInstanceOf(dev.joao.skeptic.jobs.JobOutcomeException.class)
                 .cause()
-                .hasMessageContaining("INDEX_BUSY");
+                .hasMessageContaining("INDEX_RUNNING: another index runs");
         assertThat(h.events.types(second)).doesNotContain("index-waiting", "index-started");
         assertThat(secondContext.stages()).isEmpty();
         assertThat(firstRun).isNotDone();
@@ -243,12 +278,13 @@ class IndexChildJvmTest {
                 .isZero();
     }
 
-    private int interruptedRuns() {
+    /** The errors of the failed runs, oldest first. */
+    private java.util.List<String> failedRuns() {
         return h.indexDb
                 .jdbc()
-                .sql("SELECT count(*) FROM commit_index WHERE status = 'FAILED' AND error = 'interrupted'")
-                .query(Integer.class)
-                .single();
+                .sql("SELECT error FROM commit_index WHERE status = 'FAILED' ORDER BY id")
+                .query(String.class)
+                .list();
     }
 
     /** Waits for the hanging child to start and returns its pid. */

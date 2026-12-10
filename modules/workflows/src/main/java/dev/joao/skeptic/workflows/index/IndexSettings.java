@@ -12,8 +12,21 @@ import java.util.regex.Pattern;
  * @param runBaseDir the run root: each job exports its commit into {@code <runBaseDir>/<job id>} and deletes it after
  * @param indexer the indexer's settings. Its {@code workRoot} is replaced by one inside the job's directory
  * @param execution in the app's JVM or in a child JVM
+ * @param logDir where a failed run's child log is kept, as {@code <job id>.log}, the newest {@link #LOGS_KEPT} only
+ *     (wave M3b review, N20-6). The app passes a directory under its data directory
  */
-public record IndexSettings(Path runBaseDir, IndexerConfig indexer, Execution execution) {
+public record IndexSettings(Path runBaseDir, IndexerConfig indexer, Execution execution, Path logDir) {
+
+    /** How many failed runs' logs are kept, the newest. */
+    public static final int LOGS_KEPT = 10;
+
+    /** The most bytes of a child's stdout written to its log, so a runaway child can't fill the disk. */
+    public static final long LOG_BYTES = 4L * 1024 * 1024;
+
+    /** With the logs kept in {@code index-logs} under the run root. */
+    public IndexSettings(Path runBaseDir, IndexerConfig indexer, Execution execution) {
+        this(runBaseDir, indexer, execution, runBaseDir.resolve("index-logs"));
+    }
 
     /** Where the indexer runs. */
     public sealed interface Execution permits InProcess, ChildJvm {}

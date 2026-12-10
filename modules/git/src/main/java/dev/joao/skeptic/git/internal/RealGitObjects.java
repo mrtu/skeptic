@@ -402,14 +402,17 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         return new GrepFailedException(GrepFailedException.Reason.FAILED, "", "git grep exited " + exit + ": " + first);
     }
 
-    /** The first {@value #MAX_STDERR} bytes of a stream, read on its own thread to its end. */
-    private static final class StderrHead {
+    /**
+     * The first {@value #MAX_STDERR} bytes of a stream, read to its end on a platform thread of its own: a blocking read
+     * on a virtual thread can pin its carrier (X-2, wave M3b review N20-7).
+     */
+    static final class StderrHead {
         private static final int MAX_STDERR = 16 * 1024;
         private final ByteArrayOutputStream head = new ByteArrayOutputStream();
         private final Thread reader;
 
         private StderrHead(InputStream stream) {
-            this.reader = Thread.ofVirtual().unstarted(() -> {
+            this.reader = Thread.ofPlatform().name("git-stderr-", 0).daemon().unstarted(() -> {
                 byte[] buffer = new byte[1024];
                 try (stream) {
                     int n;
@@ -428,6 +431,11 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
             StderrHead h = new StderrHead(stream);
             h.reader.start();
             return h;
+        }
+
+        /** The thread that reads the stream. */
+        Thread reader() {
+            return reader;
         }
 
         /** What was read once the process has exited. Waits a little for the reader to see the end. */

@@ -11,7 +11,7 @@ import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
-import dev.joao.skeptic.graph.internal.query.Interrupts;
+import dev.joao.skeptic.graph.internal.query.Deadline;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.Deque;
@@ -59,13 +59,28 @@ public final class EdgeDiff {
     private static final int BASE = 1;
     private static final int HEAD = 2;
 
-    /** The interrupt is checked each time the count of edges read is a multiple of this plus one. */
-    private static final int INTERRUPT_EVERY = 1023;
+    /**
+     * The interrupt and the deadline are checked each time the count of edges offered is a multiple of this plus one:
+     * offered, not distinct, so a commit whose edges repeat is checked all the same (wave M3b review, N20-2).
+     */
+    private static final int CHECK_EVERY = 1023;
 
     private EdgeDiff() {}
 
     public static GraphDiff between(
             CodeFacts facts, CommitSha base, CommitSha head, Optional<SymbolId> symbol, int maxResults, int maxEdges) {
+        return between(facts, base, head, symbol, maxResults, maxEdges, Deadline.NONE);
+    }
+
+    /** The diff, cut and {@code truncated} once {@code deadline} passes (N20-2). */
+    public static GraphDiff between(
+            CodeFacts facts,
+            CommitSha base,
+            CommitSha head,
+            Optional<SymbolId> symbol,
+            int maxResults,
+            int maxEdges,
+            Deadline deadline) {
         Set<CommitSha> notReady = new LinkedHashSet<>();
         for (CommitSha commit : List.of(base, head)) {
             if (!ready(facts, commit)) {
@@ -75,14 +90,13 @@ public final class EdgeDiff {
         if (!notReady.isEmpty()) {
             return new GraphDiff(Set.of(), Set.of(), false, notReady);
         }
-        Map<Edge, Integer> seen = new HashMap<>();
-        boolean read =
-                read(facts, base, symbol, BASE, seen, maxEdges) && read(facts, head, symbol, HEAD, seen, maxEdges);
+        Marks seen = new Marks(maxEdges, deadline);
+        boolean read = read(facts, base, symbol, BASE, seen) && read(facts, head, symbol, HEAD, seen);
         if (!read) {
             return new GraphDiff(Set.of(), Set.of(), true, Set.of());
         }
-        List<Edge> added = changed(seen, HEAD);
-        List<Edge> removed = changed(seen, BASE);
+        List<Edge> added = changed(seen.sides, HEAD);
+        List<Edge> removed = changed(seen.sides, BASE);
         int keepAdded = Math.min(added.size(), maxResults);
         int keepRemoved = Math.min(removed.size(), maxResults - keepAdded);
         return new GraphDiff(
@@ -107,18 +121,16 @@ public final class EdgeDiff {
                 .isPresent();
     }
 
-    /** Marks the commit's edges in {@code seen}. False when it stopped at {@code maxEdges}. */
-    private static boolean read(
-            CodeFacts facts,
-            CommitSha commit,
-            Optional<SymbolId> symbol,
-            int side,
-            Map<Edge, Integer> seen,
-            int maxEdges) {
+    /** Marks the commit's edges in {@code seen}. False when it stopped at its edge limit or its deadline. */
+    private static boolean read(CodeFacts facts, CommitSha commit, Optional<SymbolId> symbol, int side, Marks seen) {
         Attribution attribution = new Attribution(new CallGraph(facts, commit));
         if (symbol.isPresent()) {
-            for (Edge edge : symbolEdges(attribution, symbol.get())) {
-                if (!mark(seen, edge, side, maxEdges)) {
+            Optional<Set<Edge>> edges = symbolEdges(attribution, symbol.get(), seen.deadline);
+            if (edges.isEmpty()) {
+                return false;
+            }
+            for (Edge edge : edges.get()) {
+                if (!seen.mark(edge, side)) {
                     return false;
                 }
             }
@@ -127,7 +139,7 @@ public final class EdgeDiff {
         try (Stream<ReferenceFact> references = facts.references(commit, CallGraph.EDGE_KINDS)) {
             Iterator<ReferenceFact> edges = references.iterator();
             while (edges.hasNext()) {
-                if (!mark(seen, attribution.edge(edges.next()), side, maxEdges)) {
+                if (!seen.mark(attribution.edge(edges.next()), side)) {
                     return false;
                 }
             }
@@ -135,27 +147,41 @@ public final class EdgeDiff {
         return true;
     }
 
-    private static boolean mark(Map<Edge, Integer> seen, Edge edge, int side, int maxEdges) {
-        if ((seen.size() & INTERRUPT_EVERY) == 0) {
-            Interrupts.check();
+    /** The sides each edge was seen on, within the edge limit and the deadline. */
+    private static final class Marks {
+        final Map<Edge, Integer> sides = new HashMap<>();
+        final int maxEdges;
+        final Deadline deadline;
+        long offered;
+
+        Marks(int maxEdges, Deadline deadline) {
+            this.maxEdges = maxEdges;
+            this.deadline = deadline;
         }
-        Integer sides = seen.get(edge);
-        if (sides == null) {
-            if (seen.size() >= maxEdges) {
+
+        /** False when the edge limit is reached or the deadline passed. Throws on an interrupt. */
+        boolean mark(Edge edge, int side) {
+            if ((offered++ & CHECK_EVERY) == 0 && deadline.passed()) {
                 return false;
             }
-            seen.put(edge, side);
-        } else {
-            seen.put(edge, sides | side);
+            Integer seen = sides.get(edge);
+            if (seen == null) {
+                if (sides.size() >= maxEdges) {
+                    return false;
+                }
+                sides.put(edge, side);
+            } else {
+                sides.put(edge, seen | side);
+            }
+            return true;
         }
-        return true;
     }
 
     /**
      * The edges from {@code symbol}, its lambdas and its anonymous classes, and the edges into it, read through
      * {@code referencesFrom} and {@code referencesTo} only.
      */
-    private static Set<Edge> symbolEdges(Attribution attribution, SymbolId symbol) {
+    private static Optional<Set<Edge>> symbolEdges(Attribution attribution, SymbolId symbol, Deadline deadline) {
         CallGraph graph = attribution.graph;
         CodeFacts facts = attribution.graph.facts();
         CommitSha commit = graph.commit();
@@ -163,6 +189,10 @@ public final class EdgeDiff {
         Deque<SymbolId> work = new ArrayDeque<>(List.of(symbol));
         Set<SymbolId> visited = new HashSet<>();
         while (!work.isEmpty()) {
+            // A check here too: a symbol with many lambdas and classes is read before any edge is marked (N20-2)
+            if (deadline.passed()) {
+                return Optional.empty();
+            }
             SymbolId from = work.removeFirst();
             if (!visited.add(from)) {
                 continue;
@@ -187,7 +217,7 @@ public final class EdgeDiff {
                 edges.add(attribution.edge(ref));
             }
         }
-        return edges;
+        return Optional.of(edges);
     }
 
     /** Names the source of each edge by the nearest named member, for one commit. */

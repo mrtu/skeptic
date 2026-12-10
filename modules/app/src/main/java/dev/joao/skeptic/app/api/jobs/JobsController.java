@@ -2,10 +2,13 @@ package dev.joao.skeptic.app.api.jobs;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.NewJobs.NewJob;
+import dev.joao.skeptic.app.api.prs.PrHeads;
+import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.id.Ulid;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.jobs.EnqueueRequest;
 import dev.joao.skeptic.jobs.Enqueued;
@@ -51,12 +54,28 @@ public class JobsController {
     private final JobEventStream events;
     private final JobHandlers handlers;
     private final PrSnapshots snapshots;
+    private final PrHeads heads;
+    private final CodeFacts code;
 
-    public JobsController(JobQueue queue, JobEventStream events, JobHandlers handlers, PrSnapshots snapshots) {
+    /**
+     * The most {@code INDEX} jobs queued at once from this API (wave M3b review, N21-4): each runs an export and a
+     * child JVM, one at a time, so a page that holds the token must not queue them without end.
+     */
+    static final int MAX_QUEUED_INDEX = 20;
+
+    public JobsController(
+            JobQueue queue,
+            JobEventStream events,
+            JobHandlers handlers,
+            PrSnapshots snapshots,
+            PrHeads heads,
+            CodeFacts code) {
         this.queue = queue;
         this.events = events;
         this.handlers = handlers;
         this.snapshots = snapshots;
+        this.heads = heads;
+        this.code = code;
     }
 
     /** Jobs, newest first. */
@@ -88,9 +107,45 @@ public class JobsController {
         if (handlers.handler(request.type()).isEmpty()) {
             throw ApiProblems.noHandler(request.type());
         }
+        if (request.type() == JobType.INDEX) {
+            checkIndex(request);
+        }
         Enqueued enqueued = queue.submit(request);
         HttpStatus status = enqueued.created() ? HttpStatus.ACCEPTED : HttpStatus.OK;
         return ResponseEntity.status(status).body(JobJson.of(enqueued.job()));
+    }
+
+    /**
+     * An {@code INDEX} job's head must be a commit a synced PR pinned, or one with an index run (master's tip, which
+     * the nightly indexed, to index again), as the code endpoints read only those: {@code INDEX_NOT_PINNED} (400)
+     * otherwise. At most {@link #MAX_QUEUED_INDEX} are queued, {@code INDEX_QUEUE_FULL} (409) beyond, unless the same
+     * job is queued already, which the queue answers with (wave M3b review, N21-4).
+     */
+    private void checkIndex(EnqueueRequest request) {
+        Optional<CommitSha> commit = PrHeads.sha(request.headSha());
+        if (commit.isEmpty()) {
+            throw ApiProblems.coded(HttpStatus.BAD_REQUEST, "INDEX_NOT_PINNED", "an INDEX job needs head");
+        }
+        if (!heads.isPinned(commit.get()) && code.status(commit.get()).isEmpty()) {
+            throw ApiProblems.coded(
+                    HttpStatus.BAD_REQUEST,
+                    "INDEX_NOT_PINNED",
+                    "Not a commit a synced PR pinned or one with an index run: "
+                            + commit.get().hex());
+        }
+        List<Job> queued = queue.list(JobFilter.byStatus(JobStatus.QUEUED)).stream()
+                .filter(j -> j.type() == JobType.INDEX)
+                .toList();
+        boolean same = queued.stream()
+                .anyMatch(j -> j.headSha().equals(Optional.of(request.headSha()))
+                        && j.params().equals(request.params()));
+        if (!same && queued.size() >= MAX_QUEUED_INDEX) {
+            throw ApiProblems.coded(
+                    HttpStatus.CONFLICT,
+                    "INDEX_QUEUE_FULL",
+                    queued.size() + " index jobs are queued already, the most this API queues. Try again once some"
+                            + " ran");
+        }
     }
 
     @GetMapping("/{id}")

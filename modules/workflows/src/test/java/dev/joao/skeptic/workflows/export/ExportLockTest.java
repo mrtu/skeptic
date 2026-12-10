@@ -106,6 +106,11 @@ class ExportLockTest {
         }
 
         @Override
+        public Optional<ExportResult.Exported> recover(ExportRequest request) {
+            return delegate.recover(request);
+        }
+
+        @Override
         public Optional<ExportResult> refusal(PrNumber pr, Path reviewFile) {
             return delegate.refusal(pr, reviewFile);
         }

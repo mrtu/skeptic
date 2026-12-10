@@ -26,7 +26,7 @@ import java.util.Set;
  *   <li>The search keeps at most {@code maxCallers} callers and stops as soon as one more would not fit, so the
  *       cap bounds the calls made to the facts as well as the output. It then reports that it was truncated.
  *   <li>An interrupt stops the search with a {@link java.util.concurrent.CancellationException} before the next
- *       symbol is searched.
+ *       symbol is searched. A {@link Deadline} that passes stops it too, truncated (wave M3b review, N20-2).
  * </ul>
  */
 public final class CallerSearch {
@@ -61,13 +61,22 @@ public final class CallerSearch {
 
     public static Result search(
             CallGraph graph, SymbolId target, int depth, Set<SymbolId> entryPoints, int maxCallers) {
+        return search(graph, target, depth, entryPoints, maxCallers, Deadline.NONE);
+    }
+
+    /** {@link #search(CallGraph, SymbolId, int, Set, int)} that stops, truncated, once {@code deadline} passes. */
+    public static Result search(
+            CallGraph graph, SymbolId target, int depth, Set<SymbolId> entryPoints, int maxCallers, Deadline deadline) {
         Map<SymbolId, CallSite> found = new LinkedHashMap<>();
         Set<SymbolId> searched = new HashSet<>(Set.of(target));
         List<SymbolId> frontier = List.of(target);
         for (int d = 1; d <= depth && !frontier.isEmpty(); d++) {
             Level level = new Level(found, maxCallers - found.size());
             for (SymbolId node : frontier) {
-                Interrupts.check();
+                if (deadline.passed()) {
+                    level.truncated = true;
+                    break;
+                }
                 if (!level.offerAll(graph.callsInto(node, d))) {
                     break;
                 }
@@ -76,7 +85,7 @@ public final class CallerSearch {
                 level.offerAll(graph.containersOf(target, d));
             }
             if (!level.truncated) {
-                closeOverContainers(graph, level, entryPoints, d);
+                closeOverContainers(graph, level, entryPoints, d, deadline);
             }
 
             List<SymbolId> next = new ArrayList<>();
@@ -95,12 +104,16 @@ public final class CallerSearch {
     }
 
     /** Adds the containers of every caller in {@code level}, transitively, at the same depth, within its room. */
-    private static void closeOverContainers(CallGraph graph, Level level, Set<SymbolId> entryPoints, int depth) {
+    private static void closeOverContainers(
+            CallGraph graph, Level level, Set<SymbolId> entryPoints, int depth, Deadline deadline) {
         Deque<SymbolId> work =
                 new ArrayDeque<>(level.sites.keySet().stream().sorted().toList());
         Set<SymbolId> closed = new HashSet<>();
         while (!work.isEmpty()) {
-            Interrupts.check();
+            if (deadline.passed()) {
+                level.truncated = true;
+                return;
+            }
             SymbolId caller = work.removeFirst();
             if (entryPoints.contains(caller) || !closed.add(caller)) {
                 continue;

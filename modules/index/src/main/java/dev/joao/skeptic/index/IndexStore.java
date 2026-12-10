@@ -204,13 +204,43 @@ public final class IndexStore {
         });
     }
 
+    /** The error of a run a stopped process left indexing (an app stopped or killed mid-run). */
+    public static final String INTERRUPTED = "interrupted";
+
+    /** The error of a run whose job was cancelled. */
+    public static final String CANCELLED = "cancelled";
+
     /** Marks runs left indexing by a stopped process as failed. Call at start-up. Returns how many. */
     public int failInterrupted(Instant now) {
+        return failIndexing(INTERRUPTED, now);
+    }
+
+    /**
+     * Marks every run still indexing failed with {@code error}: {@link #CANCELLED} for a cancel, or why the process
+     * died. Only one index runs at a time, so the run left indexing is the caller's. Returns how many.
+     */
+    public int failIndexing(String error, Instant now) {
         List<Long> ids = jdbc.sql("SELECT id FROM commit_index WHERE status = 'INDEXING'")
                 .query(Long.class)
                 .list();
-        ids.forEach(id -> failed(id, "interrupted", now));
+        ids.forEach(id -> failed(id, error, now));
         return ids.size();
+    }
+
+    /**
+     * Whether a failed run was only stopped and says nothing of its commit (wave M3b review, NX-3, NX-4): cancelled,
+     * interrupted by a stopped app, or failed on {@code index.db} being busy (a prune beside the child). A scheduler
+     * indexes such a commit again. Any other failure (a timeout, a child out of memory) would fail again.
+     */
+    public static boolean onlyStopped(IndexReport report) {
+        if (report.state() != IndexStatus.State.FAILED) {
+            return false;
+        }
+        String error = report.error().orElse("");
+        return error.equals(INTERRUPTED)
+                || error.equals(CANCELLED)
+                || error.contains("SQLITE_BUSY")
+                || error.contains("database is locked");
     }
 
     /** The commit's status run: its ready run, or else its latest. */

@@ -76,6 +76,24 @@ class HumanPassGateWiringTest {
         assertThat(accepted.refusal()).isEmpty();
     }
 
+    /**
+     * Wave M3b review, N21-5: the gate the app builds ({@link FindingsApiConfig#humanPassGate}) says unknown while
+     * its probe has no verdict. {@code HumanPassGate.state()}'s default never does, so a bean that lost its override
+     * would never send {@code editsProbing}, with every other test green.
+     */
+    @Test
+    void theAppsGateSaysUnknownWhileItsProbeHasNoVerdict() {
+        LinterProbe probing = () -> new LinterProbe.HumanPass(LinterProbe.Support.UNKNOWN, "being probed", "");
+        HumanPassGate gate = new FindingsApiConfig().humanPassGate(probing);
+
+        assertThat(gate.state().unknown()).isTrue();
+        assertThat(gate.state().refusal()).hasValueSatisfying(r -> assertThat(r).contains("being probed"));
+        assertThat(new FindingsApiConfig()
+                        .humanPassGate(LinterProbe.accepting())
+                        .state())
+                .isEqualTo(new HumanPassGate.State(Optional.empty(), false));
+    }
+
     /** FIX-17: the linter's own text is cut in the gate, which every {@code /api/meta} answer carries. */
     @Test
     void aLongLinterAnswerIsCutInTheGateText() {

@@ -49,6 +49,10 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     private final Map<JobId, Integer> hintCounts = new LinkedHashMap<>();
     /** Jobs whose drafts were discarded and that have not submitted since (F11-2). */
     private final java.util.Set<JobId> discarded = new java.util.HashSet<>();
+    /** Drafts with a pending edit: the user's, which no discard removes and no other job's submission takes. */
+    private final java.util.Set<FindingKey> edited = new java.util.HashSet<>();
+    /** The findings each job's submissions wrote to. */
+    private final Map<JobId, java.util.Set<FindingKey>> written = new LinkedHashMap<>();
 
     public InMemoryFindings(GitObjects git, DiffSource diffs, UlidGenerator ids) {
         this.git = git;
@@ -91,9 +95,31 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
         Optional<FindingView> current = findings.values().stream()
                 .filter(f -> f.pr().equals(scope.pr()) && f.fileId().equals(Optional.of(s.id())))
                 .findFirst();
+        if (current.isPresent()
+                && edited.contains(current.get().key())
+                && !written.getOrDefault(scope.job(), java.util.Set.of())
+                        .contains(current.get().key())) {
+            // A draft another job wrote and the user edited is theirs: it gives up the id (N19-1)
+            FindingView f = current.get();
+            findings.put(
+                    f.key(),
+                    new FindingView(
+                            f.key(),
+                            f.pr(),
+                            Optional.empty(),
+                            f.severity(),
+                            f.title(),
+                            f.introduced(),
+                            f.origin(),
+                            f.status(),
+                            f.anchors(),
+                            f.flow()));
+            current = Optional.empty();
+        }
         Optional<FindingKey> existing = current.map(FindingView::key);
         FindingKey key = existing.orElseGet(() -> FindingKey.of(ids.next()));
         submissions.computeIfAbsent(scope.job(), j -> new LinkedHashMap<>()).put(s.id(), s);
+        written.computeIfAbsent(scope.job(), j -> new java.util.HashSet<>()).add(key);
         discarded.remove(scope.job());
         if (current.isPresent()
                 && !(current.get().origin() == FindingOrigin.SUBMISSION
@@ -258,6 +284,7 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
                 .filter(f -> f.origin() == FindingOrigin.SUBMISSION && f.status() == FindingStatus.DRAFT)
                 .filter(f -> f.fileId().isPresent() && ids.contains(f.fileId().get()))
                 .filter(f -> !held.contains(f.fileId().get()))
+                .filter(f -> !edited.contains(f.key()))
                 .map(FindingView::key)
                 .toList();
         drafts.forEach(findings::remove);
@@ -267,6 +294,17 @@ public final class InMemoryFindings implements SubmissionSink, FindingQuery {
     @Override
     public synchronized List<FindingSubmission> submissions(JobId job) {
         return List.copyOf(submissions.getOrDefault(job, Map.of()).values());
+    }
+
+    /**
+     * What a user's pending edit does to a draft: no discard removes it any more, and another job's submission of
+     * its id gets a finding of its own (F16-1, N19-1).
+     */
+    public synchronized void userEdits(FindingKey key) {
+        if (!findings.containsKey(key)) {
+            throw new IllegalArgumentException("no finding " + key);
+        }
+        edited.add(key);
     }
 
     /**

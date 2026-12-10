@@ -200,6 +200,19 @@ class McpNavigationWiringTest {
     }
 
     /**
+     * Wave M3b review, NX-2: absent, the default {@code features: {}} ships, the nine tools were served (not
+     * {@code false}) and the addendum did not name them (not {@code true}). One predicate decides both: absent is on.
+     */
+    @Test
+    void withTheFlagAbsentTheToolsAreServedAndTheAddendumNamesThem() {
+        SkepticProperties none = withFeatures(Map.of());
+
+        assertThat(McpWiring.navigation(none)).as("served").isTrue();
+        assertThat(ReviewWiring.featureKeys(none)).as("named in the addendum").contains("navigation");
+        assertThat(ReviewWiring.featureKeys(none)).doesNotContain("impact", "overlay");
+    }
+
+    /**
      * The flag the tools are served by is the one the addendum names them by ({@code ReviewWiring.featureKeys}): on,
      * both have them, off, neither.
      */
