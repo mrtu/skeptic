@@ -64,7 +64,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-4 | M3 |  | done | a469207 |  |
 | IDX-2 | M4 |  | todo |  |  |
 | GRF-2 | M4 |  | todo |  |  |
-| ANA-1 | M4 |  | in-progress |  |  |
+| ANA-1 | M4 |  | done | 5855216 |  |
 | ANA-2 | M4 |  | todo |  |  |
 | ANA-3 | M4 |  | todo |  |  |
 | OVL-1 | M4 |  | todo |  |  |
@@ -92,6 +92,16 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-21 | M3 | yes | done | 75e009c | Fable M3 frontend and app API: not-indexed notice from the real API, Monaco peeks say cut or not ready, trail and panel fixes, compare with base, meta refetch, dismiss the named job, closed edits paged and dated, viewed marks |
 | FIX-22 | M3 | yes | in-progress |  | Fable M3b backend: kept drafts not reused by another job (N19-1), index readers and /file never 503 (NX-1), undo and recovery corners, master tips READY, deadlines, compile_errors on the snapshot, caret at a name end, navigation default, cancelled index not failed, prune serialised, INDEX jobs pinned and capped, contract fixes |
 | FIX-23 | M3 | yes | todo |  | Fable M3b frontend: code screen keeps its file on a failed refetch (NX-1), menu entries, query invalidation, notes once, meta back-off, router links, index again on cancelled |
+| UX-1 | UX | yes | todo |  |  |
+| UX-2 | UX | yes | todo |  |  |
+| UX-3 | UX | yes | todo |  |  |
+| UX-4 | UX | yes | todo |  |  |
+| UX-5 | UX | yes | todo |  |  |
+| UX-6 | UX |  | todo |  |  |
+| UX-7 | UX | yes | todo |  |  |
+| UX-8 | UX | yes | todo |  |  |
+| UX-9 | UX | yes | todo |  |  |
+| UX-10 | UX | yes | todo |  |  |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |

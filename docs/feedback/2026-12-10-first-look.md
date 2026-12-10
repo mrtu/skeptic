@@ -45,3 +45,7 @@ From the user's first session with the UI at HEAD `0896091`, on the three PRs re
 - **L2:** Skeptic prepares the review locally (summary and line comments, markdown editor with preview) and the user posts it. N2 stays: no GitHub write path, no write-capable token. "Submit" copies the review or opens GitHub's review page.
 - **Order:** polish and re-review work first, then M4. ANA-1 and OVL-1 finish, other M4 packages wait. Explain mode (L1) is designed into M4's Flow and plan work.
 - **L3:** challengers are Claude models only for now (another model or effort, then a merge of evidence). The design must allow other vendors later.
+- **Carry forward** (UX-1): writes a `human pass` entry (every finding kept, no AI ran), and only on the user's click, never automatically after a sync.
+- **File tree** (UX-8): the whole repository by default, loaded lazily, with the PR's folders open and changed files marked. A toggle shows changed files only.
+- **GitHub draft** (UX-5, UX-10): blockers and warnings become line comments by default, suggestions and nits go in the summary. Any finding can be ticked to become a line comment.
+- Still open: the context field on carry forward and export, the live cost (price table or tokens only), and the Explain-mode and challenge-review questions in `docs/design/`.
