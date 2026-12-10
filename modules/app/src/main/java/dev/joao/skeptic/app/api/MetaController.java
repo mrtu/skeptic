@@ -3,6 +3,9 @@ package dev.joao.skeptic.app.api;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.findings.HumanPassGate;
 import dev.joao.skeptic.app.config.SkepticProperties;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -28,6 +31,8 @@ public class MetaController {
      * The contract's {@code Meta}.
      *
      * @param editsProbing present and true while the linter's answer is not known yet, so the UI asks again (F17-1)
+     * @param githubUrl the repository's web address that links are built from (UX §6), from {@code
+     *     skeptic.git.github-url}
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record Meta(
@@ -35,7 +40,8 @@ public class MetaController {
             String version,
             Map<String, Boolean> features,
             Optional<String> editsBlocked,
-            Optional<Boolean> editsProbing) {}
+            Optional<Boolean> editsProbing,
+            Optional<String> githubUrl) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
@@ -46,6 +52,34 @@ public class MetaController {
                 version == null ? "dev" : version,
                 new TreeMap<>(properties.features()),
                 edits.refusal(),
-                edits.unknown() ? Optional.of(true) : Optional.empty());
+                edits.unknown() ? Optional.of(true) : Optional.empty(),
+                githubUrl(properties.git().url()));
+    }
+
+    /**
+     * The repository's web address for links, from the fetch URL: {@code https} only, with no credentials, query,
+     * fragment, trailing slash or {@code .git}, so the browser never sees a token a fetch URL might carry. Empty for
+     * anything else, and the UI then shows no links.
+     */
+    static Optional<String> githubUrl(String fetchUrl) {
+        URI uri;
+        try {
+            uri = new URI(fetchUrl);
+        } catch (URISyntaxException e) {
+            return Optional.empty();
+        }
+        String host = uri.getHost();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null || host.isEmpty()) {
+            return Optional.empty();
+        }
+        String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        while (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        if (path.endsWith(".git")) {
+            path = path.substring(0, path.length() - ".git".length());
+        }
+        String port = uri.getPort() < 0 ? "" : ":" + uri.getPort();
+        return Optional.of("https://" + host.toLowerCase(Locale.ROOT) + port + path);
     }
 }

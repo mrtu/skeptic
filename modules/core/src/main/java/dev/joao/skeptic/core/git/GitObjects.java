@@ -43,6 +43,28 @@ public interface GitObjects {
     /** Every file at a commit matching a glob such as {@code **}{@code /*.java}, sorted by path. */
     List<RepoPath> files(CommitSha commit, String glob);
 
+    /**
+     * The entries of the repository's root directory at a commit, sorted by name: one level, never recursive.
+     * Symbolic links are {@link TreeEntry.Kind#LINK} and never followed, submodules {@link TreeEntry.Kind#SUBMODULE}.
+     * Empty when the commit is unknown.
+     *
+     * <p>The default throws: an implementation that lists no directories (UX-3 added this) does not support it.
+     */
+    default Optional<List<TreeEntry>> tree(CommitSha commit) {
+        throw new UnsupportedOperationException("this GitObjects lists no directories");
+    }
+
+    /**
+     * The entries of one directory at a commit, as {@link #tree(CommitSha)} lists the root. Empty when the commit is
+     * unknown or {@code dir} is not a directory there: missing, a file, a symbolic link (even to a directory) or a
+     * submodule. A path is looked up in the commit's tree only, so it never passes through a link.
+     *
+     * <p>The default throws: an implementation that lists no directories (UX-3 added this) does not support it.
+     */
+    default Optional<List<TreeEntry>> tree(CommitSha commit, RepoPath dir) {
+        throw new UnsupportedOperationException("this GitObjects lists no directories");
+    }
+
     /** Whether {@code ancestor} is reachable from {@code descendant}, or equal to it. */
     boolean isAncestor(CommitSha ancestor, CommitSha descendant);
 

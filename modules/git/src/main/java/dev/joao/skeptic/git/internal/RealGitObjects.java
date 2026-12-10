@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.GrepFailedException;
 import dev.joao.skeptic.core.git.GrepMatch;
 import dev.joao.skeptic.core.git.LogEntry;
+import dev.joao.skeptic.core.git.TreeEntry;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
@@ -23,6 +24,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -41,6 +43,8 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
     private static final Duration GRACE = Duration.ofSeconds(2);
     /** A path longer than this in grep output is not a path git would store, so the output is not trusted. */
     private static final int MAX_PATH_BYTES = 64 * 1024;
+    /** One directory's {@code ls-tree} output: some 100,000 entries. A folder bigger than that is refused. */
+    static final long MAX_TREE_BYTES = 16L * 1024 * 1024;
 
     private final CatFileBatch batch;
     private final CatFileBatch sizes;
@@ -198,6 +202,70 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
         }
         regex.append("$");
         return Pattern.compile(regex.toString());
+    }
+
+    @Override
+    public Optional<List<TreeEntry>> tree(CommitSha commit) {
+        return listTree(commit.hex() + "^{tree}", "");
+    }
+
+    @Override
+    public Optional<List<TreeEntry>> tree(CommitSha commit, RepoPath dir) {
+        // <sha>:<path> looks the path up in the commit's tree, entry by entry: a link or a submodule on the way is not
+        // a tree, so nothing outside the commit's own tree is reached. The path is one argument, never a pathspec,
+        // and starts with the sha, so it is never read as an option
+        return listTree(commit.hex() + ":" + dir.value(), dir.value() + "/");
+    }
+
+    /**
+     * {@code git ls-tree -z <tree-ish>}: one level, records {@code <mode> <type> <oid>\t<name>\0}, names unquoted. A
+     * tree-ish git cannot resolve to a tree (an unknown commit, a missing path, a file, a link, a submodule) exits
+     * non-zero and is empty. Output past {@link #MAX_TREE_BYTES} or a timeout is a failure of git, not an empty
+     * folder.
+     */
+    private Optional<List<TreeEntry>> listTree(String treeIsh, String prefix) {
+        ProcessResult result = runner.run(ProcessSpec.of("git", "ls-tree", "-z", treeIsh)
+                .in(repoPath)
+                .env(GitEnv.secure())
+                .cleanEnvironment()
+                .timeout(Duration.ofSeconds(30))
+                .maxOutputBytes(MAX_TREE_BYTES)
+                .build());
+        if (result.timedOut() || result.truncated()) {
+            throw new InfrastructureException("git ls-tree did not finish within its limits in " + repoPath);
+        }
+        if (!result.succeeded()) {
+            return Optional.empty();
+        }
+        List<TreeEntry> entries = new ArrayList<>();
+        for (String record : result.stdoutText().split("\0", -1)) {
+            if (record.isEmpty()) {
+                continue;
+            }
+            parseTreeRecord(record, prefix).ifPresent(entries::add);
+        }
+        entries.sort(Comparator.comparing(TreeEntry::name));
+        return Optional.of(List.copyOf(entries));
+    }
+
+    /** One {@code ls-tree} record, or empty for a name {@link RepoPath} cannot hold (git fsck would refuse it). */
+    static Optional<TreeEntry> parseTreeRecord(String record, String prefix) {
+        int tab = record.indexOf('\t');
+        if (tab < 0) {
+            throw new InfrastructureException("git ls-tree record without a name");
+        }
+        String[] header = record.substring(0, tab).split(" ", -1);
+        String name = record.substring(tab + 1);
+        if (header.length != 3 || name.isEmpty() || name.indexOf('/') >= 0) {
+            throw new InfrastructureException("unexpected git ls-tree record");
+        }
+        TreeEntry.Kind kind = switch (header[1]) {
+            case "tree" -> TreeEntry.Kind.DIR;
+            case "commit" -> TreeEntry.Kind.SUBMODULE;
+            case "blob" -> header[0].equals("120000") ? TreeEntry.Kind.LINK : TreeEntry.Kind.FILE;
+            default -> throw new InfrastructureException("unexpected git ls-tree type " + header[1]);
+        };
+        return toRepoPath(prefix + name).map(path -> new TreeEntry(name, path, kind));
     }
 
     @Override

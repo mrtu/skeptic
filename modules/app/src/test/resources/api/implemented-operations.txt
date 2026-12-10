@@ -8,6 +8,7 @@ GET /api/code/{sha}/graph-diff
 GET /api/code/{sha}/hover
 GET /api/code/{sha}/overrides
 GET /api/code/{sha}/references
+GET /api/code/{sha}/tree
 GET /api/jobs
 GET /api/jobs/{id}
 GET /api/jobs/{id}/events
@@ -21,6 +22,7 @@ GET /api/prs/{n}/files
 GET /api/prs/{n}/findings
 GET /api/prs/{n}/hints
 GET /api/prs/{n}/review-file
+GET /api/prs/{n}/reviews
 GET /api/prs/{n}/threads
 GET /api/prs/{n}/viewed
 PATCH /api/findings/{key}

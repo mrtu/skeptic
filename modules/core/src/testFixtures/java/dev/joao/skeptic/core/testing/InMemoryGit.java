@@ -151,6 +151,55 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
     }
 
     @Override
+    public Optional<List<dev.joao.skeptic.core.git.TreeEntry>> tree(CommitSha commit) {
+        return list(commit, "");
+    }
+
+    @Override
+    public Optional<List<dev.joao.skeptic.core.git.TreeEntry>> tree(CommitSha commit, RepoPath dir) {
+        return list(commit, dir.value() + "/");
+    }
+
+    /**
+     * One level below {@code prefix} ({@code ""} for the root, else a directory and a slash). A directory exists only
+     * when a file lies under it, as in git, so a prefix nothing starts with is no directory.
+     */
+    private Optional<List<dev.joao.skeptic.core.git.TreeEntry>> list(CommitSha sha, String prefix) {
+        Commit c = commits.get(sha);
+        if (c == null) {
+            return Optional.empty();
+        }
+        Map<String, dev.joao.skeptic.core.git.TreeEntry.Kind> children = new TreeMap<>();
+        for (String path : c.tree().keySet()) {
+            if (!path.startsWith(prefix)) {
+                continue;
+            }
+            String rest = path.substring(prefix.length());
+            int slash = rest.indexOf('/');
+            if (slash >= 0) {
+                children.put(rest.substring(0, slash), dev.joao.skeptic.core.git.TreeEntry.Kind.DIR);
+            } else {
+                children.put(rest, kind(c.modes().getOrDefault(path, "100644")));
+            }
+        }
+        if (children.isEmpty() && !prefix.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(children.entrySet().stream()
+                .map(e -> new dev.joao.skeptic.core.git.TreeEntry(
+                        e.getKey(), RepoPath.of(prefix + e.getKey()), e.getValue()))
+                .toList());
+    }
+
+    private static dev.joao.skeptic.core.git.TreeEntry.Kind kind(String mode) {
+        return switch (mode) {
+            case "120000" -> dev.joao.skeptic.core.git.TreeEntry.Kind.LINK;
+            case "160000" -> dev.joao.skeptic.core.git.TreeEntry.Kind.SUBMODULE;
+            default -> dev.joao.skeptic.core.git.TreeEntry.Kind.FILE;
+        };
+    }
+
+    @Override
     public boolean isAncestor(CommitSha ancestor, CommitSha descendant) {
         return ancestors(descendant).contains(ancestor);
     }

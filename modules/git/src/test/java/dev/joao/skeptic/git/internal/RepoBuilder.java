@@ -76,23 +76,28 @@ public final class RepoBuilder {
         // Clear the working tree (except .git)
         clearWorkingTree();
 
-        // Write the tree
+        // Write the tree: a link (120000) points at its content, a submodule (160000) is its content's commit
+        Map<String, String> submodules = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : commit.tree().entrySet()) {
             Path filePath = repoPath.resolve(entry.getKey());
             Files.createDirectories(filePath.getParent());
-            Files.write(filePath, entry.getValue().getBytes(StandardCharsets.UTF_8));
-
-            // Set mode if specified
-            if (commit.modes().containsKey(entry.getKey())) {
-                String mode = commit.modes().get(entry.getKey());
-                if (mode.equals("100755")) {
-                    filePath.toFile().setExecutable(true);
+            String mode = commit.modes().getOrDefault(entry.getKey(), "100644");
+            switch (mode) {
+                case "120000" -> Files.createSymbolicLink(filePath, Path.of(entry.getValue()));
+                case "160000" -> submodules.put(entry.getKey(), entry.getValue());
+                default -> {
+                    Files.write(filePath, entry.getValue().getBytes(StandardCharsets.UTF_8));
+                    if (mode.equals("100755")) {
+                        filePath.toFile().setExecutable(true);
+                    }
                 }
             }
         }
 
         // Add and commit
         exec("git", "add", "-A");
+        submodules.forEach(
+                (path, sha) -> exec("git", "update-index", "--add", "--cacheinfo", "160000," + sha + "," + path));
 
         // Create commit with deterministic date using environment
         Map<String, String> env = Map.of(

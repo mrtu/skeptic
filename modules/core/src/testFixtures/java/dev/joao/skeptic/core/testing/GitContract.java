@@ -446,6 +446,96 @@ public abstract class GitContract {
                 .isEmpty();
     }
 
+    /** A tree with a nested folder, a link to a folder, a link out of the repository and a submodule (UX-3). */
+    private Built treeRepo() {
+        return build(RepoSpec.builder()
+                .commit(
+                        "t1",
+                        List.of(),
+                        Map.of(
+                                "README.md", "readme\n",
+                                "b.txt", "b\n",
+                                "src/main/A.java", "a\n",
+                                "src/main/deep/B.java", "b\n",
+                                "src/Z.java", "z\n",
+                                "link-to-src", "src",
+                                "src/escape", "../../..",
+                                "vendor/lib", "0123456789abcdef0123456789abcdef01234567",
+                                "run.sh", "#!/bin/sh\n"),
+                        Map.of(
+                                "link-to-src",
+                                "120000",
+                                "src/escape",
+                                "120000",
+                                "vendor/lib",
+                                "160000",
+                                "run.sh",
+                                "100755"))
+                .build());
+    }
+
+    private static List<String> rows(Optional<List<dev.joao.skeptic.core.git.TreeEntry>> entries) {
+        return entries.orElseThrow().stream()
+                .map(e -> e.kind() + " " + e.path().value() + " " + e.name())
+                .toList();
+    }
+
+    @Test
+    void treeListsTheRootOneLevelSortedByName() {
+        Built r = treeRepo();
+        assertThat(rows(r.objects().tree(r.sha("t1"))))
+                .containsExactly(
+                        "FILE README.md README.md",
+                        "FILE b.txt b.txt",
+                        "LINK link-to-src link-to-src",
+                        "FILE run.sh run.sh",
+                        "DIR src src",
+                        "DIR vendor vendor");
+    }
+
+    @Test
+    void treeListsANestedFolderWithFullPaths() {
+        Built r = treeRepo();
+        assertThat(rows(r.objects().tree(r.sha("t1"), p("src"))))
+                .containsExactly("FILE src/Z.java Z.java", "LINK src/escape escape", "DIR src/main main");
+        assertThat(rows(r.objects().tree(r.sha("t1"), p("src/main"))))
+                .containsExactly("FILE src/main/A.java A.java", "DIR src/main/deep deep");
+        assertThat(rows(r.objects().tree(r.sha("t1"), p("vendor")))).containsExactly("SUBMODULE vendor/lib lib");
+    }
+
+    @Test
+    void treeIsEmptyForAnythingThatIsNotADirectory() {
+        Built r = treeRepo();
+        CommitSha t1 = r.sha("t1");
+        assertThat(r.objects().tree(t1, p("README.md"))).as("a file").isEmpty();
+        assertThat(r.objects().tree(t1, p("missing"))).as("a missing path").isEmpty();
+        assertThat(r.objects().tree(t1, p("src/mai")))
+                .as("a prefix of a folder")
+                .isEmpty();
+        assertThat(r.objects().tree(t1, p("link-to-src")))
+                .as("a link to a folder is not followed")
+                .isEmpty();
+        assertThat(r.objects().tree(t1, p("link-to-src/main")))
+                .as("nor is a path through it")
+                .isEmpty();
+        assertThat(r.objects().tree(t1, p("src/escape")))
+                .as("a link out of the repository")
+                .isEmpty();
+        assertThat(r.objects().tree(t1, p("vendor/lib"))).as("a submodule").isEmpty();
+        CommitSha unknown = CommitSha.of("e".repeat(40));
+        assertThat(r.objects().tree(unknown)).as("an unknown commit").isEmpty();
+        assertThat(r.objects().tree(unknown, p("src"))).isEmpty();
+    }
+
+    @Test
+    void treeKeepsNamesWithSpacesColonsAndNonAsciiAsTheyAre() {
+        Built r = build(RepoSpec.builder()
+                .commit("n1", List.of(), Map.of("odd dir/a: b é.txt", "x\n", "odd dir/tab\there", "y\n"))
+                .build());
+        assertThat(rows(r.objects().tree(r.sha("n1"), p("odd dir"))))
+                .containsExactly("FILE odd dir/a: b é.txt a: b é.txt", "FILE odd dir/tab\there tab\there");
+    }
+
     @Test
     void grepRejectsALimitBelowOne() {
         assertThatThrownBy(() -> repo.objects().grep(repo.sha("p1"), "new", "**", 0))

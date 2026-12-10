@@ -2,6 +2,8 @@ package dev.joao.skeptic.app.api.prs;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
+import dev.joao.skeptic.app.api.prs.ReviewHistory.ReviewRunJson;
+import dev.joao.skeptic.app.api.prs.ReviewStatuses.ReviewStatusJson;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -15,10 +17,13 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,8 +32,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Snapshotted PRs ({@code /api/prs}, {@code /api/prs/{n}}). PR text (title, body, author) is untrusted and only ever
- * leaves as JSON strings.
+ * Snapshotted PRs ({@code /api/prs}, {@code /api/prs/{n}}) with where each one's review stands, and a PR's review
+ * history ({@code /api/prs/{n}/reviews}). PR text (title, body, author) and review file text are untrusted and only
+ * ever leave as JSON strings. The list reads the jobs table once for every PR, never once per PR.
  */
 @RestController
 @RequestMapping(path = "/api/prs", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -44,15 +50,33 @@ public class PrsController {
     private final JobQueue queue;
     private final ObjectProvider<ReviewRuns> reviewRuns;
     private final PrHeads heads;
+    private final ReviewStatuses statuses;
 
-    public PrsController(PrSnapshots snapshots, JobQueue queue, ObjectProvider<ReviewRuns> reviewRuns, PrHeads heads) {
+    @Autowired
+    public PrsController(
+            PrSnapshots snapshots,
+            JobQueue queue,
+            ObjectProvider<ReviewRuns> reviewRuns,
+            PrHeads heads,
+            ReviewStatuses statuses) {
         this.snapshots = snapshots;
         this.queue = queue;
         this.reviewRuns = reviewRuns;
         this.heads = heads;
+        this.statuses = statuses;
     }
 
-    /** The contract's {@code PrSummary}. */
+    /** A controller that finds no review files and no rebase verdicts. */
+    public PrsController(PrSnapshots snapshots, JobQueue queue, ObjectProvider<ReviewRuns> reviewRuns, PrHeads heads) {
+        this(snapshots, queue, reviewRuns, heads, ReviewStatuses.withoutFiles());
+    }
+
+    /**
+     * The contract's {@code PrSummary}.
+     *
+     * @param reviewedHead the head of the PR's review file, the same as {@code review.reviewedHead}
+     * @param review where the review stands (UX §3.2)
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record PrSummary(
             int number,
@@ -61,8 +85,10 @@ public class PrsController {
             String url,
             String state,
             String head,
+            Optional<String> reviewedHead,
             String reviewState,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            ReviewStatusJson review) {}
 
     /** The contract's {@code PrHead}. */
     public record PrHead(String head, String mergeBase, Instant syncedAt) {}
@@ -76,8 +102,10 @@ public class PrsController {
             String url,
             String state,
             String head,
+            Optional<String> reviewedHead,
             String reviewState,
             Instant updatedAt,
+            ReviewStatusJson review,
             String baseRef,
             String mergeBase,
             String baseTip,
@@ -96,9 +124,12 @@ public class PrsController {
         if (!FILTERS.contains(filter)) {
             throw ApiProblems.badRequest("filter must be one of review-requested, all");
         }
+        Map<Integer, List<Job>> jobs = queue.list(JobFilter.all()).stream()
+                .filter(j -> j.prNumber().isPresent())
+                .collect(Collectors.groupingBy(j -> j.prNumber().getAsInt()));
         return snapshots.list().stream()
                 .flatMap(pr -> snapshots.latest(pr).stream())
-                .map(this::summary)
+                .map(latest -> summary(latest, jobs.getOrDefault(latest.pr().value(), List.of())))
                 .sorted(Comparator.comparing(PrSummary::updatedAt)
                         .reversed()
                         .thenComparing(PrSummary::number, Comparator.reverseOrder()))
@@ -109,7 +140,7 @@ public class PrsController {
     public PrDetail get(@PathVariable("n") String n) {
         PrNumber pr = PrHeads.number(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
         PrSnapshot latest = snapshots.latest(pr).orElseThrow(() -> ApiProblems.notFound("PR " + n + " is not synced"));
-        PrSummary summary = summary(latest);
+        PrSummary summary = summary(latest, queue.list(JobFilter.forPr(pr.value())));
         return new PrDetail(
                 summary.number(),
                 summary.title(),
@@ -117,8 +148,10 @@ public class PrsController {
                 summary.url(),
                 summary.state(),
                 summary.head(),
+                summary.reviewedHead(),
                 summary.reviewState(),
                 summary.updatedAt(),
+                summary.review(),
                 latest.baseRef(),
                 latest.mergeBase().hex(),
                 latest.baseTip().hex(),
@@ -129,6 +162,16 @@ public class PrsController {
                 latest.context().linearIds(),
                 reviewFilePath(pr),
                 latest.context().body());
+    }
+
+    /**
+     * The PR's review history, newest first: Skeptic's review, export and carry-forward jobs merged with the review
+     * file's Review log (UX §1.1, P1). A PR never synced is a 404, a review file that can't be read a 409.
+     */
+    @GetMapping("/{n}/reviews")
+    public List<ReviewRunJson> reviews(@PathVariable("n") String n) {
+        PrNumber pr = heads.pr(n);
+        return statuses.history(pr, queue.list(JobFilter.forPr(pr.value())));
     }
 
     /** The contract's {@code ReviewThread}. Comment text is untrusted and leaves only as JSON strings. */
@@ -173,9 +216,11 @@ public class PrsController {
                 .findFirst();
     }
 
-    private PrSummary summary(PrSnapshot latest) {
+    /** The PR's summary from its latest snapshot and every job it has. */
+    private PrSummary summary(PrSnapshot latest, List<Job> jobs) {
         Optional<Job> lastJob =
-                queue.latest(JobFilter.forPr(latest.pr().value()), 1).stream().findFirst();
+                jobs.stream().max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
+        ReviewStatusJson review = statuses.status(latest, jobs);
         Instant updatedAt = lastJob.map(PrsController::lastActivity)
                 .filter(t -> t.isAfter(latest.syncedAt()))
                 .orElse(latest.syncedAt());
@@ -186,8 +231,10 @@ public class PrsController {
                 latest.url(),
                 state(latest.context().state()),
                 latest.head().hex(),
+                review.reviewedHead(),
                 reviewState(lastJob),
-                updatedAt);
+                updatedAt,
+                review);
     }
 
     private static Instant lastActivity(Job job) {
