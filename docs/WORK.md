@@ -104,8 +104,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-6 | UX |  | done | db67298 |  |
 | UX-7 | UX | yes | done | 139bd64 |  |
 | UX-8 | UX | yes | done | 51e24a2 |  |
-| UX-9 | UX | yes | in-progress |  |  |
-| UX-10 | UX | yes | todo |  |  |
+| UX-9 | UX | yes | done | c82e785 |  |
+| UX-10 | UX | yes | in-progress |  |  |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
