@@ -242,7 +242,11 @@ function WhatChanged({
           <h4 className="rr-sub-title">
             Commits <span className="sk-counter">{since.commits.length}</span>
           </h4>
-          {since.commits.length === 0 ? (
+          {since.commitsListed === 'UNREAD' ? (
+            <p className="rr-note" data-listed="UNREAD">
+              Git could not list the commits, so none are shown. That does not mean there are none.
+            </p>
+          ) : since.commits.length === 0 ? (
             <p className="rr-note">
               No new commits of the PR&apos;s own: the base moved or the branch was rebased.
             </p>
@@ -262,7 +266,11 @@ function WhatChanged({
           <h4 className="rr-sub-title">
             Files <span className="sk-counter">{since.files.length}</span>
           </h4>
-          {since.files.length === 0 ? (
+          {since.filesListed === 'UNREAD' ? (
+            <p className="rr-note" data-listed="UNREAD">
+              Git could not list the files, so none are shown. That does not mean there are none.
+            </p>
+          ) : since.files.length === 0 ? (
             <p className="rr-note">No file differs between the two heads.</p>
           ) : (
             <ul className="rr-files" aria-label="Files changed since the review">
@@ -290,11 +298,14 @@ function WhatChanged({
               ))}
             </ul>
           )}
-          {since.truncated && (
-            <p className="rr-note">
-              The lists stop at 50 commits and 200 files. The diff has the rest.
-            </p>
-          )}
+          {since.truncated &&
+            (since.commitsListed === 'CUT' ||
+              since.filesListed === 'CUT' ||
+              (since.commitsListed === undefined && since.filesListed === undefined)) && (
+              <p className="rr-note">
+                The lists stop at 50 commits and 200 files. The diff has the rest.
+              </p>
+            )}
         </>
       )}
     </section>

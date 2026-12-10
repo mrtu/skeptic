@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { components } from '../../../api/schema'
-import { Button, EmptyState, Icon, SkepticMark } from '../../../ui'
+import { Button, EmptyState, Icon, Sha, SkepticMark } from '../../../ui'
 import { HINT_LABELS } from '../../diff/components/ZoneList'
 import { FindingActions } from '../../edits'
 import { FindingPanel, FindingsList } from '../../review/components'
@@ -11,6 +11,28 @@ type Finding = Schemas['Finding']
 type Hint = Schemas['Hint']
 type ReviewThread = Schemas['ReviewThread']
 type Anchor = Schemas['Anchor']
+
+/**
+ * The review shown is not the latest head's (UX §1.4): it was made at `sha`, and with `previous` it is the previous
+ * run, shown dimmed while a new one runs.
+ */
+export interface ReviewAt {
+  sha: string
+  previous?: boolean
+}
+
+/** "at a1b2c3d", or "previous run, at a1b2c3d", after a title. */
+export function ReviewAtLabel({ at, what }: { at: ReviewAt; what: string }) {
+  return (
+    <span
+      className={`review-at${at.previous ? ' review-at-previous' : ''}`}
+      data-review-at={at.sha}
+    >
+      <span className="sk-visually-hidden">{what} </span>
+      {at.previous ? 'previous run, ' : ''}at <Sha sha={at.sha} />
+    </span>
+  )
+}
 
 /** Why a finding could not be shown in the diff, said in its detail. */
 export interface MissedJump {
@@ -38,6 +60,8 @@ export interface FindingsPaneProps {
   /** The add-finding form or the line picker, above the list. */
   adding?: ReactNode
   onAdd?: () => void
+  /** The findings are from an older head, or the previous run's. */
+  reviewAt?: ReviewAt
 }
 
 const MISSED_TEXT: Record<MissedJump['reason'], string> = {
@@ -75,11 +99,13 @@ export function FindingsPane({
   editsBlocked,
   adding,
   onAdd,
+  reviewAt,
 }: FindingsPaneProps) {
   return (
-    <div className="findings-pane">
+    <div className="findings-pane" data-dimmed={reviewAt?.previous || undefined}>
       <div className="pane-toolbar">
         <h2 className="pane-title">Findings</h2>
+        {reviewAt && <ReviewAtLabel at={reviewAt} what="Findings" />}
         <span className="pane-toolbar-spacer" />
         {onAdd && editsBlocked === undefined && (
           <Button size="sm" icon="plus" onClick={onAdd}>

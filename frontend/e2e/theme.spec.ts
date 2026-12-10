@@ -26,15 +26,21 @@ const SUBTLE: Record<Theme, string> = {
   dark: 'rgb(21, 27, 35)',
 }
 
-async function collectViolations(page: Page) {
+/**
+ * CSP violations of every page the test opens, collected in Node: a navigation never resets them (wave UXa review,
+ * UX6-2). The negative control at the end shows a violation on an earlier page is still counted.
+ */
+async function collectViolations(page: Page): Promise<() => Promise<string[]>> {
+  const violations: string[] = []
+  await page.exposeFunction('__reportViolation', (line: string) => violations.push(line))
   await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
     document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
+      ;(window as unknown as { __reportViolation: (line: string) => void }).__reportViolation(
+        `${e.violatedDirective} ${e.blockedURI}`,
+      )
     })
   })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
+  return async () => [...violations]
 }
 
 async function expectTheme(page: Page, theme: Theme) {
@@ -84,6 +90,15 @@ async function visitEverything(page: Page, theme: Theme) {
   await expect(page.locator('.pr-header h1')).toContainText('PR #18287')
   await page.click('text=Potential SQL injection')
   await page.waitForSelector('.finding-panel')
+  await expectTheme(page, theme)
+
+  // The Review tab with its CodeMirror editor mounted (UX-10)
+  await page.goto('/prs/18287?tab=review')
+  await expect(page.locator('.cm-content[aria-label="Review summary"]')).toBeVisible()
+  await expect(page.locator('.draft-pane .md-field').first()).toHaveCSS(
+    'background-color',
+    BACKGROUND[theme],
+  )
   await expectTheme(page, theme)
 
   await page.goto(`/code/${SHA}/${RESOLVER}#L14`)
@@ -136,4 +151,23 @@ test('Monaco switches with the app while the editor is open', async ({ page }) =
   await expectTheme(page, 'dark')
   await expectMonaco(page, 'dark')
   expect(await violations()).toEqual([])
+})
+
+test('the collector keeps a violation from an earlier page (negative control, UX6-2)', async ({
+  page,
+}) => {
+  const violations = await collectViolations(page)
+  await page.goto('/')
+  await expect(page.getByRole('banner')).toBeVisible()
+  // An inline script the policy blocks, on the first page only
+  await page.evaluate(() => {
+    const script = document.createElement('script')
+    script.textContent = 'window.__inline = 1'
+    document.head.append(script)
+  })
+  await expect.poll(async () => (await violations()).length).toBeGreaterThan(0)
+  await page.goto('/jobs')
+  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
+  expect((await violations()).some((v) => v.startsWith('script-src'))).toBe(true)
+  expect(await page.evaluate(() => (window as { __inline?: number }).__inline)).toBe(undefined)
 })

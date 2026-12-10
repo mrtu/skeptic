@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useRouter } from '@tanstack/react-router'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { Button } from '../../ui'
@@ -56,6 +57,9 @@ export function IndexAgain({
   onQueued?: (job: Job) => void
 }) {
   const reindex = useIndexAgain(head)
+  // Through the router, so the code trail and the history stay (wave UXa review). A screen mounted with no router
+  // (a component test) gets the plain link
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null
   return (
     <span className="index-again">
       <Button
@@ -69,7 +73,13 @@ export function IndexAgain({
         <span role="status">
           {' '}
           Indexing queued:{' '}
-          <a href={`/jobs/${encodeURIComponent(reindex.data.id)}`}>job {reindex.data.id}</a>
+          {router ? (
+            <Link to="/jobs/$id" params={{ id: reindex.data.id }}>
+              job {reindex.data.id}
+            </Link>
+          ) : (
+            <a href={`/jobs/${encodeURIComponent(reindex.data.id)}`}>job {reindex.data.id}</a>
+          )}
         </span>
       )}
       {reindex.error && <span role="alert"> {reindex.error.message}</span>}

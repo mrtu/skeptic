@@ -37,6 +37,20 @@ function luminance(hex: string): number {
   return 0.2126 * channel(hex, 1) + 0.7152 * channel(hex, 3) + 0.0722 * channel(hex, 5)
 }
 
+/** A colour with alpha (`#rrggbbaa`) painted over an opaque one, as the browser composites it. */
+function over(colour: string, base: string): string {
+  if (colour.length === 7) return colour
+  const alpha = parseInt(colour.slice(7, 9), 16) / 255
+  const mix = (at: number) =>
+    Math.round(
+      parseInt(colour.slice(at, at + 2), 16) * alpha +
+        parseInt(base.slice(at, at + 2), 16) * (1 - alpha),
+    )
+      .toString(16)
+      .padStart(2, '0')
+  return `#${mix(1)}${mix(3)}${mix(5)}`
+}
+
 /** The WCAG contrast ratio of two opaque colours. */
 function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
@@ -87,6 +101,26 @@ describe('tokens.css', () => {
         }
       }
       expect(failures).toEqual([])
+    },
+  )
+
+  // The diff's changed lines (UX6-10): text and line numbers in --sk-fg on the tinted backgrounds, which are
+  // translucent in dark, so composited over --sk-bg first
+  it.each(['light', 'dark'] as Theme[])(
+    'diff text meets AA on the changed lines in %s',
+    (theme) => {
+      const c = COLOURS[theme]
+      const failures: string[] = []
+      for (const tint of ['diff-add-bg', 'diff-add-num', 'diff-del-bg', 'diff-del-num'] as const) {
+        const ratio = contrast(c.fg, over(c[tint].toLowerCase(), c.bg.toLowerCase()))
+        if (ratio < 4.5) failures.push(`fg on ${tint}: ${ratio.toFixed(2)}`)
+      }
+      expect(failures).toEqual([])
+      // The negative control: the muted text the line numbers used fails on at least one of them
+      const muted = ['diff-add-num', 'diff-del-num'].map((tint) =>
+        contrast(c['fg-muted'], over(c[tint as 'diff-add-num'].toLowerCase(), c.bg.toLowerCase())),
+      )
+      expect(Math.min(...muted)).toBeLessThan(4.5)
     },
   )
 

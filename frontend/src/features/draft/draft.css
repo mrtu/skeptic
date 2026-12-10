@@ -1,0 +1,791 @@
+/*
+ * The Review tab (UX §5): the GitHub review the user prepares and posts by hand, and the Markdown editor (UX §2.1).
+ * Tokens only, spacing on the scale. Compact: 13 px chrome, 14 px prose.
+ */
+
+.draft-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.draft-loading,
+.draft-empty {
+  margin: var(--sk-space-2) 0;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-loading {
+  padding: var(--sk-space-3);
+}
+
+.draft-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sk-bg);
+}
+
+.draft-state {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.draft-state[data-dirty] {
+  color: var(--sk-attention);
+}
+
+/*
+ * Dialogs with long content (the check) keep their title and buttons in view and scroll the body. The shared
+ * Dialog scrolls as a whole, so the box is made a column here
+ */
+.draft-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.draft-dialog .sk-dialog-box {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.draft-dialog .sk-dialog-body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* A conflict, an error or a notice stays in view under the toolbar, wherever the draft is scrolled */
+.draft-alerts {
+  flex: none;
+  max-height: 50%;
+  overflow: auto;
+  padding: 0 var(--sk-space-3);
+}
+
+.draft-alerts:empty {
+  display: none;
+}
+
+.draft-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--sk-space-3) var(--sk-space-4);
+}
+
+.draft-intro {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: var(--sk-space-2) 0;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-spacer {
+  flex: 1;
+}
+
+.draft-meta {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: 400;
+}
+
+/* ---- Banners: outdated, review changed, conflict */
+
+/* Icon, then text, with the actions under the text: the pane is narrow */
+.draft-banner {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  margin: var(--sk-space-2) 0;
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-tone);
+  border-radius: var(--sk-radius);
+  background: var(--sk-tone-subtle);
+  font-size: var(--sk-text-ui);
+}
+
+.draft-banner > .sk-icon,
+.draft-banner > svg {
+  flex: none;
+  margin-top: var(--sk-space-0);
+  color: var(--sk-tone);
+}
+
+.draft-banner > .sk-button,
+.draft-banner > .draft-banner-actions {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.draft-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  min-width: 0;
+}
+
+.draft-banner-text > span {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-banner-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-1);
+}
+
+.draft-conflict-theirs {
+  margin-top: var(--sk-space-1);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-conflict-theirs .safe-markdown {
+  max-height: 200px;
+  overflow: auto;
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border-muted);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+}
+
+.draft-error {
+  margin: var(--sk-space-2) 0;
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-danger);
+  border-radius: var(--sk-radius);
+  background: var(--sk-danger-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-error ul {
+  margin: var(--sk-space-1) 0 0;
+  padding-left: var(--sk-space-4);
+}
+
+.draft-error-inline {
+  margin-right: auto;
+  color: var(--sk-danger);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-notice {
+  margin: var(--sk-space-2) 0;
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-radius: var(--sk-radius);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-notice-success {
+  background: var(--sk-success-subtle);
+}
+
+.draft-notice-neutral {
+  background: var(--sk-bg-subtle);
+}
+
+/* ---- Sections */
+
+.draft-section {
+  margin-top: var(--sk-space-4);
+}
+
+.draft-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  margin: 0 0 var(--sk-space-2);
+  font-size: var(--sk-text-ui);
+  font-weight: 600;
+}
+
+.draft-subtitle {
+  margin: var(--sk-space-2) 0 var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: 600;
+}
+
+.draft-events {
+  display: inline-flex;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  overflow: hidden;
+}
+
+.draft-event {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  height: var(--sk-control);
+  padding: 0 var(--sk-space-2);
+  background: var(--sk-bg);
+  font-size: var(--sk-text-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.draft-event + .draft-event {
+  border-left: var(--sk-border-width) solid var(--sk-border);
+}
+
+.draft-event input {
+  margin: 0;
+}
+
+.draft-event[data-checked] {
+  background: var(--sk-bg-subtle);
+  font-weight: 600;
+}
+
+.draft-event[data-checked][data-event='APPROVE'] {
+  color: var(--sk-success);
+}
+
+.draft-event[data-checked][data-event='REQUEST_CHANGES'] {
+  color: var(--sk-danger);
+}
+
+.draft-event:focus-within {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: -2px;
+}
+
+.draft-generated {
+  margin-top: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-generated > summary {
+  color: var(--sk-fg-muted);
+}
+
+.draft-generated-body {
+  margin: var(--sk-space-1) 0 var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-left: 3px solid var(--sk-done);
+  background: var(--sk-bg-subtle);
+  font-size: var(--sk-text-prose);
+}
+
+/* ---- Line comments */
+
+.draft-file {
+  margin-top: var(--sk-space-3);
+}
+
+.draft-file-path {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: 0 0 var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.draft-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draft-comment {
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+}
+
+.draft-comment[data-posted] {
+  border-color: var(--sk-success);
+}
+
+.draft-comment[data-anchor='LOST'] {
+  border-color: var(--sk-danger);
+}
+
+.draft-comment-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-height: var(--sk-row);
+  padding: 0 var(--sk-space-1) 0 var(--sk-space-2);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+  border-radius: var(--sk-radius) var(--sk-radius) 0 0;
+  font-size: var(--sk-text-meta);
+}
+
+.draft-comment-where {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--sk-accent);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.draft-comment-where:hover:not([aria-disabled]) {
+  text-decoration: underline;
+}
+
+.draft-comment-where[aria-disabled] {
+  color: var(--sk-fg-muted);
+  cursor: default;
+}
+
+.draft-comment-line,
+.draft-comment-move {
+  white-space: nowrap;
+}
+
+.draft-comment-side {
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-ui);
+}
+
+.draft-comment-move {
+  color: var(--sk-accent);
+  font-family: var(--sk-font-mono);
+}
+
+.draft-posted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin-right: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  cursor: pointer;
+}
+
+.draft-comment[data-posted] .draft-posted {
+  color: var(--sk-success);
+}
+
+.draft-open-line {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sk-control-sm);
+  height: var(--sk-control-sm);
+  border-radius: var(--sk-radius);
+  color: var(--sk-fg-muted);
+}
+
+.draft-open-line:hover {
+  background: var(--sk-bg-hover);
+  color: var(--sk-accent);
+}
+
+.draft-comment-lost {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  background: var(--sk-danger-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-comment .md-field {
+  border: 0;
+  border-radius: 0 0 var(--sk-radius) var(--sk-radius);
+}
+
+/* ---- Adding a comment */
+
+.draft-add {
+  margin-bottom: var(--sk-space-3);
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.draft-add-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0 0 var(--sk-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.draft-add-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  font-size: var(--sk-text-ui);
+}
+
+.draft-add-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-add-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  margin-bottom: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+.draft-add-where select {
+  max-width: 100%;
+  font-size: var(--sk-text-meta);
+}
+
+.draft-line-input {
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+
+.draft-add-actions {
+  display: flex;
+  gap: var(--sk-space-2);
+  margin-top: var(--sk-space-2);
+}
+
+/* ---- The post bar: check, copy, open on GitHub */
+
+.draft-post-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row-toolbar);
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-top: var(--sk-border-width) solid var(--sk-border);
+  background: var(--sk-bg-subtle);
+}
+
+.draft-check-flagged {
+  color: var(--sk-attention);
+}
+
+.draft-check-clean {
+  color: var(--sk-success);
+}
+
+.draft-open-github {
+  font-size: var(--sk-text-ui);
+  white-space: nowrap;
+}
+
+.draft-plan ul {
+  margin: 0 0 var(--sk-space-2);
+  padding-left: var(--sk-space-4);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  overflow-wrap: anywhere;
+}
+
+/* ---- The pre-post check */
+
+.pp-clean,
+.pp-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  margin: 0 0 var(--sk-space-3);
+  font-size: var(--sk-text-ui);
+}
+
+.pp-clean {
+  color: var(--sk-success);
+}
+
+.pp-part + .pp-part {
+  margin-top: var(--sk-space-3);
+}
+
+.pp-part-name {
+  margin: 0 0 var(--sk-space-1);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  overflow-wrap: anywhere;
+}
+
+.pp-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pp-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-left: 3px solid var(--sk-border);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.pp-danger {
+  border-left-color: var(--sk-danger);
+}
+
+.pp-warning {
+  border-left-color: var(--sk-attention);
+}
+
+.pp-danger .pp-icon {
+  color: var(--sk-danger);
+}
+
+.pp-warning .pp-icon {
+  color: var(--sk-attention);
+}
+
+.pp-info .pp-icon {
+  color: var(--sk-fg-muted);
+}
+
+.pp-icon {
+  flex: none;
+  margin-top: var(--sk-space-0);
+}
+
+.pp-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sk-space-2);
+}
+
+.pp-rule {
+  font-weight: 600;
+}
+
+.pp-text,
+.pp-target code {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pp-detail,
+.pp-target {
+  margin: var(--sk-space-0) 0 0;
+  color: var(--sk-fg-muted);
+}
+
+.pp-target code {
+  color: var(--sk-fg);
+}
+
+.pp-fixes {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sk-space-1);
+}
+
+/* ---- The Markdown field: Write and Preview */
+
+.md-field {
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+  overflow: hidden;
+}
+
+.md-field:focus-within {
+  border-color: var(--sk-focus);
+}
+
+.md-field-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  padding: var(--sk-space-1) var(--sk-space-2) 0;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+}
+
+.md-field-spacer {
+  flex: 1;
+}
+
+.md-toggle {
+  display: inline-flex;
+  margin-bottom: -1px;
+}
+
+.md-toggle-button {
+  min-height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-3);
+  border: var(--sk-border-width) solid transparent;
+  border-bottom: 0;
+  border-radius: var(--sk-radius) var(--sk-radius) 0 0;
+  background: transparent;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.md-toggle-button[aria-pressed='true'] {
+  border-color: var(--sk-border-muted);
+  background: var(--sk-bg);
+  color: var(--sk-fg);
+  font-weight: 600;
+}
+
+.md-editor .cm-editor {
+  min-height: 80px;
+  max-height: 480px;
+}
+
+.md-editor .cm-scroller {
+  overflow: auto;
+}
+
+.md-editor-loading pre {
+  min-height: 80px;
+  margin: 0;
+  padding: var(--sk-space-2) var(--sk-space-3);
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-prose);
+  white-space: pre-wrap;
+}
+
+.md-hint {
+  margin: 0;
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-top: var(--sk-border-width) solid var(--sk-border-muted);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.md-preview {
+  min-height: 80px;
+  max-height: 480px;
+  overflow: auto;
+  padding: var(--sk-space-2) var(--sk-space-3);
+  font-size: var(--sk-text-prose);
+  line-height: var(--sk-leading-prose);
+  overflow-wrap: anywhere;
+}
+
+.md-preview:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: -2px;
+}
+
+.md-preview .safe-markdown > :first-child {
+  margin-top: 0;
+}
+
+.md-preview .safe-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.md-preview .safe-markdown pre,
+.md-preview .safe-markdown code {
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-inset);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.md-preview .safe-markdown code {
+  padding: 0 var(--sk-space-1);
+}
+
+.md-preview .safe-markdown pre {
+  padding: var(--sk-space-2);
+  overflow: auto;
+}
+
+.md-preview .safe-markdown pre code {
+  padding: 0;
+}
+
+.md-preview .safe-markdown blockquote {
+  margin: var(--sk-space-2) 0;
+  padding: 0 var(--sk-space-3);
+  border-left: 3px solid var(--sk-border);
+  color: var(--sk-fg-muted);
+}
+
+.md-preview-empty {
+  margin: 0;
+  color: var(--sk-fg-muted);
+  font-style: italic;
+}
+
+/* Markdown marks in the editor, from the syntax tree (editor/setup.ts) */
+.cm-md-heading {
+  font-weight: 600;
+}
+
+.cm-md-strong {
+  font-weight: 600;
+}
+
+.cm-md-em {
+  font-style: italic;
+}
+
+.cm-md-strike {
+  text-decoration: line-through;
+}
+
+.cm-md-code {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.cm-md-link,
+.cm-md-url {
+  color: var(--sk-accent);
+}
+
+.cm-md-quote {
+  color: var(--sk-fg-muted);
+}
+
+.cm-md-mark {
+  color: var(--sk-fg-muted);
+}
+
+/* HTML in the text: GitHub renders or hides it, so it stands out (UX §5) */
+.cm-md-html {
+  background: var(--sk-danger-subtle);
+  color: var(--sk-danger);
+}

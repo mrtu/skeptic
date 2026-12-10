@@ -273,7 +273,7 @@ describe('a file the PR does not change', () => {
 describe('shortcuts (UX §1.7)', () => {
   const press = (key: string) => fireEvent.keyDown(document.body, { key })
 
-  it('n and p walk the findings, j and k the files, [ and ] fold the panes, 2 shows the Symbol tab', async () => {
+  it('n and p walk the findings, j and k the files, [ and ] fold the panes, 2 and 3 show the Review and Symbol tabs', async () => {
     const { router } = mount()
     await loaded()
     press('n')
@@ -299,6 +299,8 @@ describe('shortcuts (UX §1.7)', () => {
     await screen.findByRole('tablist')
 
     press('2')
+    expect(await screen.findByRole('tab', { name: 'Review', selected: true })).toBeTruthy()
+    press('3')
     expect(await screen.findByRole('tab', { name: 'Symbol', selected: true })).toBeTruthy()
     await waitFor(() => expect(search(router).tab).toBe('symbol'))
   })

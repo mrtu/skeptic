@@ -6,7 +6,6 @@ export {
   type RereviewPageProps,
   type RereviewSearch,
 } from './RereviewPage'
-export { validateRereviewSearch } from './search'
 export { FreshnessBar, type FreshnessBarProps } from './FreshnessBar'
 export { SincePanel, AnchorChip, type SincePanelProps } from './SincePanel'
 export { AgentPanel, type AgentPanelProps } from './AgentPanel'

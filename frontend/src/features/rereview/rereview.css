@@ -3,34 +3,6 @@
  * previous run's look. Tokens only, spacing on the scale.
  */
 
-/*
- * The page takes the workspace's place in the shell, and the workspace's own box steps aside (`display: contents`),
- * so the bar sits in the same column right under the PR header line. The workspace has no slot there yet.
- */
-.rr-page {
-  display: flex;
-  flex-direction: column;
-  height: calc(100vh - var(--sk-row-header));
-  min-height: 0;
-  margin: calc(-1 * var(--sk-space-4));
-}
-
-.rr-page > .pr-workspace {
-  display: contents;
-}
-
-.rr-page > .pr-workspace > * {
-  order: 2;
-}
-
-.rr-page > .pr-workspace > .pr-header {
-  order: 0;
-}
-
-.rr-page > .rr-bar-slot {
-  order: 1;
-}
-
 /* ---- The freshness bar */
 
 .rr-bar {
@@ -109,34 +81,6 @@
   background: var(--sk-bg-subtle);
   color: var(--sk-fg-muted);
   font-size: var(--sk-text-meta);
-}
-
-/* ---- A review from an older head, and the previous run while a new one runs (UX §1.4) */
-
-.rr-page[data-behind] .findings-pane .pane-title::after,
-.rr-page[data-behind] .diff-zone-finding .diff-zone-head::after {
-  margin-left: var(--sk-space-2);
-  color: var(--sk-attention);
-  font-family: var(--sk-font-ui);
-  font-size: var(--sk-text-meta);
-  font-weight: 400;
-  content: var(--rr-at);
-}
-
-.rr-page[data-rerun] .findings-pane .pane-title::after {
-  color: var(--sk-accent);
-}
-
-.rr-page[data-rerun] .findings-pane .findings-list,
-.rr-page[data-rerun] .findings-pane .pane-section,
-.rr-page[data-rerun] .pr-badges .sk-badge-plain {
-  opacity: 0.55;
-  transition: opacity 0.2s;
-}
-
-.rr-page[data-rerun] .findings-pane .findings-list:hover,
-.rr-page[data-rerun] .findings-pane .findings-list:focus-within {
-  opacity: 1;
 }
 
 /* ---- "Since review" */

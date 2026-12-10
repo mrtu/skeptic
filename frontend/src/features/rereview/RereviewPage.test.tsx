@@ -156,6 +156,10 @@ const bar = () => screen.findByRole('region', { name: 'Review freshness' })
 const search = (router: ReturnType<typeof mount>['router']) =>
   router.state.location.search as Record<string, unknown>
 const page = () => document.querySelector<HTMLElement>('.rr-page')!
+const atLabels = () =>
+  [...page().querySelectorAll('.review-at')].map((el) =>
+    el.textContent?.replace(/\s+/g, ' ').trim(),
+  )
 
 async function header() {
   return within(await screen.findByRole('banner'))
@@ -177,7 +181,9 @@ describe('the freshness bar (R1, R2)', () => {
     mount(`/prs/${STALE}`)
     await bar()
     await waitFor(() => expect(page()).toHaveAttribute('data-behind'))
-    expect(page().style.getPropertyValue('--rr-at')).toBe('"at c1d0a6f"')
+    // The findings pane's title and the diff's toolbar name the head, as text
+    await waitFor(() => expect(atLabels()).toEqual(['Findings at c1d0a6f', 'Findings at c1d0a6f']))
+    expect(page().querySelector('.pr-workspace[data-previous]')).toBeNull()
     expect(page()).not.toHaveAttribute('data-rerun')
   })
 
@@ -307,6 +313,31 @@ describe('since the last review (R3)', () => {
     expect((window as unknown as { __rrXss?: boolean }).__rrXss).toBeUndefined()
   })
 
+  it('lists git could not read are said to be unread, not empty (FIX-27)', async () => {
+    server.use(
+      http.get('/api/prs/:n/since', () =>
+        HttpResponse.json({
+          from: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+          to: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+          commits: [],
+          commitsListed: 'UNREAD',
+          files: [],
+          filesListed: 'UNREAD',
+          truncated: true,
+          findings: [],
+        }),
+      ),
+    )
+    mount(`/prs/${STALE}?tab=since`)
+    const changed = await screen.findByRole('region', { name: 'What changed' })
+    expect(await within(changed).findByText(/Git could not list the commits/)).toHaveTextContent(
+      'That does not mean there are none.',
+    )
+    expect(within(changed).getByText(/Git could not list the files/)).toBeInTheDocument()
+    expect(within(changed).queryByText(/No new commits/)).toBeNull()
+    expect(within(changed).queryByText(/The lists stop at/)).toBeNull()
+  })
+
   it('a 404 from /since says there is no previous review, and the history still shows', async () => {
     server.use(
       http.get('/api/prs/:n/since', () =>
@@ -411,7 +442,8 @@ describe('a re-run (UX §1.4)', () => {
 
     // Running: the previous run stays, dimmed and labelled
     await waitFor(() => expect(page()).toHaveAttribute('data-rerun'))
-    expect(page().style.getPropertyValue('--rr-at')).toBe('"previous run, at c1d0a6f"')
+    expect(atLabels()).toContain('Findings previous run, at c1d0a6f')
+    expect(page().querySelector('.pr-workspace[data-previous]')).not.toBeNull()
     expect(await bar()).toHaveTextContent("The findings and verdict below are the previous run's")
     expect(await screen.findByText('Did the org scoping land everywhere?')).toBeInTheDocument()
 

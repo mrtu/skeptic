@@ -195,15 +195,20 @@
   background: var(--sk-diff-del-bg);
 }
 
-/* Line numbers of changed lines a shade stronger, as on GitHub */
+/*
+ * Line numbers of changed lines a shade stronger, as on GitHub, in --sk-fg: --sk-fg-muted is below AA on these
+ * backgrounds (wave UXa review, UX6-10, checked composited in styles/tokens.test.ts)
+ */
 .light-diff-line.added .ln,
 .light-diff .ln.added {
   background: var(--sk-diff-add-num);
+  color: var(--sk-fg);
 }
 
 .light-diff-line.removed .ln,
 .light-diff .ln.removed {
   background: var(--sk-diff-del-num);
+  color: var(--sk-fg);
 }
 
 .light-diff .empty {

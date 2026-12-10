@@ -33,7 +33,12 @@ import { useEditsBlocked } from '../flags/useFeatures'
 import { inDisplayOrder, ReviewFile } from '../review/components'
 import { openCounts } from '../review/counts'
 import { SafeMarkdown } from '../review/markdown'
-import { FindingsPane, type MissedJump } from './components/FindingsPane'
+import {
+  FindingsPane,
+  ReviewAtLabel,
+  type MissedJump,
+  type ReviewAt,
+} from './components/FindingsPane'
 import { Panes } from './components/Panes'
 import { PrHeader } from './components/PrHeader'
 import { SelectionPicker } from './components/SelectionPicker'
@@ -42,6 +47,7 @@ import { usePaneLayout } from './layout'
 import type { RightTab, WorkspaceSearch } from './search'
 import { RepoTree } from './tree/RepoTree'
 import type { TreeRow } from './tree/model'
+import { WorkspaceJumpContext, type WorkspaceJump } from './jump'
 import './workspace.css'
 
 type Schemas = components['schemas']
@@ -62,6 +68,13 @@ export interface PrWorkspaceProps {
   actions?: ReactNode
   /** Right-pane tabs after Findings, before Symbol: Review and Agent (UX-9, UX-10). */
   extraTabs?: readonly TabItem[]
+  /** A line under the header, such as the freshness bar (UX-9). */
+  banner?: ReactNode
+  /**
+   * The review shown is from an older head, or is the previous run while a new one runs (UX §1.4): the findings and
+   * the diff's zones say "at <sha>", and the previous run is dimmed.
+   */
+  reviewAt?: ReviewAt
 }
 
 const SCOPE = 'PR workspace'
@@ -118,6 +131,8 @@ function Workspace({
   onSearch,
   actions,
   extraTabs = [],
+  banner,
+  reviewAt,
 }: PrWorkspaceProps & { pr: PrDetail }) {
   const head = pr.head ?? pr.heads[0]?.head
   const mergeBase = pr.heads.find((h) => h.head === head)?.mergeBase ?? pr.mergeBase
@@ -293,6 +308,26 @@ function Workspace({
   const setTab = useCallback(
     (tab: string) => go({ ...search, tab: tab as RightTab }, { replace: true }),
     [search, go],
+  )
+
+  // Lines named elsewhere (a draft comment, UX-10): the diff when the file is in it, else the file read-only
+  const jump = useMemo<WorkspaceJump>(
+    () => ({
+      toLines: (path, side, lines) => {
+        if (changedPaths.has(path)) {
+          jumpToAnchor(
+            undefined,
+            { commit: head ?? '', path, side, lines, role: 'PRIMARY', derived: false },
+            0,
+          )
+          return true
+        }
+        if (side !== 'HEAD') return false
+        go({ ...search, file: path, line: lines.start })
+        return true
+      },
+    }),
+    [changedPaths, jumpToAnchor, head, go, search],
   )
 
   // ---- Code navigation (UI-4): the trail and the symbol panel, as before
@@ -484,6 +519,7 @@ function Workspace({
           }
           onOpenUnchanged={openUnchanged}
           missed={missed}
+          reviewAt={reviewAt}
           editsBlocked={editsBlocked}
           adding={addingNode}
           {...(editsBlocked === undefined
@@ -533,6 +569,7 @@ function Workspace({
         label={layout.leftCollapsed ? 'Show the files pane' : 'Hide the files pane'}
         onClick={() => setLayout((was) => ({ leftCollapsed: !was.leftCollapsed }))}
       />
+      {reviewAt && <ReviewAtLabel at={reviewAt} what="Findings" />}
     </>
   )
 
@@ -613,7 +650,7 @@ function Workspace({
   )
 
   return (
-    <div className="pr-workspace">
+    <div className="pr-workspace" data-previous={reviewAt?.previous || undefined}>
       <PrHeader
         pr={pr}
         head={head}
@@ -652,21 +689,24 @@ function Workspace({
           </>
         }
       />
+      {banner}
       {descriptionOpen && pr.body && (
         <div className="pr-body">
           {/* The PR's own Markdown from GitHub: raw HTML dropped, never rendered (FIX-23) */}
           <SafeMarkdown html="drop">{pr.body}</SafeMarkdown>
         </div>
       )}
-      <Panes
-        layout={layout}
-        onLayout={setLayout}
-        left={left}
-        leftLabel="Files"
-        centre={centre}
-        right={right}
-        rightLabel="Review"
-      />
+      <WorkspaceJumpContext.Provider value={jump}>
+        <Panes
+          layout={layout}
+          onLayout={setLayout}
+          left={left}
+          leftLabel="Files"
+          centre={centre}
+          right={right}
+          rightLabel="Review"
+        />
+      </WorkspaceJumpContext.Provider>
       {layout.rightCollapsed && (
         <Button
           size="sm"

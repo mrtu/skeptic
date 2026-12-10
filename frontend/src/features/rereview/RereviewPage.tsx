@@ -1,20 +1,22 @@
 import './rereview.css'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
+  Button,
   SplitButton,
   useGithubUrl,
   useShortcut,
   type SplitButtonItem,
   type TabItem,
 } from '../../ui'
+import { DRAFT_TAB, ReviewDraftTab } from '../draft/tab'
 import { usePrFindings } from '../diff/api'
 import { buildTrace, CarryForwardDialog, StartReviewDialog, useJobEvents } from '../jobs'
 import { useEnqueue, type Job } from '../jobs/api'
-import { PrWorkspace, type WorkspaceSearch } from '../workspace'
+import { PrWorkspace, type ReviewAt, type WorkspaceSearch } from '../workspace'
 import { AgentPanel } from './AgentPanel'
 import { isLive, refreshPr, useJobDetail, useSince, useStoppedReview } from './api'
 import { FreshnessBar } from './FreshnessBar'
@@ -27,10 +29,8 @@ type PrDetail = components['schemas']['PrDetail']
 export const SINCE_TAB = 'since'
 export const AGENT_TAB = 'agent'
 
-/** The workspace's search, with the "Since review" tab the workspace's own list does not name yet. */
-export type RereviewSearch = Omit<WorkspaceSearch, 'tab'> & {
-  tab?: WorkspaceSearch['tab'] | typeof SINCE_TAB
-}
+/** The workspace's search: its tabs name "Since review" and Agent too. */
+export type RereviewSearch = WorkspaceSearch
 
 export interface RereviewPageProps {
   number: number
@@ -49,9 +49,10 @@ interface Notice {
 }
 
 /**
- * The PR page with re-reviews (UX §1.4, §3, §4): the workspace, with the freshness bar under its header, the
- * re-review actions in its header, and the "Since review" and Agent tabs in its right pane. While a review runs, the
- * findings and verdict stay, dimmed and labelled the previous run's, until the job ends and the page reloads them.
+ * The PR page with re-reviews (UX §1.4, §3, §4) and the GitHub review draft (UX §5): the workspace, with the
+ * freshness bar under its header, the re-review actions and "Prepare GitHub review" in its header, and the Review,
+ * "Since review" and Agent tabs in its right pane. While a review runs, the findings and verdict stay, dimmed and
+ * labelled the previous run's, until the job ends and the page reloads them.
  */
 export function RereviewPage({ number, search, onSearch }: RereviewPageProps) {
   const { data: pr } = useQuery({
@@ -66,17 +67,17 @@ export function RereviewPage({ number, search, onSearch }: RereviewPageProps) {
     <div
       className="rr-page"
       data-rerun={slots.rerun || undefined}
-      data-behind={slots.behindAt ? true : undefined}
-      style={slots.style}
+      data-behind={slots.reviewAt ? true : undefined}
     >
       <PrWorkspace
         number={number}
-        search={search as WorkspaceSearch}
-        onSearch={onSearch as (next: WorkspaceSearch, options?: { replace?: boolean }) => void}
+        search={search}
+        onSearch={onSearch}
         actions={slots.actions}
         extraTabs={slots.tabs}
+        banner={slots.bar}
+        reviewAt={slots.reviewAt}
       />
-      {slots.bar}
       {slots.dialogs}
     </div>
   )
@@ -266,30 +267,54 @@ function useRereview(
   }
 
   const actions = pr ? (
-    <SplitButton
-      size="sm"
-      label={primary.label}
-      icon={primary.icon}
-      variant={primary.emphasis ? 'primary' : 'default'}
-      tooltip={primary.tooltip}
-      onClick={() => act(primary.action)}
-      items={items}
-      menuLabel="More review actions"
-      disabled={busy && primary.action !== 'view'}
-    />
+    <>
+      <Button
+        size="sm"
+        icon="comment"
+        variant={search.tab === DRAFT_TAB ? 'default' : 'invisible'}
+        aria-pressed={search.tab === DRAFT_TAB}
+        onClick={() => setTab(DRAFT_TAB)}
+      >
+        Prepare GitHub review
+      </Button>
+      <SplitButton
+        size="sm"
+        label={primary.label}
+        icon={primary.icon}
+        variant={primary.emphasis ? 'primary' : 'default'}
+        tooltip={primary.tooltip}
+        onClick={() => act(primary.action)}
+        items={items}
+        menuLabel="More review actions"
+        disabled={busy && primary.action !== 'view'}
+      />
+    </>
   ) : undefined
 
   const previousShown = situation.kind === 'running' && reviewed
-  const behindAt =
+  const reviewAt: ReviewAt | undefined =
     review?.reviewedHead &&
     SHA.test(review.reviewedHead) &&
     (reviewIsBehind(review) || previousShown)
-      ? review.reviewedHead.slice(0, 7)
+      ? { sha: review.reviewedHead, ...(previousShown ? { previous: true } : {}) }
       : undefined
 
   const sinceData = since.data?.kind === 'found' ? since.data.since : undefined
+  const draftTab: TabItem = {
+    id: DRAFT_TAB,
+    label: 'Review',
+    content: (
+      <ReviewDraftTab
+        pr={number}
+        latestHead={pr?.head}
+        findings={findings.data ?? []}
+        githubUrl={githubUrl}
+      />
+    ),
+  }
   const tabs: TabItem[] = review
     ? [
+        draftTab,
         {
           id: SINCE_TAB,
           label: 'Since review',
@@ -333,7 +358,7 @@ function useRereview(
           ),
         },
       ]
-    : []
+    : [draftTab]
 
   const bar = pr ? (
     <div className="rr-bar-slot">
@@ -386,9 +411,5 @@ function useRereview(
     </>
   ) : null
 
-  const style = behindAt
-    ? ({ '--rr-at': `"${previousShown ? 'previous run, ' : ''}at ${behindAt}"` } as CSSProperties)
-    : undefined
-
-  return { actions, tabs, bar, dialogs, rerun: previousShown, behindAt, style }
+  return { actions, tabs, bar, dialogs, rerun: previousShown, reviewAt }
 }
