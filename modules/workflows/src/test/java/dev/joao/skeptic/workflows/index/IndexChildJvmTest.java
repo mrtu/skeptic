@@ -236,7 +236,7 @@ class IndexChildJvmTest {
         IndexSettings.ChildJvm child = (IndexSettings.ChildJvm) settings.execution();
         Path jobDir = temp.resolve("runs/job");
 
-        List<String> command = new ChildJvmIndexer(dev.joao.skeptic.cli.ProcessRunners.jdk(), child)
+        List<String> command = new ChildJvmIndexer(dev.joao.skeptic.cli.ProcessRunners.jdk(), child, System::nanoTime)
                 .command(
                         h.sha("head"),
                         jobDir.resolve("src"),

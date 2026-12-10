@@ -318,6 +318,37 @@ class JobsApiTest {
         queue.cancel(review.id());
     }
 
+    /**
+     * JOB-2: a job carries its run time on the monotonic clock beside its wall-clock span, and how long the Mac slept
+     * within it, for the UI's "paused while the Mac slept for 47 min". A job that never ran has neither.
+     */
+    @Test
+    void jobsCarryTheirRunTimeAndTheSleepWithinIt() {
+        Job review = queue.enqueue(
+                new EnqueueRequest(JobType.REVIEW, OptionalInt.of(1651), "d".repeat(40), "{}", JobPriority.USER));
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        try {
+            JsonNode fresh =
+                    api.get("/api/jobs/{id}", "/api/jobs/" + review.id()).json();
+            assertThat(fresh.has("runMs") || fresh.has("sleptMs")).isFalse();
+
+            jdbc.sql("UPDATE job SET run_ms = 900000, slept_ms = 2820000, error = ? WHERE id = ?")
+                    .param("PAUSED_BY_SLEEP: the Mac slept 47 min during the call")
+                    .param(review.id().value())
+                    .update();
+            for (JsonNode job : List.of(
+                    api.get("/api/jobs/{id}", "/api/jobs/" + review.id()).json(),
+                    one(
+                            api.get("/api/jobs", "/api/jobs?pr=1651").json(),
+                            review.id().value()))) {
+                assertThat(job.get("runMs").asLong()).isEqualTo(900_000L);
+                assertThat(job.get("sleptMs").asLong()).isEqualTo(2_820_000L);
+            }
+        } finally {
+            queue.cancel(review.id());
+        }
+    }
+
     @Test
     void aiJobsCarryModelEffortTurnsAndTokensAndOtherJobsNone() {
         Job review = queue.enqueue(

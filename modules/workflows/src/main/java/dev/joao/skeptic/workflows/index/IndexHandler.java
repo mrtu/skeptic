@@ -11,6 +11,7 @@ import dev.joao.skeptic.index.IndexStore;
 import dev.joao.skeptic.index.IndexerConfig;
 import dev.joao.skeptic.index.JavaIndexer;
 import dev.joao.skeptic.index.SourceExport;
+import dev.joao.skeptic.jobs.Downtime;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
@@ -24,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -59,7 +61,11 @@ import tools.jackson.databind.ObjectMapper;
  * (the run is {@code FAILED}, and a commit indexed before keeps its earlier facts) or {@code INDEX_PROCESS_FAILED} (the
  * child died, ran out of memory or time: its run is marked failed). A cancel or a shutdown terminates the child, marks
  * its run failed and returns, the queue having recorded the status. Events: {@code index-export},
- * {@code index-started}, {@code index-report}, {@code index-skipped}, {@code index-cancelled}.
+ * {@code index-started}, {@code index-report}, {@code index-skipped}, {@code index-cancelled}, {@code index-waiting}.
+ *
+ * <p>The Mac's down time (JOB-2): the export and the child wait until the Mac has been awake for
+ * {@link Downtime#MIN_AWAKE}, so a 2 s DarkWake never starts them ({@code index-waiting}), and the child's timeout
+ * counts run time on {@link Downtime#nanos()}, never sleep.
  */
 public final class IndexHandler implements JobHandler {
     public static final String EXPORT = "export";
@@ -67,6 +73,9 @@ public final class IndexHandler implements JobHandler {
 
     /** Reasons and event summaries are cut to this many characters. */
     static final int MAX_REASON = 2048;
+
+    /** How often a job waiting for the Mac to be awake checks again. */
+    static final Duration AWAKE_POLL = Duration.ofMillis(250);
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final System.Logger LOG = System.getLogger(IndexHandler.class.getName());
@@ -78,6 +87,8 @@ public final class IndexHandler implements JobHandler {
      * @param git the main clone's objects, which the export reads
      * @param indexDb {@code index.db}, read for the commit's status and written by an in-process run
      * @param processes starts the child JVM, and javac for an in-process run
+     * @param downtime the Mac's down time: the work waits for it to be awake, and the child's timeout is on its
+     *     monotonic source (JOB-2)
      */
     public record Ports(
             JobLookup jobs,
@@ -85,7 +96,20 @@ public final class IndexHandler implements JobHandler {
             DataSource indexDb,
             ProcessRunner processes,
             JobEvents events,
-            Clock clock) {}
+            Clock clock,
+            Downtime downtime) {
+
+        /** Ports on a machine that never sleeps. */
+        public Ports(
+                JobLookup jobs,
+                GitObjects git,
+                DataSource indexDb,
+                ProcessRunner processes,
+                JobEvents events,
+                Clock clock) {
+            this(jobs, git, indexDb, processes, events, clock, Downtime.none());
+        }
+    }
 
     private final IndexSettings settings;
     private final Ports ports;
@@ -156,7 +180,7 @@ public final class IndexHandler implements JobHandler {
             context.completeStage(INDEX, Optional.of(ReportJson.write(current.get())));
             return;
         }
-        if (context.isCancelled()) {
+        if (!awake(job, context) || context.isCancelled()) {
             ports.events().emit(job, "index-cancelled", "Cancelled before the export.");
             return;
         }
@@ -170,7 +194,7 @@ public final class IndexHandler implements JobHandler {
         }
         ports.events().emit(job, "index-export", files + " files of " + commit.shortHex() + " exported.");
         context.completeStage(EXPORT, Optional.of(Integer.toString(files)));
-        if (context.isCancelled()) {
+        if (!awake(job, context) || context.isCancelled()) {
             ports.events().emit(job, "index-cancelled", "Cancelled after the export.");
             return;
         }
@@ -182,7 +206,7 @@ public final class IndexHandler implements JobHandler {
                                 job,
                                 "index-started",
                                 "Indexing " + commit.shortHex() + " in a child JVM, -Xmx" + child.maxHeap() + ".");
-                yield new ChildJvmIndexer(ports.processes(), child)
+                yield new ChildJvmIndexer(ports.processes(), child, ports.downtime()::nanos)
                         .run(commit, source, jobDir, config, context::isCancelled);
             }
             case IndexSettings.InProcess inProcess -> {
@@ -214,6 +238,33 @@ public final class IndexHandler implements JobHandler {
                 ports.events().emit(job, "index-cancelled", "Cancelled: the index process was stopped.");
             }
         }
+    }
+
+    /**
+     * Waits until the Mac has been awake for {@link Downtime#MIN_AWAKE}: a DarkWake of 2 s, or a wake seconds ago, must
+     * not start an export or a child of up to 4 GB that the next sleep stops (JOB-2). The wait itself is monotonic, so
+     * it passes only while the Mac is awake.
+     *
+     * @return false when the job was cancelled meanwhile
+     */
+    private boolean awake(JobId job, JobContext context) throws InterruptedException {
+        boolean announced = false;
+        while (ports.downtime().awakeFor().compareTo(Downtime.MIN_AWAKE) < 0) {
+            if (context.isCancelled()) {
+                return false;
+            }
+            if (!announced) {
+                ports.events()
+                        .emit(
+                                job,
+                                "index-waiting",
+                                "Waiting for the Mac to be awake for " + Downtime.MIN_AWAKE.toSeconds()
+                                        + " s: it has just woken, maybe only for a DarkWake.");
+                announced = true;
+            }
+            Thread.sleep(AWAKE_POLL);
+        }
+        return true;
     }
 
     private ChildJvmIndexer.Result inProcess(CommitSha commit, Path source, IndexerConfig config) {

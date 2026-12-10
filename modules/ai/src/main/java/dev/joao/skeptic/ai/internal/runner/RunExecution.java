@@ -91,6 +91,7 @@ public final class RunExecution implements RunHandle {
     private final AtomicBoolean terminating = new AtomicBoolean();
     private final Object lock = new Object();
     private final Leftovers leftovers;
+    private final SleepWatch sleeps;
 
     // Guarded by lock
     private @Nullable Decision decision;
@@ -104,9 +105,16 @@ public final class RunExecution implements RunHandle {
     private final List<AssertionFailure> failures = new ArrayList<>();
     private final List<CanaryHit> canaryHits = new ArrayList<>();
     private final CostEstimator cost;
+    /** The Mac slept since the last line of output (JOB-2). */
+    private boolean sleptSinceOutput;
+    /** The Mac slept between the line before the result and the result. */
+    private boolean sleptBeforeResult;
 
     private volatile @Nullable RunningProcess process;
     private volatile boolean exited;
+    /** The monotonic reading of the last line of output, or of the start. */
+    private volatile long lastOutputNanos;
+
     private @Nullable TraceWriter trace;
     private volatile Runnable onDone = () -> {};
 
@@ -131,6 +139,8 @@ public final class RunExecution implements RunHandle {
         this.tracePath = runRoot.resolve("trace.jsonl");
         this.leftovers = new Leftovers(processes, runRoot);
         this.cost = new CostEstimator(options.prices());
+        this.sleeps = new SleepWatch(clock, nanos, options.sleepThreshold());
+        this.lastOutputNanos = nanos.getAsLong();
         if (!request.checksExpansion()) {
             expansionDone.complete(null);
         }
@@ -244,6 +254,13 @@ public final class RunExecution implements RunHandle {
     }
 
     private void handleLine(byte[] bytes) {
+        boolean slept = sleeps.observe();
+        boolean sleptBeforeLine;
+        synchronized (lock) {
+            sleptBeforeLine = sleptSinceOutput || slept;
+            sleptSinceOutput = false;
+            lastOutputNanos = nanos.getAsLong();
+        }
         TraceWriter writer = trace;
         if (writer == null) {
             return;
@@ -274,6 +291,7 @@ public final class RunExecution implements RunHandle {
             case ResultEvent r -> {
                 synchronized (lock) {
                     result = r;
+                    sleptBeforeResult = sleptBeforeLine;
                 }
             }
             default -> {}
@@ -554,10 +572,32 @@ public final class RunExecution implements RunHandle {
             if (nanos.getAsLong() - deadline >= 0) {
                 return Optional.empty();
             }
+            watchForStall();
             Optional<Integer> exit = running.waitFor(DESCENDANT_POLL);
             if (exit.isPresent()) {
                 return exit;
             }
+        }
+    }
+
+    /**
+     * Notes a sleep since the last line, and stops a run that wrote nothing for the stall timeout of run time (JOB-2):
+     * its connection is presumed dead, after a sleep or a network drop. The sleep itself never counts, since the
+     * timeout is monotonic.
+     */
+    private void watchForStall() {
+        if (sleeps.observe()) {
+            synchronized (lock) {
+                sleptSinceOutput = true;
+            }
+        }
+        Duration silent = Duration.ofNanos(nanos.getAsLong() - lastOutputNanos);
+        if (silent.compareTo(options.stallTimeout()) >= 0) {
+            abort(
+                    RunStatus.FAILED,
+                    STALLED,
+                    "claude wrote no output for " + silent.toMinutes() + " min of run time, its connection is"
+                            + " presumed lost");
         }
     }
 
@@ -595,6 +635,7 @@ public final class RunExecution implements RunHandle {
     private void complete(@Nullable Decision preset, Optional<Integer> exit) {
         Decision chosen;
         ResultEvent r;
+        boolean sleptBeforeEnd;
         List<AssertionFailure> failuresCopy;
         List<CanaryHit> hitsCopy;
         Optional<String> session;
@@ -614,10 +655,12 @@ public final class RunExecution implements RunHandle {
             estimate = cost.total();
             sawInit = initSeen;
             verified = expansionVerified;
+            sleptBeforeEnd = sleptSinceOutput;
         }
         if (chosen == null) {
             chosen = undecided(r, exit, sawInit, verified);
         }
+        chosen = byDowntime(chosen, r, sleptBeforeEnd || sleeps.observe());
         double reported = r == null ? 0 : r.totalCostUsd();
         List<Denial> denials = r == null
                 ? List.of()
@@ -698,6 +741,43 @@ public final class RunExecution implements RunHandle {
 
     private static final class LoggerHolder {
         static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RunExecution.class);
+    }
+
+    /** The runner's code for a run stopped because it wrote nothing for the stall timeout. */
+    static final String STALLED = "STALLED";
+
+    /** The failures a sleep or a network loss can cause: an error result, no result, a stall. */
+    private static final Set<String> DOWNTIME_FAILURES = Set.of("CLAUDE_ERROR", "NO_RESULT", STALLED);
+
+    /**
+     * A failure the Mac's down time caused ends {@link RunStatus#INTERRUPTED} instead, so its session resumes (JOB-2):
+     * {@code PAUSED_BY_SLEEP} when the Mac slept in the silence that led to it (before the result, or since the last
+     * line for a run without one), otherwise {@code NETWORK_LOST} when its words name a lost connection or a failed
+     * name lookup, or it stalled. A sleep followed by more output is not blamed: the run went on after the wake.
+     */
+    private Decision byDowntime(Decision chosen, @Nullable ResultEvent r, boolean sleptSinceLastLine) {
+        if (chosen.status() != RunStatus.FAILED || !DOWNTIME_FAILURES.contains(chosen.code())) {
+            return chosen;
+        }
+        boolean sleptBefore;
+        synchronized (lock) {
+            sleptBefore = (r != null && chosen.code().equals("CLAUDE_ERROR")) ? sleptBeforeResult : sleptSinceLastLine;
+        }
+        if (sleptBefore) {
+            return new Decision(
+                    RunStatus.INTERRUPTED,
+                    "PAUSED_BY_SLEEP",
+                    "the Mac slept " + sleeps.slept().toMinutes() + " min during the call, which then ended: "
+                            + chosen.message() + ". The session resumes");
+        }
+        String words = (r == null ? "" : r.rawJson().path("result").asString("")) + "\n" + stderrTail();
+        if (chosen.code().equals(STALLED) || NetworkFailures.matches(words)) {
+            return new Decision(
+                    RunStatus.INTERRUPTED,
+                    "NETWORK_LOST",
+                    "the network dropped during the call: " + chosen.message() + ". The session resumes");
+        }
+        return chosen;
     }
 
     private Decision fromResult(@Nullable ResultEvent r, Optional<Integer> exit) {

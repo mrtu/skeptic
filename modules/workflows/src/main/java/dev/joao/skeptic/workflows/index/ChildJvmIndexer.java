@@ -17,11 +17,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Runs one index in a child JVM ({@link IndexSettings.ChildJvm}) and reads the report it writes. The child's stdout
  * goes to {@code index.log} in the job's directory, its stderr's last {@value #STDERR_TAIL} bytes into the failure
- * reason.
+ * reason. The timeout is measured on a monotonic source, which stops while the Mac sleeps: it counts run time only
+ * (JOB-2).
  */
 final class ChildJvmIndexer {
     static final Duration POLL = Duration.ofMillis(100);
@@ -49,10 +51,13 @@ final class ChildJvmIndexer {
 
     private final ProcessRunner runner;
     private final IndexSettings.ChildJvm child;
+    private final LongSupplier nanos;
 
-    ChildJvmIndexer(ProcessRunner runner, IndexSettings.ChildJvm child) {
+    /** @param nanos the monotonic source of the timeout, in nanoseconds */
+    ChildJvmIndexer(ProcessRunner runner, IndexSettings.ChildJvm child, LongSupplier nanos) {
         this.runner = runner;
         this.child = child;
+        this.nanos = nanos;
     }
 
     /** The command that indexes {@code source} as {@code commit}, writing {@code report}. */
@@ -86,7 +91,7 @@ final class ChildJvmIndexer {
                 .name("index-stderr-" + process.pid())
                 .daemon()
                 .start(stderr);
-        long deadline = System.nanoTime() + child.timeout().toNanos();
+        long deadline = nanos.getAsLong() + child.timeout().toNanos();
         try {
             Optional<Integer> exit = Optional.empty();
             while (exit.isEmpty()) {
@@ -98,7 +103,7 @@ final class ChildJvmIndexer {
                     process.terminate(GRACE);
                     return new Cancelled();
                 }
-                if (System.nanoTime() - deadline > 0) {
+                if (nanos.getAsLong() - deadline > 0) {
                     process.terminate(GRACE);
                     return new Died("The index ran longer than " + child.timeout() + " and was stopped.");
                 }

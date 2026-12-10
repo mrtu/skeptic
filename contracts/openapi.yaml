@@ -2245,7 +2245,12 @@ components:
             PROMOTED_FILE_CHANGED (NEEDS_ATTENTION, settled at start: the file the review promoted changed before its
             findings were merged), MERGED_AT_START (SUCCEEDED, settled at start), INDEX_RUNNING (FAILED: an INDEX job
             run beside another index, which only a caller outside the queue can do. Named INDEX_BUSY before the wave
-            M3b review, which the code API keeps for a busy read pool). Quotes files and tools, so untrusted
+            M3b review, which the code API keeps for a busy read pool), PAUSED_BY_SLEEP (INTERRUPTED, resumable: an AI
+            job's call failed or stalled because the Mac slept, JOB-2), NETWORK_LOST (INTERRUPTED, resumable: its call
+            lost the network, a connection refused or reset or a DNS failure). A PAUSED_BY_SLEEP or NETWORK_LOST job
+            the user started in this session of the app resumes by itself once the Mac has been awake for a minute with
+            the network back, at most three times. Others wait for a click on resume. Quotes files and tools, so
+            untrusted
         costUsd: { type: number }
         model: { type: string, description: The model of an AI job. Absent for other jobs }
         effort: { type: string, description: The effort of an AI job. Absent for other jobs }
@@ -2260,6 +2265,23 @@ components:
           minimum: 0
           description: >
             Tokens in and out of the job's ended `claude` calls, written as each call ends. Absent for non-AI jobs
+        runMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            The job's active run time in milliseconds, added up over its attempts, measured on the monotonic clock,
+            which stops while the Mac sleeps (JOB-2). Live while the job runs. Beside the wall-clock span of
+            `startedAt` and `finishedAt` (the last attempt's), it shows what the job really took. Absent before the job
+            first ran
+        sleptMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            How long the Mac slept while the job ran, in milliseconds, over its attempts (JOB-2). When above zero the UI
+            says the job was paused while the Mac slept, for so long ("paused while the Mac slept for 47 min"). Skeptic
+            never keeps the Mac awake. Absent before the job first ran
     JobDetail:
       allOf:
         - $ref: '#/components/schemas/Job'

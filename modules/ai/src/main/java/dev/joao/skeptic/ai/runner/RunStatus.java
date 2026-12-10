@@ -12,6 +12,11 @@ public enum RunStatus {
     CANCELLED,
     /** {@code --max-budget-usd} was reached, or the streamed cost passed the cap. Resumable. */
     BUDGET_EXCEEDED,
+    /**
+     * The call failed or stalled because the Mac slept ({@code PAUSED_BY_SLEEP}) or the network dropped
+     * ({@code NETWORK_LOST}), JOB-2. Its session resumes. Never a failure of the review itself.
+     */
+    INTERRUPTED,
     /** Not started: the pre-flight canary has not passed for this CLI version and settings template. */
     REFUSED
 }

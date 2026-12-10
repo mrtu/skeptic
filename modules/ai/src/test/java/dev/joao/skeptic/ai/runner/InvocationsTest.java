@@ -119,9 +119,19 @@ class InvocationsTest {
     }
 
     @Test
-    void runnerOptionsHaveNoCanarySettleAndOneConstructor() {
-        // 2b A7: the settle time was never read, so it is gone from the API
-        assertThat(RunnerOptions.class.getConstructors()).hasSize(1);
+    void runnerOptionsHaveNoCanarySettle() {
+        // 2b A7: the settle time was never read, so it is gone from the API. JOB-2 added the stall timeout and the
+        // sleep threshold, and kept the four-argument constructor with their defaults
+        assertThat(java.util.Arrays.stream(RunnerOptions.class.getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName))
+                .containsExactly(
+                        "terminateGrace",
+                        "expansionTimeout",
+                        "maxDuration",
+                        "prices",
+                        "stallTimeout",
+                        "sleepThreshold");
+        assertThat(RunnerOptions.class.getConstructors()).hasSize(2);
         assertThat(java.util.Arrays.stream(RunnerOptions.class.getMethods()).map(java.lang.reflect.Method::getName))
                 .doesNotContain("canarySettle");
     }

@@ -5,6 +5,7 @@ import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.jobs.CostLedger;
+import dev.joao.skeptic.jobs.Downtime;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.JobsModule;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.util.Set;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.SmartLifecycle;
@@ -74,12 +76,69 @@ public class JobsWiring {
 
     /** Prunes the step events of jobs ended {@link #EVENTS_KEPT} ago, once a day, first an hour after the start. */
     @Bean
-    DailyTask jobEventPrune(JobEventStream events, Clock clock) {
+    DailyTask jobEventPrune(JobEventStream events, Clock clock, Downtime downtime) {
         return new DailyTask(
                 "job-event-prune",
                 () -> events.prune(clock.instant().minus(EVENTS_KEPT), EVENTS_KEPT_FOR_GOOD),
                 Duration.ofHours(1),
-                Duration.ofDays(1));
+                Duration.ofDays(1),
+                downtime);
+    }
+
+    /** How often the down time compares the monotonic clock with the wall clock, so a wake is dated within it. */
+    static final Duration DOWNTIME_TICK = Duration.ofSeconds(10);
+
+    /**
+     * The Mac's down times (JOB-2): sleep told from load by {@code System.nanoTime()}, which stops while macOS sleeps,
+     * against the {@link Clock}, and network losses the jobs meet, recorded in {@code system_event}. Skeptic never
+     * keeps the Mac awake: no power assertion, no {@code caffeinate}, no {@code pmset} change.
+     */
+    @Bean
+    Downtime downtime(DataSource dataSource, Clock clock, MigratedSchema migrated) {
+        return JobsModule.downtime(dataSource, clock, System::nanoTime);
+    }
+
+    /** Checks the down time every {@link #DOWNTIME_TICK} while the context runs. */
+    @Bean
+    DowntimeTicker downtimeTicker(Downtime downtime) {
+        return new DowntimeTicker(downtime, DOWNTIME_TICK);
+    }
+
+    /** Starts and stops the down-time checks with the context. A paused test context stops them, a restart restarts. */
+    static final class DowntimeTicker implements SmartLifecycle {
+        private final Downtime downtime;
+        private final Duration period;
+        private volatile @Nullable AutoCloseable ticker;
+
+        DowntimeTicker(Downtime downtime, Duration period) {
+            this.downtime = downtime;
+            this.period = period;
+        }
+
+        @Override
+        public synchronized void start() {
+            if (ticker == null) {
+                ticker = JobsModule.downtimeTicker(downtime, period);
+            }
+        }
+
+        @Override
+        public synchronized void stop() {
+            AutoCloseable running = ticker;
+            ticker = null;
+            if (running != null) {
+                try {
+                    running.close();
+                } catch (Exception e) {
+                    log.warn("Could not stop the down-time checks", e);
+                }
+            }
+        }
+
+        @Override
+        public boolean isRunning() {
+            return ticker != null;
+        }
     }
 
     /** The per-PR-head cap is {@code skeptic.cost-cap} (F5-5), not the ledger's built-in default. */
@@ -101,8 +160,11 @@ public class JobsWiring {
             JobEventStream events,
             CostLedger costLedger,
             JobHandlers handlers,
+            Downtime downtime,
             MigratedSchema migrated) {
-        JobQueue queue = JobsModule.queue(dataSource, clock, ids, events, costLedger);
+        // Run time on the monotonic clock, and the user's AI jobs stopped by sleep or a network loss resume after the
+        // wake (JOB-2)
+        JobQueue queue = JobsModule.queue(dataSource, clock, ids, events, costLedger, downtime);
         handlers.byType().forEach(queue::registerHandler);
         return queue;
     }

@@ -22,6 +22,9 @@ import java.util.OptionalLong;
  * @param effort the effort of an AI job. Absent for other jobs
  * @param turns agent turns of an AI job's finished calls, as the job row has them. Absent for other jobs
  * @param tokens tokens in and out of an AI job's finished calls. Absent for other jobs
+ * @param runMs the job's active run time over its attempts, on the monotonic clock, which stops while the Mac sleeps
+ *     (JOB-2). Live while it runs, absent before it first ran
+ * @param sleptMs how long the Mac slept while the job ran, over its attempts. Absent before it first ran
  */
 @JsonInclude(JsonInclude.Include.NON_ABSENT)
 public record JobJson(
@@ -40,7 +43,9 @@ public record JobJson(
         Optional<String> model,
         Optional<String> effort,
         OptionalInt turns,
-        OptionalLong tokens) {
+        OptionalLong tokens,
+        OptionalLong runMs,
+        OptionalLong sleptMs) {
 
     public static JobJson of(Job job) {
         boolean ai = job.type().isAi();
@@ -60,7 +65,9 @@ public record JobJson(
                 ai ? job.model() : Optional.empty(),
                 ai ? job.effort() : Optional.empty(),
                 ai ? job.turns() : OptionalInt.empty(),
-                ai ? tokens(job) : OptionalLong.empty());
+                ai ? tokens(job) : OptionalLong.empty(),
+                job.runMs(),
+                job.sleptMs());
     }
 
     /** Tokens in and out, when the row has either. */

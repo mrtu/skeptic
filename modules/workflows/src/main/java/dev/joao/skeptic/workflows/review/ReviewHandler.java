@@ -104,6 +104,10 @@ public final class ReviewHandler implements JobHandler {
     static final String INTERRUPTED_PROMPT = "The run was interrupted when Skeptic stopped. Continue the review from"
             + " where you stopped and finish the review file.";
 
+    /** The prompt of a resume after the Mac slept or the network dropped mid-call (JOB-2). */
+    static final String DOWNTIME_PROMPT = "The run was interrupted when the computer slept or lost its network."
+            + " Continue the review from where you stopped and finish the review file.";
+
     /** The most lint output a repair prompt carries: it is one argv element, and macOS limits those. */
     static final int REPAIR_LINT_LIMIT = 64 * 1024;
 
@@ -225,6 +229,11 @@ public final class ReviewHandler implements JobHandler {
             // The review ended on its own, as its run row says: a shutdown that came after its last step must not
             // leave the job INTERRUPTED, whose resume could only end ALREADY_RAN (F9-2)
             context.outcomeReached();
+        }
+        if (outcome.status() == JobStatus.INTERRUPTED && JobOutcome.byDowntime(outcome.reasonText())) {
+            // The Mac slept or the network dropped mid-call (JOB-2): the job ends INTERRUPTED with the reason, and
+            // resumes
+            throw new JobOutcomeException(JobOutcome.interrupted(outcome.reasonText()));
         }
         switch (outcome.status()) {
             case SUCCEEDED, CANCELLED, INTERRUPTED -> {
@@ -759,7 +768,9 @@ public final class ReviewHandler implements JobHandler {
         if (budget.isEmpty()) {
             return noBudget();
         }
-        String prompt = prior.status() == JobStatus.INTERRUPTED ? INTERRUPTED_PROMPT : RESUME_PROMPT;
+        String prompt = prior.status() != JobStatus.INTERRUPTED
+                ? RESUME_PROMPT
+                : prior.reasonCode().filter(JobOutcome::byDowntime).isPresent() ? DOWNTIME_PROMPT : INTERRUPTED_PROMPT;
         // What the run started with, so a resume can't switch model or effort mid-session
         ReviewParams choice = new ReviewParams(
                 prior.model().orElse(settings.model()), prior.effort().orElse(settings.effort()));
@@ -1252,6 +1263,8 @@ public final class ReviewHandler implements JobHandler {
             case BUDGET_EXCEEDED ->
                 Optional.of(ReviewOutcome.of(
                         JobStatus.BUDGET_EXCEEDED, code, message + ". Resumable within the PR cost cap"));
+            // PAUSED_BY_SLEEP or NETWORK_LOST (JOB-2): the session resumes, the run is no failure
+            case INTERRUPTED -> Optional.of(ReviewOutcome.of(JobStatus.INTERRUPTED, code, message));
             case FAILED -> Optional.of(ReviewOutcome.of(JobStatus.FAILED, code, message));
         };
     }

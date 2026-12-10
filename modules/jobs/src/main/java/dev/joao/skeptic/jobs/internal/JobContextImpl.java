@@ -35,8 +35,23 @@ final class JobContextImpl implements JobContext {
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final AtomicBoolean outcomeReached = new AtomicBoolean(false);
     private final Map<String, String> stageResults = new ConcurrentHashMap<>();
+    private final long startNanos;
+    private final Duration sleptAtStart;
+    private final AtomicBoolean runTimeRecorded = new AtomicBoolean(false);
 
-    JobContextImpl(Job job, DataSource dataSource, Clock clock, Optional<BigDecimal> remainingBudget) {
+    /**
+     * @param startNanos the monotonic reading when the attempt started
+     * @param sleptAtStart how long the Mac had slept, all told, when the attempt started
+     */
+    JobContextImpl(
+            Job job,
+            DataSource dataSource,
+            Clock clock,
+            Optional<BigDecimal> remainingBudget,
+            long startNanos,
+            Duration sleptAtStart) {
+        this.startNanos = startNanos;
+        this.sleptAtStart = sleptAtStart;
         this.jobId = job.id();
         this.prNumber = job.prNumber();
         this.headSha = job.headSha().orElse("");
@@ -125,6 +140,26 @@ final class JobContextImpl implements JobContext {
     void shutDown() {
         shuttingDown.set(true);
         cancelled.set(true);
+    }
+
+    /** The monotonic reading when this attempt started. */
+    long startNanos() {
+        return startNanos;
+    }
+
+    /** How long the Mac had slept, all told, when this attempt started. */
+    Duration sleptAtStart() {
+        return sleptAtStart;
+    }
+
+    /** Marks this attempt's run time as written to the row. True the first time only. */
+    boolean markRunTimeRecorded() {
+        return runTimeRecorded.compareAndSet(false, true);
+    }
+
+    /** Whether this attempt's run time is in the row already. */
+    boolean isRunTimeRecorded() {
+        return runTimeRecorded.get();
     }
 
     /** The job's type, as {@code JobType.name()}. */

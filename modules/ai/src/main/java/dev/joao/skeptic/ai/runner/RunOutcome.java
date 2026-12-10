@@ -18,7 +18,9 @@ import java.util.Optional;
  *     {@code NO_RESULT}, {@code TIMEOUT}, {@code LAUNCH_FAILED}, {@code PREFLIGHT_NOT_PASSED},
  *     {@code NO_SYSTEM_INIT} (the stream had no {@code system/init}, so nothing was checked),
  *     {@code SKILL_EXPANSION_UNVERIFIED} (the expansion was required but never checked),
- *     {@code STREAM_LINE_TOO_LONG}, {@code RUNNER_CLOSED} (stopped or refused by {@link ClaudeRunner#close()})
+ *     {@code STREAM_LINE_TOO_LONG}, {@code RUNNER_CLOSED} (stopped or refused by {@link ClaudeRunner#close()}),
+ *     {@code PAUSED_BY_SLEEP} and {@code NETWORK_LOST} ({@link RunStatus#INTERRUPTED}: the call failed or stalled
+ *     because the Mac slept or the network dropped)
  * @param reasonMessage a human-readable explanation
  * @param exitCode the process exit status, absent when it never started
  * @param terminalReason {@code terminal_reason} of the {@code result} event

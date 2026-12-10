@@ -3,6 +3,7 @@ package dev.joao.skeptic.app.wiring;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.joao.skeptic.jobs.CostLedger;
+import dev.joao.skeptic.jobs.Downtime;
 import java.time.Duration;
 import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
@@ -58,5 +59,24 @@ class JobsWiringTest {
     void theRunDirectoryCleanupRunsDaily() {
         assertThat(cleanup.isRunning()).isTrue();
         assertThat(cleanup.period()).isEqualTo(Duration.ofDays(1));
+    }
+
+    @Autowired
+    Downtime downtime;
+
+    @Autowired
+    JobsWiring.DowntimeTicker downtimeTicker;
+
+    /**
+     * JOB-2: the app checks the Mac's down time on its monotonic clock, {@code System.nanoTime()}, while it runs, and
+     * the queue measures run time on it. Skeptic never keeps the Mac awake: nothing here asserts power.
+     */
+    @Test
+    void theDownTimeIsCheckedOnTheMonotonicClockWhileTheAppRuns() {
+        assertThat(downtimeTicker.isRunning()).isTrue();
+        assertThat(JobsWiring.DOWNTIME_TICK).isEqualTo(Duration.ofSeconds(10));
+        long before = System.nanoTime();
+        long reading = downtime.nanos();
+        assertThat(reading).isBetween(before, System.nanoTime());
     }
 }

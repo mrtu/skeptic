@@ -1,5 +1,6 @@
 package dev.joao.skeptic.app.wiring;
 
+import dev.joao.skeptic.jobs.Downtime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalTime;
@@ -29,20 +30,30 @@ import org.springframework.context.SmartLifecycle;
  *   <li>The constructor: after an initial delay, then every period of monotonic time, for tasks whose hour does not
  *       matter.
  * </ul>
+ *
+ * <p>Either way a run waits for the Mac to be available (JOB-2, {@link Downtime#isAvailable()}): awake for a minute
+ * with the network not known down. A due time met in a 2 s DarkWake stays due, and a period's run that finds the Mac
+ * just woken is deferred to a retry every {@link #RETRY} of monotonic time. Skeptic never keeps the Mac awake.
  */
 @Slf4j
 final class DailyTask implements SmartLifecycle {
     /** How often a wall-clock task compares the clock with its due time. */
     static final Duration TICK = Duration.ofMinutes(5);
 
+    /** How often a periodic task's deferred run checks whether the Mac is available yet. */
+    static final Duration RETRY = Duration.ofMinutes(1);
+
     private final String name;
     private final Callable<?> task;
     private final Duration initialDelay;
     private final Duration period;
     private final Optional<WallClock> wallClock;
+    private final Downtime downtime;
     private @Nullable ScheduledExecutorService executor;
     private @Nullable ScheduledFuture<?> scheduled;
     private @Nullable ZonedDateTime nextDue;
+    /** A periodic run that found the Mac unavailable, waiting for a retry. */
+    private boolean deferred;
 
     /** A daily time in the clock's zone, checked every {@code tick}. */
     private record WallClock(LocalTime at, Clock clock, Duration tick) {}
@@ -53,16 +64,27 @@ final class DailyTask implements SmartLifecycle {
      * @param period between the starts of two runs
      */
     DailyTask(String name, Callable<?> task, Duration initialDelay, Duration period) {
-        this(name, task, initialDelay, period, Optional.empty());
+        this(name, task, initialDelay, period, Downtime.none());
+    }
+
+    /** {@link #DailyTask(String, Callable, Duration, Duration)} whose runs wait for the Mac to be available. */
+    DailyTask(String name, Callable<?> task, Duration initialDelay, Duration period, Downtime downtime) {
+        this(name, task, initialDelay, period, Optional.empty(), downtime);
     }
 
     private DailyTask(
-            String name, Callable<?> task, Duration initialDelay, Duration period, Optional<WallClock> wallClock) {
+            String name,
+            Callable<?> task,
+            Duration initialDelay,
+            Duration period,
+            Optional<WallClock> wallClock,
+            Downtime downtime) {
         this.name = name;
         this.task = task;
         this.initialDelay = initialDelay;
         this.period = period;
         this.wallClock = wallClock;
+        this.downtime = downtime;
     }
 
     /** Runs {@code task} every day at {@code at} in the clock's zone, checked every {@link #TICK}. */
@@ -72,7 +94,18 @@ final class DailyTask implements SmartLifecycle {
 
     /** {@link #at(String, Callable, LocalTime, Clock)}, checked every {@code tick}. */
     static DailyTask at(String name, Callable<?> task, LocalTime at, Clock clock, Duration tick) {
-        return new DailyTask(name, task, tick, Duration.ofDays(1), Optional.of(new WallClock(at, clock, tick)));
+        return at(name, task, at, clock, tick, Downtime.none());
+    }
+
+    /** {@link #at(String, Callable, LocalTime, Clock)} that runs only once the Mac is available. */
+    static DailyTask at(String name, Callable<?> task, LocalTime at, Clock clock, Downtime downtime) {
+        return at(name, task, at, clock, TICK, downtime);
+    }
+
+    /** {@link #at(String, Callable, LocalTime, Clock, Duration)} that runs only once the Mac is available. */
+    static DailyTask at(String name, Callable<?> task, LocalTime at, Clock clock, Duration tick, Downtime downtime) {
+        return new DailyTask(
+                name, task, tick, Duration.ofDays(1), Optional.of(new WallClock(at, clock, tick)), downtime);
     }
 
     /** The first time at or after {@code now} (exclusive) that is {@code at}: today's when it is still to come. */
@@ -106,8 +139,34 @@ final class DailyTask implements SmartLifecycle {
                     this::tick, wall.tick().toMillis(), wall.tick().toMillis(), TimeUnit.MILLISECONDS);
         } else {
             scheduled = started.scheduleAtFixedRate(
-                    this::runOnce, initialDelay.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS);
+                    this::fire, initialDelay.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS);
+            @SuppressWarnings("unused")
+            var retries = started.scheduleWithFixedDelay(
+                    this::retryDeferred, RETRY.toMillis(), RETRY.toMillis(), TimeUnit.MILLISECONDS);
         }
+    }
+
+    /** A periodic task's run: now if the Mac is available, else deferred to the next {@link #retryDeferred()}. */
+    void fire() {
+        if (downtime.isAvailable()) {
+            runOnce();
+            return;
+        }
+        synchronized (this) {
+            deferred = true;
+        }
+        log.info("{} is due but the Mac has just woken or is offline: it runs once the Mac is available", name);
+    }
+
+    /** Runs a deferred periodic run once the Mac is available. */
+    void retryDeferred() {
+        synchronized (this) {
+            if (!deferred || !downtime.isAvailable()) {
+                return;
+            }
+            deferred = false;
+        }
+        runOnce();
     }
 
     /**
@@ -129,6 +188,11 @@ final class DailyTask implements SmartLifecycle {
         WallClock wall = wallClock.get();
         ZonedDateTime now = ZonedDateTime.now(wall.clock());
         if (now.isBefore(due)) {
+            return false;
+        }
+        if (!downtime.isAvailable()) {
+            // A DarkWake, a wake seconds ago or no network: it stays due for the next tick (JOB-2)
+            log.info("{} is due but the Mac has just woken or is offline: it runs once the Mac is available", name);
             return false;
         }
         nextDue = nextAt(wall.at(), now);

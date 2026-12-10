@@ -482,7 +482,9 @@ public class JobsController {
             List<JobJson.Event> recentEvents,
             Optional<String> outcome,
             Optional<RunCounts> runCounts,
-            Optional<List<DenialJson>> permissionDenials) {
+            Optional<List<DenialJson>> permissionDenials,
+            OptionalLong runMs,
+            OptionalLong sleptMs) {
 
         static JobDetail of(
                 Job job,
@@ -516,7 +518,9 @@ public class JobsController {
                     recentEvents,
                     outcome,
                     Optional.empty(),
-                    Optional.empty());
+                    Optional.empty(),
+                    summary.runMs(),
+                    summary.sleptMs());
         }
 
         /** This detail with the run's counts and its permission denials. */
@@ -546,7 +550,9 @@ public class JobsController {
                     recentEvents,
                     outcome,
                     counts,
-                    denials);
+                    denials,
+                    runMs,
+                    sleptMs);
         }
 
         /**

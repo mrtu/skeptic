@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.index.IndexModule;
 import dev.joao.skeptic.index.IndexerConfig;
+import dev.joao.skeptic.jobs.Downtime;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.store.SchemaMigrator;
@@ -295,7 +296,9 @@ public class IndexWiring {
                 GitObjects git,
                 ProcessRunner processes,
                 JobEventStream events,
-                Clock clock) {
+                Clock clock,
+                ObjectProvider<Downtime> downtime) {
+            // The export and the child wait out a DarkWake, and the child's timeout counts run time (JOB-2)
             IndexHandler handler = new IndexHandler(
                     settings,
                     new IndexHandler.Ports(
@@ -304,7 +307,8 @@ public class IndexWiring {
                             database.dataSource(),
                             processes,
                             events,
-                            clock));
+                            clock,
+                            downtime.getIfAvailable(Downtime::none)));
             int interrupted = handler.failInterrupted();
             if (interrupted > 0) {
                 log.info("Marked {} index runs left by a stopped process as failed", interrupted);
@@ -347,11 +351,18 @@ public class IndexWiring {
 
         /**
          * The nightly index of master and prune, every day at {@code skeptic.index.nightly-at} by the {@link Clock},
-         * however long the laptop slept (WF4-5).
+         * however long the laptop slept (WF4-5). One that fell due in sleep runs once the Mac has been awake for a
+         * minute with the network not known down, never in a DarkWake (JOB-2).
          */
         @Bean
-        DailyTask nightlyIndex(IndexScheduler scheduler, Clock clock, IndexProperties index) {
-            return DailyTask.at("nightly-index", scheduler::nightly, index.nightlyAt(), clock);
+        DailyTask nightlyIndex(
+                IndexScheduler scheduler, Clock clock, IndexProperties index, ObjectProvider<Downtime> downtime) {
+            return DailyTask.at(
+                    "nightly-index",
+                    scheduler::nightly,
+                    index.nightlyAt(),
+                    clock,
+                    downtime.getIfAvailable(Downtime::none));
         }
     }
 

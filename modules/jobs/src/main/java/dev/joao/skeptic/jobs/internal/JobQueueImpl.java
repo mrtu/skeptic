@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.jobs.CostLedger;
+import dev.joao.skeptic.jobs.Downtime;
 import dev.joao.skeptic.jobs.EnqueueRequest;
 import dev.joao.skeptic.jobs.Enqueued;
 import dev.joao.skeptic.jobs.Job;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -78,6 +80,9 @@ public final class JobQueueImpl implements JobQueue {
      */
     private static final Set<JobType> BACKGROUND = Set.of(JobType.INDEX);
 
+    /** How many times one job resumes by itself after the Mac's down time stopped it, before it waits for a click. */
+    public static final int MAX_AUTO_RESUMES = 3;
+
     private static final Logger log = LoggerFactory.getLogger(JobQueueImpl.class);
 
     private final DataSource dataSource;
@@ -88,6 +93,16 @@ public final class JobQueueImpl implements JobQueue {
     private final JobEvents events;
     private final CostLedger costLedger;
     private final Duration closeGrace;
+    private final Downtime downtime;
+
+    /**
+     * AI jobs the user started that the Mac's down time stopped in this session (JOB-2): they resume by themselves once
+     * the Mac is available again. A job stopped in an earlier session waits for a click.
+     */
+    private final Set<JobId> resumeAfterWake = ConcurrentHashMap.newKeySet();
+
+    /** How many times each job resumed by itself. */
+    private final Map<JobId, Integer> autoResumes = new ConcurrentHashMap<>();
 
     private final Map<JobType, JobHandler> handlers = new HashMap<>();
     /** Contexts of jobs whose handler is running or about to run, cancelled ones included. */
@@ -115,6 +130,22 @@ public final class JobQueueImpl implements JobQueue {
             JobEvents events,
             CostLedger costLedger,
             Duration closeGrace) {
+        this(dataSource, clock, ulidGenerator, events, costLedger, closeGrace, Downtime.none());
+    }
+
+    /**
+     * A queue that measures each job's run time on {@code downtime}'s monotonic source, counts the Mac's sleep within
+     * it, and resumes the user's AI jobs its down time stopped once the Mac is available (JOB-2).
+     */
+    public JobQueueImpl(
+            DataSource dataSource,
+            Clock clock,
+            UlidGenerator ulidGenerator,
+            JobEvents events,
+            CostLedger costLedger,
+            Duration closeGrace,
+            Downtime downtime) {
+        this.downtime = downtime;
         this.dataSource = dataSource;
         this.jdbc = JdbcClient.create(dataSource);
         this.transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -257,7 +288,54 @@ public final class JobQueueImpl implements JobQueue {
         return jdbc.sql("SELECT * FROM job WHERE id = ?")
                 .param(id.value())
                 .query(this::mapJob)
-                .optional();
+                .optional()
+                .map(this::withLiveRunTime);
+    }
+
+    /**
+     * A running job's run time and sleep so far: what earlier attempts recorded plus this attempt's. Read after the
+     * query, never inside it, since the clocks' check may record a sleep.
+     */
+    private Job withLiveRunTime(Job job) {
+        JobContextImpl context = runningContexts.get(job.id());
+        if (context == null || context.isRunTimeRecorded()) {
+            return job;
+        }
+        RunTime attempt = runTimeOf(context);
+        return new Job(
+                job.id(),
+                job.type(),
+                job.prNumber(),
+                job.headSha(),
+                job.params(),
+                job.paramsHash(),
+                job.status(),
+                job.priority(),
+                job.attempt(),
+                job.sessionId(),
+                job.model(),
+                job.effort(),
+                job.cliVersion(),
+                job.skillHash(),
+                job.cost(),
+                job.tokensIn(),
+                job.tokensOut(),
+                job.turns(),
+                job.created(),
+                job.started(),
+                job.finished(),
+                job.error(),
+                OptionalLong.of(job.runMs().orElse(0) + attempt.runMs()),
+                OptionalLong.of(job.sleptMs().orElse(0) + attempt.sleptMs()));
+    }
+
+    /** One attempt's run time and the Mac's sleep within it, in milliseconds. */
+    private record RunTime(long runMs, long sleptMs) {}
+
+    private RunTime runTimeOf(JobContextImpl context) {
+        Duration slept = downtime.sleptSoFar().minus(context.sleptAtStart());
+        long run = downtime.nanos() - context.startNanos();
+        return new RunTime(Math.max(0, run / 1_000_000), Math.max(0, slept.toMillis()));
     }
 
     @Override
@@ -293,7 +371,9 @@ public final class JobQueueImpl implements JobQueue {
         for (Object param : params) {
             spec = spec.param(param);
         }
-        return spec.query(this::mapJob).list();
+        return spec.query(this::mapJob).list().stream()
+                .map(this::withLiveRunTime)
+                .toList();
     }
 
     @Override
@@ -335,6 +415,10 @@ public final class JobQueueImpl implements JobQueue {
 
     @Override
     public boolean resume(JobId id) {
+        return resume(id, "Job resumed");
+    }
+
+    private boolean resume(JobId id, String summary) {
         queueLock.lock();
         try {
             Optional<Job> job = findById(id);
@@ -355,7 +439,7 @@ public final class JobQueueImpl implements JobQueue {
                 if (updated == 0) {
                     return false;
                 }
-                events.emit(id, "resumed", "Job resumed");
+                events.emit(id, "resumed", summary);
                 return true;
             });
             if (!Boolean.TRUE.equals(resumed)) {
@@ -459,6 +543,41 @@ public final class JobQueueImpl implements JobQueue {
     private static boolean resumable(Job job) {
         return job.status() == JobStatus.BUDGET_EXCEEDED
                 || (job.status() == JobStatus.INTERRUPTED && job.type().isAi());
+    }
+
+    /**
+     * Resumes the AI jobs the user started that the Mac's sleep or a network loss stopped in this session, once the
+     * Mac is available again: awake for {@link Downtime#MIN_AWAKE}, the network not known down (JOB-2). Each job at
+     * most {@link #MAX_AUTO_RESUMES} times. The AI worker calls it whenever it is idle.
+     *
+     * @return how many jobs it resumed
+     */
+    public int resumeAfterWake() {
+        if (resumeAfterWake.isEmpty() || !downtime.isAvailable()) {
+            return 0;
+        }
+        int resumed = 0;
+        for (JobId id : List.copyOf(resumeAfterWake)) {
+            Optional<Job> job = findById(id);
+            boolean stillStopped = job.isPresent()
+                    && job.get().status() == JobStatus.INTERRUPTED
+                    && job.get().error().filter(JobOutcome::byDowntime).isPresent();
+            if (!stillStopped) {
+                // Resumed or dismissed by the user meanwhile
+                resumeAfterWake.remove(id);
+                continue;
+            }
+            if (resume(id, "Job resumed by itself: the Mac is awake and the network counts as back")) {
+                autoResumes.merge(id, 1, Integer::sum);
+                resumed++;
+                resumeAfterWake.remove(id);
+                log.info("Resumed job {} after the Mac's down time", id);
+            } else if (!runningContexts.containsKey(id)) {
+                // Refused for good, such as no budget left: the user decides
+                resumeAfterWake.remove(id);
+            }
+        }
+        return resumed;
     }
 
     @Override
@@ -570,6 +689,9 @@ public final class JobQueueImpl implements JobQueue {
                 if (next.isPresent()) {
                     execute(next.get());
                 } else {
+                    if (ai) {
+                        resumeAfterWake();
+                    }
                     queueLock.lock();
                     try {
                         if (running) {
@@ -660,7 +782,8 @@ public final class JobQueueImpl implements JobQueue {
     private Claimed claim(Job job, OptionalInt pr, Optional<BigDecimal> budget) {
         pr.ifPresent(lockedPrs::add);
         try {
-            JobContextImpl context = new JobContextImpl(job, dataSource, clock, budget);
+            JobContextImpl context =
+                    new JobContextImpl(job, dataSource, clock, budget, downtime.nanos(), downtime.sleptSoFar());
             transactions.executeWithoutResult(status -> {
                 jdbc.sql("UPDATE job SET status = 'RUNNING', started_at = ? WHERE id = ? AND status = 'QUEUED'")
                         .param(clock.instant().toString())
@@ -685,32 +808,34 @@ public final class JobQueueImpl implements JobQueue {
         JobEventsImpl.setMdc(job.id());
         try {
             JobHandler handler = handlers.get(job.type());
+            JobContextImpl context = claimed.context();
             if (handler == null) {
-                end(job.id(), JobStatus.ABORTED, Optional.of("No handler registered for type " + job.type()));
+                end(job, context, JobStatus.ABORTED, Optional.of("No handler registered for type " + job.type()));
                 return;
             }
             try {
-                if (!claimed.context().isCancelled()) {
-                    handler.handle(job.id(), job.params(), claimed.context());
+                if (!context.isCancelled()) {
+                    handler.handle(job.id(), job.params(), context);
                 }
-                end(job.id(), JobStatus.SUCCEEDED, Optional.empty(), endsFrom(claimed.context()));
+                end(job, context, JobStatus.SUCCEEDED, Optional.empty(), endsFrom(context));
             } catch (JobOutcomeException e) {
                 JobOutcome outcome = e.outcome();
-                end(job.id(), outcome.status(), Optional.of(outcome.reason()), endsFrom(claimed.context()));
+                end(job, context, outcome.status(), Optional.of(outcome.reason()), endsFrom(context));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                end(job.id(), JobStatus.INTERRUPTED, Optional.of("interrupted"));
+                end(job, context, JobStatus.INTERRUPTED, Optional.of("interrupted"));
             } catch (Exception e) {
                 log.error("Job {} failed", job.id(), e);
                 String error =
                         e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                end(job.id(), JobStatus.FAILED, Optional.of(error));
+                end(job, context, JobStatus.FAILED, Optional.of(error));
             } catch (Error e) {
                 // StackOverflowError, NoClassDefFoundError...: the job fails and the worker goes on to the next one
                 log.error("Job {} failed with an error", job.id(), e);
-                end(job.id(), JobStatus.FAILED, Optional.of(e.getClass().getSimpleName() + ": " + e.getMessage()));
+                end(job, context, JobStatus.FAILED, Optional.of(e.getClass().getSimpleName() + ": " + e.getMessage()));
             }
         } finally {
+            recordRunTime(job.id(), claimed.context());
             queueLock.lock();
             try {
                 runningContexts.remove(job.id());
@@ -724,8 +849,8 @@ public final class JobQueueImpl implements JobQueue {
     }
 
     /** Ends a RUNNING job. A job that was cancelled or interrupted meanwhile keeps that status. */
-    private void end(JobId id, JobStatus status, Optional<String> error) {
-        end(id, status, error, RUNNING_ONLY);
+    private void end(Job job, JobContextImpl context, JobStatus status, Optional<String> error) {
+        end(job, context, status, error, RUNNING_ONLY);
     }
 
     /**
@@ -736,17 +861,63 @@ public final class JobQueueImpl implements JobQueue {
         return context.hasReachedOutcome() ? RUNNING_OR_INTERRUPTED : RUNNING_ONLY;
     }
 
-    /** Ends a job that is in one of {@code from}. */
-    private void end(JobId id, JobStatus status, Optional<String> error, Set<JobStatus> from) {
+    /**
+     * Ends a job that is in one of {@code from}, writing the attempt's run time with the status. A job the Mac's down
+     * time stopped is remembered for a resume after the wake when the user started it, and a network loss is recorded
+     * as a system event.
+     */
+    private void end(Job job, JobContextImpl context, JobStatus status, Optional<String> error, Set<JobStatus> from) {
+        JobId id = job.id();
         String summary = status == JobStatus.SUCCEEDED
                 ? "Job completed successfully"
                 : "Job " + JobOutcome.eventType(status) + ": " + error.orElse("");
-        if (transition(id, from, status, error, summary)) {
+        if (transition(id, from, status, error, summary, Optional.of(context))) {
             if (status == JobStatus.SUCCEEDED) {
                 log.info("Job {} succeeded", id);
             } else {
                 log.warn("Job {} ended {}: {}", id, status, error.orElse(""));
             }
+            if (status == JobStatus.INTERRUPTED
+                    && error.filter(JobOutcome::byDowntime).isPresent()) {
+                stoppedByDowntime(job, error.get());
+            }
+        }
+    }
+
+    private void stoppedByDowntime(Job job, String error) {
+        if (error.startsWith(JobOutcome.NETWORK_LOST)) {
+            downtime.networkLost("job " + job.id().value(), error);
+        }
+        if (job.type().isAi()
+                && job.priority() == JobPriority.USER
+                && autoResumes.getOrDefault(job.id(), 0) < MAX_AUTO_RESUMES) {
+            resumeAfterWake.add(job.id());
+        }
+    }
+
+    /**
+     * Writes the attempt's run time when the ending did not: a job cancelled, or marked interrupted by a shutdown,
+     * while its handler ran.
+     */
+    private void recordRunTime(JobId id, JobContextImpl context) {
+        if (context.isRunTimeRecorded()) {
+            return;
+        }
+        RunTime attempt = runTimeOf(context);
+        if (!context.markRunTimeRecorded()) {
+            return;
+        }
+        try {
+            jdbc.sql("""
+                            UPDATE job SET run_ms = COALESCE(run_ms, 0) + ?, slept_ms = COALESCE(slept_ms, 0) + ?
+                            WHERE id = ?
+                            """)
+                    .param(attempt.runMs())
+                    .param(attempt.sleptMs())
+                    .param(id.value())
+                    .update();
+        } catch (RuntimeException e) {
+            log.warn("Could not record the run time of job {}", id, e);
         }
     }
 
@@ -757,14 +928,31 @@ public final class JobQueueImpl implements JobQueue {
      * @return false, changing nothing, when the job was in none of {@code from}
      */
     private boolean transition(JobId id, Set<JobStatus> from, JobStatus to, Optional<String> error, String summary) {
+        return transition(id, from, to, error, summary, Optional.empty());
+    }
+
+    /**
+     * {@link #transition(JobId, Set, JobStatus, Optional, String)} that also adds the attempt's run time, when the
+     * handler's context is given and its run time is not written yet.
+     */
+    private boolean transition(
+            JobId id,
+            Set<JobStatus> from,
+            JobStatus to,
+            Optional<String> error,
+            String summary,
+            Optional<JobContextImpl> context) {
         String placeholders = from.stream().map(s -> "?").collect(Collectors.joining(", "));
+        Optional<RunTime> attempt = context.filter(c -> !c.isRunTimeRecorded()).map(this::runTimeOf);
         Boolean changed = transactions.execute(status -> {
-            JdbcClient.StatementSpec spec = jdbc.sql(
-                            "UPDATE job SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status IN ("
-                                    + placeholders + ")")
+            JdbcClient.StatementSpec spec = jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ?,"
+                            + " run_ms = COALESCE(run_ms, 0) + ?, slept_ms = COALESCE(slept_ms, 0) + ?"
+                            + " WHERE id = ? AND status IN (" + placeholders + ")")
                     .param(to.name())
                     .param(clock.instant().toString())
                     .param(error.orElse(null))
+                    .param(attempt.map(RunTime::runMs).orElse(0L))
+                    .param(attempt.map(RunTime::sleptMs).orElse(0L))
                     .param(id.value());
             for (JobStatus s : from) {
                 spec = spec.param(s.name());
@@ -775,6 +963,9 @@ public final class JobQueueImpl implements JobQueue {
             events.emit(id, JobOutcome.eventType(to), summary);
             return true;
         });
+        if (Boolean.TRUE.equals(changed) && attempt.isPresent()) {
+            context.orElseThrow().markRunTimeRecorded();
+        }
         return Boolean.TRUE.equals(changed);
     }
 
@@ -831,7 +1022,9 @@ public final class JobQueueImpl implements JobQueue {
                 rs.getString("finished_at") != null
                         ? Optional.of(Instant.parse(rs.getString("finished_at")))
                         : Optional.empty(),
-                Optional.ofNullable(rs.getString("error")));
+                Optional.ofNullable(rs.getString("error")),
+                rs.getObject("run_ms") != null ? OptionalLong.of(rs.getLong("run_ms")) : OptionalLong.empty(),
+                rs.getObject("slept_ms") != null ? OptionalLong.of(rs.getLong("slept_ms")) : OptionalLong.empty());
     }
 
     /** What deduplicates two jobs: type, PR, head SHA and params hash (DESIGN §5.3). */

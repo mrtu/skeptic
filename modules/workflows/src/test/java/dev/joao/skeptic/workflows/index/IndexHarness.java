@@ -114,6 +114,20 @@ final class IndexHarness implements AutoCloseable {
                         clock));
     }
 
+    /** A handler whose down time is {@code downtime} (JOB-2). */
+    IndexHandler handler(IndexSettings settings, dev.joao.skeptic.jobs.Downtime downtime) {
+        return new IndexHandler(
+                settings,
+                new IndexHandler.Ports(
+                        id -> Optional.ofNullable(jobs.get(id)),
+                        git,
+                        indexDb.dataSource(),
+                        ProcessRunners.jdk(),
+                        events,
+                        clock,
+                        downtime));
+    }
+
     /** A running index job of {@code head}, as the queue would hand it over. */
     JobId job(String head) {
         nextJob++;
