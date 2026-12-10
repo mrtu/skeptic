@@ -98,7 +98,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-4 | UX | yes | done | f70fd8b |  |
 | UX-5 | UX | yes | done | 187218f |  |
 | UX-6 | UX |  | done | db67298 |  |
-| UX-7 | UX | yes | in-progress |  |  |
+| UX-7 | UX | yes | done | 139bd64 |  |
 | UX-8 | UX | yes | in-progress |  |  |
 | UX-9 | UX | yes | todo |  |  |
 | UX-10 | UX | yes | todo |  |  |
@@ -156,3 +156,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
   - Coordinator before the UI briefs: register empty `mocks/flow.ts`, `overlay.ts`, `plan.ts`, and give `ReviewUnit.bundle` a schema mirroring the MCP `unit` output plus change kinds per symbol.
 - Decided (user, 2026-12-10): the overlay format and its builder may change to fit Skeptic. A design note `docs/design/overlay-format.md` comes before OVL-2, and OVL-1's name-based join and `sourceHash` majority vote are interim until then.
 - Fixed (2026-12-10): the e2e "flakes" were two gates in two worktrees sharing port 7780 with a reused server (6ad1576), and seven parallel browsers on a loaded machine (45b1a54, the gate runs e2e with CI settings). Still to fix: `SyncCancellationTest.cancelAfterTheScriptExitedWhileAnOrphanHoldsItsOutputStopsWaiting` races `ProcessHandle.of(pid).isEmpty()` against `orElseThrow()` (line 124).
+- UX-7 requests (2026-12-10), for the UX fix round: `Meta` gains `reviewModels`, `reviewEfforts` and `reviewBudgetUsd` so the review dialog offers the allowed choices and the live trace shows the budget, and `GET /api/jobs/{id}/trace` (a step's input and result, 4 KB cap, never thinking) and `/canary` are served, as the UI already calls them and handles their 404.
