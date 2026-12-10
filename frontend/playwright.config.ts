@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 // worktrees run e2e at once under bin/build-slot, and a reused server would be the other worktree's build.
 const port =
   Number(process.env.E2E_PORT) ||
-  7780 + (createHash('sha256').update(process.cwd()).digest().readUInt16BE(0) % 2000)
+  17780 + (createHash('sha256').update(process.cwd()).digest().readUInt16BE(0) % 2000)
 process.env.E2E_PORT = String(port)
 
 export default defineConfig({

@@ -1,6 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
 
+// A security check must pass every run: no retry may hide a violation that happens one run in three (UXa CO-5)
+test.describe.configure({ retries: 0 })
+
 // Violations are collected from the DOM's own securitypolicyviolation event. Playwright has no such page event.
 async function collectViolations(page: Page) {
   await page.addInitScript(() => {

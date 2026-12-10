@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
 
+// A security check must pass every run: no retry may hide a violation that happens one run in three (UXa CO-5)
+test.describe.configure({ retries: 0 })
+
 // UX-6: the production build in both themes, under the CSP of contracts/csp.txt (served by e2e/server.mjs). Each
 // theme is reached twice: through the system setting (System, the default) and through the header's switch with the
 // system set the other way

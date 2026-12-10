@@ -19,6 +19,13 @@ if [ "$#" -eq 0 ]; then
     exit 64
 fi
 
+# A command already inside a slot (bin/check calling a wrapped step, say) runs straight away: waiting for a second
+# slot from inside the first could wait for ever (wave UXa review CO-3)
+if [ -n "${SKEPTIC_BUILD_SLOT_HELD:-}" ]; then
+    exec "$@"
+fi
+export SKEPTIC_BUILD_SLOT_HELD=1
+
 dir="${SKEPTIC_BUILD_SLOT_DIR:-/tmp/skeptic-build-slots}"
 mkdir -p "$dir"
 
