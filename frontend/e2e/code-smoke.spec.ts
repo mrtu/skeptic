@@ -58,7 +58,8 @@ test('open a file, go to definition, find callers and go back on the trail', asy
   const serverErrors = collectServerErrors(page)
   const remote: string[] = []
   page.on('request', (request) => {
-    if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
+    if (!request.url().startsWith(`http://127.0.0.1:${process.env.E2E_PORT}/`))
+      remote.push(request.url())
   })
 
   // Open a file at a line

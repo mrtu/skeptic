@@ -28,7 +28,8 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   const serverErrors = collectServerErrors(page)
   const remote: string[] = []
   page.on('request', (request) => {
-    if (!request.url().startsWith('http://127.0.0.1:7780/')) remote.push(request.url())
+    if (!request.url().startsWith(`http://127.0.0.1:${process.env.E2E_PORT}/`))
+      remote.push(request.url())
   })
 
   const response = await page.goto(`/prs/${PR}`)

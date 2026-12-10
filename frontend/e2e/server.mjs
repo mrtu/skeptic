@@ -73,7 +73,7 @@ const server = createServer((req, res) => {
   }
 })
 
-const PORT = 7780
+const PORT = Number(process.env.E2E_PORT) || 7780
 server.listen(PORT, () => {
   console.log(`Server running at http://127.0.0.1:${PORT}/`)
 })
