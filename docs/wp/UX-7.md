@@ -18,7 +18,7 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/prs/PrsApiTest.java"
   - "frontend/src/styles/legacy.css"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the queue and jobs screens in the new design (UX §1.1 Queue and Jobs, §1.4, §3.2, §4, P1, P4, P6, P7, P8, P10), the review dialog with model, effort and context (R4), the carry-forward action, and the live trace component the PR page reuses. Trace and PR text is untrusted, so it is security-sensitive.

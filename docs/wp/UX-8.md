@@ -26,7 +26,7 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/code/CodeIntelApiTest.java"
   - "frontend/src/styles/legacy.css"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the PR workspace and code screen in the new design (UX §1.1 PR workspace and Code, §1.4-1.7, P2, P5, P7, P8, P9, P10): a one-line header with badges, three resizable panes kept in sync, a lazy repository tree with the PR's files placed in it, and a findings pane that marks what the agent wrote. Review, hint and thread text is untrusted, so it is security-sensitive.
