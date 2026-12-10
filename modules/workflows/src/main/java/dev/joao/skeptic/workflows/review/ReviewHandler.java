@@ -50,6 +50,8 @@ import dev.joao.skeptic.workflows.internal.review.ProgressListener;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles.ExistingReview;
 import dev.joao.skeptic.workflows.internal.review.ReviewRunRepository;
+import dev.joao.skeptic.workflows.since.SinceLastReview;
+import dev.joao.skeptic.workflows.since.SinceLastReviews;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -142,9 +144,26 @@ public final class ReviewHandler implements JobHandler {
     private final PrLocks locks = new PrLocks();
     private final ReviewFileParser parser = ReviewFileParser.create();
 
+    private final Optional<SinceLastReviews> since;
+
+    /** A handler whose re-reviews are not told what changed since the last review: tests that don't need it. */
     public ReviewHandler(ReviewSettings settings, Ports ports) {
+        this(settings, ports, Optional.empty());
+    }
+
+    /**
+     * A handler that tells each re-review what changed since the previous review (UX §3.4) in its addendum.
+     *
+     * @param since reads the commits, files and prior findings since the previous review file's head
+     */
+    public ReviewHandler(ReviewSettings settings, Ports ports, SinceLastReviews since) {
+        this(settings, ports, Optional.of(since));
+    }
+
+    private ReviewHandler(ReviewSettings settings, Ports ports, Optional<SinceLastReviews> since) {
         this.settings = settings;
         this.ports = ports;
+        this.since = since;
         this.runs = new ReviewRunRepository(ports.dataSource(), ports.findingQuery());
         this.sweep = root -> RunLeftovers.sweep(ports.processes(), root);
     }
@@ -625,7 +644,10 @@ public final class ReviewHandler implements JobHandler {
                     token.value(),
                     settings.featureKeys(),
                     new FactsSummaryRenderer().render(facts),
-                    attempt.choice().effort());
+                    attempt.choice().effort(),
+                    // The user's text reaches the agent here only: the prompt stays /code-review <N> (UX §3.5)
+                    attempt.choice().context(),
+                    sinceLastReview(job, pr, previous, attempt));
             RunDirectoryResult built = ports.runDirectories().build(spec, ports.git(), ports.clock());
             if (built instanceof RunDirectoryResult.Invalid invalid) {
                 return failed(
@@ -660,6 +682,42 @@ public final class ReviewHandler implements JobHandler {
                     budget,
                     expectations(skillVersion));
             return runAndReconcile(attempt, token, directory, previous, skillVersion, "review", request);
+        }
+    }
+
+    /**
+     * What changed since the review file the run reads as {@code previous.md} (UX §3.4), for the addendum, with a
+     * {@code since-last-review} event saying how much. Empty on a first review, for a file naming no full head, and
+     * when it can't be read: the review runs without the section rather than not at all.
+     */
+    private Optional<RunSpec.Since> sinceLastReview(
+            JobId job, PrNumber pr, Optional<ExistingReview> previous, Attempt attempt) {
+        if (since.isEmpty() || previous.isEmpty()) {
+            return Optional.empty();
+        }
+        Optional<SinceLastReviews.Previous> reviewed =
+                SinceLastReviews.previous(previous.get().bytes());
+        if (reviewed.isEmpty()) {
+            ports.events().emit(job, "since-last-review", "the previous review file names no full Reviewed at head");
+            return Optional.empty();
+        }
+        try {
+            SinceLastReview changes = since.get().between(pr, reviewed.get(), attempt.head(), attempt.mergeBase());
+            ports.events()
+                    .emit(
+                            job,
+                            "since-last-review",
+                            "from " + changes.from().hex() + " to "
+                                    + changes.to().hex() + ": "
+                                    + changes.commits().size() + " commit(s), "
+                                    + changes.files().size()
+                                    + " file(s), " + changes.findings().size() + " prior finding(s)"
+                                    + (changes.truncated() ? ", cut at the limits" : ""));
+            return Optional.of(changes.toRunSpec());
+        } catch (RuntimeException e) {
+            log.log(System.Logger.Level.WARNING, "Could not read what changed since the last review of " + job, e);
+            ports.events().emit(job, "since-last-review", "could not be read: " + e.getMessage());
+            return Optional.empty();
         }
     }
 

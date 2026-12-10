@@ -86,6 +86,9 @@ class ReviewParamsTest {
                 "{\"effort\":3}",
                 "{\"model\":null}",
                 "{\"efort\":\"low\"}",
+                "{\"context\":42}",
+                "{\"context\":[\"a\"]}",
+                "{\"context\":null}",
                 "{\"effort\":\"low\",\"unrelated\":1}",
                 "[]",
                 "\"high\"",
@@ -107,7 +110,33 @@ class ReviewParamsTest {
     @Test
     void anUnknownKeyIsRefusedAndNamed() {
         assertThat(ReviewParams.parse("{\"efort\":\"low\",\"model\":\"" + MODEL + "\"}", h.settings()))
-                .isEqualTo(new ReviewParams.Parsed.Invalid("unknown review params [efort], expected [effort, model]"));
+                .isEqualTo(new ReviewParams.Parsed.Invalid(
+                        "unknown review params [efort], expected [context, effort, model]"));
+    }
+
+    @Test
+    void theContextIsReadTrimmedAndABlankOneIsNone() {
+        ReviewSettings settings = h.settings();
+        assertThat(ReviewParams.parse("{\"context\":\"  Look at the retry loop.\\n\"}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Valid(
+                        new ReviewParams(MODEL, "high", Optional.of("Look at the retry loop."))));
+        assertThat(ReviewParams.parse("{\"context\":\" \\n\\t \",\"effort\":\"low\"}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Valid(new ReviewParams(MODEL, "low", Optional.empty())));
+        assertThat(ReviewParams.parse("{\"effort\":\"low\"}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Valid(new ReviewParams(MODEL, "low", Optional.empty())));
+    }
+
+    @Test
+    void theContextIsAtMost2000CharactersAfterTrimmingAsTheApiChecks() {
+        ReviewSettings settings = h.settings();
+        String limit = "😀".repeat(2_000);
+        assertThat(ReviewParams.parse("{\"context\":\" " + limit + " \"}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Valid(new ReviewParams(MODEL, "high", Optional.of(limit))));
+        assertThat(ReviewParams.parse("{\"context\":\"" + "x".repeat(2_001) + "\"}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Invalid(
+                        "params.context must be at most 2,000 characters after trimming, it has 2001"));
+        assertThat(ReviewParams.parse("{\"context\":7}", settings))
+                .isEqualTo(new ReviewParams.Parsed.Invalid("params.context must be a string"));
     }
 
     @Test

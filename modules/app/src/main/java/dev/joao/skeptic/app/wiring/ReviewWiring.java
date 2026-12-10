@@ -27,6 +27,7 @@ import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.core.review.RebaseVerdicts;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.jobs.JobEventStream;
@@ -40,6 +41,8 @@ import dev.joao.skeptic.workflows.review.ReviewHandler;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import dev.joao.skeptic.workflows.review.ReviewSettings;
 import dev.joao.skeptic.workflows.review.ReviewSources;
+import dev.joao.skeptic.workflows.since.CommitLog;
+import dev.joao.skeptic.workflows.since.SinceLastReviews;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -189,6 +192,31 @@ public class ReviewWiring {
                 "");
     }
 
+    /**
+     * What changed since a PR's previous review (UX §3.4): read by the review handler for a re-review's addendum and
+     * by {@code GET /api/prs/{n}/since}, whether or not {@code claude} is usable. Commits come from {@code git log} in
+     * the main clone, prior findings' anchors are re-mapped with FIN-2's anchor service.
+     */
+    @Bean
+    SinceLastReviews sinceLastReviews(
+            SkepticProperties skeptic,
+            MainCloneLocation clone,
+            ProcessRunner processes,
+            GitObjects git,
+            DiffSource diffs,
+            LineMapper lines,
+            RebaseVerdicts verdicts,
+            FindingQuery findings) {
+        return new SinceLastReviews(new SinceLastReviews.Ports(
+                skeptic.reviewsDir(),
+                CommitLog.git(processes, clone.path(), System.getenv()),
+                diffs,
+                git,
+                AnchorService.create(git, diffs, lines),
+                verdicts,
+                findings::findings));
+    }
+
     /** No bean ({@code null}) when {@code claude} or the settings schema can't be found. */
     @Bean
     JobHandlers.@Nullable Registration reviewRegistration(
@@ -213,6 +241,7 @@ public class ReviewWiring {
             Clock clock,
             LineMapper lines,
             ExportWiring.ReviewExport reviewExport,
+            SinceLastReviews since,
             @org.springframework.beans.factory.annotation.Value("${server.port:7779}") int port,
             MigratedSchema migrated) {
         if (setup.claude().isEmpty()) {
@@ -269,7 +298,9 @@ public class ReviewWiring {
                         events,
                         processes,
                         dataSource,
-                        clock));
+                        clock),
+                // A re-review is told what changed since the previous review (UX §3.4)
+                since);
         // The runs left RUNNING are marked once the queue exists and before it starts, by reviewStartUp
         log.info("REVIEW jobs registered: claude {}, settings schema {}", claude.executable(), claude.schemaSource());
         // Pending edits are exported first, under the PR writer lock the review holds (DESIGN §7.8 step 2, WF-3)

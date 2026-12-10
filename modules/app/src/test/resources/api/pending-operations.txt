@@ -3,7 +3,6 @@ GET /api/jobs/{id}/canary
 GET /api/jobs/{id}/trace
 GET /api/overlay/proposals
 GET /api/prs/{n}/draft
-GET /api/prs/{n}/since
 GET /api/prs/{n}/units
 PATCH /api/overlay/proposals/{id}/edit
 POST /api/overlay/flow

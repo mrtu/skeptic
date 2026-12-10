@@ -51,6 +51,8 @@ public final class RunDirectoryBuilderImpl implements RunDirectoryBuilder {
             addendumGenerator.generate(
                     spec.enabledFeatureKeys(),
                     spec.factsSummary(),
+                    spec.sinceLastReview(),
+                    spec.userContext(),
                     spec.mergeBase(),
                     gitObjects,
                     clock,
