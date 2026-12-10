@@ -427,6 +427,130 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/prs/{n}/reviews:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [prs]
+      operationId: listPrReviews
+      summary: The PR's review history, newest first
+      description: >
+        Merges Skeptic's REVIEW, EXPORT and CARRY_FORWARD jobs with the review file's Review log, so runs made outside
+        Skeptic appear too (`source: FILE_LOG`). A job and the log entry it wrote are one row. Log text is untrusted
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReviewRun' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/prs/{n}/since:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - name: from
+        in: query
+        description: The previous review's head. Defaults to the head of the last promoted review
+        schema: { $ref: '#/components/schemas/CommitSha' }
+    get:
+      tags: [prs]
+      operationId: getSinceLastReview
+      summary: What changed since the last review (UX §3.4)
+      description: >
+        The commits, files and prior findings between the previous review's head and the latest synced head, the same
+        facts the re-review's addendum gets. 404 when the PR has no previous review, or when `from` is a commit no
+        synced head of the PR pinned. 400 for a malformed `from`
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SinceLastReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/prs/{n}/draft:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [findings]
+      operationId: getReviewDraft
+      summary: The GitHub review the user prepares for the PR (UX §5). Skeptic never posts it
+      description: >
+        The draft for the latest synced head, generated from the promoted review file on the first read: the body
+        from its Summary and Verdict, the event from the verdict, a line comment per open finding at its primary head
+        anchor. With no promoted review, an empty draft. A draft written for an older head is served as it is with
+        `outdated: true` and each comment's anchor state at the latest head, never moved silently. Agent text came
+        from a run over untrusted PR content: render it as sanitised Markdown and run the pre-post check before
+        copying. 409 when the PR has several review files
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewDraft' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    put:
+      tags: [findings]
+      operationId: saveReviewDraft
+      summary: Save the whole draft
+      description: >
+        Takes the whole draft with the `version` it was read at. 409 with code DRAFT_CONFLICT and the current draft in
+        `draft` when the stored version is newer. 400 over the limits (body at most 65,536 characters, at most 200
+        comments of at most 65,536 each, GitHub's own limits), for a path that is not one of the PR's changed files at
+        the draft's head, or a line range outside the file. Control characters other than tab and newline are removed
+        on save. Markdown is stored as given, never rewritten. A body or comment whose text differs from the
+        generated one becomes EDITED, one the user added is HUMAN
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDraft' }
+      responses:
+        '200':
+          description: Saved, with the new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewDraft' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/DraftConflict' }
+
+  /api/prs/{n}/draft/regenerate:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    post:
+      tags: [findings]
+      operationId: regenerateReviewDraft
+      summary: Rebuild the agent's parts of the draft from the current review file
+      description: >
+        Rebuilds every AGENT part (body, event, comments) from the promoted review file and keeps every EDITED and
+        HUMAN part. `changed` names what was rebuilt. 409 DRAFT_CONFLICT with the current draft when `version` is
+        stale
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Regenerated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftRegeneration' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/DraftConflict' }
+
   /api/findings/{key}:
     parameters:
       - name: key
@@ -746,6 +870,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SourceFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/code/{sha}/tree:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - name: path
+        in: query
+        description: The directory to list. The repository root when absent
+        schema: { $ref: '#/components/schemas/RepoPath' }
+    get:
+      tags: [code]
+      operationId: getTree
+      summary: One directory level at a commit, folders first
+      description: >
+        Only commits a synced PR head pinned are read, as for `/file`: any other commit is a 404, and so is a path that
+        is not a directory at the commit. A path that could leave the repository (`..`, absolute, NUL) is a 400. At most
+        2,000 entries, with `truncated`. Symbolic links are listed as LINK and never followed, submodules as SUBMODULE.
+        Names come from the PR's tree, so untrusted
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreeListing' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -1122,6 +1271,18 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    DraftConflict:
+      description: >
+        The draft was saved since it was read (code DRAFT_CONFLICT). `draft` holds the current draft, so the client can
+        show it and offer to reapply its changes
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  draft: { $ref: '#/components/schemas/ReviewDraft' }
     Unavailable:
       description: A dependency is missing, for example no claude executable, or the code index is busy
       headers:
@@ -1202,7 +1363,9 @@ components:
             INDEX_NOT_PINNED (400 from POST /api/jobs) - an INDEX job's head is not a commit a synced PR pinned, nor
             one with an index run.
             INDEX_QUEUE_FULL (409 from POST /api/jobs) - the most INDEX jobs are queued already: try again once some
-            ran
+            ran.
+            DRAFT_CONFLICT (409 from PUT /api/prs/{n}/draft and its regenerate) - the draft was saved since it was
+            read, the problem's `draft` holds the current one
         errors:
           type: array
           items: { type: string }
@@ -1239,6 +1402,14 @@ components:
             Present while the linter's answer is not known yet: it is being probed, or it could not be checked and is
             probed again within a minute. `editsBlocked` then says why edits are off. Ask again meanwhile: the answer
             changes without anything else happening
+        githubUrl:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: >
+            The repository's GitHub URL from `skeptic.git.github-url`, such as `https://github.com/org/repo`, with no
+            trailing slash. Links are built from it, never from PR data (UX §6): `{githubUrl}/commit/{sha}` for a
+            40-hex SHA, `{githubUrl}/pull/{n}` and `{githubUrl}/pull/{n}/files`. Absent until the server serves it
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1262,6 +1433,162 @@ components:
           additionalProperties: { type: integer }
           description: Open findings per severity
         updatedAt: { type: string, format: date-time }
+        review:
+          $ref: '#/components/schemas/ReviewStatus'
+          description: Freshness, verdict and runs of the PR's review (UX §3.2). Absent until the server serves it
+    ReviewStatus:
+      type: object
+      description: >
+        Where the PR's review stands (UX §3.2). `freshness` compares the head of the last promoted review with the
+        latest synced head and the rebase verdict recorded for that pair: `none` with no promoted review, `current` when
+        the heads match, `rebased` when the verdict is REBASE_ONLY, `stale` when it is SUBSTANTIVE, `unknown` when there
+        is no verdict for the pair yet or it is UNREACHABLE. `running` is independent of it: a REVIEW or CARRY_FORWARD
+        job of the PR is queued or running, and `lastRun` is then that job
+      required: [freshness, running, runs, next]
+      properties:
+        freshness: { type: string, enum: [none, current, stale, rebased, unknown] }
+        running: { type: boolean }
+        reviewedHead:
+          $ref: '#/components/schemas/CommitSha'
+          description: Reviewed at head of the last promoted review
+        verdict: { $ref: '#/components/schemas/ReviewVerdict' }
+        runs:
+          type: integer
+          minimum: 0
+          description: Review runs of the PR, the rows `/api/prs/{n}/reviews` lists
+        lastRun: { $ref: '#/components/schemas/ReviewRun' }
+        rebase:
+          $ref: '#/components/schemas/RebaseCheck'
+          description: The verdict for the latest synced head against the reviewed head, when one is recorded
+        next:
+          type: string
+          enum: [REVIEW, RE_REVIEW, CARRY_FORWARD, SYNC, VIEW, NONE]
+          description: >
+            The primary action: REVIEW (freshness `none`), NONE (`current`), CARRY_FORWARD (`rebased`), RE_REVIEW
+            (`stale`), SYNC (`unknown`, then re-review), VIEW while `running`
+    ReviewVerdict:
+      type: object
+      required: [text, kind]
+      properties:
+        text:
+          type: string
+          maxLength: 2000
+          description: The Verdict from the review file metadata as written. Untrusted, render as text
+        kind:
+          type: string
+          enum: [APPROVE, REQUEST_CHANGES, COMMENT, OTHER]
+          description: >
+            `Approve` is APPROVE, `Request changes` or `Changes requested` is REQUEST_CHANGES, `Comment` is COMMENT,
+            anything else OTHER
+    ReviewRun:
+      type: object
+      description: >
+        One review of a PR: a Skeptic job (`source: SKEPTIC`, with the job's fields) or an entry of the review file's
+        Review log that no Skeptic job wrote, such as a manual run (`source: FILE_LOG`). A job and the log entry it
+        wrote are one row
+      required: [kind, source, date]
+      properties:
+        kind: { type: string, enum: [INITIAL, RE_REVIEW, HUMAN_PASS, CARRY_FORWARD] }
+        source: { type: string, enum: [SKEPTIC, FILE_LOG] }
+        date:
+          type: string
+          description: >
+            When the run happened: a date-time for a Skeptic job, the log entry's date (`YYYY-MM-DD`) for FILE_LOG
+        head:
+          type: string
+          pattern: '^[0-9a-f]{7,40}$'
+          description: The head reviewed. Full for a Skeptic job, as the log wrote it for FILE_LOG
+        job: { $ref: '#/components/schemas/Ulid' }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        model: { type: string }
+        effort: { type: string }
+        costUsd: { type: number, minimum: 0 }
+        turns: { type: integer, minimum: 0 }
+        verdict: { $ref: '#/components/schemas/ReviewVerdict' }
+        context:
+          type: string
+          maxLength: 2000
+          description: The REVIEW job's `params.context`, the user's own text. Render as plain text
+        findings:
+          type: object
+          additionalProperties: { type: integer, minimum: 0 }
+          description: Findings per severity the run left open
+    RebaseCheck:
+      type: object
+      description: What `rebase_check.sh` decided for `to` against `from`, as sync recorded it (UX §3.1)
+      required: [from, to, result, recordedAt]
+      properties:
+        from:
+          $ref: '#/components/schemas/CommitSha'
+          description: The reviewed head
+        to:
+          $ref: '#/components/schemas/CommitSha'
+          description: The synced head checked against it
+        result:
+          type: string
+          enum: [REBASE_ONLY, SUBSTANTIVE, UNREACHABLE]
+          description: Exit 0, 1 and 2 of `rebase_check.sh`
+        recordedAt: { type: string, format: date-time }
+    AnchorState:
+      type: string
+      enum: [UNCHANGED, CODE_CHANGED, MOVED, LOST, NO_ANCHOR]
+      description: >
+        Where a finding's primary anchor stands at a newer head (FIN-2's remap): the lines are unchanged, the anchored
+        code changed, the lines moved, they could not be found, or the finding has no anchor
+    SinceLastReview:
+      type: object
+      description: >
+        What changed between the head of the previous review and the latest synced head (UX §3.4). Commit subjects and
+        authors are untrusted, render as text
+      required: [from, to, commits, truncated, files, findings]
+      properties:
+        from:
+          $ref: '#/components/schemas/CommitSha'
+          description: The previous review's head
+        to:
+          $ref: '#/components/schemas/CommitSha'
+          description: The latest synced head
+        rebase: { $ref: '#/components/schemas/RebaseCheck' }
+        commits:
+          type: array
+          maxItems: 50
+          description: Commits in `from..to`, oldest first, at most 50
+          items:
+            type: object
+            required: [sha, subject, author, committedAt]
+            properties:
+              sha: { $ref: '#/components/schemas/CommitSha' }
+              subject: { type: string, maxLength: 200, description: Untrusted }
+              author: { type: string, maxLength: 200, description: Untrusted }
+              committedAt: { type: string, format: date-time }
+        truncated:
+          type: boolean
+          description: True when commits or files were cut at their limits
+        files:
+          type: array
+          maxItems: 200
+          description: Files changed between `from` and `to`, by path, at most 200
+          items:
+            type: object
+            required: [path, change, additions, deletions]
+            properties:
+              path: { $ref: '#/components/schemas/RepoPath' }
+              change: { type: string, enum: [ADDED, MODIFIED, DELETED, RENAMED, COPIED] }
+              additions: { type: integer, minimum: 0 }
+              deletions: { type: integer, minimum: 0 }
+        findings:
+          type: array
+          description: Each finding of the previous review with its anchor state at `to`
+          items:
+            type: object
+            required: [key, severity, title, status, anchorState]
+            properties:
+              key: { $ref: '#/components/schemas/Ulid' }
+              fileId: { $ref: '#/components/schemas/FindingFileId' }
+              severity: { $ref: '#/components/schemas/Severity' }
+              title: { type: string, description: Untrusted }
+              status: { type: string, enum: [DRAFT, OPEN, FIXED, NOT_RELEVANT, VOIDED, REGRESSED] }
+              anchorState: { $ref: '#/components/schemas/AnchorState' }
     PrDetail:
       allOf:
         - $ref: '#/components/schemas/PrSummary'
@@ -1653,11 +1980,82 @@ components:
           type: string
           description: Untrusted Markdown. Rendered only as sanitised Markdown with raw HTML off (DESIGN §11.4)
         state: { type: string, enum: [new, seen, dismissed] }
+    DraftOrigin:
+      type: string
+      enum: [AGENT, HUMAN, EDITED]
+      description: AGENT as generated from the review file, EDITED when the user changed generated text, HUMAN when added by the user
+    ReviewDraft:
+      type: object
+      description: >
+        The GitHub review the user prepares in Skeptic and posts by hand (UX §5, N2). Text is Markdown stored as given:
+        agent text came from a run over untrusted PR content, so render it only as sanitised Markdown and run the
+        pre-post check before copying. On PUT, `outdated`, `generatedFrom` and each comment's `anchorState` are
+        ignored
+      required: [pr, head, version, event, body, bodyOrigin, comments]
+      properties:
+        pr: { type: integer, minimum: 1 }
+        head:
+          $ref: '#/components/schemas/CommitSha'
+          description: The head the draft was written for
+        version:
+          type: integer
+          minimum: 0
+          description: Increases on every save. PUT and regenerate send the version they read
+        event: { type: string, enum: [COMMENT, APPROVE, REQUEST_CHANGES] }
+        body: { type: string, maxLength: 65536 }
+        bodyOrigin: { $ref: '#/components/schemas/DraftOrigin' }
+        comments:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/DraftComment' }
+        generatedFrom:
+          type: object
+          description: The review file the agent's parts were generated from. Absent when nothing was generated
+          required: [sha256, at]
+          properties:
+            sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: Of the review file's bytes }
+            at: { type: string, format: date-time }
+        outdated:
+          type: boolean
+          description: True when the draft was written for an older head than the latest synced one
+    DraftComment:
+      type: object
+      description: A line comment at the draft's head, tied to a finding or free-standing
+      required: [id, path, side, lines, body, origin, posted]
+      properties:
+        id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          description: Stable within the draft. A comment the client adds carries a new ID of its own choosing
+        finding: { $ref: '#/components/schemas/Ulid' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        side: { $ref: '#/components/schemas/Side' }
+        lines: { $ref: '#/components/schemas/LineRange' }
+        body: { type: string, maxLength: 65536 }
+        origin: { $ref: '#/components/schemas/DraftOrigin' }
+        anchorState:
+          $ref: '#/components/schemas/AnchorState'
+          description: Where the comment's lines stand at the latest synced head, served on an outdated draft
+        posted:
+          type: boolean
+          description: Ticked by the user once posted on GitHub. Skeptic never checks
+    DraftRegeneration:
+      type: object
+      required: [draft, changed]
+      properties:
+        draft: { $ref: '#/components/schemas/ReviewDraft' }
+        changed:
+          type: array
+          description: What was rebuilt, `body`, `event` or a comment's ID
+          items: { type: string }
 
     # -------------------------------------------------- jobs
     JobType:
       type: string
-      enum: [SYNC, ANALYSE, REVIEW, EXPORT, VERIFY, ASK, OVERLAY_APPLY, INDEX]
+      enum: [SYNC, ANALYSE, REVIEW, EXPORT, VERIFY, ASK, OVERLAY_APPLY, INDEX, CARRY_FORWARD]
+      description: >
+        CARRY_FORWARD moves a review to a rebase-only head with no AI: a `human pass` log entry, the linter and the
+        byte-checked promotion, then the findings re-mapped to the new head (UX §3.3)
     JobStatus:
       type: string
       enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, NEEDS_ATTENTION, ABORTED, CANCELLED, INTERRUPTED, BUDGET_EXCEEDED]
@@ -1678,6 +2076,11 @@ components:
             PR pinned or one with an index run (400 `INDEX_NOT_PINNED`), with `{"reindex": true}` to index a commit
             again whatever its state. At most 20 INDEX jobs are queued at once (409 `INDEX_QUEUE_FULL`) (wave M3b
             review, N21-4, N21-7).
+            Unknown SYNC params are refused with 400. REVIEW also takes `context`: the user's guidance for this review,
+            a string of at most 2,000 characters after trimming, else 400. It reaches the agent through the addendum,
+            never the prompt, and is part of the params hash, so reviews with different context are not deduplicated.
+            CARRY_FORWARD needs `pr` and takes no params (400 on any): its from and to heads come from the stored
+            rebase verdict.
           additionalProperties: true
     Job:
       type: object
@@ -1704,6 +2107,10 @@ components:
             run beside another index, which only a caller outside the queue can do. Named INDEX_BUSY before the wave
             M3b review, which the code API keeps for a busy read pool). Quotes files and tools, so untrusted
         costUsd: { type: number }
+        model: { type: string, description: The model of an AI job. Absent for other jobs }
+        effort: { type: string, description: The effort of an AI job. Absent for other jobs }
+        turns: { type: integer, minimum: 0, description: Agent turns so far. Absent for non-AI jobs }
+        tokens: { type: integer, minimum: 0, description: Tokens in and out so far. Absent for non-AI jobs }
     JobDetail:
       allOf:
         - $ref: '#/components/schemas/Job'
@@ -1712,13 +2119,9 @@ components:
           properties:
             params: { type: object, additionalProperties: true }
             sessionId: { type: string }
-            model: { type: string }
-            effort: { type: string }
             cliVersion: { type: string }
             skillVersion: { type: string }
             skillSha256: { type: string }
-            tokens: { type: integer }
-            turns: { type: integer }
             permissionDenials:
               type: array
               items:
@@ -1768,8 +2171,64 @@ components:
             live drafts were discarded)
         summary: { type: string }
         traceOffset: { type: integer }
+        detail:
+          $ref: '#/components/schemas/TraceStep'
+          description: >
+            A structured step of the agent's run on `tool-use`, `turn`, `submission`, `usage`, `text` and `result`
+            events (UX §4). `summary` stays for clients that ignore it
+    TraceStep:
+      type: object
+      description: >
+        One step of a running agent, built from the parsed stream. Every string is untrusted (it quotes PR code, paths
+        and comments): the server removes control characters, ANSI escapes and bidi overrides and cuts it at its limit,
+        the client renders text nodes only. Never thinking blocks, environment values or the full init payload.
+        A tool's outcome arrives later as another event with the same `toolUseId`, which updates the step
+      required: [kind]
+      properties:
+        turn: { type: integer, minimum: 0 }
+        kind: { type: string, enum: [TOOL, SUBMISSION, TEXT, USAGE, RESULT] }
+        toolUseId:
+          type: string
+          maxLength: 128
+          description: The stream's `tool_use` id, linking a TOOL or SUBMISSION step to its later outcome
+        tool: { type: string, maxLength: 200 }
+        target:
+          type: string
+          maxLength: 300
+          description: >
+            What the step acted on: a path relative to the run's repository for Read, Edit and Write, the pattern and
+            path for Grep and Glob, the first line of a Bash command (120 characters), the finding ID and title for a
+            submission, the hint kind, the first 200 characters of the assistant's text for TEXT
+        findingId: { type: string, maxLength: 64 }
+        outcome: { type: string, enum: [OK, ERROR, DENIED] }
+        tokensIn: { type: integer, minimum: 0, description: Cumulative }
+        tokensOut: { type: integer, minimum: 0, description: Cumulative }
+        costUsd: { type: number, minimum: 0, description: Cumulative }
+        estimated:
+          type: boolean
+          description: True while `costUsd` is estimated from a price table, false once the result's real cost is known
 
     # -------------------------------------------------- code
+    TreeListing:
+      type: object
+      required: [commit, path, entries, truncated]
+      properties:
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        path:
+          type: string
+          description: The listed directory, empty for the repository root
+        entries:
+          type: array
+          maxItems: 2000
+          description: Folders first, then by name
+          items:
+            type: object
+            required: [name, path, kind]
+            properties:
+              name: { type: string, minLength: 1, description: Untrusted }
+              path: { $ref: '#/components/schemas/RepoPath' }
+              kind: { type: string, enum: [DIR, FILE, LINK, SUBMODULE] }
+        truncated: { type: boolean }
     SourceFile:
       type: object
       required: [commit, path, binary]

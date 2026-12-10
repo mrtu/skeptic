@@ -105,9 +105,9 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
-| UI-5 | M4 |  | todo |  |  |
-| UI-7 | M4 |  | todo |  |  |
-| UI-8 | M4 |  | todo |  |  |
+| UI-5 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-8 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 
 ## M1 exit
 
@@ -133,6 +133,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | 2026-12-09 | FIX-19: `JobQueue` claims `INDEX` last and one at a time, `FAILED: INDEX_BUSY`, `MasterTips` (workflows V010), `export_attempt.staged` and `new_ids` (V9), report payload `skippedUnits` and `run`. FIX-20: `core.code.IndexBusyException`, `TestAnnotations`, `CodeIntel.reading` and `target`, `PathResult` entry kinds and test source, `/api/code/*` 503 `INDEX_BUSY` with `Retry-After`, `SourceFile.index` (`indexed` deprecated), `IndexState.skippedUnits`, `EntryPaths.entryPointKinds`, `testsFrom`, `coverageNotes`, MCP `index_busy`, `skeptic.index.readers` and `read-timeout`, `ProcessRunner.start` honours `stdoutFile` | FIX-19, FIX-20 | core, jobs, workflows, index, graph, mcp, cli, app |
 | 2026-12-09 | FIX-21: `Meta.editsProbing`, `Problem.job` on `REVIEW_RESUMABLE`, `closed-edits?lapsed`, `Finding.closedEdits` capped at 10, PUT `/viewed` may answer 503 `DIFF_UNAVAILABLE`, `NotFound` no longer covers an unindexed commit, `HumanPassGate.state()` | FIX-21 | app, frontend |
 | 2026-12-10 | FIX-22: `IndexState.state` `UNKNOWN` (on `SourceFile.index` when the index is busy, `/file` no longer answers 503), job error `INDEX_RUNNING` (was `INDEX_BUSY` for a second index), `POST /api/jobs` INDEX answers 400 `INDEX_NOT_PINNED` or 409 `INDEX_QUEUE_FULL` with params `{reindex}`, `CodeFacts.compileErrors()`, `GraphLimits.maxTime` (searches end `truncated` after 20 s), `Exporter.recover`, index read pool defaults to `mcp.max-concurrent-calls` + 2, failed index logs kept in `<data>/index-logs` | FIX-22 | core, findings, index, graph, mcp, workflows, app |
+| 2026-12-10 | Additive, the UX round contract (UX §8): `Meta.githubUrl`, `PrSummary.review` (`ReviewStatus`, `ReviewVerdict`, `ReviewRun`, `RebaseCheck`), `GET /api/prs/{n}/reviews`, `GET /api/prs/{n}/since` (`SinceLastReview`, `AnchorState`), `GET /api/code/{sha}/tree` (`TreeListing`), `JobType.CARRY_FORWARD` and the REVIEW `context` and CARRY_FORWARD params on `NewJob`, `Job.model`, `effort`, `turns` and `tokens` (moved up from `JobDetail`, which inherits them), `JobEvent.detail` (`TraceStep`, with a `toolUseId` to link an outcome to its step), `GET|PUT /api/prs/{n}/draft` and `POST /api/prs/{n}/draft/regenerate` (`ReviewDraft`, `DraftComment`, `DraftOrigin`, `DraftRegeneration`, `DraftConflict` 409 with code `DRAFT_CONFLICT`). `core`: `JobType.CARRY_FORWARD` (writes the review file, so it takes the PR writer lock), `core.review` (`RebaseResult`, `RebaseRecord`, the port `RebaseVerdicts`), `InMemoryRebaseVerdicts` and `RebaseVerdictsContract`. Six operations pending. Frontend: empty `mocks/tree.ts`, `drafts.ts`, `rereview.ts`, `mocks/prs.ts` with a PR in each freshness state. UI-5, UI-7 and UI-8 depend on UX-10, WF-5's `plan()` carries `userContext` | coordinator | UX-1 to UX-10, UI-5, UI-7, UI-8, WF-5 |
 | pending G0 | Facts pack (DESIGN §6.7): `core.facts` (`Fact`, `FactsPack`, `FactProvider`) with a fake, MCP tools `facts`, `ci_log`, `history`, `compile_errors`, `tests_for`, `ci_logs` in the sync snapshot | - | ANA-0, MCP-1, MCP-3, AI-2, WF-1 |
 
 ## Open questions

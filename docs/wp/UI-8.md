@@ -1,7 +1,7 @@
 ---
 id: UI-8
 milestone: M4
-depends: [FND-5, UI-3, FIX-23]
+depends: [FND-5, UI-3, FIX-23, UX-10]
 module: frontend
 owns:
   - "frontend/src/features/plan/**"
@@ -13,6 +13,8 @@ status: ready
 ---
 
 **Goal:** the Plan panel of the PR workspace (DESIGN §11.2): review units in risk order with their signals, findings and hints, PR-wide signals, and the hints list, so the user reads the PR in the order the analysis suggests.
+
+**UX round (UX §7):** waits for UX-10, since it shares `frontend/src` and edits `prs.$number.tsx`. Build on the tokens and the `src/ui` primitives, and put the Plan panel in the PR workspace's left pane above the tree.
 
 **Read:** DESIGN §6.5, §6.6, §11.2, §11.4, IMPLEMENTATION §2-5 and §8, `frontend/README.md`, `contracts/openapi.yaml` (`/api/prs/{n}/units`, `Plan`, `ReviewUnit`, `Signal`, `/api/prs/{n}/hints`, `Hint`, `Finding`), `frontend/src/routes/prs.$number.tsx` and `features/diff` (the workspace and its sidebar), `CLAUDE.md`. FIX-23 owns `frontend/src/**` until it merges: start after it.
 

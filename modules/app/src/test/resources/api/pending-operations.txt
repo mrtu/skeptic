@@ -1,10 +1,16 @@
 # Contract operations not served yet. A WP that implements one moves its line to implemented-operations.txt.
+GET /api/code/{sha}/tree
 GET /api/jobs/{id}/canary
 GET /api/jobs/{id}/trace
 GET /api/overlay/proposals
+GET /api/prs/{n}/draft
+GET /api/prs/{n}/reviews
+GET /api/prs/{n}/since
 GET /api/prs/{n}/units
 PATCH /api/overlay/proposals/{id}/edit
 POST /api/overlay/flow
 POST /api/overlay/proposals/{id}/approve
 POST /api/overlay/proposals/{id}/reject
 POST /api/overlay/proposals/{id}/replace
+POST /api/prs/{n}/draft/regenerate
+PUT /api/prs/{n}/draft

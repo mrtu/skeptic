@@ -35,7 +35,7 @@ status: todo
 - Trigger: the `IndexScheduler` hook enqueues analyse when the last of a synced PR's base and head becomes `READY`, and at once after a sync when both already are. Deduplicated per (PR, head).
 - `review_unit` storage (V020) and a stored `PlanSource` (`analyse.StoredPlans`), with the latest plan for an older head still readable.
 - The `facts` stage rebuilds `facts.json` with tier 1 to 4 providers, and adds IDX-2's schema cross-check and the overlay `SurfaceCheck` mismatches as facts.
-- MCP: `plan()` and `unit(id)` from the stored plan for the job's head ("analysis has not run for this head" when absent, never an empty plan), and `overlay(symbol or module)` from `OverlayQuery` at the job's base, trimmed, untrusted text quoted. Outputs validate against `contracts/mcp-tools.json`.
+- MCP: `plan()` and `unit(id)` from the stored plan for the job's head ("analysis has not run for this head" when absent, never an empty plan). `plan()` also carries `userContext`: the REVIEW job's `params.context` (UX §3.5), the user's own text, control and bidi characters removed, absent when the job has none, so the guidance survives a long session. The `plan` output schema has no `additionalProperties: false`, so it validates; ask the coordinator to declare the field in `contracts/mcp-tools.json`. `overlay(symbol or module)` comes from `OverlayQuery` at the job's base, trimmed, untrusted text quoted. Outputs validate against `contracts/mcp-tools.json`.
 - `AnalyseWiring` registers the handler and the `PlanSource` bean.
 
 **Acceptance:**

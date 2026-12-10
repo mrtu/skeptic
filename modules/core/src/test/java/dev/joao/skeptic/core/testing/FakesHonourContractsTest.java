@@ -14,6 +14,7 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessResult;
 import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.core.review.RebaseVerdicts;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
@@ -36,6 +37,14 @@ class FakesHonourContractsTest {
         @Override
         protected PrSnapshots create() {
             return new InMemoryPrSnapshots();
+        }
+    }
+
+    @Nested
+    class InMemoryRebaseVerdictsContract extends RebaseVerdictsContract {
+        @Override
+        protected RebaseVerdicts create() {
+            return new InMemoryRebaseVerdicts();
         }
     }
 

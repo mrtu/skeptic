@@ -21,6 +21,7 @@ Domain types, ports, ULIDs and errors. Test fixtures hold the fakes and contract
 | `core.pr` | `PrSnapshots`, `PrSnapshot`, `PrContext`, `CiCheck`, `ReviewThread`, `ThreadComment` |
 | `core.facts` | `Fact`, `FactKind`, `FactSource`, `FactsPack`, `FactProvider`, `FactContext`, `FactsStore` |
 | `core.job` | `JobEvents`, `JobId`, `JobType`, `JobStatus`, `JobEvent` |
+| `core.review` | `RebaseVerdicts`, `RebaseRecord`, `RebaseResult` (the `rebase_check.sh` verdict per PR head, UX §3.1) |
 
 ## Test fixtures (`testFixtures(project(":core"))`)
 
@@ -35,6 +36,7 @@ Package `dev.joao.skeptic.core.testing`. Each fake passes the same contract suit
 | `SubmissionSink`, `FindingQuery` | `InMemoryFindings` | `SubmissionSinkContract` | findings |
 | `PrSnapshots` | `InMemoryPrSnapshots` | `PrSnapshotsContract` | workflows |
 | `FactsStore` | `InMemoryFactsStore` | `FactsStoreContract` | analyse |
+| `RebaseVerdicts` | `InMemoryRebaseVerdicts` | `RebaseVerdictsContract` | workflows (UX-1) |
 | `OverlayQuery`, `ProposalSink` | `InMemoryOverlay`, `InMemoryProposals` | written by OVL-1 against `fixtures/overlay` | overlay |
 | `PlanSource` | `StubPlanSource` | none | analyse |
 | `JobEvents` | `RecordingJobEvents` | none | jobs |

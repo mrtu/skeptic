@@ -9,7 +9,12 @@ public enum JobType {
     VERIFY(true),
     ASK(true),
     OVERLAY_APPLY(false),
-    INDEX(false);
+    INDEX(false),
+    /**
+     * Moves a review to a rebase-only head with no AI: a {@code human pass} log entry, the linter and the byte-checked
+     * promotion (UX §3.3, DESIGN §7.8 step 3).
+     */
+    CARRY_FORWARD(false);
 
     private final boolean ai;
 
@@ -24,6 +29,6 @@ public enum JobType {
 
     /** Jobs that write the review file and hold the per-PR writer lock. */
     public boolean writesReviewFile() {
-        return this == REVIEW || this == EXPORT;
+        return this == REVIEW || this == EXPORT || this == CARRY_FORWARD;
     }
 }

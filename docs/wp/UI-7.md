@@ -1,7 +1,7 @@
 ---
 id: UI-7
 milestone: M4
-depends: [FND-5, UI-2, FIX-23]
+depends: [FND-5, UI-2, FIX-23, UX-10]
 module: frontend
 owns:
   - "frontend/src/features/overlay/**"
@@ -14,6 +14,8 @@ status: ready
 ---
 
 **Goal:** the Overlay screen (DESIGN §11.1): pending overlay proposals with their validation results, and the user's decisions on them: approve, edit, reject, and replace for a flow whose question already exists.
+
+**UX round (UX §7):** waits for UX-10, since it shares `frontend/src` and `__root.tsx`. Build on the tokens and the `src/ui` primitives.
 
 **Read:** DESIGN §1.5, §10 (what each kind validates, approval, the dirty-tree case), §11.1, §11.4, §14, IMPLEMENTATION §2-5 and §8, `frontend/README.md`, `contracts/openapi.yaml` (`/api/overlay/*`, `Proposal`, `ProposalStatus`, `POST /api/jobs`), `contracts/mcp-tools.json` (the `overlay_*` inputs, which are `Proposal.payload`), `features/review/markdown`, `CLAUDE.md`. FIX-23 owns `frontend/src/**` until it merges: start after it.
 

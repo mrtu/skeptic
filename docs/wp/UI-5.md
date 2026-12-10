@@ -1,7 +1,7 @@
 ---
 id: UI-5
 milestone: M4
-depends: [FND-5, UI-4, FIX-23]
+depends: [FND-5, UI-4, FIX-23, UX-10]
 module: frontend
 owns:
   - "frontend/src/features/flow/**"
@@ -16,6 +16,8 @@ status: ready
 ---
 
 **Goal:** the Flow view (DESIGN §11.2): for a symbol at a PR head, the entry points that reach it, the path down to it, its callees and the call-graph change, laid out left to right with React Flow and ELK, with "Record this path" turning a path into an overlay flow proposal.
+
+**UX round (UX §7):** waits for UX-10, since it shares `frontend/src`. Build on the tokens and the `src/ui` primitives, and put the Flow view in the PR workspace's right-pane tabs.
 
 **Read:** DESIGN §9.4, §9.5, §10 (flow proposals), §11.2 (Flow), §11.4, IMPLEMENTATION §2-5 and §8, `frontend/README.md`, `contracts/openapi.yaml` (`/api/code/{sha}/entry-paths`, `callers`, `callees`, `graph-diff`, `CallSites.crossCutting`, `EntryPaths`, `/api/overlay/flow`, `NewFlow`, `ReviewUnit.bundle`), `frontend/src/features/code` (UI-4's API helpers, trail and not-indexed states to reuse), the GRF-2 brief (cross-cutting answers), `CLAUDE.md`. FIX-23 owns `frontend/src/**` until it merges: start after it.
 

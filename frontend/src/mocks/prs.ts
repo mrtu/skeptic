@@ -1,6 +1,17 @@
 import { http, HttpResponse } from 'msw'
+import type { components } from '../api/schema'
 
-const mockPrs = [
+type PrSummary = components['schemas']['PrSummary']
+type ReviewRun = components['schemas']['ReviewRun']
+
+const OPUS_RUN = { source: 'SKEPTIC', model: 'opus', effort: 'high' } as const
+
+function run(fields: Omit<ReviewRun, 'source'>): ReviewRun {
+  return { ...OPUS_RUN, ...fields }
+}
+
+/** One PR in each freshness state of `ReviewStatus` (UX §3.2), plus a review that is running. */
+const mockPrs: PrSummary[] = [
   {
     number: 18287,
     title: 'Add experiment validation',
@@ -12,6 +23,25 @@ const mockPrs = [
     reviewState: 'reviewed',
     findingCounts: { BLOCKER: 0, WARNING: 2, SUGGESTION: 3, NIT: 1 },
     updatedAt: '2026-12-04T10:00:00Z',
+    review: {
+      freshness: 'current',
+      running: false,
+      reviewedHead: 'a3b79471234567890abcdef1234567890abcdef1',
+      verdict: { text: 'Approve with minor fixes', kind: 'OTHER' },
+      runs: 1,
+      lastRun: run({
+        kind: 'INITIAL',
+        date: '2026-12-04T09:40:00Z',
+        head: 'a3b79471234567890abcdef1234567890abcdef1',
+        job: '01JDJOB1234567890ABCDEFG',
+        status: 'SUCCEEDED',
+        costUsd: 2.45,
+        turns: 31,
+        verdict: { text: 'Approve with minor fixes', kind: 'OTHER' },
+        findings: { WARNING: 2, SUGGESTION: 3, NIT: 1 },
+      }),
+      next: 'NONE',
+    },
   },
   {
     number: 18288,
@@ -23,6 +53,135 @@ const mockPrs = [
     reviewState: 'running',
     findingCounts: {},
     updatedAt: '2026-12-04T11:00:00Z',
+    review: {
+      freshness: 'none',
+      running: true,
+      runs: 1,
+      lastRun: run({
+        kind: 'INITIAL',
+        date: '2026-12-04T11:00:00Z',
+        head: 'b4c89571234567890abcdef1234567890abcdef2',
+        job: '01JEX0RVNG00000000000000R1',
+        status: 'RUNNING',
+        costUsd: 1.2,
+        turns: 12,
+      }),
+      next: 'VIEW',
+    },
+  },
+  {
+    number: 18301,
+    title: 'Save experiments per org',
+    author: 'ana',
+    url: 'https://github.com/netspringio/netspring/pull/18301',
+    state: 'OPEN',
+    head: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+    reviewedHead: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+    reviewState: 'behind',
+    findingCounts: { BLOCKER: 1, WARNING: 3, SUGGESTION: 2 },
+    updatedAt: '2026-12-08T15:00:00Z',
+    review: {
+      freshness: 'stale',
+      running: false,
+      reviewedHead: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+      verdict: { text: 'Request changes', kind: 'REQUEST_CHANGES' },
+      runs: 2,
+      lastRun: run({
+        kind: 'RE_REVIEW',
+        date: '2026-12-08T13:00:00Z',
+        head: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+        job: '01JEX0STA1E000000000000002',
+        status: 'SUCCEEDED',
+        costUsd: 4.1,
+        turns: 44,
+        verdict: { text: 'Request changes', kind: 'REQUEST_CHANGES' },
+        context: 'Check the org scoping in the DAO first.',
+        findings: { BLOCKER: 1, WARNING: 3, SUGGESTION: 2 },
+      }),
+      rebase: {
+        from: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+        to: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+        result: 'SUBSTANTIVE',
+        recordedAt: '2026-12-08T15:00:00Z',
+      },
+      next: 'RE_REVIEW',
+    },
+  },
+  {
+    number: 18302,
+    title: 'Archive flag',
+    author: 'rui',
+    url: 'https://github.com/netspringio/netspring/pull/18302',
+    state: 'OPEN',
+    head: 'd6e1b7a1234567890abcdef1234567890abcdef4',
+    reviewedHead: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+    reviewState: 'behind',
+    findingCounts: { WARNING: 1 },
+    updatedAt: '2026-12-09T09:00:00Z',
+    review: {
+      freshness: 'rebased',
+      running: false,
+      reviewedHead: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+      verdict: { text: 'Approve', kind: 'APPROVE' },
+      runs: 1,
+      lastRun: run({
+        kind: 'INITIAL',
+        date: '2026-12-08T17:00:00Z',
+        head: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+        job: '01JEX0REBA5ED0000000000003',
+        status: 'SUCCEEDED',
+        costUsd: 3.02,
+        turns: 27,
+        verdict: { text: 'Approve', kind: 'APPROVE' },
+        findings: { WARNING: 1 },
+      }),
+      rebase: {
+        from: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+        to: 'd6e1b7a1234567890abcdef1234567890abcdef4',
+        result: 'REBASE_ONLY',
+        recordedAt: '2026-12-09T09:00:00Z',
+      },
+      next: 'CARRY_FORWARD',
+    },
+  },
+  {
+    number: 18303,
+    title: 'Fix tz parsing',
+    author: 'joe',
+    url: 'https://github.com/netspringio/netspring/pull/18303',
+    state: 'OPEN',
+    head: 'e7f2c8b1234567890abcdef1234567890abcdef5',
+    reviewedHead: 'e3f2c8b1234567890abcdef1234567890abcdef5',
+    reviewState: 'behind',
+    findingCounts: { SUGGESTION: 1, NIT: 2 },
+    updatedAt: '2026-12-09T12:00:00Z',
+    review: {
+      freshness: 'unknown',
+      running: false,
+      reviewedHead: 'e3f2c8b1234567890abcdef1234567890abcdef5',
+      verdict: { text: 'Comment', kind: 'COMMENT' },
+      runs: 1,
+      lastRun: {
+        kind: 'INITIAL',
+        source: 'FILE_LOG',
+        date: '2026-12-07',
+        head: 'e3f2c8b',
+        verdict: { text: 'Comment', kind: 'COMMENT' },
+      },
+      next: 'SYNC',
+    },
+  },
+  {
+    number: 18304,
+    title: 'Nightly cleanup',
+    author: 'ana',
+    url: 'https://github.com/netspringio/netspring/pull/18304',
+    state: 'OPEN',
+    head: 'f803d9c1234567890abcdef1234567890abcdef6',
+    reviewState: 'none',
+    findingCounts: {},
+    updatedAt: '2026-12-03T08:00:00Z',
+    review: { freshness: 'none', running: false, runs: 0, next: 'REVIEW' },
   },
 ]
 
