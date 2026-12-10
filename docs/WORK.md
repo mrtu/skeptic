@@ -153,3 +153,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
   - `ReviewUnit` has no findings list: UI-8 matches findings to units by anchor.
   - ANA-3 has 17 signals, not size S. Its interface is `SignalDetector`, since `core.plan.Signal` exists.
   - Coordinator before the UI briefs: register empty `mocks/flow.ts`, `overlay.ts`, `plan.ts`, and give `ReviewUnit.bundle` a schema mirroring the MCP `unit` output plus change kinds per symbol.
+- Decided (user, 2026-12-10): the overlay format and its builder may change to fit Skeptic. A design note `docs/design/overlay-format.md` comes before OVL-2, and OVL-1's name-based join and `sourceHash` majority vote are interim until then.
