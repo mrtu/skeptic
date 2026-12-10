@@ -15,6 +15,7 @@ Local Spring Boot and React app that reviews netspring PRs with the `/code-revie
 ## Commands
 
 - `bin/check` - the merge gate (Gradle check, frontend lint, prettier, ts-lint, tests, OpenAPI lint).
+- `bin/build-slot <cmd>` - wrap every Gradle, yarn and `bin/check` run in it (`bin/build-slot bin/check`, `bin/build-slot ./gradlew :app:check`). At most two builds run machine-wide, others wait for a slot.
 - `CI=true ./gradlew :<module>:check` - one module.
 - `cd frontend && yarn dev:mock` - UI against MSW mocks.
 

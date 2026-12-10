@@ -1,0 +1,61 @@
+#!/bin/bash
+# Runs a build command in one of a few machine-wide build slots, waiting for a free one.
+#
+#   bin/build-slot bin/check
+#   bin/build-slot ./gradlew :app:check
+#   bin/build-slot yarn --cwd frontend test
+#
+# Every agent and the coordinator wrap Gradle, yarn and bin/check in it, so any number of agents may work while at
+# most SKEPTIC_BUILD_SLOTS builds (default 2) run at once (the global rule after the 2026-12-08 out-of-memory reboot).
+# A slot is a directory holding the holder's pid. It is released when the command ends, also on a signal, and a slot
+# whose holder died is taken over. Waiting prints a line every minute.
+set -u
+
+slots="${SKEPTIC_BUILD_SLOTS:-2}"
+dir="${SKEPTIC_BUILD_SLOT_DIR:-/tmp/skeptic-build-slots}"
+mkdir -p "$dir"
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: bin/build-slot <command> [args...]" >&2
+    exit 64
+fi
+
+held=""
+release() {
+    if [ -n "$held" ]; then
+        rm -rf "$held"
+        held=""
+    fi
+}
+trap release EXIT
+trap 'release; exit 130' INT
+trap 'release; exit 143' TERM
+
+waited=0
+while [ -z "$held" ]; do
+    for i in $(seq 1 "$slots"); do
+        slot="$dir/slot-$i"
+        if mkdir "$slot" 2>/dev/null; then
+            echo "$$" > "$slot/pid"
+            held="$slot"
+            break
+        fi
+        pid=$(cat "$slot/pid" 2>/dev/null || true)
+        # A slot just made may not have its pid yet: only a slot with a dead pid is taken over
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            rm -rf "$slot"
+        fi
+    done
+    if [ -z "$held" ]; then
+        if [ $((waited % 60)) -eq 0 ]; then
+            echo "build-slot: waiting for one of $slots build slots (${waited}s)" >&2
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    fi
+done
+
+"$@"
+status=$?
+release
+exit "$status"

@@ -38,3 +38,7 @@ The coordinator reviews, merges with `git merge --ff-only`, updates `docs/WORK.m
 - `fixtures/` - shared test data. `fixtures/<module>/` belongs to that module's WPs.
 - `spikes/` - throwaway spike projects with their reports. Not part of the build.
 - `docs/wp/` - WP briefs, from `TEMPLATE.md`.
+
+## Build slots
+
+The machine runs many agents, and every Gradle build starts a daemon and compiler workers. On 2026-12-08 about ten parallel builds ran it out of memory. `bin/build-slot <cmd>` runs a command in one of two machine-wide slots (`SKEPTIC_BUILD_SLOTS`, default 2, slots under `/tmp/skeptic-build-slots`) and waits for a free one. Wrap every `./gradlew`, `yarn` test or build, and `bin/check` run in it. A slot is released when the command ends, also on Ctrl-C, and a slot whose holder died is taken over.
