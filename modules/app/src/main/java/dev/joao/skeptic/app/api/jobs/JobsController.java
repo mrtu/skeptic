@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
@@ -350,7 +351,7 @@ public class JobsController {
             Optional<String> effort,
             Optional<String> cliVersion,
             Optional<String> skillSha256,
-            OptionalInt tokens,
+            OptionalLong tokens,
             OptionalInt turns,
             List<Stage> stages,
             List<JobJson.Event> recentEvents,
@@ -363,9 +364,6 @@ public class JobsController {
                 List<JobJson.Event> recentEvents,
                 Optional<String> outcome) {
             JobJson summary = JobJson.of(job);
-            OptionalInt tokens = job.tokensIn().isPresent() || job.tokensOut().isPresent()
-                    ? OptionalInt.of(job.tokensIn().orElse(0) + job.tokensOut().orElse(0))
-                    : OptionalInt.empty();
             return new JobDetail(
                     summary.id(),
                     summary.type(),
@@ -381,12 +379,12 @@ public class JobsController {
                     summary.costUsd(),
                     params,
                     job.sessionId(),
-                    job.model(),
-                    job.effort(),
+                    summary.model(),
+                    summary.effort(),
                     job.cliVersion(),
                     job.skillHash(),
-                    tokens,
-                    job.turns(),
+                    summary.tokens(),
+                    summary.turns(),
                     stages,
                     recentEvents,
                     outcome);

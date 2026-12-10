@@ -3,11 +3,15 @@ package dev.joao.skeptic.jobs.internal;
 import dev.joao.skeptic.core.job.JobEvent;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.jobs.JobEventStream;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -19,6 +23,9 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Job events implementation: writes to the database, fans out to listeners once committed, and sets the job id in
@@ -29,6 +36,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * transaction joins it, and listeners hear of the event after that transaction commits.
  */
 public final class JobEventsImpl implements JobEventStream {
+
+    /** The most bytes of JSON a detail takes, as the {@code job_event.detail} check has it. */
+    public static final int MAX_DETAIL_BYTES = 2048;
+
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_LONG_FOR_INTS)
+            .build();
+    private static final TypeReference<LinkedHashMap<String, Object>> DETAIL = new TypeReference<>() {};
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -43,12 +58,20 @@ public final class JobEventsImpl implements JobEventStream {
 
     @Override
     public JobEvent emit(JobId job, String type, String summary, OptionalLong traceOffset) {
+        return emit(job, type, summary, Optional.empty(), traceOffset);
+    }
+
+    @Override
+    public JobEvent emit(
+            JobId job, String type, String summary, Optional<Map<String, Object>> detail, OptionalLong traceOffset) {
+        Optional<Map<String, Object>> checked = detail.map(JobEvent::checkedDetail);
+        Optional<String> json = checked.map(JobEventsImpl::detailJson);
         Instant at = clock.instant();
         boolean[] notifyNow = {false};
         JobEvent event = transactions.execute(status -> {
             jdbc.sql("""
-                            INSERT INTO job_event (job_id, sequence, at, type, summary, trace_offset)
-                            SELECT ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?
+                            INSERT INTO job_event (job_id, sequence, at, type, summary, trace_offset, detail)
+                            SELECT ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?, ?
                             FROM job_event
                             WHERE job_id = ?
                             """)
@@ -57,13 +80,14 @@ public final class JobEventsImpl implements JobEventStream {
                     .param(type)
                     .param(summary)
                     .param(traceOffset.isPresent() ? Long.valueOf(traceOffset.getAsLong()) : null)
+                    .param(json.orElse(null))
                     .param(job.value())
                     .update();
             long sequence = jdbc.sql("SELECT MAX(sequence) FROM job_event WHERE job_id = ?")
                     .param(job.value())
                     .query(Long.class)
                     .single();
-            JobEvent emitted = new JobEvent(job, sequence, at, type, summary, traceOffset);
+            JobEvent emitted = new JobEvent(job, sequence, at, type, summary, traceOffset, checked);
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -98,7 +122,7 @@ public final class JobEventsImpl implements JobEventStream {
     @Override
     public List<JobEvent> after(JobId job, long afterSequence) {
         return jdbc.sql("""
-                        SELECT sequence, at, type, summary, trace_offset
+                        SELECT sequence, at, type, summary, trace_offset, detail
                         FROM job_event
                         WHERE job_id = ? AND sequence > ?
                         ORDER BY sequence
@@ -115,7 +139,7 @@ public final class JobEventsImpl implements JobEventStream {
             return List.of();
         }
         List<JobEvent> newestFirst = jdbc.sql("""
-                        SELECT sequence, at, type, summary, trace_offset
+                        SELECT sequence, at, type, summary, trace_offset, detail
                         FROM job_event
                         WHERE job_id = ?
                         ORDER BY sequence DESC
@@ -137,7 +161,30 @@ public final class JobEventsImpl implements JobEventStream {
                 Instant.parse(rs.getString("at")),
                 rs.getString("type"),
                 rs.getString("summary"),
-                traceOffset);
+                traceOffset,
+                Optional.ofNullable(rs.getString("detail")).flatMap(JobEventsImpl::detail));
+    }
+
+    /** The detail as stored: compact JSON of at most {@link #MAX_DETAIL_BYTES} bytes of UTF-8. */
+    static String detailJson(Map<String, Object> detail) {
+        String json = JSON.writeValueAsString(detail);
+        int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > MAX_DETAIL_BYTES) {
+            throw new IllegalArgumentException(
+                    "an event detail is " + bytes + " bytes of JSON, more than " + MAX_DETAIL_BYTES);
+        }
+        return json;
+    }
+
+    /** A stored detail. One that is not a JSON object of plain values is dropped, the event is kept. */
+    static Optional<Map<String, Object>> detail(String json) {
+        try {
+            Map<String, Object> read = JSON.readValue(json, DETAIL);
+            return Optional.of(JobEvent.checkedDetail(read));
+        } catch (RuntimeException e) {
+            LoggerFactory.getLogger(JobEventsImpl.class).warn("Dropped a stored job event detail: {}", e.getMessage());
+            return Optional.empty();
+        }
     }
 
     @Override

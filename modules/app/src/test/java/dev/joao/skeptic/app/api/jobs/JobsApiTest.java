@@ -9,6 +9,7 @@ import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.jobs.EnqueueRequest;
 import dev.joao.skeptic.jobs.Job;
+import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
@@ -17,9 +18,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.stream.StreamSupport;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import tools.jackson.databind.JsonNode;
@@ -55,6 +62,12 @@ class JobsApiTest {
 
     @Autowired
     SkepticProperties skeptic;
+
+    @Autowired
+    DataSource dataSource;
+
+    @Autowired
+    JobEventStream events;
 
     Api api;
 
@@ -303,6 +316,88 @@ class JobsApiTest {
         assertThat(enqueue.status()).isEqualTo(400);
         assertThat(enqueue.json().get("code").asString()).isEqualTo("NO_HANDLER");
         queue.cancel(review.id());
+    }
+
+    @Test
+    void aiJobsCarryModelEffortTurnsAndTokensAndOtherJobsNone() {
+        Job review = queue.enqueue(
+                new EnqueueRequest(JobType.REVIEW, OptionalInt.of(1601), "c".repeat(40), "{}", JobPriority.USER));
+        String sync = enqueue(1601);
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        jdbc.sql("""
+                        UPDATE job SET model = 'claude-opus-5-5', effort = 'high', turns = 12, tokens_in = 2000000000,
+                            tokens_out = 2000000000 WHERE id = ?
+                        """).param(review.id().value()).update();
+        // A deterministic job never shows them, whatever its row has
+        jdbc.sql("UPDATE job SET model = 'x', effort = 'y', turns = 1, tokens_in = 1 WHERE id = ?")
+                .param(sync)
+                .update();
+        try {
+            for (JsonNode job : List.of(
+                    api.get("/api/jobs/{id}", "/api/jobs/" + review.id()).json(),
+                    one(
+                            api.get("/api/jobs", "/api/jobs?pr=1601").json(),
+                            review.id().value()))) {
+                assertThat(job.get("model").asString()).isEqualTo("claude-opus-5-5");
+                assertThat(job.get("effort").asString()).isEqualTo("high");
+                assertThat(job.get("turns").asInt()).isEqualTo(12);
+                assertThat(job.get("tokens").asLong()).isEqualTo(4_000_000_000L);
+            }
+            for (JsonNode job : List.of(
+                    api.get("/api/jobs/{id}", "/api/jobs/" + sync).json(),
+                    one(api.get("/api/jobs", "/api/jobs?pr=1601").json(), sync))) {
+                assertThat(job.has("model")).isFalse();
+                assertThat(job.has("effort")).isFalse();
+                assertThat(job.has("turns")).isFalse();
+                assertThat(job.has("tokens")).isFalse();
+            }
+
+            // An AI job that hasn't run yet has none of them either
+            jdbc.sql("UPDATE job SET model = NULL, effort = NULL, turns = NULL, tokens_in = NULL, tokens_out = NULL"
+                            + " WHERE id = ?")
+                    .param(review.id().value())
+                    .update();
+            JsonNode fresh =
+                    api.get("/api/jobs/{id}", "/api/jobs/" + review.id()).json();
+            assertThat(fresh.has("model") || fresh.has("turns") || fresh.has("tokens"))
+                    .isFalse();
+        } finally {
+            queue.cancel(review.id());
+            gates.open(1601);
+        }
+    }
+
+    @Test
+    void recentEventsCarryTheirDetail() {
+        String id = enqueue(1602);
+        await("the handler to wait at its gate", () -> types(id).contains("gate-waiting"));
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("turn", 2);
+        step.put("kind", "SUBMISSION");
+        step.put("toolUseId", "toolu_1");
+        step.put("tool", "mcp__skeptic__submit_finding");
+        step.put("target", "1602-B1 <script>alert(1)</script>");
+        step.put("findingId", "1602-B1");
+        events.emit(JobId.of(id), "submission", "mcp__skeptic__submit_finding", Optional.of(step), OptionalLong.of(9));
+
+        JsonNode detail = api.get("/api/jobs/{id}", "/api/jobs/" + id).json();
+        JsonNode last =
+                detail.get("recentEvents").get(detail.get("recentEvents").size() - 1);
+        assertThat(last.get("type").asString()).isEqualTo("submission");
+        assertThat(last.get("traceOffset").asLong()).isEqualTo(9);
+        assertThat(last.get("detail").get("turn").asInt()).isEqualTo(2);
+        assertThat(last.get("detail").get("kind").asString()).isEqualTo("SUBMISSION");
+        // Text as stored, never HTML-escaped: the client renders it as text
+        assertThat(last.get("detail").get("target").asString()).isEqualTo("1602-B1 <script>alert(1)</script>");
+        assertThat(detail.get("recentEvents").get(0).has("detail")).isFalse();
+        gates.open(1602);
+    }
+
+    private static JsonNode one(JsonNode jobs, String id) {
+        return StreamSupport.stream(jobs.spliterator(), false)
+                .filter(j -> j.get("id").asString().equals(id))
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test

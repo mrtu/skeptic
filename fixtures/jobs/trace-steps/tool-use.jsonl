@@ -1,0 +1,6 @@
+{"type":"tool-use","summary":"Bash","detail":{"turn":1,"kind":"TOOL","toolUseId":"toolu_vrtx_01FEoCqPCgG82rC3Acd2XkXj","tool":"Bash","target":"ls"}}
+{"type":"usage","summary":"tokens in 6217, out 16, est. $0.0008","detail":{"turn":1,"kind":"USAGE","tokensIn":6217,"tokensOut":16,"costUsd":7.85075E-4,"estimated":true}}
+{"type":"tool-result","summary":"tool ok","detail":{"turn":1,"kind":"TOOL","toolUseId":"toolu_test_456","outcome":"OK"}}
+{"type":"text","summary":"assistant text","detail":{"turn":2,"kind":"TEXT","target":"[redacted model text]"}}
+{"type":"usage","summary":"tokens in 12547, out 23, est. $0.0016","detail":{"turn":2,"kind":"USAGE","tokensIn":12547,"tokensOut":23,"costUsd":0.001579775,"estimated":true}}
+{"type":"result","summary":"success, 2 turns, $0.0016","detail":{"turn":2,"kind":"RESULT","target":"success","tokensIn":12547,"tokensOut":134,"costUsd":0.001635275,"estimated":false}}

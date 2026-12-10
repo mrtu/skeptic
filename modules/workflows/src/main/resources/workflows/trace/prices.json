@@ -1,0 +1,8 @@
+{
+  "comment": "USD per million tokens for the live trace's cost estimate (UX-4), kept by hand. The same first-party list prices as ai's PriceTable.defaults(), cache writes at the 5-minute rate. A model is matched exactly, else by the longest id it starts with followed by '@', '[' or '-' (a dated or tagged id). An unknown model gets tokens and no estimate. The result event's real cost replaces the estimate.",
+  "models": {
+    "claude-opus-5-5": { "input": 4.00, "output": 20.00, "cacheWrite": 5.00, "cacheRead": 0.20 },
+    "claude-sonnet-5-5": { "input": 2.00, "output": 10.00, "cacheWrite": 2.50, "cacheRead": 0.10 },
+    "claude-haiku-5-5": { "input": 0.10, "output": 0.50, "cacheWrite": 0.125, "cacheRead": 0.01 }
+  }
+}

@@ -1,0 +1,6 @@
+{"type":"tool-use","summary":"mcp__skeptic__github_pr","detail":{"turn":1,"kind":"TOOL","toolUseId":"toolu_test_456","tool":"mcp__skeptic__github_pr"}}
+{"type":"usage","summary":"tokens in 14381, out 25, est. $0.0018","detail":{"turn":1,"kind":"USAGE","tokensIn":14381,"tokensOut":25,"costUsd":0.001810075,"estimated":true}}
+{"type":"tool-result","summary":"mcp__skeptic__github_pr ok","detail":{"turn":1,"kind":"TOOL","toolUseId":"toolu_test_456","tool":"mcp__skeptic__github_pr","outcome":"OK"}}
+{"type":"text","summary":"assistant text","detail":{"turn":2,"kind":"TEXT","target":"[redacted model text]"}}
+{"type":"usage","summary":"tokens in 28950, out 31, est. $0.0036","detail":{"turn":2,"kind":"USAGE","tokensIn":28950,"tokensOut":31,"costUsd":0.00363415,"estimated":true}}
+{"type":"result","summary":"success, 2 turns, $0.0036","detail":{"turn":2,"kind":"RESULT","target":"success","tokensIn":28950,"tokensOut":42,"costUsd":0.00363965,"estimated":false}}
