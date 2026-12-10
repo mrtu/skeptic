@@ -343,6 +343,8 @@ CLOUD_ML_REGION=global
 
 A REVIEW posted without a head is pinned to the latest synced head when it starts, a CARRY_FORWARD when it is posted. `GET /api/jobs/{id}` gives whole-run counts (`runCounts`) and permission denials for AI jobs.
 
+**Sleep and network loss (JOB-2):** Skeptic never keeps the Mac awake. It detects sleep by comparing the monotonic clock with the wall clock, records each sleep, and counts run time without it. Timeouts count run time only. A `claude` call lost to sleep or the network ends the job `INTERRUPTED` with `PAUSED_BY_SLEEP` or `NETWORK_LOST`, resumable and charged once. AI jobs the user started in the running app resume by themselves once the Mac has been awake a minute with the network up, at most three times. Scheduled tasks run once after a real wake, never in a DarkWake.
+
 ### 5.2 States
 
 ```
