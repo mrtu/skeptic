@@ -19,8 +19,9 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/WorkflowsWiring*.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/jobs/CarryForward*.java"
   - "fixtures/workflows/carry/**"
+  - "modules/app/src/test/resources/api/*.txt"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the rebase half of re-reviews (UX §3.1-3.3, DESIGN §7.8 step 3): store the verdict of the `rebase_check.sh` run that sync already records, and a `CARRY_FORWARD` job that moves a review to a rebase-only head with no AI, through a `human pass` log entry, the linter and the byte-checked promotion. Also the 400 check for the REVIEW `context` param. It writes the user's review files, so it is security-sensitive.

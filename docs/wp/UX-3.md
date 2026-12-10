@@ -22,8 +22,9 @@ owns:
   - "modules/core/src/testFixtures/java/dev/joao/skeptic/core/testing/InMemoryGit.java"
   - "modules/core/src/testFixtures/java/dev/joao/skeptic/core/testing/GitContract.java"
   - "fixtures/app/review-status/**"
+  - "modules/app/src/test/resources/api/*.txt"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the data behind the queue's and the PR page's review status (UX §1.1, §1.4, §3.2, §6, P1, P5, P8, P10): freshness, verdict, runs and the last run on every PR, a review history per PR, a lazy repository tree at a pinned commit, and the GitHub base URL in `/api/meta`. The tree endpoint takes a path from the browser, so it is security-sensitive.
