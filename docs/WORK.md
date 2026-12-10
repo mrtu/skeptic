@@ -100,6 +100,14 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-29 | UX | yes | done | deef9ab | Fable UXb app and workflows: unclosed fences (F25-1), drafts after edits (F25-2), run counts and denials in JobDetail, grouped finding counts, lastRun, carry date, bounded commit records, status never offering a refused action |
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
 | JOB-2 | UX |  | in-progress |  | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
+| THR-1 | THR |  | todo |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
+| THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
+| THR-3 | THR | yes | todo |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
+| THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
+| THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
+| THR-6 | THR | yes | todo |  | Frontend: finding detail, thread, composer, proposal cards |
+| THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
+| THR-8 | THR | yes | todo |  | Whole-file restore from export backups (if wanted) |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | done | 87d9934 |  |
 | UX-3 | UX | yes | done | fa1f755 |  |
