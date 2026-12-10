@@ -23,7 +23,7 @@ owns:
   - "modules/app/src/test/resources/api/*.txt"
   - "contracts/openapi.yaml"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** jobs that run when the Mac is available and account for its down times. The user's laptop sleeps and loses network, and every agent, build and job pauses then (`docs/WORK.md`, the 2026-12-10 notes: the "61-minute" index jobs were sleep). User decision: Skeptic never keeps the Mac awake (no power assertion, no `caffeinate`). It detects sleep, wake and network loss and behaves well across them.
