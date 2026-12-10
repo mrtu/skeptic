@@ -24,6 +24,7 @@ owns:
   - "frontend/e2e/csp.test.ts"
   - "modules/app/src/main/java/dev/joao/skeptic/app/api/code/CodeIntelController.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/code/CodeIntelApiTest.java"
+  - "frontend/src/styles/legacy.css"
 sec: true
 status: todo
 ---
@@ -35,6 +36,7 @@ status: todo
 **Consumes (do not edit):** `src/ui`, `src/styles`, `src/monaco`, the contract and generated types, `features/flags`, `features/jobs` (UX-7 runs in parallel and owns it).
 
 **Deliver:**
+- **From UX-6:** build every screen from `src/ui` (`Icon`, `Tooltip`, `Button`, `IconButton`, `Badge`, `FreshnessBadge`, `VerdictBadge`, `JobStatusBadge`, `SeverityBadge`, `CountChips`, `SkepticMark`, `HumanMark`, `OriginMark`, `Sha`, `ExternalLink`, `RelativeTime`, `Dialog`, `Tabs`, `Kbd`, `EmptyState`, `useShortcut`), with no inline colours. For the PR workspace and code screen, and the shortcuts `n`, `p`, `v`, `[`, `]` on the PR page: replace the inline styles and delete the matching rules from `styles/legacy.css` (UX-7 and UX-8 each remove only their own screens' rules: whoever merges second resolves the file).
 - **From FIX-23:** `CodeIntelController.entryPaths` stops repeating the coverage notes at the end of `emptyReasons` (they are in `coverageNotes`). The PR body renders through `SafeMarkdown html="drop"`, not plain text.
 - **Workspace state** (`features/workspace`): `file`, `line`, `finding` and `tab` in the route's search params (TanStack Router validated search), so back, forward and links work. Pane widths per browser in `localStorage` (wrapped).
 - **Layout:** the header line of UX §1.1 (title, author, base and head branches, head `Sha`, freshness and verdict badges, findings chips, cost, an actions slot that UX-9 and UX-10 fill), and three panes with drag handles in the given ranges, `[` and `]` to collapse.
