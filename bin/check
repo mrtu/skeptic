@@ -26,7 +26,7 @@ if [[ -f frontend/package.json ]]; then
         yarn --silent prettier
         yarn --silent ts-lint
         yarn --silent test
-        if grep -q '"e2e"' package.json; then yarn --silent e2e; fi
+        if grep -q '"e2e"' package.json; then CI=true yarn --silent e2e; fi
         if grep -q '"lint:openapi"' package.json; then yarn --silent lint:openapi; fi
         if grep -q '"check-csp"' package.json; then yarn --silent check-csp; fi
     )
