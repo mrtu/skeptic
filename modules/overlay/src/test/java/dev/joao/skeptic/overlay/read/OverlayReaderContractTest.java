@@ -38,4 +38,9 @@ class OverlayReaderContractTest extends OverlayQueryContract {
     protected CommitSha changedCommit() {
         return fixture.changed();
     }
+
+    @Override
+    protected CommitSha unindexedCommit() {
+        return fixture.other();
+    }
 }

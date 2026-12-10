@@ -3,6 +3,8 @@ package dev.joao.skeptic.overlay.internal.read;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.Entry;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.FindingData;
+import dev.joao.skeptic.overlay.read.OverlayFinding;
 import dev.joao.skeptic.overlay.read.OverlayStatus.LoadError;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,6 +22,8 @@ import java.util.Optional;
  * @param reloadError the last reload that failed as a whole, after which this state was kept
  * @param loadedAt when the modules were loaded, absent when nothing ever loaded
  * @param entriesByKey entries by {@link OverlaySymbolName#key()}, in module then file order
+ * @param openFindingsByKey open findings naming a symbol, by the key of that symbol's name, in module then file order,
+ *     so joining them to an entry looks at the findings of its name only
  */
 public record Snapshot(
         List<ModuleData> modules,
@@ -29,13 +33,15 @@ public record Snapshot(
         Optional<LoadError> reloadError,
         Optional<Instant> loadedAt,
         CommitInfo commit,
-        Map<String, List<Located>> entriesByKey) {
+        Map<String, List<Located>> entriesByKey,
+        Map<String, List<LocatedFinding>> openFindingsByKey) {
     public Snapshot {
         modules = List.copyOf(modules);
         stamps = Map.copyOf(stamps);
         cache = Map.copyOf(cache);
         errors = List.copyOf(errors);
         entriesByKey = Map.copyOf(entriesByKey);
+        openFindingsByKey = Map.copyOf(openFindingsByKey);
     }
 
     /** A file's parse result, the problems found parsing it, and the stamp it was read at. */
@@ -47,6 +53,9 @@ public record Snapshot(
 
     /** An overlay entry with its module. */
     public record Located(ModuleData module, Entry entry) {}
+
+    /** An open finding with its module and the parsed name of the symbol it names. */
+    public record LocatedFinding(ModuleData module, FindingData finding, OverlaySymbolName name) {}
 
     /**
      * The overlay commit, each module's own commit, and the modules that disagree with the overlay commit.
@@ -85,7 +94,21 @@ public record Snapshot(
             }
         }
         byKey.replaceAll((k, v) -> List.copyOf(v));
-        return new Snapshot(modules, stamps, cache, errors, Optional.empty(), Optional.of(loadedAt), commit, byKey);
+        Map<String, List<LocatedFinding>> findingsByKey = new LinkedHashMap<>();
+        for (ModuleData m : modules) {
+            for (FindingData f : m.findings()) {
+                if (OverlayFinding.isOpen(f.status())) {
+                    f.symbol()
+                            .flatMap(OverlaySymbolName::parse)
+                            .ifPresent(n -> findingsByKey
+                                    .computeIfAbsent(n.key(), k -> new ArrayList<>())
+                                    .add(new LocatedFinding(m, f, n)));
+                }
+            }
+        }
+        findingsByKey.replaceAll((k, v) -> List.copyOf(v));
+        return new Snapshot(
+                modules, stamps, cache, errors, Optional.empty(), Optional.of(loadedAt), commit, byKey, findingsByKey);
     }
 
     /** Nothing loaded, with the reason. */
@@ -98,16 +121,27 @@ public record Snapshot(
                 Optional.of(error),
                 Optional.empty(),
                 CommitInfo.NONE,
+                Map.of(),
                 Map.of());
     }
 
     /** The same modules after a reload that failed, with new stamps so it is not retried until a file changes. */
     public Snapshot failedReload(Map<String, SafeFiles.Stamp> newStamps, LoadError error) {
-        return new Snapshot(modules, newStamps, cache, errors, Optional.of(error), loadedAt, commit, entriesByKey);
+        return new Snapshot(
+                modules,
+                newStamps,
+                cache,
+                errors,
+                Optional.of(error),
+                loadedAt,
+                commit,
+                entriesByKey,
+                openFindingsByKey);
     }
 
     public Snapshot withCommit(CommitInfo info) {
-        return new Snapshot(modules, stamps, cache, errors, reloadError, loadedAt, info, entriesByKey);
+        return new Snapshot(
+                modules, stamps, cache, errors, reloadError, loadedAt, info, entriesByKey, openFindingsByKey);
     }
 
     public Optional<ModuleData> module(String name) {
@@ -131,5 +165,10 @@ public record Snapshot(
 
     public List<Located> entries(String key) {
         return entriesByKey.getOrDefault(key, List.of());
+    }
+
+    /** The open findings naming a symbol of this key, in any module. */
+    public List<LocatedFinding> openFindings(String key) {
+        return openFindingsByKey.getOrDefault(key, List.of());
     }
 }

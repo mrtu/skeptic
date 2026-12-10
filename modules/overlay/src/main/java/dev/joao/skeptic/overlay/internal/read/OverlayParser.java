@@ -233,19 +233,22 @@ public final class OverlayParser {
         JsonNode root = readTree(JSON, json, "JSON");
         JsonNode symbols = root.isArray() ? root : object(root).path("symbols");
         Capped<Entry> out = new Capped<>();
+        Budget flags = new Budget();
         if (symbols.isObject()) {
             for (Map.Entry<String, JsonNode> e : symbols.properties()) {
-                out.offer(entry(e.getValue(), Optional.of(e.getKey())));
+                out.offer(entry(e.getValue(), Optional.of(e.getKey()), flags));
             }
         } else {
             for (JsonNode s : symbols) {
-                out.offer(entry(s, Optional.empty()));
+                out.offer(entry(s, Optional.empty(), flags));
             }
         }
-        return out.finish(problems, "symbol entries", "without a usable symbol");
+        List<Entry> entries = out.finish(problems, "symbol entries", "without a usable symbol");
+        flags.finish(problems, "flags");
+        return entries;
     }
 
-    private Optional<Entry> entry(JsonNode node, Optional<String> key) {
+    private Optional<Entry> entry(JsonNode node, Optional<String> key, Budget budget) {
         if (!node.isObject()) {
             return Optional.empty();
         }
@@ -257,10 +260,9 @@ public final class OverlayParser {
         }
         List<FlagData> flags = new ArrayList<>();
         for (JsonNode f : node.path("flags")) {
-            if (flags.size() >= maxEntries) {
-                break;
+            if (budget.take()) {
+                flag(f).ifPresent(flags::add);
             }
-            flag(f).ifPresent(flags::add);
         }
         return Optional.of(new Entry(
                 raw.get(),
@@ -295,13 +297,16 @@ public final class OverlayParser {
         JsonNode root = readTree(JSON, json, "JSON");
         JsonNode findings = root.isArray() ? root : object(root).path("findings");
         Capped<FindingData> out = new Capped<>();
+        Budget evidence = new Budget();
         for (JsonNode f : findings) {
-            out.offer(finding(f));
+            out.offer(finding(f, evidence));
         }
-        return out.finish(problems, "findings", "without an id or summary");
+        List<FindingData> list = out.finish(problems, "findings", "without an id or summary");
+        evidence.finish(problems, "evidence locations");
+        return list;
     }
 
-    private Optional<FindingData> finding(JsonNode node) {
+    private Optional<FindingData> finding(JsonNode node, Budget budget) {
         Optional<String> id = line(node, 200, "id", "findingId");
         Optional<String> summary = note(node, "summary", "title", "description");
         if (!node.isObject() || id.isEmpty() || summary.isEmpty()) {
@@ -309,8 +314,8 @@ public final class OverlayParser {
         }
         List<OverlayEvidence> evidence = new ArrayList<>();
         for (JsonNode e : node.path("evidence")) {
-            if (evidence.size() >= maxEntries) {
-                break;
+            if (!budget.take()) {
+                continue;
             }
             if (e.isString()) {
                 // Cut first: the search must never see an unbounded string
@@ -319,8 +324,9 @@ public final class OverlayParser {
                 evidenceOf(e).ifPresent(evidence::add);
             }
         }
-        if (evidence.isEmpty()) {
-            evidenceOf(node).ifPresent(evidence::add);
+        Optional<OverlayEvidence> own = evidence.isEmpty() ? evidenceOf(node) : Optional.empty();
+        if (own.isPresent() && budget.take()) {
+            evidence.add(own.get());
         }
         return Optional.of(new FindingData(
                 id.get(),
@@ -529,6 +535,30 @@ public final class OverlayParser {
 
     private static boolean isAsciiDigit(char c) {
         return c >= '0' && c <= '9';
+    }
+
+    /**
+     * Items of one kind nested in a file's entries (flags, evidence), bound per file as the entries are: past the
+     * bound they are counted, not parsed, and the count is reported once.
+     */
+    private final class Budget {
+        private int taken;
+        private int over;
+
+        boolean take() {
+            if (taken < maxEntries) {
+                taken++;
+                return true;
+            }
+            over++;
+            return false;
+        }
+
+        void finish(Consumer<String> problems, String what) {
+            if (over > 0) {
+                problems.accept(over + " " + what + " past the limit of " + maxEntries + " are ignored");
+            }
+        }
     }
 
     /** Collects items up to the entry limit, counting what was dropped and what was past the limit. */

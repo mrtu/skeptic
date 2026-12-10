@@ -17,7 +17,6 @@ import dev.joao.skeptic.core.testing.InMemoryGit;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -69,10 +68,18 @@ final class Scenario {
     }
 
     ChangeSet analyse() {
-        return new ChangeAnalyser().analyse(scope(), diff(), facts, git);
+        return analyse(diff());
     }
 
-    /** Writes one side's symbols. The enclosing symbol is the smallest one already written around the new one. */
+    /** The analysis of a diff built by hand, for sizes the fake's quadratic diff can't take. */
+    ChangeSet analyse(PrDiff diff) {
+        return new ChangeAnalyser().analyse(scope(), diff, facts, git);
+    }
+
+    /**
+     * Writes one side's symbols. The enclosing symbol is the smallest one already written around the new one that
+     * can hold it: a type, or for a lambda or anonymous class any declaration.
+     */
     final class Side {
         private final CommitSha commit;
         private final List<SymbolFact> written = new ArrayList<>();
@@ -115,11 +122,18 @@ final class Scenario {
 
         private Side add(SymbolKind kind, String id, int start, int end, String signature, String... annotations) {
             SymbolId sid = SymbolId.of(id);
+            boolean anonymous = kind == SymbolKind.LAMBDA || kind == SymbolKind.ANONYMOUS_CLASS;
+            // As the index writes it: a named member or type sits in a type, never in a sibling sharing its line.
+            // Of candidates as short, the one written last is the innermost
             Optional<SymbolId> enclosing = written.stream()
                     .filter(s -> s.location().path().value().equals(path)
                             && s.location().lines().contains(start)
-                            && s.location().lines().contains(end))
-                    .min(Comparator.comparingInt(s -> s.location().lines().length()))
+                            && s.location().lines().contains(end)
+                            && (anonymous || s.kind().isType()))
+                    .reduce((a, b) -> b.location().lines().length()
+                                    <= a.location().lines().length()
+                            ? b
+                            : a)
                     .map(SymbolFact::id);
             Set<String> modifiers = new LinkedHashSet<>();
             for (String token : signature.split(" ")) {

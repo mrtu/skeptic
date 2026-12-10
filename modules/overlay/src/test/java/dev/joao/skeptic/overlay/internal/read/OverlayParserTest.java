@@ -158,6 +158,30 @@ class OverlayParserTest {
     }
 
     @Test
+    void flagsAreBoundPerFileAndTheCutIsReported() {
+        OverlayParser small = new OverlayParser(2, 50);
+        List<Entry> entries = small.index(bytes("""
+                        {"symbols": [{"symbol": "a.B", "flags": ["one", "two"]},
+                                     {"symbol": "a.C", "flags": ["three", "four"]}]}
+                        """), problems::add);
+
+        assertThat(entries).extracting(e -> e.flags().size()).containsExactly(2, 0);
+        assertThat(problems).containsExactly("2 flags past the limit of 2 are ignored");
+    }
+
+    @Test
+    void evidenceIsBoundPerFileAndTheCutIsReported() {
+        OverlayParser small = new OverlayParser(2, 50);
+        List<FindingData> findings = small.findings(bytes("""
+                        {"findings": [{"id": "F1", "summary": "S", "evidence": ["a/B.java:1", "a/B.java:2"]},
+                                      {"id": "F2", "summary": "T", "evidence": ["a/B.java:3"]}]}
+                        """), problems::add);
+
+        assertThat(findings).extracting(f -> f.evidence().size()).containsExactly(2, 0);
+        assertThat(problems).containsExactly("1 evidence locations past the limit of 2 are ignored");
+    }
+
+    @Test
     void indexThatIsNotAnObjectOrListIsMalformed() {
         assertThatThrownBy(() -> parser.index(bytes("\"text\""), problems::add))
                 .isInstanceOf(OverlayParser.MalformedFileException.class)

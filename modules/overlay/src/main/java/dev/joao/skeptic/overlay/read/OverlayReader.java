@@ -23,8 +23,11 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
@@ -181,6 +184,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     @Override
     public List<OverlayNote> forSymbol(SymbolId symbol, CommitSha viewed) {
         Set<OverlayNote> notes = new LinkedHashSet<>();
+        // Entries of one module, name and file give the same finding notes: each such set is added once
+        Set<List<Object>> findingsAdded = new HashSet<>();
         for (SymbolOverlay o : symbol(symbol, viewed)) {
             Optional<SymbolId> id = Optional.of(symbol);
             // A join by name only is a guess, and the note says so (OVL1-11)
@@ -194,8 +199,10 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
             for (OverlayFlag f : o.flags()) {
                 notes.add(flagNote(o.module(), id, f, o.file(), byName));
             }
-            for (OverlayFinding f : o.findings()) {
-                notes.add(findingNote(f, id, o.file(), byName));
+            if (findingsAdded.add(List.of(o.module(), o.overlaySymbol(), o.file(), byName))) {
+                for (OverlayFinding f : o.findings()) {
+                    notes.add(findingNote(f, id, o.file(), byName));
+                }
             }
         }
         return List.copyOf(notes);
@@ -248,16 +255,20 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         Snapshot s = current();
         Optional<OverlaySymbolName> asked = OverlaySymbolName.parse(symbol.value());
         List<SymbolOverlay> out = new ArrayList<>();
+        // The findings depend on the module and the entry's name only, so entries of one name share them
+        Map<List<Object>, List<OverlayFinding>> findingsOf = new HashMap<>();
         for (SymbolJoin.Match m : join.matches(s, symbol, viewed)) {
             Entry e = m.entry();
             String module = m.module().decl().name();
             Optional<CommitSha> commit = s.commit().of(module);
             List<OverlayFlag> flags =
                     e.flags().stream().map(f -> flag(commit, e, f, viewed)).toList();
-            List<OverlayFinding> findings = m.module().findings().stream()
-                    .filter(f -> OverlayFinding.isOpen(f.status()) && sameSymbol(f, e, asked))
-                    .map(f -> finding(commit, module, f, viewed))
-                    .toList();
+            List<OverlayFinding> findings = findingsOf.computeIfAbsent(
+                    List.of(module, e.name()),
+                    k -> List.copyOf(s.openFindings(e.name().key()).stream()
+                            .filter(f -> f.module().decl().name().equals(module) && sameSymbol(f.name(), e, asked))
+                            .map(f -> finding(commit, module, f.finding(), viewed))
+                            .toList()));
             out.add(new SymbolOverlay(
                     module,
                     e.raw(),
@@ -355,13 +366,10 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
      * Whether a finding is on the entry's symbol and, when it names parameters, on the overload asked for: an entry
      * without parameters joins every overload, a finding written for one does not.
      */
-    private static boolean sameSymbol(FindingData f, Entry e, Optional<OverlaySymbolName> asked) {
-        return f.symbol()
-                .flatMap(OverlaySymbolName::parse)
-                .filter(n -> n.key().equals(e.name().key())
-                        && n.sameParams(e.name())
-                        && asked.map(n::sameParams).orElse(true))
-                .isPresent();
+    private static boolean sameSymbol(OverlaySymbolName finding, Entry e, Optional<OverlaySymbolName> asked) {
+        return finding.key().equals(e.name().key())
+                && finding.sameParams(e.name())
+                && asked.map(finding::sameParams).orElse(true);
     }
 
     private static Optional<SymbolId> symbolId(String raw) {

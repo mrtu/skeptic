@@ -62,7 +62,8 @@ class FileSymbolsTest {
                 fact(SymbolKind.CLASS, "a.A", 1, 1, Optional.empty()),
                 fact(SymbolKind.METHOD, "a.A#m()", 1, 1, Optional.of("a.A"))));
 
-        assertThat(file.ownersAt(1)).extracting(s -> s.id().value()).containsExactly("a.A#m()");
+        // The method first, as the innermost. The class opens on the line, so it owns it too (F26-4)
+        assertThat(file.ownersAt(1)).extracting(s -> s.id().value()).containsExactly("a.A#m()", "a.A");
         assertThat(file.memberNames(file.topLevel().getFirst())).containsExactly("m()");
     }
 }

@@ -29,9 +29,9 @@ Changes, impact, signals, risk and plan.
 
 ### Mapping hunks to symbols
 
-- Each removed line maps to the innermost declaration around it at the merge-base, and each added line to the one at the head: the shortest, then the deepest. Every declaration tied for innermost is touched, such as enum constants or record components on one line.
+- Each removed line maps to the innermost declaration around it at the merge-base, and each added line to the one at the head: the shortest, then the deepest. Every declaration tied for innermost is touched, such as enum constants or record components on one line. A declaration around them that opens on the line is touched too, so a record made `public` on the line of its components shows.
 - A lambda or anonymous class rolls up to the nearest named member outside it, as the graph diff does. Lambdas and anonymous classes are never listed.
-- A line outside every method belongs to the type or field around it. A line of code outside every declaration (package, imports) touches the file's top-level types at that side, and a type touched so with nothing else changed is `BODY`, since what its names mean may have changed. A blank or comment line there touches nothing.
+- A line outside every method belongs to the type or field around it. A line of code outside every declaration (package, imports) touches the file's top-level types at that side, and a type touched so with nothing else changed is `BODY`, since what its names mean may have changed. A blank or comment line there touches nothing, judged over the whole file, so a line inside a block comment (a licence header) is a comment line. When the file is over 4 MiB, by the line's own text.
 - A renamed file's top-level types count as touched at both sides, and a copied file's at the head, so a move with no changed line still shows.
 
 ### Pairing and kinds
@@ -48,14 +48,18 @@ Touched symbols are paired in this order:
 2. **`SIGNATURE`:** a removed and an added member of the same type and name, touched by the same hunk. A changed parameter list changes the id (DESIGN §9.3), so a parameter type change is one change with both ids.
 3. **`RENAMED`:** a removed and an added method of the same type and parameters, with another name and an equal normalised body.
 4. **`MOVED`, types:** a removed and an added type of the same kind and simple name elsewhere, in the file git paired as a rename, or with an equal own body, or with the same member names.
-5. **`MOVED`, members:** a removed and an added member with the same name and parameters under another type, with an equal normalised body. A constructor moves only with its type.
+5. **`MOVED`, members:**
+   - Of a type paired in 4: the member of the same id under the type's new name, whatever its body, so an abstract method, a field without an initialiser or a constructor moves with its type.
+   - Otherwise: a removed and an added member with the same name and parameters under another type, with an equal normalised body. A constructor moves only with its type.
 6. What is left is `ADDED` or `REMOVED`.
 
 An equal body counts only when it says something: an empty body, `{}` or `;` (abstract methods, fields without an initialiser, empty constructors) pairs nothing.
 
 Passes 2 to 5 also add whatever else differs, such as `BODY`, `VISIBILITY` and `ANNOTATIONS`. Each takes base symbols in id order and prefers a head symbol that shares a hunk, then one with an equal body, then the nearest declaration, then the smallest id.
 
-Hunks are kept by their position in the diff, so mapping one hunk takes time in proportion to its lines.
+Hunks are kept by their position in the diff, so mapping one hunk takes time in proportion to its lines. Each pass tries only the head symbols that agree with the base symbol on what the pass needs equal (kind, type, name or parameters, body), and a file's nested members are found once, so the analysis takes time near linear in the symbols of a change.
+
+A declaration sharing its line with siblings is found in that line's text where it is declared: not qualified, and followed by an initialiser, arguments, a body or the next item, so `B` in `A(Other.B), B(1);` is the second.
 
 Normalised means comments dropped and whitespace squeezed outside string literals, except between two word characters and between two `+` or two `-`. A type's text leaves out its named members, so adding a method changes the method and not the class.
 

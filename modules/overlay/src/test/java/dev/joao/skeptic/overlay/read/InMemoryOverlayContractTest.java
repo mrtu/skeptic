@@ -13,6 +13,7 @@ import java.util.Optional;
 class InMemoryOverlayContractTest extends OverlayQueryContract {
     private static final CommitSha OVERLAY = CommitSha.of("a".repeat(40));
     private static final CommitSha CHANGED = CommitSha.of("b".repeat(40));
+    private static final CommitSha UNINDEXED = CommitSha.of("c".repeat(40));
 
     @Override
     protected OverlayQuery overlay() {
@@ -20,7 +21,8 @@ class InMemoryOverlayContractTest extends OverlayQueryContract {
                 .module("polymon", "polymon/")
                 .module("polymon-graphql", "polymon/handlers/graphql/")
                 .module("opal", "opal/")
-                .changed(CHANGED, HANDLER_FILE);
+                .changed(CHANGED, HANDLER_FILE)
+                .unindexed(UNINDEXED);
         symbol(o, "polymon-graphql", HANDLER, HANDLER_FILE, "contract", HANDLER_CONTRACT);
         symbol(o, "polymon-graphql", HANDLER, HANDLER_FILE, "logic", HANDLER_LOGIC);
         symbol(o, "polymon-graphql", HANDLER, HANDLER_FILE, "flag", HANDLER_FLAG);
@@ -58,5 +60,10 @@ class InMemoryOverlayContractTest extends OverlayQueryContract {
     @Override
     protected CommitSha changedCommit() {
         return CHANGED;
+    }
+
+    @Override
+    protected CommitSha unindexedCommit() {
+        return UNINDEXED;
     }
 }

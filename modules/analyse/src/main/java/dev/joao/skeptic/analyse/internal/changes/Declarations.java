@@ -227,21 +227,44 @@ final class Declarations {
     }
 
     private static Declaration field(String raw, String code, int start, String name, boolean shared) {
-        Matcher m = wordPattern(name).matcher(code);
-        if (!m.find(start)) {
+        int end = declaredName(code, start, name);
+        if (end < 0) {
             return new Declaration(raw, "", code);
         }
-        if (m.end() < code.length() && (code.charAt(m.end()) == '(' || code.charAt(m.end()) == '{')) {
+        if (end < code.length() && (code.charAt(end) == '(' || code.charAt(end) == '{')) {
             // An enum constant: its arguments and class body, up to the next constant
-            return new Declaration(raw, "", code.substring(m.end(), endOfItem(code, m.end())));
+            return new Declaration(raw, "", code.substring(end, endOfItem(code, end)));
         }
-        int equals = firstOf(code, m.end(), "=;,");
+        int equals = firstOf(code, end, "=;,");
         boolean initialised = equals >= 0 && code.charAt(equals) == '=';
         if (!initialised) {
             return new Declaration(raw, "", "");
         }
         return new Declaration(
                 raw, "", shared ? code.substring(equals, endOfItem(code, equals)) : code.substring(equals));
+    }
+
+    /**
+     * The index after the name where a field, enum constant or record component declares it, or -1. On a line shared
+     * with siblings the name may come earlier as a use, such as {@code A(Other.B), B(1)}: a declared name is never
+     * qualified and is followed by the end, an initialiser, arguments, a body, a bracket or the next item. When no
+     * occurrence looks so, the first one.
+     */
+    private static int declaredName(String code, int start, String name) {
+        Matcher m = wordPattern(name).matcher(code);
+        m.region(start, code.length()).useTransparentBounds(true);
+        int first = -1;
+        while (m.find()) {
+            if (first < 0) {
+                first = m.end();
+            }
+            boolean qualified = m.start() > 0 && code.charAt(m.start() - 1) == '.';
+            boolean declares = m.end() == code.length() || "=;,(){[".indexOf(code.charAt(m.end())) >= 0;
+            if (!qualified && declares) {
+                return m.end();
+            }
+        }
+        return first;
     }
 
     /** The index of the comma or semicolon ending the item at {@code from}, outside brackets and literals, or the end. */

@@ -65,6 +65,33 @@ public abstract class OverlayQueryContract {
     /** A commit at which {@link #HANDLER_FILE} differs from {@link #overlayCommit()} and no other file does. */
     protected abstract CommitSha changedCommit();
 
+    /**
+     * A commit the index does not hold, at which no file the notes name differs from {@link #overlayCommit()}. The
+     * index holds {@link #overlayCommit()}.
+     */
+    protected abstract CommitSha unindexedCommit();
+
+    @Test
+    void aSymbolNoteSaysWhenItWasJoinedByNameOnly() {
+        OverlayQuery overlay = overlay();
+        assertThat(overlay.forSymbol(HANDLER, overlayCommit()))
+                .as("joined through the index")
+                .hasSize(4)
+                .noneMatch(OverlayNote::byName);
+        assertThat(overlay.forSymbol(HANDLER, unindexedCommit()))
+                .as("no index: a guess by type and member name")
+                .extracting(OverlayNote::kind, OverlayNote::text, OverlayNote::byName)
+                .containsExactlyInAnyOrder(
+                        tuple("contract", HANDLER_CONTRACT, true),
+                        tuple("logic", HANDLER_LOGIC, true),
+                        tuple("flag", HANDLER_FLAG, true),
+                        tuple("finding", HANDLER_FINDING, true));
+        assertThat(overlay.forModule("polymon", unindexedCommit()))
+                .as("module notes are never a guess")
+                .isNotEmpty()
+                .noneMatch(OverlayNote::byName);
+    }
+
     @Test
     void overlayCommitIsTheModulesSourceHash() {
         assertThat(overlay().overlayCommit()).contains(overlayCommit());

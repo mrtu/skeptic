@@ -24,7 +24,8 @@ Overlay reader, join, staleness, validators, proposals and apply (DESIGN §9.6, 
 
 - `overlayCommit()`: every module's `meta.json` `sourceHash`, resolved through `GitObjects` (the checkout is shallow) as `<hash>^{commit}`, so a tree or blob id never passes, each distinct hash once per load. The most common commit wins, the first listed on a tie. Modules that disagree or don't resolve are in `status().sourceHashIssues()`. An unresolved hash is retried at the next check, in case the main clone has fetched it since.
 - `moduleOf(path)`: the module whose scope path is the longest prefix (DESIGN §10).
-- `forSymbol(symbol, viewed)`: `contract`, `logic`, `flag` and `finding` (open ones on the same symbol) notes of every entry joined to the symbol. A finding that names parameters shows only on that overload, even through an entry without parameters.
+- `forSymbol(symbol, viewed)`: `contract`, `logic`, `flag` and `finding` (open ones on the same symbol) notes of every entry joined to the symbol. A finding that names parameters shows only on that overload, even through an entry without parameters. Open findings are kept by the name of their symbol at load, so a query looks only at the findings of the entry's name, never at the module's every finding per entry.
+- `OverlayNote.byName`: true on a `forSymbol` note whose entry was joined by type and member name only (`JoinKind.NAME`, below): a guess that may be about another declaration of that name, which a client shows as one. False for a join the index confirmed and for every `forModule` note. `OverlayQueryContract` checks both, at an indexed and an unindexed commit.
 - `forModule(module, viewed)`: the module's `flag`, open `finding` and surface notes (`route`, `gql-type`, `gql-field`). Contract and logic stay per symbol.
 
 Note text: a flag is `<note> (evidence: <file:line>)`, a finding `<id> [<status>] <summary>`, a route `<VERB> <path>`, a GraphQL field `<Type>.<field>`.
@@ -35,7 +36,7 @@ Overlay symbols are `fqn#member`, often without parameters. Entries are found by
 
 - **Viewed commit indexed and the symbol in the index:** the entry's `file` must be the symbol's file, or, when the entry names none, the file must lie in the entry's module scope. Parameters must match when the entry gives them, on simple type names. An entry without parameters goes to every overload and is marked `ambiguous` when there is more than one. `JoinKind.INDEX`.
 - **Otherwise** (not indexed, still indexing, index busy, symbol unknown to the index): type, member name and any parameters only. `JoinKind.NAME`, which the UI shows as a guess.
-- **No entry's file matches the indexed symbol's:** the code may have moved, so entries are joined by name as above, but only those whose file holds no code at the viewed commit (gone, or never named). An entry whose file still declares code is about that code, and is not shown on a same-named symbol elsewhere. `OverlayNote` cannot yet say a note is a guess: `SymbolOverlay.join()` can.
+- **No entry's file matches the indexed symbol's:** the code may have moved, so entries are joined by name as above, but only those whose file holds no code at the viewed commit (gone, or never named). An entry whose file still declares code is about that code, and is not shown on a same-named symbol elsewhere. Such a note is marked `byName`, as `SymbolOverlay.join()` is `NAME`.
 - Lambdas (`m(..)$lambda1`) get no entries.
 
 ### Staleness
@@ -57,13 +58,14 @@ Only the first load makes a query wait. A reload runs in the one query that foun
 | Bound | Default |
 |---|---|
 | File size, checked before and while reading | 16 MiB |
-| Entries per file (symbols, flags, findings, evidence, surfaces, dependencies) | 50,000 |
+| Entries per file, each kind counted over the whole file (symbols, flags, findings, evidence, surfaces, dependencies) | 50,000 |
 | Modules | 500 |
 | Bytes of all module files in one load, in `global-index.yaml` order | 64 MiB |
 | Entries of all module files in one load | 250,000 |
 | Note text (contract, logic, flag, finding summary) | 2,000 characters, cut with `…` |
 | Identifiers, statuses, paths | 1,024 characters, one line |
 
+- Past the per-file bound, items are counted rather than parsed, and the file gets one error per kind cut (such as `12 flags past the limit of 50000 are ignored`), so a cut is never silent.
 - Text loses control and format characters (escape sequences, bidi overrides, zero-width characters, line and paragraph separators) except newline and tab. Cleaning stops once the text is sure to be cut, so a huge string costs no more than the limit.
 - Evidence (`file:line`) is looked for only in text already cut, with a linear scan, never a backtracking expression.
 - A second module naming a directory another module has is ignored, and a file whose real path another module already read (through a link) is skipped, so one file is parsed once per load.

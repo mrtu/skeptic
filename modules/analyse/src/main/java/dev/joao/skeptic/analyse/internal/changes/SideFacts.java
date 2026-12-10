@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,6 +33,7 @@ final class SideFacts {
     private final Map<RepoPath, FileSymbols> files = new HashMap<>();
     private final Map<RepoPath, Optional<String[]>> sources = new HashMap<>();
     private final Map<SymbolId, Optional<Declaration>> declarations = new HashMap<>();
+    private final Map<RepoPath, Optional<BitSet>> codeLines = new HashMap<>();
 
     SideFacts(CodeFacts facts, GitObjects git, CommitSha commit) {
         this.facts = facts;
@@ -57,20 +59,43 @@ final class SideFacts {
         return file(symbol.location().path()).sharesLines(symbol);
     }
 
+    /**
+     * Whether the line holds code rather than only whitespace and comments, judged over the whole file so a line
+     * inside a block comment holds none. By the line's own text when the source can't be read.
+     */
+    boolean holdsCode(RepoPath path, int line, String text) {
+        Optional<BitSet> code = codeLines.computeIfAbsent(path, p -> source(p).map(CodeLines::of));
+        return code.map(c -> c.get(line))
+                .orElseGet(() -> !Declarations.normalise(text, false).isEmpty());
+    }
+
+    private Optional<String[]> source(RepoPath path) {
+        return sources.computeIfAbsent(path, this::read);
+    }
+
     private Optional<Declaration> readDeclaration(SymbolFact symbol) {
         RepoPath path = symbol.location().path();
-        Optional<String[]> source = sources.computeIfAbsent(path, this::read);
+        Optional<String[]> source = source(path);
         if (source.isEmpty()) {
             return Optional.empty();
         }
         String[] lines = source.get();
         FileSymbols file = file(path);
-        List<LineRange> nested = file.nestedMembers(symbol);
-        StringBuilder own = new StringBuilder();
         LineRange range = symbol.location().lines();
-        for (int line = range.start(); line <= Math.min(range.end(), lines.length); line++) {
-            int l = line;
-            if (nested.stream().noneMatch(r -> r.contains(l))) {
+        int first = Math.max(range.start(), 1);
+        int last = Math.min(range.end(), lines.length);
+        // The lines of nested members, marked once each rather than looked up per line
+        BitSet nested = new BitSet();
+        for (LineRange r : file.nestedMembers(symbol)) {
+            int from = Math.max(r.start(), first);
+            int to = Math.min(r.end(), last);
+            if (from <= to) {
+                nested.set(from, to + 1);
+            }
+        }
+        StringBuilder own = new StringBuilder();
+        for (int line = first; line <= last; line++) {
+            if (!nested.get(line)) {
                 own.append(lines[line - 1]).append('\n');
             }
         }
@@ -99,6 +124,9 @@ final class SideFacts {
         private final Map<SymbolId, Integer> depths = new HashMap<>();
         private Optional<List<List<SymbolFact>>> table = Optional.empty();
         private Optional<Set<SymbolId>> shared = Optional.empty();
+        private Optional<List<SymbolFact>> topLevel = Optional.empty();
+        private Optional<Map<SymbolId, Set<String>>> memberNames = Optional.empty();
+        private Optional<Map<SymbolId, List<LineRange>>> nested = Optional.empty();
 
         FileSymbols(List<SymbolFact> symbols) {
             this.symbols = List.copyOf(symbols);
@@ -115,31 +143,52 @@ final class SideFacts {
 
         /** The types declared at the top of the file. */
         List<SymbolFact> topLevel() {
-            return symbols.stream().filter(s -> s.enclosing().isEmpty()).toList();
+            if (topLevel.isEmpty()) {
+                topLevel = Optional.of(
+                        symbols.stream().filter(s -> s.enclosing().isEmpty()).toList());
+            }
+            return topLevel.get();
         }
 
         /** The ids of the named members declared directly in a type, such as {@code bar(int)} and {@code x}. */
         Set<String> memberNames(SymbolFact type) {
-            Set<String> out = new HashSet<>();
-            for (SymbolFact s : symbols) {
-                if (!anonymous(s) && s.enclosing().equals(Optional.of(type.id())) && !s.id().isType()) {
-                    out.add(s.id().member());
+            if (memberNames.isEmpty()) {
+                Map<SymbolId, Set<String>> byType = new HashMap<>();
+                for (SymbolFact s : symbols) {
+                    if (!anonymous(s) && !s.id().isType()) {
+                        s.enclosing()
+                                .ifPresent(e -> byType.computeIfAbsent(e, k -> new HashSet<>())
+                                        .add(s.id().member()));
+                    }
                 }
+                memberNames = Optional.of(byType);
             }
-            return out;
+            return memberNames.get().getOrDefault(type.id(), Set.of());
         }
 
         /**
          * The named symbols a line belongs to: the innermost declarations around it, rolled up out of any lambda or
          * anonymous class to the nearest named member, as the graph diff does. More than one when declarations tie
-         * for innermost, such as enum constants or record components on one line. Empty outside every declaration.
+         * for innermost, such as enum constants or record components on one line. A declaration around them that
+         * opens on the line, such as a record whose header holds its components, owns it too. Empty outside every
+         * declaration.
          */
         List<SymbolFact> ownersAt(int line) {
             List<SymbolFact> innermost = innermostAt(line);
             List<SymbolFact> out = new ArrayList<>();
             Set<SymbolId> seen = new HashSet<>();
             for (SymbolFact s : innermost) {
-                owner(s).filter(o -> seen.add(o.id())).ifPresent(out::add);
+                Optional<SymbolFact> owner = owner(s);
+                owner.filter(o -> seen.add(o.id())).ifPresent(out::add);
+                if (owner.isEmpty()) {
+                    continue;
+                }
+                List<SymbolFact> chain = chain(owner.get());
+                for (int i = 1;
+                        i < chain.size() && chain.get(i).location().lines().start() == line;
+                        i++) {
+                    owner(chain.get(i)).filter(o -> seen.add(o.id())).ifPresent(out::add);
+                }
             }
             return out;
         }
@@ -220,17 +269,28 @@ final class SideFacts {
             return outermost + 1 < chain.size() ? Optional.of(chain.get(outermost + 1)) : Optional.empty();
         }
 
-        /** Lines of the symbols nested in {@code symbol} that belong to another named owner. */
+        /**
+         * Lines of the symbols nested in {@code symbol} that belong to another named owner. Found for every symbol of
+         * the file at once, in one walk of each symbol's enclosing chain.
+         */
         List<LineRange> nestedMembers(SymbolFact symbol) {
-            List<LineRange> out = new ArrayList<>();
-            for (SymbolFact s : symbols) {
-                if (!s.id().equals(symbol.id())
-                        && chain(s).stream().anyMatch(a -> a.id().equals(symbol.id()))
-                        && owner(s).filter(o -> o.id().equals(symbol.id())).isEmpty()) {
-                    out.add(s.location().lines());
+            if (nested.isEmpty()) {
+                Map<SymbolId, List<LineRange>> byAncestor = new HashMap<>();
+                for (SymbolFact s : symbols) {
+                    List<SymbolFact> chain = chain(s);
+                    Optional<SymbolId> owner = owner(s).map(SymbolFact::id);
+                    for (int i = 1; i < chain.size(); i++) {
+                        SymbolId ancestor = chain.get(i).id();
+                        if (!owner.equals(Optional.of(ancestor)) && !ancestor.equals(s.id())) {
+                            byAncestor
+                                    .computeIfAbsent(ancestor, k -> new ArrayList<>())
+                                    .add(s.location().lines());
+                        }
+                    }
                 }
+                nested = Optional.of(byAncestor);
             }
-            return out;
+            return nested.get().getOrDefault(symbol.id(), List.of());
         }
 
         /** Whether a sibling declaration (one with the same enclosing symbol) overlaps this one's lines. */

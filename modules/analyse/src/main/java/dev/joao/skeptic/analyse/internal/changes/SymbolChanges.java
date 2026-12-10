@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -163,7 +164,7 @@ final class SymbolChanges {
             owners.forEach(s -> touched.add(s, hunk));
             return;
         }
-        if (Declarations.normalise(line.text(), false).isEmpty()) {
+        if (!side.holdsCode(path, lineNumber, line.text())) {
             return;
         }
         for (SymbolFact type : symbols.topLevel()) {
@@ -192,10 +193,11 @@ final class SymbolChanges {
                 emit(b.get(), h, EnumSet.noneOf(ChangeKind.class));
             }
         }
-        match(unpairedBase, unpairedHead, this::signatureChanged, ChangeKind.SIGNATURE);
-        match(unpairedBase, unpairedHead, this::renamed, ChangeKind.RENAMED);
-        match(unpairedBase, unpairedHead, this::movedType, ChangeKind.MOVED);
-        match(unpairedBase, unpairedHead, this::movedMember, ChangeKind.MOVED);
+        match(unpairedBase, unpairedHead, SymbolChanges::signatureKey, this::signatureChanged, ChangeKind.SIGNATURE);
+        match(unpairedBase, unpairedHead, SymbolChanges::renameKey, this::renamed, ChangeKind.RENAMED);
+        match(unpairedBase, unpairedHead, SymbolChanges::typeKey, this::movedType, ChangeKind.MOVED);
+        matchMembersOfMovedTypes(unpairedBase, unpairedHead);
+        match(unpairedBase, unpairedHead, SymbolChanges::memberKey, this::movedMember, ChangeKind.MOVED);
         for (SymbolFact b : unpairedBase.values()) {
             out.add(new ChangedSymbol(
                     Optional.of(b.id()),
@@ -223,15 +225,30 @@ final class SymbolChanges {
     /**
      * Pairs each unpaired base symbol, in id order, with the unpaired head symbol the test accepts, preferring one
      * that shares a hunk with it, then one with an equal body, then the nearest declaration, then the smallest id.
+     * Only head symbols of the same key are tried: the key holds what the test needs equal, so a pass takes time in
+     * proportion to the symbols rather than to base times head.
      */
     private void match(
             Map<SymbolId, SymbolFact> unpairedBase,
             Map<SymbolId, SymbolFact> unpairedHead,
+            BiFunction<SideFacts, SymbolFact, Optional<List<Object>>> key,
             BiPredicate<SymbolFact, SymbolFact> test,
             ChangeKind kind) {
+        Map<List<Object>, Map<SymbolId, SymbolFact>> candidates = new HashMap<>();
+        for (SymbolFact h : unpairedHead.values()) {
+            key.apply(head, h)
+                    .ifPresent(k -> candidates
+                            .computeIfAbsent(k, x -> new LinkedHashMap<>())
+                            .put(h.id(), h));
+        }
         for (Iterator<SymbolFact> it = unpairedBase.values().iterator(); it.hasNext(); ) {
             SymbolFact b = it.next();
-            Optional<SymbolFact> h = unpairedHead.values().stream()
+            Optional<Map<SymbolId, SymbolFact>> sameKey =
+                    key.apply(base, b).map(k -> candidates.getOrDefault(k, Map.of()));
+            if (sameKey.isEmpty() || sameKey.get().isEmpty()) {
+                continue;
+            }
+            Optional<SymbolFact> h = sameKey.get().values().stream()
                     .filter(c -> test.test(b, c))
                     .min(Comparator.comparing((SymbolFact c) -> !shareHunk(b, c))
                             .thenComparing(c -> !equalBodies(b, c))
@@ -241,12 +258,68 @@ final class SymbolChanges {
             if (h.isPresent()) {
                 it.remove();
                 unpairedHead.remove(h.get().id());
+                sameKey.get().remove(h.get().id());
                 if (b.id().isType() && kind == ChangeKind.MOVED) {
                     movedTypes.put(b.id(), h.get().id());
                 }
                 emit(b, h.get(), EnumSet.of(kind));
             }
         }
+    }
+
+    /**
+     * Pairs each member of a moved type with the member of the same id under the type's new name, whatever its body,
+     * constructors too: an abstract method or a field without an initialiser moves with its type.
+     */
+    private void matchMembersOfMovedTypes(
+            Map<SymbolId, SymbolFact> unpairedBase, Map<SymbolId, SymbolFact> unpairedHead) {
+        for (Iterator<SymbolFact> it = unpairedBase.values().iterator(); it.hasNext(); ) {
+            SymbolFact b = it.next();
+            if (b.id().isType()) {
+                continue;
+            }
+            Optional<SymbolFact> h = Optional.ofNullable(movedTypes.get(SymbolId.of(b.id().typeName())))
+                    .map(t -> SymbolId.of(t.typeName() + "#" + b.id().member()))
+                    .flatMap(id -> Optional.ofNullable(unpairedHead.get(id)))
+                    .filter(c -> c.kind() == b.kind());
+            if (h.isPresent()) {
+                it.remove();
+                unpairedHead.remove(h.get().id());
+                emit(b, h.get(), EnumSet.of(ChangeKind.MOVED));
+            }
+        }
+    }
+
+    /** What a signature change keeps: the kind, type and member name of a callable. */
+    private static Optional<List<Object>> signatureKey(SideFacts side, SymbolFact s) {
+        return s.kind().isCallable()
+                ? Optional.of(List.of(s.kind(), s.id().typeName(), memberName(s.id())))
+                : Optional.empty();
+    }
+
+    /** What a rename keeps: the kind, type, parameters and an informative body of a callable. */
+    private static Optional<List<Object>> renameKey(SideFacts side, SymbolFact s) {
+        if (!s.kind().isCallable()) {
+            return Optional.empty();
+        }
+        return informativeBody(side, s).map(body -> List.of(s.kind(), s.id().typeName(), parameters(s.id()), body));
+    }
+
+    /** What a moved type keeps: its kind and simple name. */
+    private static Optional<List<Object>> typeKey(SideFacts side, SymbolFact s) {
+        return s.id().isType() ? Optional.of(List.of(s.kind(), s.name())) : Optional.empty();
+    }
+
+    /** What a moved member keeps: its kind, member id and an informative body. */
+    private static Optional<List<Object>> memberKey(SideFacts side, SymbolFact s) {
+        if (s.id().isType()) {
+            return Optional.empty();
+        }
+        return informativeBody(side, s).map(body -> List.of(s.kind(), s.id().member(), body));
+    }
+
+    private static Optional<String> informativeBody(SideFacts side, SymbolFact s) {
+        return side.declaration(s).filter(Declaration::informativeBody).map(Declaration::body);
     }
 
     private boolean shareHunk(SymbolFact b, SymbolFact h) {

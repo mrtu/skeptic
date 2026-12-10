@@ -345,7 +345,7 @@ class ChangeAnalyserEdgeTest {
         s.head().type("a.Big", FOO, 1, lines + 4, "class Big").method("a.Big#run()", 2, lines + 3, "void run()");
 
         // Quadratic hashing of the hunk took about half a minute here, the linear walk well under a second
-        ChangeSet changes = assertTimeoutPreemptively(Duration.ofSeconds(10), s::analyse);
+        ChangeSet changes = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> s.analyse());
 
         assertThat(changes.symbols()).extracting(c -> c.id().value()).containsExactly("a.Big", "a.Big#run()");
     }
