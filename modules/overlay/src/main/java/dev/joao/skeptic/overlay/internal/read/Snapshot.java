@@ -1,0 +1,125 @@
+package dev.joao.skeptic.overlay.internal.read;
+
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.Entry;
+import dev.joao.skeptic.overlay.read.OverlayStatus.LoadError;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * One immutable load of the overlay checkout. A reload builds a new one, so a query sees one state throughout.
+ *
+ * @param stamps every file the load looked at, present or not, to notice a change without reading
+ * @param cache the last good parse of each file, kept through a failed reload of that file
+ * @param errors problems of this load, one per file
+ * @param reloadError the last reload that failed as a whole, after which this state was kept
+ * @param loadedAt when the modules were loaded, absent when nothing ever loaded
+ * @param entriesByKey entries by {@link OverlaySymbolName#key()}, in module then file order
+ */
+public record Snapshot(
+        List<ModuleData> modules,
+        Map<String, SafeFiles.Stamp> stamps,
+        Map<String, Cached> cache,
+        List<LoadError> errors,
+        Optional<LoadError> reloadError,
+        Optional<Instant> loadedAt,
+        CommitInfo commit,
+        Map<String, List<Located>> entriesByKey) {
+    public Snapshot {
+        modules = List.copyOf(modules);
+        stamps = Map.copyOf(stamps);
+        cache = Map.copyOf(cache);
+        errors = List.copyOf(errors);
+        entriesByKey = Map.copyOf(entriesByKey);
+    }
+
+    /** A file's parse result, the problems found parsing it, and the stamp it was read at. */
+    public record Cached(SafeFiles.Stamp stamp, Object value, List<LoadError> problems) {
+        public Cached {
+            problems = List.copyOf(problems);
+        }
+    }
+
+    /** An overlay entry with its module. */
+    public record Located(ModuleData module, Entry entry) {}
+
+    /**
+     * The overlay commit and the modules that disagree with it.
+     *
+     * @param hashes whether any module has a {@code sourceHash}, so an unresolved commit is worth retrying
+     */
+    public record CommitInfo(Optional<CommitSha> commit, List<String> issues, boolean hashes) {
+        public static final CommitInfo NONE = new CommitInfo(Optional.empty(), List.of(), false);
+
+        public CommitInfo {
+            issues = List.copyOf(issues);
+        }
+    }
+
+    public static Snapshot of(
+            List<ModuleData> modules,
+            Map<String, SafeFiles.Stamp> stamps,
+            Map<String, Cached> cache,
+            List<LoadError> errors,
+            Instant loadedAt,
+            CommitInfo commit) {
+        Map<String, List<Located>> byKey = new LinkedHashMap<>();
+        for (ModuleData m : modules) {
+            for (Entry e : m.entries()) {
+                byKey.computeIfAbsent(e.name().key(), k -> new ArrayList<>()).add(new Located(m, e));
+            }
+        }
+        byKey.replaceAll((k, v) -> List.copyOf(v));
+        return new Snapshot(modules, stamps, cache, errors, Optional.empty(), Optional.of(loadedAt), commit, byKey);
+    }
+
+    /** Nothing loaded, with the reason. */
+    public static Snapshot empty(Map<String, SafeFiles.Stamp> stamps, LoadError error) {
+        return new Snapshot(
+                List.of(),
+                stamps,
+                Map.of(),
+                List.of(),
+                Optional.of(error),
+                Optional.empty(),
+                CommitInfo.NONE,
+                Map.of());
+    }
+
+    /** The same modules after a reload that failed, with new stamps so it is not retried until a file changes. */
+    public Snapshot failedReload(Map<String, SafeFiles.Stamp> newStamps, LoadError error) {
+        return new Snapshot(modules, newStamps, cache, errors, Optional.of(error), loadedAt, commit, entriesByKey);
+    }
+
+    public Snapshot withCommit(CommitInfo info) {
+        return new Snapshot(modules, stamps, cache, errors, reloadError, loadedAt, info, entriesByKey);
+    }
+
+    public Optional<ModuleData> module(String name) {
+        return modules.stream().filter(m -> m.decl().name().equals(name)).findFirst();
+    }
+
+    /** The module with the longest scope path that is a prefix of the path. On a tie, the first listed. */
+    public Optional<ModuleData> moduleOf(RepoPath path) {
+        Optional<ModuleData> best = Optional.empty();
+        int bestLength = -1;
+        for (ModuleData m : modules) {
+            for (String scope : m.decl().scopes()) {
+                if (path.value().startsWith(scope) && scope.length() > bestLength) {
+                    best = Optional.of(m);
+                    bestLength = scope.length();
+                }
+            }
+        }
+        return best;
+    }
+
+    public List<Located> entries(String key) {
+        return entriesByKey.getOrDefault(key, List.of());
+    }
+}

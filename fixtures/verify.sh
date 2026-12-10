@@ -229,12 +229,33 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-# Check overlay meta.json
-OVERLAY_HASH=$(jq -r '.sourceHash' "$HERE/overlay/meta.json")
-if [ "$OVERLAY_HASH" = "$PR101_HEAD" ]; then
-  pass "Overlay meta.json has consistent SHA with manifest"
-else
-  fail "Overlay meta.json SHA mismatch: expected $PR101_HEAD, got $OVERLAY_HASH"
+# Check the overlay: every module in global-index.yaml has the five files under <scope>/.ai/,
+# every one is valid JSON, and every meta.json carries the manifest's sourceHash
+OVERLAY_OK=0
+OVERLAY_MODULES=0
+while IFS= read -r scope; do
+  OVERLAY_MODULES=$((OVERLAY_MODULES + 1))
+  for name in index meta deps findings surfaces; do
+    file="$HERE/overlay/${scope%/}/.ai/$name.json"
+    if [ ! -f "$file" ] || ! jq -e . "$file" >/dev/null 2>&1; then
+      fail "Overlay ${scope%/}/.ai/$name.json is missing or not JSON"
+      OVERLAY_OK=1
+    fi
+  done
+  meta="$HERE/overlay/${scope%/}/.ai/meta.json"
+  if [ -f "$meta" ]; then
+    hash=$(jq -r '.sourceHash' "$meta" 2>/dev/null || echo "")
+    if [ "$hash" != "$PR101_HEAD" ]; then
+      fail "Overlay ${scope%/}/.ai/meta.json SHA mismatch: expected $PR101_HEAD, got $hash"
+      OVERLAY_OK=1
+    fi
+  fi
+done < <(grep -E '^\s+(scopePath:|- )' "$HERE/overlay/global-index.yaml" | grep -v 'name:' | sed -E 's/^[[:space:]]*(scopePath:|-)[[:space:]]*//')
+
+if [ "$OVERLAY_MODULES" -eq 0 ]; then
+  fail "Overlay global-index.yaml lists no scope paths"
+elif [ "$OVERLAY_OK" -eq 0 ]; then
+  pass "Overlay has $OVERLAY_MODULES modules, each with five files and the manifest's SHA"
 fi
 
 # --- 7. Verification truthfulness check (invert a test and ensure it fails) ---

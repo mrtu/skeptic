@@ -1,0 +1,28 @@
+{
+  "module": "polymon",
+  "findings": [
+    {
+      "id": "F-polymon-0001",
+      "status": "reported",
+      "kind": "performance",
+      "severity": "medium",
+      "summary": "listExperiments loads every experiment with no limit.",
+      "symbol": "io.example.polymon.rest.ExperimentController#listExperiments",
+      "evidence": [
+        {"file": "polymon/rest/ExperimentController.java", "line": 25}
+      ],
+      "pass": "fixture-pass-1"
+    },
+    {
+      "id": "F-polymon-0002",
+      "status": "fixed",
+      "kind": "bug",
+      "severity": "low",
+      "summary": "A finding that was fixed and is no longer shown.",
+      "symbol": "io.example.polymon.rest.ExperimentController#listExperiments",
+      "evidence": [
+        {"file": "polymon/rest/ExperimentController.java", "line": 24}
+      ]
+    }
+  ]
+}

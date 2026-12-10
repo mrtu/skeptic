@@ -1,7 +1,83 @@
 # overlay
 
-Overlay reader, join, staleness, validators, proposals and apply.
+Overlay reader, join, staleness, validators, proposals and apply (DESIGN §9.6, §10).
 
-- **Public API:** `dev.joao.skeptic.overlay`. Everything under `dev.joao.skeptic.overlay.internal` is private to this module.
+- **Public API:** `dev.joao.skeptic.overlay` and its sub-packages. Everything under `dev.joao.skeptic.overlay.internal` is private to this module.
 - **May depend on:** core, store.
 - **Test:** `CI=true ./gradlew :overlay:check`
+
+## Reader (`read`, OVL-1)
+
+| Type | What it is |
+|---|---|
+| `OverlayReader` | The `OverlayQuery` (core) and `OverlaySurfaces`. Built from the checkout path, `GitObjects` (Skeptic's main clone), `CodeFacts` (the index), a `Clock` and optional `OverlayLimits` |
+| `OverlaySurfaces`, `OverlaySurface` | `route` (verb, path) and `gql-field` (type, field) surfaces with file and line, for IDX-2's `SurfaceCheck` |
+| `SymbolOverlay` | One entry joined to a symbol: contract, logic, flags, open findings, `stale`, `reviewedAt`, `JoinKind` and `ambiguous`. What the `overlay` MCP tool and the Symbol panel need beyond `OverlayNote` |
+| `ModuleOverlay` | One module: scope paths, `sourceHash`, `reviewedAt`, dependencies, flags, open findings, surfaces |
+| `OverlayFlag`, `OverlayFinding`, `OverlayEvidence` | Parts of the views |
+| `OverlayStatus` | What is loaded, the overlay commit, `sourceHash` disagreements, and every file error |
+| `OverlayLimits` | The bounds below |
+
+`OverlayReader` beyond `OverlayQuery`: `symbol(SymbolId, viewed)`, `module(name, viewed)`, `modules()`, `surfaces()`, `status()`.
+
+### What `OverlayQuery` answers
+
+- `overlayCommit()`: every module's `meta.json` `sourceHash`, resolved through `GitObjects` (the checkout is shallow). The most common commit wins, the first listed on a tie. Modules that disagree or don't resolve are in `status().sourceHashIssues()`. An unresolved commit is retried at the next check, in case the main clone has fetched it since.
+- `moduleOf(path)`: the module whose scope path is the longest prefix (DESIGN §10).
+- `forSymbol(symbol, viewed)`: `contract`, `logic`, `flag` and `finding` (open ones on the same symbol) notes of every entry joined to the symbol.
+- `forModule(module, viewed)`: the module's `flag`, open `finding` and surface notes (`route`, `gql-type`, `gql-field`). Contract and logic stay per symbol.
+
+Note text: a flag is `<note> (evidence: <file:line>)`, a finding `<id> [<status>] <summary>`, a route `<VERB> <path>`, a GraphQL field `<Type>.<field>`.
+
+### Join
+
+Overlay symbols are `fqn#member`, often without parameters. Entries are found by type and member name (nested types match with `$` or `.`), then:
+
+- **Viewed commit indexed and the symbol in the index:** the entry's `file` must be the symbol's file, or, when the entry names none, the file must lie in the entry's module scope. Parameters must match when the entry gives them, on simple type names. An entry without parameters goes to every overload and is marked `ambiguous` when there is more than one. `JoinKind.INDEX`.
+- **Otherwise** (not indexed, still indexing, index busy, symbol unknown to the index, or no entry's file matches because the code moved): type, member name and any parameters only. `JoinKind.NAME`, which the UI shows as a guess.
+- Lambdas (`m(..)$lambda1`) get no entries.
+
+### Staleness
+
+An entry is stale at a viewed commit when its file's blob differs between the overlay commit and the viewed commit, or the file is gone there. Also stale, because it can't be checked: no overlay commit, no file known, a file over `maxCompareBytes`, or a git failure. Flags are stale by their evidence file, findings by any evidence file, surfaces by their file. Answers are cached per (overlay commit, viewed commit, file).
+
+### Reload
+
+Files load on the first query. Afterwards, at most once per `reloadInterval` (3 seconds) on the injected clock, every file the state depends on is stamped (modification time and size, never read). Any change reloads. Unchanged files keep their parse.
+
+- A module file that fails to read or parse is skipped with an error, or keeps its last good parse when it had one.
+- A `global-index.yaml` that fails keeps the whole last good state, with the error in `status()`.
+
+### Limits (untrusted input, DESIGN §14)
+
+| Bound | Default |
+|---|---|
+| File size, checked before and while reading | 16 MiB |
+| Entries per file (symbols, flags, findings, evidence, surfaces, dependencies) | 50,000 |
+| Modules | 500 |
+| Note text (contract, logic, flag, finding summary) | 2,000 characters, cut with `…` |
+| Identifiers, statuses, paths | 1,024 characters, one line |
+
+- Text loses control and format characters (escape sequences, bidi overrides, zero-width characters, line and paragraph separators) except newline and tab.
+- Paths are resolved through links and refused when the real file is outside the checkout's real root, not a regular file, or too big. Scope paths and module directories that are absolute or contain `..` are ignored.
+- Malformed JSON or YAML is an error for that file, never an exception to the caller.
+
+## Layout expected
+
+```
+<checkout>/global-index.yaml          modules: a list of {name, scopePath | scopePaths, dir?}, or a map name -> scope
+<checkout>/<dir>/.ai/index.json       {symbols: [{symbol, file?, contract?, logic?, flags?: [{note, evidence}]}]}
+<checkout>/<dir>/.ai/meta.json        {sourceHash, reviewedAt?}
+<checkout>/<dir>/.ai/deps.json        {dependencies: [name | {module}]}
+<checkout>/<dir>/.ai/findings.json    {findings: [{id, status, summary, kind?, severity?, symbol?, evidence: [{file, line} | "file:line"]}]}
+<checkout>/<dir>/.ai/surfaces.json    {surfaces: [{kind: route | gql-type | gql-field, file, line, ...}]}
+```
+
+`dir` defaults to the first scope path. A file missing from `.ai/` is looked for in `<dir>/`. Unknown keys are ignored and a few other spellings are accepted (`id` or `fqn` for `symbol`, `path` for `file`, `title` for `summary`, the `routes` and `gqlFields` lists). `fixtures/overlay` is a synthetic example over `fixtures/minispring`.
+
+## How to test
+
+- `CI=true ./gradlew :overlay:check`.
+- `OverlayQueryContract` (core test fixtures) runs against `InMemoryOverlay` and against the reader over a temporary copy of `fixtures/overlay` (`OverlayReaderContractTest`, `InMemoryOverlayContractTest`).
+- `OverlayReaderTest` covers loading, `moduleOf`, the join with and without an index, overloads, staleness with `InMemoryGit`, reload on `MutableClock`, malformed and oversized files, cut notes and links out of the checkout. Tests change only their temporary copy.
+- Nothing needs the network, git, an index or the real overlay.

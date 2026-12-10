@@ -1,0 +1,6 @@
+{
+  "module": "polymon",
+  "dependencies": [
+    {"module": "opal", "reason": "Experiment tables"}
+  ]
+}

@@ -7,7 +7,7 @@
 # Reads fixtures/git/expected-manifest.json and updates:
 # - fixtures/gh/pr101/*.json (GitHub API payloads)
 # - fixtures/review-files/*.md (head and base SHA lines)
-# - fixtures/overlay/meta.json (sourceHash)
+# - fixtures/overlay/**/.ai/meta.json (sourceHash)
 #
 # This ensures a single source of truth for all SHAs.
 
@@ -124,18 +124,15 @@ update_review_file "$HERE/review-files/NO-ISSUE_pr_102_severity_change.md" "$PR1
 
 echo "Updated review files with SHAs from manifest"
 
-# --- Update overlay meta.json ---
+# --- Update overlay meta.json files (one per module, under <module dir>/.ai/) ---
 
-cat > "$HERE/overlay/meta.json" <<EOF
-{
-  "module": "minispring",
-  "sourceHash": "$PR101_HEAD",
-  "reviewNotes": "Synthetic overlay for testing",
-  "entryPoints": []
-}
-EOF
+while IFS= read -r -d '' meta; do
+  tmp="$meta.tmp"
+  jq --arg hash "$PR101_HEAD" '.sourceHash = $hash' "$meta" > "$tmp"
+  mv "$tmp" "$meta"
+done < <(find "$HERE/overlay" -path '*/.ai/meta.json' -type f -print0)
 
-echo "Updated overlay/meta.json"
+echo "Updated overlay/**/.ai/meta.json"
 
 # --- Update golden.md ---
 

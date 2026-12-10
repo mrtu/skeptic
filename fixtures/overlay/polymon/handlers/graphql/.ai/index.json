@@ -1,0 +1,30 @@
+{
+  "module": "polymon-graphql",
+  "generatedBy": "skeptic-fixture",
+  "symbols": [
+    {
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler",
+      "file": "polymon/handlers/graphql/ExperimentHandler.java",
+      "kind": "class",
+      "contract": "Wires the experiment query and mutation fields."
+    },
+    {
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment",
+      "file": "polymon/handlers/graphql/ExperimentHandler.java",
+      "kind": "method",
+      "contract": "Returns one experiment for the id in the fetcher context, or null when none exists.",
+      "logic": "Reads the id argument, loads the experiment and maps it to the GraphQL shape.",
+      "flags": [
+        {
+          "note": "Never reads the id argument: it always returns null.",
+          "evidence": "polymon/handlers/graphql/ExperimentHandler.java:26"
+        }
+      ]
+    },
+    {
+      "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#sync",
+      "kind": "method",
+      "contract": "Wraps a fetcher so that it runs on the calling thread."
+    }
+  ]
+}

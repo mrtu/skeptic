@@ -1,0 +1,12 @@
+{
+  "module": "opal",
+  "generatedBy": "skeptic-fixture",
+  "symbols": [
+    {
+      "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate",
+      "file": "opal/migrations/V001__CreateExperimentsTable.java",
+      "kind": "method",
+      "contract": "Creates the experiments table."
+    }
+  ]
+}

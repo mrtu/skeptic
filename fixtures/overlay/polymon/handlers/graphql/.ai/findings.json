@@ -1,0 +1,16 @@
+{
+  "module": "polymon-graphql",
+  "findings": [
+    {
+      "id": "F-polymon-graphql-0001",
+      "status": "confirmed",
+      "kind": "bug",
+      "severity": "high",
+      "summary": "getExperiment ignores its id argument.",
+      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment",
+      "evidence": [
+        {"file": "polymon/handlers/graphql/ExperimentHandler.java", "line": 26}
+      ]
+    }
+  ]
+}

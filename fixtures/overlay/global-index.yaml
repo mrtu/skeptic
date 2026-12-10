@@ -1,2 +1,15 @@
+# Synthetic overlay index for fixtures/minispring. Not real overlay content.
+version: 1
+repo: minispring
+generatedBy: skeptic-fixture
 modules:
-  - polymon
+  - name: polymon
+    scopePath: polymon/
+    summary: Experiment service, REST and model code
+  - name: polymon-graphql
+    scopePath: polymon/handlers/graphql/
+    summary: GraphQL wiring and fetchers, nested inside polymon
+  - name: opal
+    scopePaths:
+      - opal/
+    owner: fixture

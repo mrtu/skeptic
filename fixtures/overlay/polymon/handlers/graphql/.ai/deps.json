@@ -1,0 +1,4 @@
+{
+  "module": "polymon-graphql",
+  "dependencies": ["polymon"]
+}

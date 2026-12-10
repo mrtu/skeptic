@@ -6,16 +6,22 @@ import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.core.overlay.OverlayNote;
 import dev.joao.skeptic.core.overlay.OverlayQuery;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
-/** An {@link OverlayQuery} over notes put into it. Staleness is taken from the notes, not computed. */
+/**
+ * An {@link OverlayQuery} over notes put into it. A note is stale when it was put in stale, or when its path was
+ * marked {@link #changed} at the viewed commit.
+ */
 public final class InMemoryOverlay implements OverlayQuery {
     private final Optional<CommitSha> commit;
     private final Map<String, String> modulesByPrefix = new LinkedHashMap<>();
     private final List<OverlayNote> notes = new ArrayList<>();
+    private final Set<Map.Entry<CommitSha, RepoPath>> changed = new HashSet<>();
 
     public InMemoryOverlay(Optional<CommitSha> commit) {
         this.commit = commit;
@@ -29,6 +35,12 @@ public final class InMemoryOverlay implements OverlayQuery {
 
     public InMemoryOverlay note(OverlayNote note) {
         notes.add(note);
+        return this;
+    }
+
+    /** The file differs at {@code viewed} from the overlay commit, so notes on it are stale when viewed there. */
+    public InMemoryOverlay changed(CommitSha viewed, String path) {
+        changed.add(Map.entry(viewed, RepoPath.of(path)));
         return this;
     }
 
@@ -49,11 +61,21 @@ public final class InMemoryOverlay implements OverlayQuery {
     public List<OverlayNote> forSymbol(SymbolId symbol, CommitSha viewed) {
         return notes.stream()
                 .filter(n -> n.symbol().equals(Optional.of(symbol)))
+                .map(n -> at(n, viewed))
                 .toList();
     }
 
     @Override
     public List<OverlayNote> forModule(String module, CommitSha viewed) {
-        return notes.stream().filter(n -> n.module().equals(module)).toList();
+        return notes.stream()
+                .filter(n -> n.module().equals(module))
+                .map(n -> at(n, viewed))
+                .toList();
+    }
+
+    private OverlayNote at(OverlayNote n, CommitSha viewed) {
+        boolean stale = n.stale()
+                || n.path().map(p -> changed.contains(Map.entry(viewed, p))).orElse(false);
+        return stale == n.stale() ? n : new OverlayNote(n.module(), n.kind(), n.symbol(), n.path(), n.text(), true);
     }
 }

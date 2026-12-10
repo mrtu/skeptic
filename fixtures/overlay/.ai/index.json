@@ -1,9 +1,0 @@
-{
-  "symbols": [
-    {
-      "id": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment",
-      "contract": "Fetches a single experiment by ID from the database.",
-      "logic": "Validates the experiment ID, queries the database, and returns the result or null if not found."
-    }
-  ]
-}

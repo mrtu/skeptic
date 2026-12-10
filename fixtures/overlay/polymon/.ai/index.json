@@ -1,0 +1,37 @@
+{
+  "module": "polymon",
+  "generatedBy": "skeptic-fixture",
+  "symbols": [
+    {
+      "symbol": "io.example.polymon.overloads.Calculator#add",
+      "file": "polymon/overloads/Calculator.java",
+      "kind": "method",
+      "contract": "Adds the numbers it is given and returns the sum.",
+      "logic": "Plain arithmetic with no overflow check.",
+      "confidence": "high"
+    },
+    {
+      "symbol": "io.example.polymon.rest.ExperimentController#getExperiment(long)",
+      "file": "polymon/rest/ExperimentController.java",
+      "kind": "method",
+      "contract": "Returns the experiment with the given id over REST.",
+      "logic": "Looks the experiment up by id and returns it unchanged.",
+      "flags": [
+        {
+          "note": "Returns null for an unknown id instead of answering 404.",
+          "evidence": "polymon/rest/ExperimentController.java:19"
+        }
+      ]
+    },
+    {
+      "symbol": "io.example.polymon.rest.ExperimentController#listExperiments",
+      "file": "polymon/rest/ExperimentController.java",
+      "kind": "method",
+      "contract": "Lists every experiment."
+    },
+    {
+      "kind": "method",
+      "contract": "An entry without a symbol, which the reader skips."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "module": "polymon",
+  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "reviewedAt": "2026-11-30",
+  "reviewNotes": "Synthetic overlay for testing",
+  "entryPoints": [
+    {
+      "question": "How is one experiment fetched over REST?",
+      "files": [
+        "polymon/rest/ExperimentController.java"
+      ]
+    }
+  ]
+}

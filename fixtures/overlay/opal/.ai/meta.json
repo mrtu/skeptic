@@ -1,6 +1,7 @@
 {
-  "module": "minispring",
+  "module": "opal",
   "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "reviewedAt": "2026-11-29",
   "reviewNotes": "Synthetic overlay for testing",
   "entryPoints": []
 }

@@ -1,0 +1,299 @@
+package dev.joao.skeptic.overlay.read;
+
+import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.core.overlay.OverlayNote;
+import dev.joao.skeptic.core.overlay.OverlayQuery;
+import dev.joao.skeptic.overlay.internal.read.ModuleData;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.Entry;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.FindingData;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.FlagData;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.SurfaceData;
+import dev.joao.skeptic.overlay.internal.read.OverlayLoader;
+import dev.joao.skeptic.overlay.internal.read.OverlaySymbolName;
+import dev.joao.skeptic.overlay.internal.read.SafeFiles;
+import dev.joao.skeptic.overlay.internal.read.Snapshot;
+import dev.joao.skeptic.overlay.internal.read.Staleness;
+import dev.joao.skeptic.overlay.internal.read.SymbolJoin;
+import dev.joao.skeptic.overlay.internal.read.Text;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Reads the overlay checkout (DESIGN §9.6): {@code global-index.yaml} and each module's {@code .ai/index.json},
+ * {@code meta.json}, {@code deps.json}, {@code findings.json} and {@code surfaces.json}. Entries are joined to index
+ * symbols at the viewed commit and marked stale when their file changed since the overlay commit.
+ *
+ * <p>Files are loaded on the first query, and checked for changes (modification time and size) at most once per
+ * {@link OverlayLimits#reloadInterval()} on the injected clock. A file that fails to parse is skipped, or keeps its last
+ * good version, with an error in {@link #status()}. A {@code global-index.yaml} that fails keeps the whole last good
+ * state.
+ *
+ * <p>Everything read is untrusted (DESIGN §14): files are size-capped and never read through a link out of the
+ * checkout, entry counts are capped, and text is cleaned of control characters and cut.
+ *
+ * <p>Thread-safe. Queries share one immutable state, swapped on reload.
+ */
+public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
+    private final Clock clock;
+    private final OverlayLimits limits;
+    private final OverlayLoader loader;
+    private final SymbolJoin join;
+    private final Staleness staleness;
+
+    private Optional<Snapshot> state = Optional.empty();
+    private Instant lastCheck = Instant.MIN;
+
+    /**
+     * @param checkout the overlay checkout's root, holding {@code global-index.yaml}
+     * @param git Skeptic's main clone, for the overlay commit and staleness
+     * @param facts the index, for the join
+     */
+    public OverlayReader(Path checkout, GitObjects git, CodeFacts facts, Clock clock, OverlayLimits limits) {
+        this.clock = clock;
+        this.limits = limits;
+        this.loader = new OverlayLoader(new SafeFiles(checkout, limits.maxFileBytes()), limits, git);
+        this.join = new SymbolJoin(facts);
+        this.staleness = new Staleness(git, limits.maxCompareBytes());
+    }
+
+    public OverlayReader(Path checkout, GitObjects git, CodeFacts facts, Clock clock) {
+        this(checkout, git, facts, clock, OverlayLimits.defaults());
+    }
+
+    /** The state to answer from, loading or reloading first when due. */
+    private synchronized Snapshot current() {
+        Instant now = clock.instant();
+        if (state.isEmpty()) {
+            lastCheck = now;
+            state = Optional.of(loader.load(Optional.empty(), now));
+            return state.get();
+        }
+        Snapshot s = state.get();
+        if (now.isBefore(lastCheck.plus(limits.reloadInterval()))) {
+            return s;
+        }
+        lastCheck = now;
+        if (!loader.stamps(s).equals(s.stamps())) {
+            s = loader.load(Optional.of(s), now);
+        } else if (s.commit().commit().isEmpty() && s.commit().hashes()) {
+            // The main clone may have fetched the overlay commit since
+            s = s.withCommit(loader.commit(s.modules()));
+        }
+        state = Optional.of(s);
+        return s;
+    }
+
+    /** What is loaded, the overlay commit's disagreements, and every error. */
+    public OverlayStatus status() {
+        Snapshot s = current();
+        List<OverlayStatus.LoadError> errors = new ArrayList<>(s.errors());
+        s.reloadError().ifPresent(errors::add);
+        return new OverlayStatus(
+                s.loadedAt(),
+                s.modules().size(),
+                s.commit().commit(),
+                s.commit().issues(),
+                errors);
+    }
+
+    @Override
+    public Optional<CommitSha> overlayCommit() {
+        return current().commit().commit();
+    }
+
+    /** The module whose scope path is the longest prefix of the path (DESIGN §10). */
+    @Override
+    public Optional<String> moduleOf(RepoPath path) {
+        return current().moduleOf(path).map(m -> m.decl().name());
+    }
+
+    /**
+     * Contract, logic, flags and open findings of every overlay entry joined to the symbol. Each note's symbol is the
+     * one asked for. Whether a join is ambiguous or by name only is in {@link #symbol}.
+     */
+    @Override
+    public List<OverlayNote> forSymbol(SymbolId symbol, CommitSha viewed) {
+        Set<OverlayNote> notes = new LinkedHashSet<>();
+        for (SymbolOverlay o : symbol(symbol, viewed)) {
+            Optional<SymbolId> id = Optional.of(symbol);
+            o.contract().ifPresent(t -> notes.add(new OverlayNote(o.module(), "contract", id, o.file(), t, o.stale())));
+            o.logic().ifPresent(t -> notes.add(new OverlayNote(o.module(), "logic", id, o.file(), t, o.stale())));
+            for (OverlayFlag f : o.flags()) {
+                notes.add(flagNote(o.module(), id, f, o.file()));
+            }
+            for (OverlayFinding f : o.findings()) {
+                notes.add(findingNote(f, id, o.file()));
+            }
+        }
+        return List.copyOf(notes);
+    }
+
+    /**
+     * The module's flags, open findings and surfaces ({@code route}, {@code gql-type}, {@code gql-field}). Contract
+     * and logic stay per symbol. A note's symbol is the overlay's own, which may lack parameters.
+     */
+    @Override
+    public List<OverlayNote> forModule(String module, CommitSha viewed) {
+        Snapshot s = current();
+        Optional<ModuleData> m = s.module(module);
+        if (m.isEmpty()) {
+            return List.of();
+        }
+        Optional<CommitSha> commit = s.commit().commit();
+        Set<OverlayNote> notes = new LinkedHashSet<>();
+        for (Entry e : m.get().entries()) {
+            for (FlagData f : e.flags()) {
+                notes.add(flagNote(module, symbolId(e.raw()), flag(commit, e, f, viewed), e.file()));
+            }
+        }
+        for (FindingData f : m.get().findings()) {
+            if (OverlayFinding.isOpen(f.status())) {
+                notes.add(findingNote(
+                        finding(commit, module, f, viewed),
+                        f.symbol().flatMap(OverlayReader::symbolId),
+                        Optional.empty()));
+            }
+        }
+        for (SurfaceData surface : m.get().surfaces()) {
+            notes.add(new OverlayNote(
+                    module,
+                    surface.kind(),
+                    Optional.empty(),
+                    Optional.of(surface.file()),
+                    surface.label(),
+                    staleness.stale(commit, Optional.of(surface.file()), viewed)));
+        }
+        return List.copyOf(notes);
+    }
+
+    /**
+     * Every overlay entry joined to the symbol, with what the {@code overlay} MCP tool and the Symbol panel show: the
+     * join kind, overloads marked ambiguous, open findings on the symbol, and the module's {@code reviewedAt}.
+     */
+    public List<SymbolOverlay> symbol(SymbolId symbol, CommitSha viewed) {
+        Snapshot s = current();
+        Optional<CommitSha> commit = s.commit().commit();
+        List<SymbolOverlay> out = new ArrayList<>();
+        for (SymbolJoin.Match m : join.matches(s, symbol, viewed)) {
+            Entry e = m.entry();
+            String module = m.module().decl().name();
+            List<OverlayFlag> flags =
+                    e.flags().stream().map(f -> flag(commit, e, f, viewed)).toList();
+            List<OverlayFinding> findings = m.module().findings().stream()
+                    .filter(f -> OverlayFinding.isOpen(f.status()) && sameSymbol(f, e))
+                    .map(f -> finding(commit, module, f, viewed))
+                    .toList();
+            out.add(new SymbolOverlay(
+                    module,
+                    e.raw(),
+                    symbol,
+                    m.file(),
+                    e.contract(),
+                    e.logic(),
+                    flags,
+                    findings,
+                    staleness.stale(commit, m.file(), viewed),
+                    m.module().meta().reviewedAt(),
+                    m.join(),
+                    m.ambiguous()));
+        }
+        return out;
+    }
+
+    /** One module: scope, provenance, dependencies, flags, open findings and surfaces. Empty for an unknown module. */
+    public Optional<ModuleOverlay> module(String name, CommitSha viewed) {
+        Snapshot s = current();
+        Optional<CommitSha> commit = s.commit().commit();
+        return s.module(name)
+                .map(m -> new ModuleOverlay(
+                        name,
+                        m.decl().scopes(),
+                        m.meta().sourceHash(),
+                        m.meta().reviewedAt(),
+                        m.dependencies(),
+                        m.entries().stream()
+                                .flatMap(e -> e.flags().stream().map(f -> flag(commit, e, f, viewed)))
+                                .toList(),
+                        m.findings().stream()
+                                .filter(f -> OverlayFinding.isOpen(f.status()))
+                                .map(f -> finding(commit, name, f, viewed))
+                                .toList(),
+                        m.surfaces().stream().flatMap(x -> x.typed().stream()).toList(),
+                        m.entries().size()));
+    }
+
+    /** The names of the loaded modules, in {@code global-index.yaml} order. */
+    public List<String> modules() {
+        return current().modules().stream().map(m -> m.decl().name()).toList();
+    }
+
+    @Override
+    public List<OverlaySurface> surfaces() {
+        return current().modules().stream()
+                .flatMap(m -> m.surfaces().stream())
+                .flatMap(x -> x.typed().stream())
+                .toList();
+    }
+
+    private OverlayFlag flag(Optional<CommitSha> commit, Entry e, FlagData f, CommitSha viewed) {
+        Optional<RepoPath> file = f.location().map(OverlayEvidence::file).or(e::file);
+        return new OverlayFlag(e.raw(), f.note(), f.evidence(), f.location(), staleness.stale(commit, file, viewed));
+    }
+
+    private OverlayFinding finding(Optional<CommitSha> commit, String module, FindingData f, CommitSha viewed) {
+        boolean stale = f.evidence().isEmpty()
+                || f.evidence().stream()
+                        .map(OverlayEvidence::file)
+                        .distinct()
+                        .anyMatch(file -> staleness.stale(commit, Optional.of(file), viewed));
+        return new OverlayFinding(
+                f.id(), module, f.status(), f.summary(), f.kind(), f.severity(), f.symbol(), f.evidence(), stale);
+    }
+
+    private OverlayNote flagNote(String module, Optional<SymbolId> symbol, OverlayFlag f, Optional<RepoPath> file) {
+        String text = f.evidence().isEmpty() ? f.note() : f.note() + " (evidence: " + f.evidence() + ")";
+        return new OverlayNote(
+                module,
+                "flag",
+                symbol,
+                f.location().map(OverlayEvidence::file).or(() -> file),
+                Text.clean(text, limits.maxNoteChars()),
+                f.stale());
+    }
+
+    private OverlayNote findingNote(OverlayFinding f, Optional<SymbolId> symbol, Optional<RepoPath> file) {
+        String text = f.id() + " [" + f.status() + "] " + f.summary();
+        return new OverlayNote(
+                f.module(),
+                "finding",
+                symbol,
+                f.evidence().stream().findFirst().map(OverlayEvidence::file).or(() -> file),
+                Text.clean(text, limits.maxNoteChars()),
+                f.stale());
+    }
+
+    private static boolean sameSymbol(FindingData f, Entry e) {
+        return f.symbol()
+                .flatMap(OverlaySymbolName::parse)
+                .filter(n -> n.key().equals(e.name().key()) && n.sameParams(e.name()))
+                .isPresent();
+    }
+
+    private static Optional<SymbolId> symbolId(String raw) {
+        try {
+            return Optional.of(SymbolId.of(raw));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+}
