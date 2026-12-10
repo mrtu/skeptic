@@ -9,6 +9,10 @@ owns:
   - "frontend/src/routes/-prs.$number.test.tsx"
   - "frontend/src/mocks/rereview.ts"
   - "frontend/e2e/rereview*.spec.ts"
+  - "frontend/src/ui/**"
+  - "frontend/src/features/code/**"
+  - "frontend/src/features/review/markdown/**"
+  - "frontend/e2e/bundle.spec.ts"
 sec: true
 status: todo
 ---
@@ -20,6 +24,7 @@ status: todo
 **Consumes (do not edit):** `src/ui`, `features/jobs`, `features/workspace`, `features/diff`, `features/review`, the contract and generated types.
 
 **Deliver:**
+- **From the wave UXa review (frontend lows):** F23-1 to F23-4 and UX6-1 to UX6-10 in `docs/reviews/waveUXa-review-fable.md` (UX6-1, the first Escape closes a Dialog, first), and update `e2e/bundle.spec.ts`'s selector for the new tree (UX-8 report). These touch `frontend/src/ui/**`, `features/code/**`, `features/review/markdown/**` and `e2e/bundle.spec.ts`, which this package now owns.
 - **Freshness bar** under the header when the review is not current: "3 new commits since the review at `a1b2c3d`" (stale), "Rebased onto master, same changes" (rebased), "Can't tell what changed: sync again" (unknown), with the matching primary action and "What changed". Hidden when current.
 - **Header actions:** Re-review (opens `StartReviewDialog`, `r`), Carry forward when `next` says so, View when running.
 - **"Since the last review" panel** (R3), a right-pane tab: on the left the previous review (verdict, findings with their dispositions and the Skeptic mark), on the right what changed (`/since`: rebase verdict, commits as `Sha` links with subjects as text, files with counts linking into the diff), and each prior finding's anchor state as a chip (unchanged, code changed, moved, lost).

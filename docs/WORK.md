@@ -92,6 +92,9 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-21 | M3 | yes | done | 75e009c | Fable M3 frontend and app API: not-indexed notice from the real API, Monaco peeks say cut or not ready, trail and panel fixes, compare with base, meta refetch, dismiss the named job, closed edits paged and dated, viewed marks |
 | FIX-22 | M3 | yes | done | f07b8d3 | Fable M3b backend: kept drafts not reused by another job (N19-1), index readers and /file never 503 (NX-1), undo and recovery corners, master tips READY, deadlines, compile_errors on the snapshot, caret at a name end, navigation default, cancelled index not failed, prune serialised, INDEX jobs pinned and capped, contract fixes |
 | FIX-23 | M3 | yes | done | 80fc578 | Fable M3b frontend: code screen keeps its file on a failed refetch (NX-1), menu entries, query invalidation, notes once, meta back-off, router links, index again on cancelled |
+| FIX-24 | UX | yes | in-progress |  | Fable UXa workflows side: carry forward without finding ids, Status qualifiers, backups; since after a base merge, same head, unreadable data, unmapped anchors; live cost and tokens; rebase verdict pairs; F22-1; one untrusted-text cleaner |
+| FIX-25 | UX | yes | in-progress |  | Fable UXa app side: review history pairing (UX3-1 high), next action dead ends, draft refresh and re-map, trace endpoint (X-1), Meta models, efforts and budget, F22 code-side items |
+| FIX-26 | M4 | yes | in-progress |  | Fable UXa analyse and overlay: symbol ownership, overload pairing, empty bodies, skipped files, quadratic hunks; overlay regex (OVL1-1 high once wired), total bounds, deep ids, per-module staleness |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | done | 87d9934 |  |
 | UX-3 | UX | yes | done | fa1f755 |  |
@@ -99,7 +102,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-5 | UX | yes | done | 187218f |  |
 | UX-6 | UX |  | done | db67298 |  |
 | UX-7 | UX | yes | done | 139bd64 |  |
-| UX-8 | UX | yes | in-progress |  |  |
+| UX-8 | UX | yes | done | 51e24a2 |  |
 | UX-9 | UX | yes | todo |  |  |
 | UX-10 | UX | yes | todo |  |  |
 | WF-5 | M4 |  | todo |  |  |
