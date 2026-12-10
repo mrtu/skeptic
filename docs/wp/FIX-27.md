@@ -17,6 +17,8 @@ owns:
   - "contracts/openapi.yaml"
   - "modules/app/src/test/resources/api/*.txt"
   - "fixtures/workflows/**"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/api/jobs/TraceText.java"
+  - "modules/app/README.md"
 sec: true
 status: ready
 ---
