@@ -19,8 +19,9 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/jobs/JobEvents*.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/jobs/TraceStep*.java"
   - "fixtures/jobs/**"
+  - "modules/app/src/test/resources/api/*.txt"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** what the live agent view and the jobs list need (UX §1.1 Jobs, §4, P4, P6): a structured `TraceStep` on job events, built from the parsed stream while the agent runs (tool, safe target, submissions, turns, tokens, an estimated cost), and model, effort, turns and tokens on the job list. Trace text is untrusted and goes to the browser, so it is security-sensitive.

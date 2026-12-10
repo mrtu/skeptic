@@ -11,8 +11,9 @@ owns:
   - "modules/findings/src/main/java/dev/joao/skeptic/findings/FindingsModule.java"
   - "modules/app/src/*/java/dev/joao/skeptic/app/api/drafts/**"
   - "fixtures/findings/draft/**"
+  - "modules/app/src/test/resources/api/*.txt"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the store and API for the GitHub review the user prepares in Skeptic and posts by hand (UX §5, L2, N2): a draft per PR and head with a summary, an event and line comments, generated from the review file and then edited by the user. Nothing here talks to GitHub. It stores and serves user and agent text through a new endpoint that takes input, so it is security-sensitive.

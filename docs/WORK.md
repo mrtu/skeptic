@@ -95,8 +95,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-1 | UX | yes | in-progress |  |  |
 | UX-2 | UX | yes | todo |  |  |
 | UX-3 | UX | yes | in-progress |  |  |
-| UX-4 | UX | yes | todo |  |  |
-| UX-5 | UX | yes | todo |  |  |
+| UX-4 | UX | yes | in-progress |  |  |
+| UX-5 | UX | yes | in-progress |  |  |
 | UX-6 | UX |  | todo |  |  |
 | UX-7 | UX | yes | todo |  |  |
 | UX-8 | UX | yes | todo |  |  |
