@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -100,8 +100,73 @@ describe('the queue', () => {
     )
     expect(cellOf(stale, 'Last run')).toHaveTextContent('$4.10 · 2 runs')
     expect(cellOf(rowOf(18304), 'Findings')).toHaveTextContent('-')
-    expect(cellOf(rowOf(18288), 'Status')).toHaveTextContent('Running4 turns · $1.38')
     expect(findingsRequests).toBe(0)
+  })
+
+  it('shows a running review’s turns and cost so far from its job, before any call ends (UX §1.4)', async () => {
+    await mountQueue()
+    // The PR's lastRun has neither: the running job's latest events have three turns and an estimate
+    await waitFor(() =>
+      expect(cellOf(rowOf(18288), 'Status')).toHaveTextContent('Running3 turns · $0.74'),
+    )
+  })
+
+  describe('a status the PR page resolves (U7-4)', () => {
+    const withReview = (number: number, review: Partial<PrSummary['review']>) =>
+      server.use(
+        http.get('/api/prs', () =>
+          HttpResponse.json([
+            {
+              number,
+              title: 'Save experiments per org',
+              author: 'ana',
+              url: `https://github.com/example-org/example-repo/pull/${number}`,
+              state: 'OPEN',
+              reviewState: 'reviewed',
+              review: { freshness: 'stale', running: false, runs: 1, next: 'VIEW', ...review },
+            } satisfies PrSummary,
+          ]),
+        ),
+      )
+    const menuOf = async (pr: number) => {
+      fireEvent.keyDown(screen.getByRole('button', { name: `More actions for #${pr}` }), {
+        key: 'Enter',
+      })
+      const menu = await screen.findByRole('menu')
+      return within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    }
+
+    it('a stopped review reads Resume, opens the PR page, and offers no new review', async () => {
+      withReview(18301, { resumeJob: '01JDJOB1234567890ABCDEFJ' })
+      const { router } = await mountQueue()
+      const primary = within(cellOf(rowOf(18301), 'Action')).getAllByRole('button')[0]
+      expect(primary).toHaveTextContent('Resume')
+      const items = await menuOf(18301)
+      expect(items.some((t) => /Review/.test(t ?? ''))).toBe(false)
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      fireEvent.click(primary)
+      await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18301'))
+      expect(posted).toEqual([])
+    })
+
+    it('a rebased file that fails lint reads Fix lint and offers no carry forward', async () => {
+      withReview(18301, {
+        freshness: 'rebased',
+        failsLint: true,
+        rebase: {
+          from: 'c1d0a6f1234567890abcdef1234567890abcdef1',
+          to: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+          result: 'REBASE_ONLY',
+          recordedAt: '2026-12-09T10:00:00Z',
+        },
+      })
+      await mountQueue()
+      const primary = within(cellOf(rowOf(18301), 'Action')).getAllByRole('button')[0]
+      expect(primary).toHaveTextContent('Fix lint')
+      expect((await menuOf(18301)).some((t) => /Carry forward/.test(t ?? ''))).toBe(false)
+    })
   })
 
   it('names the reviewed head, the current head and the rebase verdict in the Status tooltip', () => {
@@ -242,6 +307,29 @@ describe('the queue', () => {
     second.focus()
     press('Enter')
     await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18302'))
+  })
+
+  it('keeps the selection on the PR when a refetch reorders the list, so r acts on it (U7-1)', async () => {
+    const { client } = await mountQueue()
+    press('j')
+    press('j')
+    press('j')
+    press('j')
+    expect(document.querySelector('tr[data-selected]')?.getAttribute('data-pr')).toBe('18302')
+    // Another PR's job ends and the refetch lists it first: 18302 moves down a row
+    act(() => {
+      client.setQueryData<PrSummary[]>(['prs'], (was = []) => {
+        const moved = was[was.length - 1]
+        return [moved, ...was.filter((pr) => pr !== moved)]
+      })
+    })
+    await waitFor(() =>
+      expect(document.querySelector('tr[data-pr]')?.getAttribute('data-pr')).toBe('18304'),
+    )
+    expect(document.querySelector('tr[data-selected]')?.getAttribute('data-pr')).toBe('18302')
+    press('r')
+    expect(await screen.findByRole('dialog', { name: 'Carry forward #18302' })).toBeInTheDocument()
+    expect(posted).toEqual([])
   })
 
   it('links each PR to its page and to GitHub from the configured repository', async () => {

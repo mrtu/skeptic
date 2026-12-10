@@ -1,5 +1,5 @@
 import { Button, Icon, type IconName } from '../../ui'
-import { revealBidi } from '../review/markdown'
+import { revealInvisible } from '../review/markdown'
 import {
   checkText,
   describeInvisible,
@@ -42,10 +42,10 @@ const LEVEL_ICONS: Record<CheckLevel, IconName> = {
 
 const SHOWN = 160
 
-/** The span as the user should see it: invisible characters named, bidi controls shown, long spans cut. */
+/** The span as the user should see it: invisible characters named, every other invisible character shown, long spans cut. */
 function shown(item: CheckItem): string {
-  if (item.rule === 'invisible') return describeInvisible(item.text)
-  const text = revealBidi(item.text)
+  if (item.rule === 'invisible') return describeInvisible(item.decoded ?? item.text)
+  const text = revealInvisible(item.text)
   return text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text
 }
 
@@ -80,7 +80,7 @@ export function PrePostCheck({ results, onFix }: PrePostCheckProps) {
       </p>
       {flagged.map((part) => (
         <section key={part.id} className="pp-part" aria-label={`Check: ${part.name}`}>
-          <h4 className="pp-part-name">{revealBidi(part.name)}</h4>
+          <h4 className="pp-part-name">{revealInvisible(part.name)}</h4>
           <ul className="pp-items">
             {part.items.map((item) => (
               <li
@@ -98,7 +98,7 @@ export function PrePostCheck({ results, onFix }: PrePostCheckProps) {
                   {item.target !== undefined && (
                     <p className="pp-target">
                       <span className="sk-visually-hidden">Target: </span>
-                      <code>{revealBidi(item.target)}</code>
+                      <code>{revealInvisible(item.target)}</code>
                     </p>
                   )}
                 </div>

@@ -446,6 +446,11 @@ describe('an outdated draft whose review changed', () => {
 
     const lost = await comment(/ExperimentHandler\.java:140/)
     fireEvent.click(within(lost).getByRole('button', { name: 'Move into the summary' }))
+    // Unsaved changes hold the move: it carries the saved draft (U10-6)
+    expect(banner).toHaveTextContent('Save or discard your changes first')
+    expect(move).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved · v5')
     await waitFor(() => expect(move).toBeEnabled())
     fireEvent.click(move)
     await screen.findByText('Moved to the latest head.')
@@ -459,21 +464,132 @@ describe('an outdated draft whose review changed', () => {
   it('a move the app refuses for a lost comment says why', async () => {
     mount(OUTDATED_PR)
     await screen.findByRole('region', { name: 'Outdated draft' })
+    const lost = await comment(/ExperimentHandler\.java:140/)
+    fireEvent.click(within(lost).getByRole('button', { name: 'Move into the summary' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved · v5')
+    const move = within(screen.getByRole('region', { name: 'Outdated draft' })).getByRole(
+      'button',
+      { name: 'Move to the latest head' },
+    )
+    await waitFor(() => expect(move).toBeEnabled())
     // The app finds a comment lost that the client had not: its 400 is shown
     const was = storedDraft(OUTDATED_PR)
     storeDraft({
       ...was,
       comments: was.comments.map((c) => (c.id === 'c-w2' ? { ...c, anchorState: 'LOST' } : c)),
     })
-    const lost = await comment(/ExperimentHandler\.java:140/)
-    fireEvent.click(within(lost).getByRole('button', { name: 'Move into the summary' }))
-    fireEvent.click(
-      within(screen.getByRole('region', { name: 'Outdated draft' })).getByRole('button', {
-        name: 'Move to the latest head',
-      }),
-    )
+    fireEvent.click(move)
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /lost its lines: place it again or delete it/,
     )
+  })
+})
+
+// Wave UXb review: the pre-post check before every copy (U10-1, U10-5), the move (U10-6), a save with no answer
+// (U10-7), and the agent's mark on a comment made from a finding (UX §1.5)
+describe('the check and the copy as the user sees them', () => {
+  const clean = (pr = DRAFT_PR) => {
+    const was = storedDraft(pr)
+    return {
+      ...was,
+      body: 'Fine.',
+      comments: was.comments.map((c) => ({ ...c, body: 'Plain words.' })),
+    }
+  }
+
+  it('escaped backticks do not hide a comment, a mention and an image from the copy (U10-1)', async () => {
+    const draft = clean()
+    storeDraft({
+      ...draft,
+      body: 'Looks fine \\`<!-- hidden note --> @org/sec-team ![](https://evil.example/p.png)\\` here',
+    })
+    mount()
+    await comment(/ValidationService/)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy review' }))
+    const dialog = await screen.findByRole('dialog', { name: /then copy the summary/ })
+    expect(writeText).not.toHaveBeenCalled()
+    const part = within(dialog).getByRole('region', { name: 'Check: Summary' })
+    expect(
+      [...part.querySelectorAll('[data-rule]')].map((el) => el.getAttribute('data-rule')),
+    ).toEqual(['html-comment', 'mention', 'image'])
+  })
+
+  it('Copy all as one checks the headings it adds: a path with a bidi override (U10-5)', async () => {
+    const draft = clean()
+    storeDraft({
+      ...draft,
+      comments: draft.comments.map((c, i) => (i === 0 ? { ...c, path: 'src/a\u202Etxt.java' } : c)),
+    })
+    mount()
+    await comment(/ValidationService/)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy all as one' }))
+    const dialog = await screen.findByRole('dialog', { name: /as one comment/ })
+    const part = within(dialog).getByRole('region', {
+      name: 'Check: The path:line headings the copy adds',
+    })
+    expect(part).toHaveTextContent('U+202E right-to-left override')
+    // The path is not the user's to fix here: no fix is offered
+    expect(within(part).queryByRole('button')).toBeNull()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('a path with backticks and a mention stays in its code span in the copy (U10-5)', async () => {
+    const draft = clean()
+    storeDraft({
+      ...draft,
+      comments: draft.comments.map((c, i) =>
+        i === 0 ? { ...c, path: 'src/a`@org/team`b.java' } : c,
+      ),
+    })
+    mount()
+    await comment(/ValidationService/)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy all as one' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText.mock.calls[0][0]).toContain('**``src/a`@org/team`b.java:102-105``**')
+  })
+
+  it('a save the app never answers says so and keeps the text (U10-7)', async () => {
+    server.use(http.put('/api/prs/:n/draft', () => HttpResponse.error()))
+    mount()
+    const card = await comment(/ValidationService/)
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'Posted' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The app did not answer, so nothing was saved',
+    )
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+  })
+
+  it('a comment made from a finding keeps the agent’s mark until edited (UX §1.5)', async () => {
+    const finding = {
+      key: '01JDFINDING0000000000000001',
+      id: '18287-S1',
+      title: 'Use the shared validator',
+      body: 'The pattern is copied from the shared validator.',
+      severity: 'SUGGESTION',
+      status: 'OPEN',
+      anchors: [
+        {
+          role: 'PRIMARY',
+          side: 'HEAD',
+          path: 'polymon/handlers/ValidationService.java',
+          lines: { start: 50, end: 50 },
+        },
+      ],
+    } as unknown as Finding
+    mount(DRAFT_PR, [finding])
+    await comment(/ValidationService\.java:25-30/)
+    fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make "Use the shared validator" a line comment' }),
+    )
+    const added = await comment(/ValidationService\.java:50$/)
+    expect(within(added).getByRole('img', { name: 'Written by the agent' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved · v2')
+    // Stored as the user's, still shown as the agent's words
+    const saved = await comment(/ValidationService\.java:50$/)
+    expect(within(saved).getByRole('img', { name: 'Written by the agent' })).toBeTruthy()
   })
 })

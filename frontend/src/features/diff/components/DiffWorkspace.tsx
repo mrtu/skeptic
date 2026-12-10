@@ -44,9 +44,46 @@ export interface DiffWorkspaceProps {
 const NO_TARGETS: readonly ZoneTarget[] = []
 /** How long a jump waits for a file to mount and its zone to appear. */
 const ZONE_WAIT_MS = 4000
+/** How long a file jump keeps re-scrolling while the cards above it mount and grow (U8-1). */
+const SETTLE_MS = 3000
+/** Polls with the card where it was before it counts as settled. */
+const SETTLED_POLLS = 3
 
 /** The diff's file card for a path. Paths are untrusted, so they are compared, never put in a selector. */
-export function cardOf(root: ParentNode | null, path: string): HTMLElement | undefined {
+export /**
+ * Keeps a card where a jump put it while the files above it mount and grow from their placeholders (wave UXb
+ * review, U8-1): whenever it has moved, it is scrolled to again, until it stays put for a few polls. The browser's
+ * scroll anchoring may move the pane meanwhile, so only the user's own input (wheel, touch, keys, a press on the
+ * scrollbar) ends it early. Returns the cleanup.
+ */
+function settleOn(container: HTMLElement | null, card: HTMLElement): () => void {
+  const topOf = () =>
+    card.getBoundingClientRect().top - (container?.getBoundingClientRect().top ?? 0)
+  let last = topOf()
+  let still = 0
+  const started = Date.now()
+  const timer = setInterval(() => {
+    const top = topOf()
+    if (Math.abs(top - last) < 1) {
+      still++
+      if (still >= SETTLED_POLLS || Date.now() - started > SETTLE_MS) stop()
+      return
+    }
+    still = 0
+    if (Date.now() - started > SETTLE_MS) return stop()
+    card.scrollIntoView?.({ block: 'start' })
+    last = topOf()
+  }, 50)
+  const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+  function stop() {
+    clearInterval(timer)
+    for (const type of events) container?.removeEventListener(type, stop)
+  }
+  for (const type of events) container?.addEventListener(type, stop, { passive: true })
+  return stop
+}
+
+function cardOf(root: ParentNode | null, path: string): HTMLElement | undefined {
   if (!root) return undefined
   return [...root.querySelectorAll<HTMLElement>('section.file-diff')].find(
     (card) => card.dataset.path === path,
@@ -162,7 +199,7 @@ export function DiffWorkspace({
     card.scrollIntoView?.({ block: 'start' })
     if (!reveal.zone) {
       card.querySelector<HTMLElement>('.file-diff-header')?.focus({ preventScroll: true })
-      return
+      return settleOn(root.current, card)
     }
     const zone = reveal.zone
     const started = Date.now()

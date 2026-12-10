@@ -243,11 +243,29 @@ const running = play(RUNNING_REVIEW, runningScript, runningStart)
 /** The running review has shown this many events: the stream sends the rest. */
 const RUNNING_SHOWN = 14
 
+/** Reads of files the finished review went through, so its run is longer than the 50 events a job's detail holds. */
+function moreReads(count: number): Scripted[] {
+  return Array.from({ length: count }, (_, i) => {
+    const id = `tu_r${i}`
+    const file = `${ROOT}/experiments/Part${i}.java`
+    return [
+      toolUse(8, id, 'Read', file, { file_path: `/work/repo/${file}` }),
+      toolResult(8, id, 'Read', 'OK', `class Part${i} { }`),
+    ]
+  }).flat()
+}
+
+/** Events the app sends in a job's detail: the latest ones (`JobsController.RECENT_EVENTS`). */
+export const RECENT_EVENTS = 50
+/** Reads in the finished review beyond `reviewScript`'s, so its whole run counts more than its detail shows. */
+export const FINISHED_EXTRA_READS = 30
+
 const finishedStart = Date.parse('2026-12-04T10:00:05Z')
 const finished = play(
   FINISHED_REVIEW,
   [
     ...reviewScript(18287),
+    ...moreReads(FINISHED_EXTRA_READS),
     resultStep(31, 2.45, 150_200, 6_100),
     plain('stage-started', 'lint'),
     plain('stage-started', 'promote'),
@@ -296,9 +314,7 @@ add({
     attempt: 1,
     model: 'opus',
     effort: 'high',
-    turns: 4,
-    tokens: 91_050,
-    costUsd: 1.38,
+    // No turns, tokens or cost: the app has them for finished calls only, and this one runs its first
     createdAt: iso(runningStart - 2000),
     startedAt: iso(runningStart),
     params: { effort: 'high', context: 'Focus on the org scoping of archived experiments.' },
@@ -345,7 +361,7 @@ add({
       { stage: 'promote', status: 'succeeded', durationMs: 4_300 },
       { stage: 'merge', status: 'succeeded', durationMs: 15_400 },
     ],
-    permissionDenials: [{ tool: 'Bash', input: 'curl https://example.com/upload', flagged: true }],
+    // No permissionDenials: the app does not send them yet (wave UXb review, U7-5), the page reads the trace
   },
   run: finished,
 })
@@ -447,22 +463,52 @@ function summary({ job }: MockJob): Job {
   return rest
 }
 
-function detail(entry: MockJob): JobDetail {
-  const events = entry.run?.events ?? []
-  return { ...entry.job, recentEvents: events.slice(0, entry.shown ?? events.length) }
+/** Every event a mock job's run has stored, as the app's stream replays them. For tests. */
+export function storedEvents(id: string): JobEvent[] {
+  return jobs.get(id)?.run?.events ?? []
 }
+
+/** As the app: the latest `RECENT_EVENTS` of the events so far (the first `shown` of a running script). */
+function detail(entry: MockJob): JobDetail {
+  const events = (entry.run?.events ?? []).slice(0, entry.shown)
+  return { ...entry.job, recentEvents: events.slice(-RECENT_EVENTS) }
+}
+
+const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'BUDGET_EXCEEDED', 'INTERRUPTED'])
 
 function newest(a: MockJob, b: MockJob): number {
   return Date.parse(b.job.createdAt) - Date.parse(a.job.createdAt)
 }
 
-/** Sends `events` as SSE, one every `step` ms, from after `lastId`, then `end` when the job is finished. */
+/**
+ * Sends `events` as SSE from after `lastId`, then `end` when the job is finished, as the app does. A running job's
+ * events come one every `step` ms, a finished job's at once: the app replays what it stored.
+ */
 function sse(entry: MockJob, lastId: number, step: number): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
   const events = (entry.run?.events ?? []).filter((e) => e.sequence > lastId)
   const timers: ReturnType<typeof setTimeout>[] = []
+  if (TERMINAL.has(entry.job.status)) {
+    return new ReadableStream({
+      start(controller) {
+        for (const event of events) {
+          controller.enqueue(
+            encoder.encode(
+              `event: job-event\nid: ${event.sequence}\ndata: ${JSON.stringify(event)}\n\n`,
+            ),
+          )
+        }
+        controller.enqueue(
+          encoder.encode(`event: end\ndata: ${JSON.stringify(summary(entry))}\n\n`),
+        )
+        controller.close()
+      },
+    })
+  }
   return new ReadableStream({
     start(controller) {
+      // What the job had stored when the page connected comes at once, the rest as the run goes on
+      const stored = events.filter((e) => e.sequence <= (entry.shown ?? 0)).length
       events.forEach((event, i) => {
         timers.push(
           setTimeout(
@@ -477,7 +523,7 @@ function sse(entry: MockJob, lastId: number, step: number): ReadableStream<Uint8
                 // The page closed the stream
               }
             },
-            (i + 1) * step,
+            i < stored ? 0 : (i - stored + 1) * step,
           ),
         )
       })
@@ -674,7 +720,8 @@ export const jobsHandlers = [
     if (!entry) {
       return new HttpResponse(null, { status: 404 })
     }
-    const lastId = Number(request.headers.get('Last-Event-ID') ?? entry.shown ?? 0)
+    // With no Last-Event-ID the app replays every stored event: the page keeps each sequence once
+    const lastId = Number(request.headers.get('Last-Event-ID') ?? 0)
     return new HttpResponse(sse(entry, Number.isNaN(lastId) ? 0 : lastId, 900), {
       headers: {
         'Content-Type': 'text/event-stream',

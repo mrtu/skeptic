@@ -281,3 +281,83 @@ describe('untrusted names', () => {
     expect(tree().textContent).not.toContain('‮')
   })
 })
+
+// Wave UXb review, U8-2 and the nested Try again
+describe('selections the tree did not make', () => {
+  const REPOSITORY =
+    'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentRepository.java'
+
+  function outOfView() {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const box = this.classList.contains('repo-tree-scroll')
+        ? { top: 0, bottom: 600 }
+        : { top: 900, bottom: 924 }
+      return { ...box, left: 0, right: 100, width: 100, height: 24, x: 0, y: box.top } as DOMRect
+    })
+  }
+
+  it('scrolls to a selection from the URL once its row is listed', async () => {
+    const scrolled: string[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this.closest<HTMLElement>('[role="treeitem"]')?.dataset.path ?? '')
+    })
+    outOfView()
+    setup({ selectedPath: REPOSITORY })
+    await waitFor(() => expect(scrolled).toContain(REPOSITORY))
+  })
+
+  it('keeps a folder the user closed closed when scrolling the diff selects a file in it', async () => {
+    const { rerender, client } = setup({ selectedPath: CHANGED[0].path })
+    const { QueryClientProvider } = await import('@tanstack/react-query')
+    const folder = CHANGED[0].path.slice(0, CHANGED[0].path.lastIndexOf('/'))
+    await waitFor(() => expect(maybeItem(CHANGED[0].path)).toBeDefined())
+    fireEvent.click(row(folder))
+    expect(item(folder)).toHaveAttribute('aria-expanded', 'false')
+    const at = (selectedPath: string, followingScroll: boolean) =>
+      rerender(
+        <QueryClientProvider client={client}>
+          <div className="repo-tree-scroll">
+            <RepoTree
+              sha={DIFF_MOCK_HEAD}
+              changed={CHANGED}
+              onOpen={vi.fn()}
+              label="Files"
+              selectedPath={selectedPath}
+              followingScroll={followingScroll}
+            />
+          </div>
+        </QueryClientProvider>,
+      )
+    const [, second, third] = CHANGED.filter((c) => c.path.startsWith(`${folder}/`))
+    at(second.path, true)
+    expect(item(folder)).toHaveAttribute('aria-expanded', 'false')
+    // A jump opens it
+    at(third.path, false)
+    expect(item(folder)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('Enter on a folder’s Try again tries again, and leaves the folder open', async () => {
+    const folder = 'polymon/src/main/java/io/netspring/polymon/experiments'
+    server.use(
+      http.get('/api/code/:sha/tree', ({ request }) =>
+        new URL(request.url).searchParams.get('path') === folder
+          ? new HttpResponse(null, { status: 500 })
+          : undefined,
+      ),
+    )
+    setup()
+    const retry = await within(await waitFor(() => item(folder))).findByRole('button', {
+      name: 'Try again',
+    })
+    const before = listed.filter((p) => p === folder).length
+    act(() => retry.focus())
+    fireEvent.keyDown(retry, { key: 'Enter' })
+    expect(item(folder)).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(retry)
+    await waitFor(() => expect(listed.filter((p) => p === folder).length).toBeGreaterThan(before))
+  })
+})

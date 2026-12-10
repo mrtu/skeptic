@@ -30,5 +30,6 @@ function PrReviewPage() {
     },
     [navigate, number],
   )
-  return <RereviewPage number={Number(number)} search={search} onSearch={onSearch} />
+  // Keyed by PR: another PR's followed job, dialogs and notices never carry over (wave UXb review, U9-1)
+  return <RereviewPage key={number} number={Number(number)} search={search} onSearch={onSearch} />
 }

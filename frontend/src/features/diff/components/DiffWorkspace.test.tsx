@@ -283,6 +283,19 @@ describe('lazy mounting', () => {
     await waitForDiff(1)
   })
 
+  it('keeps every file as it was while the diff is hidden, so Back to diff shows the same file (U8-3)', async () => {
+    setup()
+    await waitForDiff(1)
+    // An unchanged file takes the centre: the diff pane is hidden and every card reads as far away
+    const second = card(1)
+    const pane = second.closest<HTMLElement>('.diff-workspace')!
+    pane.hidden = true
+    FakeIntersectionObserver.hide()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(second.querySelector('table.light-diff')).not.toBeNull()
+    pane.hidden = false
+  })
+
   it('keeps the focused file mounted when it scrolls away', async () => {
     setup()
     await waitForDiff(0)
@@ -659,6 +672,80 @@ describe('pane sync (P9)', () => {
     await waitFor(() => expect(scrolled).toContain(pathOf(4)))
     expect(card(4).querySelector('.file-diff-body')).not.toHaveAttribute('hidden')
     expect(document.activeElement).toBe(card(4).querySelector('.file-diff-header'))
+    vi.restoreAllMocks()
+  })
+
+  it('scrolls a far file to the top again while the files above it grow, until it stays put (U8-1)', async () => {
+    const scrolls: string[] = []
+    // The cards above mount and grow after the first scroll: the card is pushed 900 px down, twice
+    let pushed = 0
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolls.push(this.dataset.path ?? this.className)
+    })
+    const real = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.path === pathOf(4)) {
+        const top = Math.min(pushed, 2) * 900
+        pushed++
+        return { ...real.call(this).toJSON(), top } as DOMRect
+      }
+      return real.call(this)
+    })
+    const { rerender } = setup()
+    await cards()
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          reveal={{ path: pathOf(4), nonce: 5 }}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(scrolls.filter((p) => p === pathOf(4)).length).toBeGreaterThan(1))
+    vi.restoreAllMocks()
+  })
+
+  it('stops settling a jump once the user scrolls the pane (U8-1)', async () => {
+    const scrolls: string[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolls.push(this.dataset.path ?? this.className)
+    })
+    let shift = 0
+    const real = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.path === pathOf(4))
+        return { ...real.call(this).toJSON(), top: shift } as DOMRect
+      return real.call(this)
+    })
+    const { rerender } = setup()
+    await cards()
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          reveal={{ path: pathOf(4), nonce: 6 }}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(scrolls).toContain(pathOf(4)))
+    // The user scrolls the pane with the wheel: the card moves, and the jump leaves it there
+    const pane = document.querySelector<HTMLElement>('.diff-workspace')!
+    fireEvent.wheel(pane, { deltaY: 4000 })
+    shift = -4000
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(scrolls.filter((p) => p === pathOf(4))).toHaveLength(1)
     vi.restoreAllMocks()
   })
 

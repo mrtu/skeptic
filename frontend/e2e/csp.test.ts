@@ -1,20 +1,9 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
 
 // A security check must pass every run: no retry may hide a violation that happens one run in three (UXa CO-5)
 test.describe.configure({ retries: 0 })
-
-// Violations are collected from the DOM's own securitypolicyviolation event. Playwright has no such page event.
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 test.describe('CSP enforcement', () => {
   // A mock that throws answers 500 while the page may still look right: every test expects none

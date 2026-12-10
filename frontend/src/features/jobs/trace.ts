@@ -119,6 +119,8 @@ export function buildTrace(events: readonly JobEvent[]): TraceModel {
     if (step.turn !== undefined && step.kind !== 'RESULT') {
       counters.turns = Math.max(counters.turns, step.turn)
     }
+    // A step after a result is a new call, a repair or a resume: the run is not finished until its own result
+    if (step.kind !== 'RESULT') counters.finished = false
     if (step.tokensIn !== undefined) counters.tokensIn = step.tokensIn
     if (step.tokensOut !== undefined) counters.tokensOut = step.tokensOut
     if (step.costUsd !== undefined && !counters.finished) {

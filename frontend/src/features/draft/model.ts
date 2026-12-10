@@ -27,6 +27,19 @@ export function lineLabel(lines: LineRange): string {
   return lines.end > lines.start ? `${lines.start}-${lines.end}` : `${lines.start}`
 }
 
+/**
+ * Text as one code span, however many backticks it holds: the fence is one longer than its longest run, padded with
+ * a space where the text starts or ends with a backtick, so a path cannot close the span and post a mention or HTML.
+ */
+export function codeSpan(raw: string): string {
+  // A line break could end the paragraph, and with it the span
+  const text = raw.replace(/[\r\n]/g, ' ')
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length))
+  const fence = '`'.repeat(longest + 1)
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : ''
+  return `${fence}${pad}${text}${pad}${fence}`
+}
+
 /** Comments by file, then by line, in the order GitHub shows them. */
 export function byFileAndLine(comments: readonly DraftComment[]): [string, DraftComment[]][] {
   const groups = new Map<string, DraftComment[]>()
@@ -288,7 +301,7 @@ export function movedTo(draft: ReviewDraft, head: string): ReviewDraft {
 export function intoSummary(draft: ReviewDraft, id: string, saved: ReviewDraft): ReviewDraft {
   const comment = draft.comments.find((c) => c.id === id)
   if (!comment) return draft
-  const section = `**\`${comment.path}:${lineLabel(comment.lines)}\`**\n\n${comment.body.trim()}`
+  const section = `**${codeSpan(`${comment.path}:${lineLabel(comment.lines)}`)}**\n\n${comment.body.trim()}`
   const body = draft.body.trim() === '' ? section : `${draft.body.trimEnd()}\n\n${section}`
   return removeComment(setBody(draft, body, saved), id)
 }

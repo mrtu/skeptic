@@ -246,4 +246,21 @@ describe('the editor', () => {
     expect(view.contentDOM.getAttribute('aria-multiline')).toBe('true')
     expect(view.dom.querySelector('.cm-specialChar')).not.toBeNull()
   })
+
+  // Wave UXb review, U10-2: every invisible character the check flags is shown, an emoji's own are not
+  it.each([
+    ['tag characters', 'a\u{E0068}\u{E0069}b|', 2],
+    ['a variation selector after a letter', 'a\uFE0Fb|', 1],
+    ['U+206A', 'a\u206Ab|', 1],
+    ['the Hangul filler', 'a\u3164b|', 1],
+    ['a zero-width joiner between letters', 'a\u200Db|', 1],
+  ])('shows %s', (_, text, count) => {
+    const view = editor(text)
+    expect(view.dom.querySelectorAll('.cm-specialChar').length).toBe(count)
+  })
+
+  it('leaves an emoji’s selector and joiner alone', () => {
+    const view = editor('⚠️ 👩‍💻|')
+    expect(view.dom.querySelector('.cm-specialChar')).toBeNull()
+  })
 })

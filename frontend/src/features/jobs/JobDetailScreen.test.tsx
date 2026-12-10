@@ -4,8 +4,15 @@ import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../../api/schema'
 import { handlers } from '../../mocks/handlers'
-import { CARRY_FORWARD, FINISHED_REVIEW, RUNNING_REVIEW, STOPPED_REVIEW } from '../../mocks/jobs'
-import { JobDetailScreen } from './JobDetailScreen'
+import {
+  CARRY_FORWARD,
+  FINISHED_EXTRA_READS,
+  FINISHED_REVIEW,
+  RUNNING_REVIEW,
+  STOPPED_REVIEW,
+  storedEvents,
+} from '../../mocks/jobs'
+import { deniedCalls, JobDetailScreen } from './JobDetailScreen'
 import { stageGeometry } from './StageTimeline'
 import { expectInert, HOSTILE, mountScreen } from './test-utils'
 
@@ -113,12 +120,40 @@ describe('the job page', () => {
     await waitFor(() => expect(reads).toBe(2))
   })
 
-  it('opens no stream for a finished job and builds its trace from its events alone', async () => {
+  it('reads a finished job’s whole run once, so its header counts all of it (U7-2)', async () => {
     mountJob(FINISHED_REVIEW)
     const trace = await screen.findByRole('region', { name: 'Agent trace' })
     expect(within(trace).getByTestId('trace-cost')).toHaveTextContent('$2.45')
     expect(within(trace).getByTestId('trace-cost')).not.toHaveTextContent('est.')
-    expect(within(trace).getAllByRole('listitem').length).toBeGreaterThan(10)
+    // The detail holds the latest 50 events: the stream replays the run and ends
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    const source = FakeEventSource.instances[0]
+    expect(source.url).toBe(`/api/jobs/${FINISHED_REVIEW}/events`)
+    for (const event of storedEvents(FINISHED_REVIEW)) source.emit('job-event', event)
+    source.emit('end', {})
+    expect(source.closed).toBe(true)
+    const stat = (label: string) => within(trace).getByText(label).nextElementSibling!
+    // 12 tool calls of the script and the extra reads, 4 of the script's files and the extra ones
+    await waitFor(() =>
+      expect(stat('Tool calls')).toHaveTextContent(String(12 + FINISHED_EXTRA_READS)),
+    )
+    expect(stat('Files read')).toHaveTextContent(String(4 + FINISHED_EXTRA_READS))
+    expect(stat('Submitted')).toHaveTextContent('2 findings · 1 hint')
+    expect(within(trace).queryByText(/Showing the latest/)).toBeNull()
+  })
+
+  it('shows a review’s budget per call beside its cost, from the app’s settings (U7-3)', async () => {
+    mountJob(RUNNING_REVIEW)
+    const trace = await screen.findByRole('region', { name: 'Agent trace' })
+    await waitFor(() =>
+      expect(within(trace).getByTestId('trace-cost')).toHaveTextContent('of $15.00'),
+    )
+  })
+
+  it('opens no stream for a finished job whose detail holds its whole run', async () => {
+    mountJob(CARRY_FORWARD)
+    await screen.findByRole('heading', { level: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(FakeEventSource.instances).toHaveLength(0)
   })
 
@@ -162,10 +197,40 @@ describe('the job page', () => {
   it('counts denials, canary attempts and replay misses in their sections', async () => {
     mountJob(FINISHED_REVIEW)
     await screen.findByRole('region', { name: 'Agent trace' })
+    // The app sends no denials: the run's denied call counts, once the whole run is read
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    for (const event of storedEvents(FINISHED_REVIEW))
+      FakeEventSource.instances[0].emit('job-event', event)
     const summary = (title: string) => screen.getByText(title).closest('summary')!
-    expect(summary('Permission denials')).toHaveTextContent('Permission denials1')
+    await waitFor(() =>
+      expect(summary('Permission denials')).toHaveTextContent('Permission denials1'),
+    )
     await waitFor(() => expect(summary('Canary')).toHaveTextContent('Canary2'))
     await waitFor(() => expect(summary('Replay misses')).toHaveTextContent('Replay misses2'))
+  })
+
+  it('counts the run’s denied calls when the app sends no denials, and the app’s list when it does (U7-5)', async () => {
+    const step = (outcome?: 'DENIED') =>
+      ({
+        job: FINISHED_REVIEW,
+        sequence: 1,
+        at: '2026-12-10T10:00:00Z',
+        type: outcome ? 'tool-result' : 'tool-use',
+        summary: 'Bash',
+        detail: {
+          turn: 1,
+          kind: 'TOOL',
+          toolUseId: 'b',
+          tool: 'Bash',
+          target: 'curl x',
+          ...(outcome ? { outcome } : {}),
+        },
+      }) as JobEvent
+    const denied = [step(), { ...step('DENIED'), sequence: 2 }]
+    expect(deniedCalls({}, denied)).toEqual([{ tool: 'Bash', input: 'curl x' }])
+    expect(deniedCalls({}, [step()])).toEqual([])
+    const sent = [{ tool: 'WebFetch', input: 'https://e.example', flagged: true }]
+    expect(deniedCalls({ permissionDenials: sent }, denied)).toBe(sent)
   })
 
   it('shows a carry forward as a job with no AI', async () => {

@@ -36,6 +36,11 @@ export interface RepoTreeProps {
   findings?: ReadonlyMap<string, TreeFindings>
   /** The file shown in the centre pane: selected, and kept in view when it changes. */
   selectedPath?: string
+  /**
+   * The selection came from scrolling the diff, not from a jump: it never opens a folder the user closed
+   * (wave UXb review, U8-2).
+   */
+  followingScroll?: boolean
   changedOnly?: boolean
   onOpen: (row: TreeRow) => void
   /** The tree's accessible name. */
@@ -74,6 +79,7 @@ export function RepoTree({
   changed = NO_FILES,
   findings,
   selectedPath,
+  followingScroll = false,
   changedOnly = false,
   onOpen,
   label,
@@ -91,10 +97,14 @@ export function RepoTree({
     seeded.current = index
     setExpanded((was) => new Set([...was, ...index.dirs]))
   }, [index])
-  // A file opened elsewhere (the code screen's navigation) opens the folders down to it
+  // Folders the user closed: scrolling the diff into one leaves it closed (U8-2)
+  const closedByUser = useRef(new Set<string>())
+  // A file opened elsewhere (the code screen's navigation, a jump) opens the folders down to it
   useEffect(() => {
     if (!selectedPath) return
-    const missing = ancestorsOf(selectedPath).filter((dir) => !expanded.has(dir))
+    const missing = ancestorsOf(selectedPath).filter(
+      (dir) => !expanded.has(dir) && !(followingScroll && closedByUser.current.has(dir)),
+    )
     if (missing.length > 0) setExpanded((was) => new Set([...was, ...missing]))
     // Only when the selection moves: a folder the user closes stays closed
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,8 +124,13 @@ export function RepoTree({
   const toggle = useCallback((path: string, open?: boolean) => {
     setExpanded((was) => {
       const next = new Set(was)
-      if (open ?? !next.has(path)) next.add(path)
-      else next.delete(path)
+      if (open ?? !next.has(path)) {
+        next.add(path)
+        closedByUser.current.delete(path)
+      } else {
+        next.delete(path)
+        closedByUser.current.add(path)
+      }
       return next
     })
   }, [])
@@ -130,19 +145,38 @@ export function RepoTree({
     }
   })
 
-  // The selection follows the diff: the tree scrolls only when the item is out of its view, never otherwise
+  // The selection follows the diff: the tree scrolls only when the item is out of its view, never otherwise. A
+  // selection whose row is not listed yet (a `?file=` link, a folder still loading) is scrolled to once it appears
+  // (U8-2)
   useEffect(() => {
     if (!selectedPath) return
-    const item = treeItems(own.current).find((el) => el.dataset.path === selectedPath)
-    const row = item?.querySelector<HTMLElement>(':scope > .tree-row')
-    const pane = own.current?.closest<HTMLElement>('.repo-tree-scroll')
-    if (!row || !pane) return
-    const box = row.getBoundingClientRect()
-    const view = pane.getBoundingClientRect()
-    if (box.top < view.top || box.bottom > view.bottom) row.scrollIntoView?.({ block: 'nearest' })
+    const tree = own.current
+    const reach = () => {
+      const item = treeItems(own.current).find((el) => el.dataset.path === selectedPath)
+      const row = item?.querySelector<HTMLElement>(':scope > .tree-row')
+      const pane = own.current?.closest<HTMLElement>('.repo-tree-scroll')
+      if (!row || !pane) return false
+      const box = row.getBoundingClientRect()
+      const view = pane.getBoundingClientRect()
+      if (box.top < view.top || box.bottom > view.bottom) row.scrollIntoView?.({ block: 'nearest' })
+      return true
+    }
+    if (reach() || !tree || typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(() => {
+      if (reach()) stop()
+    })
+    const timer = setTimeout(() => stop(), 10_000)
+    function stop() {
+      observer.disconnect()
+      clearTimeout(timer)
+    }
+    observer.observe(tree, { childList: true, subtree: true })
+    return stop
   }, [selectedPath])
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    // A key on a control in the tree, such as a folder's Try again, is the control's
+    if ((event.target as HTMLElement).closest('button, a, input')) return
     const item = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
     if (!item || !own.current) return
     const items = treeItems(own.current)

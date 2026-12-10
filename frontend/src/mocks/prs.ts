@@ -3,6 +3,7 @@ import type { components } from '../api/schema'
 
 type PrSummary = components['schemas']['PrSummary']
 type ReviewRun = components['schemas']['ReviewRun']
+type PrDetail = components['schemas']['PrDetail']
 
 const OPUS_RUN = { source: 'SKEPTIC', model: 'opus', effort: 'high' } as const
 
@@ -68,8 +69,7 @@ const mockPrs: PrSummary[] = [
         status: 'RUNNING',
         model: 'opus',
         effort: 'high',
-        costUsd: 1.38,
-        turns: 4,
+        // No turns or cost: the app has them only once a call ends (UX §1.4), the queue reads the job's events
         context: 'Focus on the org scoping of archived experiments.',
       }),
       next: 'VIEW',
@@ -222,6 +222,33 @@ function history(n: number): ReviewRun[] {
   return [...(last ? [last] : []), ...(earlierRuns[n] ?? [])]
 }
 
+/** A PR's detail as the app sends it, from the queue's summary. For tests that change one field. */
+export function mockPrDetail(n: number): PrDetail | undefined {
+  const pr = mockPrs.find((p) => p.number === n)
+  if (!pr) return undefined
+  return {
+    ...pr,
+    baseRef: 'master',
+    mergeBase: '438752d1234567890abcdef1234567890abcdef0',
+    baseTip: '438752d1234567890abcdef1234567890abcdef0',
+    heads: [
+      {
+        head: pr.head!,
+        mergeBase: '438752d1234567890abcdef1234567890abcdef0',
+        syncedAt: '2026-12-04T10:00:00Z',
+        analysed: true,
+        indexed: true,
+      },
+    ],
+    stackParents: [],
+    linearIds: ['OA-1234'],
+    reviewFilePath: '/Users/joao/pr-analysis/OA-1234_pr_18287_review.md',
+    costSpentUsd: 2.45,
+    costCapUsd: 30.0,
+    body: 'This PR adds validation for experiment creation.',
+  }
+}
+
 export const prsHandlers = [
   http.get('/api/prs', () => {
     return HttpResponse.json(mockPrs)
@@ -239,32 +266,8 @@ export const prsHandlers = [
   }),
 
   http.get('/api/prs/:n', ({ params }) => {
-    const pr = mockPrs.find((p) => p.number === Number(params.n))
-    if (!pr) {
-      return new HttpResponse(null, { status: 404 })
-    }
-
-    return HttpResponse.json({
-      ...pr,
-      baseRef: 'master',
-      mergeBase: '438752d1234567890abcdef1234567890abcdef0',
-      baseTip: '438752d1234567890abcdef1234567890abcdef0',
-      heads: [
-        {
-          head: pr.head!,
-          mergeBase: '438752d1234567890abcdef1234567890abcdef0',
-          syncedAt: '2026-12-04T10:00:00Z',
-          analysed: true,
-          indexed: true,
-        },
-      ],
-      stackParents: [],
-      linearIds: ['OA-1234'],
-      reviewFilePath: '/Users/joao/pr-analysis/OA-1234_pr_18287_review.md',
-      costSpentUsd: 2.45,
-      costCapUsd: 30.0,
-      body: 'This PR adds validation for experiment creation.',
-    })
+    const detail = mockPrDetail(Number(params.n))
+    return detail ? HttpResponse.json(detail) : new HttpResponse(null, { status: 404 })
   }),
 
   http.get('/api/prs/:n/files', () => {

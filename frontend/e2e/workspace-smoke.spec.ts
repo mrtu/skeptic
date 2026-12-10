@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
+
+// A security check must pass every run: no retry may hide a violation (wave UXb review, CO-7)
+test.describe.configure({ retries: 0 })
 
 // UX-8: the PR workspace on the production build, under the CSP of contracts/csp.txt, in both themes. PR 18287 of
 // src/mocks/prs.ts: two changed files in a small repository (src/mocks/tree.ts), a finding on a changed file and one
@@ -11,17 +15,6 @@ const VALIDATION = 'polymon/handlers/ValidationService.java'
 const UNCHANGED = 'polymon/handlers/DashboardHandler.java'
 // The forty-file PR of src/mocks/diff.ts
 const LONG_PR = 18340
-
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 const treeItem = (page: Page, path: string) =>
   page.getByRole('tree', { name: 'Files' }).locator(`[role="treeitem"][data-path="${path}"]`)
@@ -116,6 +109,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(
       page.getByRole('tree', { name: 'Files' }).locator('[aria-selected="true"] > .tree-row'),
     ).toBeInViewport()
+
+    // On a fresh page, a jump to a far file lands on it, once the placeholders above it have grown into files (U8-1)
+    const far = await page.locator('section.file-diff').nth(36).getAttribute('data-path')
+    await page.goto(`/prs/${LONG_PR}?file=${encodeURIComponent(far!)}`)
+    await expect(page.locator('section.file-diff')).toHaveCount(40)
+    await expect.poll(async () => (await topAndSelected()).top, { timeout: 10_000 }).toBe(far)
+    // And from the tree, on a fresh page
+    const further = await page.locator('section.file-diff').nth(37).getAttribute('data-path')
+    await page.goto(`/prs/${LONG_PR}`)
+    await expect(page.locator('section.file-diff')).toHaveCount(40)
+    await treeItem(page, further!).locator('.tree-row').first().click()
+    await expect.poll(async () => (await topAndSelected()).top, { timeout: 10_000 }).toBe(further)
 
     expect(remote).toEqual([])
     expect(serverErrors).toEqual([])

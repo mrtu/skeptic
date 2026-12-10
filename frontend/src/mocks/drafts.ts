@@ -1,4 +1,5 @@
 import { http, HttpResponse, type HttpHandler } from 'msw'
+import { MOCK_META } from './meta'
 import type { components } from '../api/schema'
 
 type Schemas = components['schemas']
@@ -311,14 +312,7 @@ function regenerated(was: ReviewDraft): { draft: ReviewDraft; changed: string[];
 
 export const draftsHandlers: HttpHandler[] = [
   // The app serves the configured GitHub URL (UX §6): the draft's links are built from it
-  http.get('/api/meta', () =>
-    HttpResponse.json({
-      name: 'skeptic',
-      version: '0.1.0-dev',
-      features: { 'example-feature': true },
-      githubUrl: MOCK_GITHUB_URL,
-    }),
-  ),
+  http.get('/api/meta', () => HttpResponse.json({ ...MOCK_META, githubUrl: MOCK_GITHUB_URL })),
   http.get('/api/prs/:n/draft', ({ params }) => HttpResponse.json(storedDraft(Number(params.n)))),
   http.put('/api/prs/:n/draft', async ({ params, request }) => {
     const pr = Number(params.n)

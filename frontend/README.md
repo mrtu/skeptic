@@ -24,26 +24,41 @@ yarn lint:openapi     # Lint the OpenAPI spec
 ```
 src/
   api/            API client and generated types
-    client.ts     Configured openapi-fetch client with X-Skeptic header
+    client.ts     Configured openapi-fetch client with the session token header
     schema.d.ts   Generated from ../contracts/openapi.yaml (gitignored)
-  features/       Feature modules
+  features/       Feature modules, each with an index.ts of what it offers
+    code/         The code screen: Monaco with code navigation, the symbol panel, the trail
+    diff/         The stacked light diffs, the focused Monaco diff, finding zones, lazy mounting
+    draft/        The Review tab (UX §5): the GitHub review draft, the CodeMirror Markdown editor, the pre-post check
+    edits/        Human edits of findings, the pending-edits bar and its export (`e`)
     flags/        Feature flag hook and component
-  mocks/          MSW mock handlers
+    jobs/         The queue, the jobs list and page, the live trace, the review and carry-forward dialogs
+    rereview/     The PR page with re-reviews (UX §3, §4): the freshness bar, "Since review" and Agent tabs
+    review/       Shared review pieces: `markdown/` holds SafeMarkdown and the parser the pre-post check reads
+    workspace/    The PR workspace (UX §1.1): header, three synced panes, the lazy repository tree, URL state
+  mocks/          MSW mock handlers: what the app sends, no more
     handlers.ts   Collects all handlers
-    meta.ts       /api/meta mock
+    meta.ts       /api/meta, with the review settings the app serves
     browser.ts    Browser worker setup
   monaco/         Monaco editor setup
     setup.ts      Configures loader and workers
     theme.ts      skeptic-light and skeptic-dark, switched with the app
   routes/         File-based routes (TanStack Router)
     __root.tsx    The app shell: header, navigation, global shortcuts
+    index.tsx     The queue
+    jobs.tsx      The jobs list, `jobs.$id.tsx` one job
+    prs.$number.tsx  The PR page: the workspace with re-reviews and the draft, keyed by PR
+    code.$sha.$.tsx  The code screen
+    dev/monaco.tsx   Monaco test route
   styles/         tokens.css, base.css, shell.css, legacy.css (see Styling)
   ui/             Shared primitives (see Styling)
-    index.tsx     Queue placeholder
-    jobs.tsx      Jobs placeholder
-    prs.$number.tsx  PR detail placeholder
-    dev/monaco.tsx   Monaco test route
 ```
+
+**The pre-post check** (`features/draft/check.ts`) reads the mdast that `parseMarkdown` builds, the same CommonMark and
+GFM tree the preview renders: code, raw HTML, links, images and definitions are its nodes, mentions, bare URLs and a
+stray `<` are found in text nodes after character references are decoded, and invisible characters
+(`review/markdown/text.ts`, `INVISIBLE_SOURCE`) are flagged everywhere and shown as markers in the editor and every
+SafeMarkdown preview. "Copy all as one comment" also checks the headings it adds.
 
 ## Styling
 
@@ -116,7 +131,8 @@ Severity: Blocker `danger`, Warning `attention`, Suggestion `accent`, Nit `fg-mu
 (`g q`), each a key with modifiers (`shift+d`, `meta+enter`, `?`, `/`, `escape`). A key may be taken once per scope
 and never over a global one, so a conflict throws and the screen's test catches it. Keys typed in inputs, text
 areas, editable content, Monaco, CodeMirror and open menus are ignored, Escape excepted, and none run while a modal
-dialog is open. `?` lists every registered shortcut. Global: `?`, `g q`, `g j`, `/`, `⇧D`.
+dialog is open. `?` lists every registered shortcut. Global: `?`, `g q`, `g j`, `/`, `⇧D`. PR page: `j`, `k`, `n`,
+`p` (they replace the URL, so Back leaves the page), `v`, `t`, `[`, `]`, `1` to `5` for the right-pane tabs, `r`, `e`.
 
 ## Adding Features
 
@@ -138,4 +154,6 @@ The API client in `src/api/client.ts` automatically adds the `X-Skeptic: 1` head
 ## CSP Compliance
 
 The build produces no inline scripts or styles. The app works under the policy in `../contracts/csp.txt`.
-`e2e/csp.test.ts` and `e2e/theme.spec.ts` (every screen in both themes) expect zero violations.
+Every spec that asserts CSP collects violations in Node through `e2e/violations.ts`, so a navigation never resets
+them, and runs with no retries. `e2e/theme.spec.ts` (every screen in both themes) and `e2e/rereview.spec.ts` hold the
+negative controls.

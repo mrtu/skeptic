@@ -15,12 +15,18 @@ import {
 import { usePrFiles } from '../diff/api'
 import { SafeMarkdown, revealBidi } from '../review/markdown'
 import { useWorkspaceJump } from '../workspace'
-import { AddComment } from './AddComment'
+import { AddComment, shownOrigin } from './AddComment'
 import { DraftError, useDraft, useRegenerateDraft, useSaveDraft } from './api'
 import { applyFix, needsLook, type CheckFix, type CheckItem } from './check'
 import { CommentCard } from './CommentCard'
 import { MarkdownField } from './editor/MarkdownEditor'
-import { allAsOneComment, commentHeading, copyText, eventReminder } from './github'
+import {
+  allAsOneComment,
+  allAsOneHeadings,
+  commentHeading,
+  copyText,
+  eventReminder,
+} from './github'
 import {
   addComment,
   byFileAndLine,
@@ -43,7 +49,14 @@ import {
   type DraftComment,
   type ReviewDraft,
 } from './model'
-import { checkParts, dangerCount, lookCount, PrePostCheck, type CheckedPart } from './PrePostCheck'
+import {
+  checkParts,
+  dangerCount,
+  lookCount,
+  PrePostCheck,
+  type CheckedPart,
+  type PartResult,
+} from './PrePostCheck'
 import { useDraftSession } from './session'
 import './draft.css'
 
@@ -67,6 +80,16 @@ interface CheckRequest {
   copyLabel: string
   text: (draft: ReviewDraft) => string
   after: string
+  /** Text the copy adds around the parts, checked too but fixed only in its parts (U10-5). */
+  added?: (draft: ReviewDraft) => CheckedPart
+}
+
+/** What a copy is checked against: its parts, and any text the copy adds, read-only. */
+function checkFor(draft: ReviewDraft, request: CheckRequest): PartResult[] {
+  const results = checkParts(partsOf(draft, request.scope))
+  if (!request.added) return results
+  const [added] = checkParts([request.added(draft)])
+  return [...results, { ...added, items: added.items.map((i) => ({ ...i, fixes: [] })) }]
 }
 
 function partsOf(draft: ReviewDraft, scope: CheckRequest['scope']): CheckedPart[] {
@@ -162,6 +185,8 @@ function DraftEditor({
   // ---- Save, move, regenerate, and the 409 answer
   const failure = save.error ?? regenerate.error
   const saveError = failure instanceof DraftError && !failure.conflict ? failure : undefined
+  // No answer at all, as when the app is stopped: the browser's error is no problem body (U10-7)
+  const unanswered = failure && !(failure instanceof DraftError) ? failure : undefined
 
   const send = async (draft: ReviewDraft, success?: string) => {
     const from = local
@@ -228,7 +253,7 @@ function DraftEditor({
     }
   }
   const copyChecked = (request: CheckRequest) => {
-    const found = checkParts(partsOf(local, request.scope))
+    const found = checkFor(local, request)
     if (found.every((r) => r.items.length === 0)) void copyNow(request)
     else setCheck(request)
   }
@@ -255,6 +280,11 @@ function DraftEditor({
     scope: 'all',
     copyLabel: 'Copy all as one comment',
     text: allAsOneComment,
+    added: (draft) => ({
+      id: 'headings',
+      name: 'The path:line headings the copy adds',
+      text: allAsOneHeadings(draft),
+    }),
     after: 'The review is copied as one comment, with a path:line heading for each line comment.',
   }
   const commentRequest = (comment: DraftComment): CheckRequest => ({
@@ -279,7 +309,7 @@ function DraftEditor({
   const empty =
     local.generatedFrom === undefined && local.body.trim() === '' && local.comments.length === 0
 
-  const checkResults = check ? checkParts(partsOf(local, check.scope)) : []
+  const checkResults = check ? checkFor(local, check) : []
   const checkDanger = dangerCount(checkResults)
 
   return (
@@ -357,6 +387,14 @@ function DraftEditor({
             )}
           </div>
         )}
+        {unanswered && (
+          <div role="alert" className="draft-error">
+            <span>
+              The app did not answer, so nothing was saved. Your text is kept here: try again once
+              the app runs.
+            </span>
+          </div>
+        )}
         {notice && (
           <p role="status" className={`draft-notice draft-notice-${notice.tone}`}>
             {notice.text}
@@ -383,16 +421,20 @@ function DraftEditor({
                 ) : null}
               </strong>
               <span>
-                {lost.length > 0
-                  ? `${lost.length} ${lost.length === 1 ? 'comment has' : 'comments have'} lost ${lost.length === 1 ? 'its' : 'their'} lines: move ${lost.length === 1 ? 'it' : 'them'} into the summary or delete ${lost.length === 1 ? 'it' : 'them'} first.`
-                  : 'Moving carries each comment to its lines at the latest head.'}
+                {dirty
+                  ? 'Save or discard your changes first: the move carries the saved draft.'
+                  : lost.length > 0
+                    ? `${lost.length} ${lost.length === 1 ? 'comment has' : 'comments have'} lost ${lost.length === 1 ? 'its' : 'their'} lines: move ${lost.length === 1 ? 'it' : 'them'} into the summary or delete ${lost.length === 1 ? 'it' : 'them'} first.`
+                    : 'Moving carries each comment to its lines at the latest head.'}
               </span>
             </div>
             <Button
               size="sm"
-              disabled={busy || lost.length > 0 || !latestHead || conflict !== undefined}
+              disabled={busy || dirty || lost.length > 0 || !latestHead || conflict !== undefined}
               onClick={() =>
-                latestHead && void send(movedTo(local, latestHead), 'Moved to the latest head.')
+                latestHead &&
+                !dirty &&
+                void send(movedTo(base, latestHead), 'Moved to the latest head.')
               }
             >
               Move to the latest head
@@ -531,6 +573,7 @@ function DraftEditor({
                       outdated={local.outdated === true}
                       githubUrl={githubUrl}
                       flagged={flaggedIn(comment.id)}
+                      shownOrigin={shownOrigin(comment, findings)}
                       onBody={(body) =>
                         setLocal((draft) => setCommentBody(draft, comment.id, body, base))
                       }

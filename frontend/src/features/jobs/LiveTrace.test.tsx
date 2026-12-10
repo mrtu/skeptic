@@ -208,6 +208,25 @@ describe('the trace model', () => {
       turns: 9,
     })
   })
+  it('follows a repair call’s estimate after the first result, until its own result (wave UXb review)', () => {
+    const events = recorded()
+    events.push(
+      event('result', { turn: 9, kind: 'RESULT', target: 'success', costUsd: 2.45 }),
+      // The repair call: its usage counts every call so far, as the app seeds it
+      event('usage', { turn: 10, kind: 'USAGE', costUsd: 2.9, estimated: true }),
+    )
+    expect(buildTrace(events).counters).toMatchObject({
+      costUsd: 2.9,
+      estimated: true,
+      finished: false,
+    })
+    events.push(event('result', { turn: 11, kind: 'RESULT', target: 'success', costUsd: 3.1 }))
+    expect(buildTrace(events).counters).toMatchObject({
+      costUsd: 3.1,
+      estimated: false,
+      finished: true,
+    })
+  })
 })
 
 describe('LiveTrace', () => {

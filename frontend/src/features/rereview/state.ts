@@ -148,6 +148,11 @@ export function reviewIsBehind(review: ReviewStatus | undefined): boolean {
 }
 
 /** "3 new commits", "1 new commit", "50+ new commits" when the list was cut. */
+/** Whether the commit list was cut at its limit: files cut alone leave the count exact (U9-4). */
+export function commitsCut(since: { truncated: boolean; commitsListed?: string }): boolean {
+  return since.commitsListed !== undefined ? since.commitsListed === 'CUT' : since.truncated
+}
+
 export function newCommits(count: number, truncated: boolean): string {
   return `${count}${truncated ? '+' : ''} new ${count === 1 && !truncated ? 'commit' : 'commits'}`
 }

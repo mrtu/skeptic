@@ -281,8 +281,14 @@ function FileBody({
   )
 }
 
+/**
+ * A closed body's height in lines before it mounts: the changed lines, and for each hunk its header and up to six
+ * lines of context, about one hunk for every dozen changed lines (U8-1).
+ */
 function estimateLines(file: ChangedFile): number {
-  return Math.min(400, file.additions + file.deletions + 6)
+  const changed = file.additions + file.deletions
+  const hunks = Math.max(1, Math.ceil(changed / 12))
+  return Math.min(400, changed + hunks * 7)
 }
 
 /** Enter focuses the file, Escape closes the editor, arrows move between file headers. */

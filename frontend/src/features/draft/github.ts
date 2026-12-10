@@ -1,5 +1,12 @@
 import { pullUrl } from '../../ui'
-import { byFileAndLine, eventLabel, lineLabel, type DraftComment, type ReviewDraft } from './model'
+import {
+  byFileAndLine,
+  codeSpan,
+  eventLabel,
+  lineLabel,
+  type DraftComment,
+  type ReviewDraft,
+} from './model'
 
 /**
  * Posting by hand (UX §5, N2): the text the user copies and the GitHub pages they open. Nothing here writes to GitHub
@@ -36,7 +43,14 @@ export async function lineUrl(
 /** The heading a comment carries in "Copy all as one comment". */
 export function commentHeading(comment: DraftComment): string {
   const side = comment.side === 'BASE' ? ' (base)' : ''
-  return `**\`${comment.path}:${lineLabel(comment.lines)}\`**${side}`
+  return `**${codeSpan(`${comment.path}:${lineLabel(comment.lines)}`)}**${side}`
+}
+
+/** The text "Copy all as one comment" adds around the parts: the headings, each a paragraph of its own. */
+export function allAsOneHeadings(draft: ReviewDraft): string {
+  return byFileAndLine(draft.comments)
+    .flatMap(([, comments]) => comments.map(commentHeading))
+    .join('\n\n')
 }
 
 /**

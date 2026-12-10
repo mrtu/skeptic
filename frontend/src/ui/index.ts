@@ -39,7 +39,7 @@ export { EmptyState, type EmptyStateProps } from './EmptyState'
 export { ExternalLink, type ExternalLinkProps } from './ExternalLink'
 export { Icon, ICON_NAMES, type IconName, type IconProps } from './Icon'
 export { Kbd } from './Kbd'
-export { commitUrl, parsePrReference, pullUrl, safeHttpsUrl, useGithubUrl } from './links'
+export { commitUrl, parsePrReference, pullUrl, safeHttpsUrl, useGithubUrl, useMeta } from './links'
 export { PrJump } from './PrJump'
 export {
   formatAbsolute,

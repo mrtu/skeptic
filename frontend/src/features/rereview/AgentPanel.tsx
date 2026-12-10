@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Button, EmptyState, JobStatusBadge, RelativeTime } from '../../ui'
 import { LiveTrace } from '../jobs'
-import type { JobEvent } from '../jobs/api'
+import { useReviewSettings, type JobEvent } from '../jobs/api'
 import type { JobDetail } from './api'
 
 export interface AgentPanelProps {
@@ -31,6 +31,7 @@ function contextOf(job: JobDetail): string | undefined {
  * runs, with a link to its job page. A submitted finding links to it in the Findings tab (`LiveTrace`).
  */
 export function AgentPanel({ pr, job, events, live, loading, onReview }: AgentPanelProps) {
+  const settings = useReviewSettings()
   if (loading) return <p className="rr-note rr-pad">Loading the agent&apos;s run...</p>
   if (!job) {
     return (
@@ -71,7 +72,12 @@ export function AgentPanel({ pr, job, events, live, loading, onReview }: AgentPa
           {context}
         </blockquote>
       )}
-      <LiveTrace job={job} events={events} className="rr-trace" />
+      <LiveTrace
+        job={job}
+        events={events}
+        budgetUsd={job.type === 'REVIEW' ? settings.budgetUsd : undefined}
+        className="rr-trace"
+      />
     </div>
   )
 }

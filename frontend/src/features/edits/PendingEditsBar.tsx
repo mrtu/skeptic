@@ -1,4 +1,4 @@
-import { Button } from '../../ui'
+import { Button, useShortcut } from '../../ui'
 import type { ClosedEdit, Finding, Job } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import {
@@ -21,6 +21,8 @@ interface PendingEditsBarProps {
   blocked?: string
   /** How often to poll the export job, in milliseconds. */
   pollMs?: number
+  /** The shortcut scope of the page: `e` exports there, as the button does (UX §1.7). */
+  shortcutScope?: string
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -138,7 +140,14 @@ function Reasons({ label, errors }: { label: string; errors: string[] }) {
  * enabled so the export can be tried again once the cause is gone (U6-1). Only a review file the app reports
  * read-only, or an app that takes no export, holds the button.
  */
-export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: PendingEditsBarProps) {
+export function PendingEditsBar({
+  pr,
+  findings,
+  readOnly,
+  blocked,
+  pollMs,
+  shortcutScope,
+}: PendingEditsBarProps) {
   const { mutation, job, jobError, refusal } = useExport(pr, pollMs)
   const lapsed = useLapsedEdits(pr)
   const dismiss = useDismissStoppedReview(pr)
@@ -155,6 +164,17 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
   const running = job !== undefined && !exportEnded(job) && !jobError
   const disabled =
     count === 0 || readOnly !== undefined || blocked !== undefined || running || mutation.isPending
+  useShortcut(
+    'e',
+    () => {
+      if (!disabled) exportNow()
+    },
+    {
+      scope: shortcutScope ?? 'pending edits',
+      description: 'Export the pending edits',
+      enabled: shortcutScope !== undefined,
+    },
+  )
 
   return (
     <section className="pending-edits-bar" aria-label="Pending edits">

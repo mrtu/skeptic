@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { htmlText } from './dropHtml'
 import { SafeMarkdown } from './SafeMarkdown'
 
 describe('SafeMarkdown', () => {
@@ -191,6 +192,17 @@ describe('SafeMarkdown', () => {
     expect(closed.container.textContent).toBe('Text')
   })
 
+  it('drops markup in linear time: no regex backtracks over a long run of < (U9-6)', () => {
+    const text = '<div ' + '<a'.repeat(150_000) + ' <!--' + '<!--'.repeat(50_000)
+    const started = performance.now()
+    const { text: shown } = htmlText(text)
+    expect(performance.now() - started).toBeLessThan(1000)
+    // With no > anywhere, nothing is a tag: the words stay, the unclosed comment hides the rest
+    expect(shown.startsWith('<div <a<a')).toBe(true)
+    expect(htmlText('a <b>c</b> <!-- x --> d <!-- e').text).toBe('a c  d ')
+    expect(htmlText('a <!-- e').hidden).toBe(true)
+  })
+
   it('keeps hostile HTML inert with html="drop"', () => {
     const markdown =
       '<div>\n<img src=x onerror="window.__drop=1"><iframe src="https://evil.example"></iframe>\n<a href="javascript:alert(1)">click</a>\n</div>'
@@ -256,6 +268,38 @@ describe('SafeMarkdown', () => {
       const a = container.querySelector('a')
       expect(a?.getAttribute('href')).toBe('https://example.com/a')
       expect(a?.textContent).toContain('[https://example.com/a]')
+    })
+  })
+
+  // Wave UXb review, U10-2: invisible characters are shown after parsing, so references are caught too
+  describe('invisible characters', () => {
+    it('shows a bidi override written as a reference, never applying it', () => {
+      const { container } = render(<SafeMarkdown>{'see &#x202E;txt.exe'}</SafeMarkdown>)
+      expect(container.textContent).toBe('see ⟨U+202E⟩txt.exe')
+    })
+
+    it.each([
+      ['tag characters', 'a\u{E0068}b', 'a⟨U+E0068⟩b'],
+      ['a variation selector', 'a\uFE0Fb', 'a⟨U+FE0F⟩b'],
+      ['U+206A', 'a\u206Ab', 'a⟨U+206A⟩b'],
+      ['the Hangul filler', 'a\u3164b', 'a⟨U+3164⟩b'],
+      ['a zero-width space in code', '`a\u200Bb`', 'a⟨U+200B⟩b'],
+      ['a bidi override in a fence', '```\na\u202Eb\n```', 'a⟨U+202E⟩b\n'],
+    ])('shows %s', (_, markdown, text) => {
+      const { container } = render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+      expect(container.textContent).toBe(text)
+    })
+
+    it('leaves emoji alone', () => {
+      const { container } = render(<SafeMarkdown>{'⚠️ 👩‍💻'}</SafeMarkdown>)
+      expect(container.textContent).toBe('⚠️ 👩‍💻')
+    })
+
+    it('shows them in a blocked image’s alt text', () => {
+      const { container } = render(
+        <SafeMarkdown>{'![a\u202Eb](https://evil.example/p.png)'}</SafeMarkdown>,
+      )
+      expect(container.textContent).toContain('a⟨U+202E⟩b')
     })
   })
 })

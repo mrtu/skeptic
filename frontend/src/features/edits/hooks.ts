@@ -37,6 +37,16 @@ function replaceFinding(client: QueryClient, pr: number, updated: Finding) {
   })
 }
 
+/**
+ * What a change of the PR's findings makes stale: the findings, and the PR itself and the queue, whose finding
+ * counts the header and the rows show (wave UXb review, U8-5).
+ */
+function findingsChanged(client: QueryClient, pr: number) {
+  void client.invalidateQueries({ queryKey: findingsKey(pr) })
+  void client.invalidateQueries({ queryKey: ['pr', pr] })
+  void client.invalidateQueries({ queryKey: ['prs'] })
+}
+
 /** Edits one finding: accept, void, severity or text. The result replaces the finding in the cache. */
 export function useEditFinding(pr: number, key: string) {
   const client = useQueryClient()
@@ -44,7 +54,7 @@ export function useEditFinding(pr: number, key: string) {
     mutationFn: (edit) => editFinding(key, edit),
     onSuccess: (finding) => {
       replaceFinding(client, pr, finding)
-      void client.invalidateQueries({ queryKey: findingsKey(pr) })
+      findingsChanged(client, pr)
     },
   })
 }
@@ -56,7 +66,7 @@ export function useAddFinding(pr: number) {
     mutationFn: (finding) => addFinding(pr, finding),
     onSuccess: (finding) => {
       replaceFinding(client, pr, finding)
-      void client.invalidateQueries({ queryKey: findingsKey(pr) })
+      findingsChanged(client, pr)
     },
   })
 }
@@ -177,7 +187,7 @@ export function useExport(pr: number, pollMs = 1000) {
   const status = jobId ? job.data?.status : undefined
   useEffect(() => {
     if (status !== 'SUCCEEDED') return
-    void client.invalidateQueries({ queryKey: findingsKey(pr) })
+    findingsChanged(client, pr)
     void client.invalidateQueries({ queryKey: closedEditsKey(pr) })
     void client.invalidateQueries({ queryKey: ['reviewFile', pr] })
   }, [client, pr, status, jobId])

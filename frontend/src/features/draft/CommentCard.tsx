@@ -28,6 +28,8 @@ export interface CommentCardProps {
   onCopy: () => void
   onJump?: () => void
   onSave: () => void
+  /** Who the comment reads as, when not its stored origin: a comment made from a finding stays the agent's until edited. */
+  shownOrigin?: DraftComment['origin']
 }
 
 const ANCHOR: Record<
@@ -70,6 +72,7 @@ export function CommentCard({
   onCopy,
   onJump,
   onSave,
+  shownOrigin,
 }: CommentCardProps) {
   const [mode, setMode] = useState<FieldMode>('preview')
   // On an outdated draft, GitHub's files view shows the latest head: its lines are where the comment goes
@@ -99,7 +102,7 @@ export function CommentCard({
       aria-label={`Comment on ${revealBidi(name)}`}
     >
       <div className="draft-comment-head">
-        <OriginMark origin={comment.origin} size={14} />
+        <OriginMark origin={shownOrigin ?? comment.origin} size={14} />
         <Tooltip content={onJump ? `Show ${name} in the diff` : name}>
           <button
             type="button"

@@ -15,7 +15,7 @@ import {
 import { DRAFT_TAB, ReviewDraftTab } from '../draft/tab'
 import { usePrFindings } from '../diff/api'
 import { buildTrace, CarryForwardDialog, StartReviewDialog, useJobEvents } from '../jobs'
-import { useEnqueue, type Job } from '../jobs/api'
+import { useEnqueue, useReviewHistory, type Job } from '../jobs/api'
 import { PrWorkspace, type ReviewAt, type WorkspaceSearch } from '../workspace'
 import { AgentPanel } from './AgentPanel'
 import { isLive, refreshPr, useJobDetail, useSince, useStoppedReview } from './api'
@@ -101,7 +101,13 @@ function useRereview(
   // ---- The job this page follows: one started or resumed here, else the PR's running one, else the last run
   const running = review?.running ? review.lastRun?.job : undefined
   const followId = followed ?? running
-  const lastJob = review?.lastRun?.job
+  // The last review run, never an export: its trace is the Agent tab's, its model and effort the dialog's (U9-2)
+  const exported = review?.lastRun?.kind === 'HUMAN_PASS'
+  const history = useReviewHistory(number, exported)
+  const lastReview = exported
+    ? history.data?.find((run) => run.kind !== 'HUMAN_PASS' && run.source === 'SKEPTIC')
+    : review?.lastRun
+  const lastJob = lastReview?.job
   const shownId = followId ?? lastJob
   const shown = useJobDetail(shownId)
   const live =
@@ -113,16 +119,27 @@ function useRereview(
   const [syncJob, setSyncJob] = useState<string>()
   const sync = useJobDetail(syncJob)
 
-  // When the followed job ends, the previous run is replaced: everything it changed is read again
+  // When the followed job ends, the previous run is replaced: everything it changed is read again, and the page
+  // follows the PR's own state again, so a review started elsewhere later is the one shown (U9-3)
   const wasLive = useRef(live)
   useEffect(() => {
-    if (wasLive.current && !live) refreshPr(client, number)
+    if (wasLive.current && !live) {
+      refreshPr(client, number)
+      setFollowed(undefined)
+    }
     wasLive.current = live
   }, [live, client, number])
   useEffect(() => {
     if (sync.data && !isLive(sync.data.status)) {
       refreshPr(client, number)
       setSyncJob(undefined)
+      // A failed sync says so: the bar would otherwise read as if nothing happened (U9-4)
+      if (sync.data.status !== 'SUCCEEDED') {
+        setNotice({
+          text: `Sync ${sync.data.status.toLowerCase().replace(/_/g, ' ')}${sync.data.error ? `: ${sync.data.error}` : ''}`,
+          job: sync.data.id,
+        })
+      }
     }
   }, [sync.data, client, number])
 
@@ -398,7 +415,7 @@ function useRereview(
         pr={number}
         head={pr.head}
         rereview={reviewed}
-        lastRun={review?.lastRun}
+        lastRun={lastReview}
         onStarted={started}
       />
       <CarryForwardDialog

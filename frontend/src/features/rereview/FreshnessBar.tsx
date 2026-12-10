@@ -4,7 +4,7 @@ import type { components } from '../../api/schema'
 import { Badge, Button, formatCost, Icon, jobStatusLabel, Sha, type IconName } from '../../ui'
 import { revealBidi } from '../review/markdown'
 import type { JobDetail, SinceResult } from './api'
-import { BAR_TONES, newCommits, primaryOf, type Action, type Situation } from './state'
+import { BAR_TONES, commitsCut, newCommits, primaryOf, type Action, type Situation } from './state'
 
 type PrDetail = components['schemas']['PrDetail']
 
@@ -131,7 +131,7 @@ function words({ pr, situation, since, stopped, progress, previousShown }: Fresh
         headline: (
           <>
             {found && found.commits.length > 0
-              ? newCommits(found.commits.length, found.truncated)
+              ? newCommits(found.commits.length, commitsCut(found))
               : 'New commits'}{' '}
             since the review{at}
           </>

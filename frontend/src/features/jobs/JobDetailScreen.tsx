@@ -11,7 +11,7 @@ import {
   Tooltip,
   useGithubUrl,
 } from '../../ui'
-import { useJob, type JobDetail } from './api'
+import { useJob, useReviewSettings, type JobDetail, type JobEvent } from './api'
 import { CanaryResultsPanel, useCanary } from './CanaryResultsPanel'
 import {
   elapsedMs,
@@ -30,6 +30,7 @@ import { PermissionDenialsPanel } from './PermissionDenialsPanel'
 import { ReplayMissesPanel, useReplayMisses } from './ReplayMissesPanel'
 import { StageTimeline } from './StageTimeline'
 import { TraceViewer } from './TraceViewer'
+import { buildTrace } from './trace'
 import { useJobEvents } from './useJobEvents'
 
 const AI_JOBS: readonly JobDetail['type'][] = ['REVIEW', 'ASK', 'VERIFY', 'ANALYSE']
@@ -50,6 +51,7 @@ export function JobDetailView({ id }: { id: string }) {
   const active =
     job.data !== undefined && job.data !== null && ['QUEUED', 'RUNNING'].includes(job.data.status)
   const events = useJobEvents(id, job.data?.recentEvents, active)
+  const settings = useReviewSettings()
 
   if (job.isLoading) return <p className="sk-loading">Loading the job...</p>
   if (job.isError) return <p role="alert">{job.error.message}</p>
@@ -83,9 +85,13 @@ export function JobDetailView({ id }: { id: string }) {
       )}
       <section className="sk-job-section">
         <h2 className="sk-section-title">{ai ? 'Agent' : 'Events'}</h2>
-        <LiveTrace job={data} events={events} />
+        <LiveTrace
+          job={data}
+          events={events}
+          budgetUsd={data.type === 'REVIEW' ? settings.budgetUsd : undefined}
+        />
       </section>
-      <JobSections job={data} />
+      <JobSections job={data} events={events} />
     </div>
   )
 }
@@ -239,8 +245,25 @@ function Section({
   )
 }
 
-function JobSections({ job }: { job: JobDetail }) {
-  const denials = job.permissionDenials ?? []
+/**
+ * The calls the sandbox refused: the app's list when it sends one, else the run's own steps that ended DENIED, so the
+ * count is right against an app that sends none (wave UXb review, U7-5).
+ */
+export function deniedCalls(
+  job: Pick<JobDetail, 'permissionDenials'>,
+  events: readonly JobEvent[],
+): NonNullable<JobDetail['permissionDenials']> {
+  if (job.permissionDenials) return job.permissionDenials
+  return buildTrace(events)
+    .rows.filter((row) => row.outcome === 'DENIED')
+    .map((row) => ({
+      ...(row.tool ? { tool: row.tool } : {}),
+      ...(row.target ? { input: row.target } : {}),
+    }))
+}
+
+function JobSections({ job, events }: { job: JobDetail; events: readonly JobEvent[] }) {
+  const denials = deniedCalls(job, events)
   const canary = useCanary(job.id)
   const misses = useReplayMisses(job.id)
   const missCount = misses.data ? misses.data.misses.length + misses.data.repeats.length : undefined

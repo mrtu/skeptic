@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { useMeta } from '../../ui/links'
+import { buildTrace } from './trace'
 
 type Schemas = components['schemas']
 export type Job = Schemas['Job']
@@ -15,6 +18,25 @@ export type ReviewStatus = Schemas['ReviewStatus']
 export type RebaseCheck = Schemas['RebaseCheck']
 export type TraceStep = Schemas['TraceStep']
 type Problem = Schemas['Problem']
+
+/** What a review may run with, from `/api/meta` (U7-3): absent until the app serves it. */
+export interface ReviewSettings {
+  /** The models `params.model` may name, the first the one a review runs by default. */
+  models?: string[]
+  /** The efforts `params.effort` may name, the first the default. */
+  efforts?: string[]
+  /** The most one `claude` call of a review may spend. */
+  budgetUsd?: number
+}
+
+export function useReviewSettings(): ReviewSettings {
+  const meta = useMeta()
+  return {
+    ...(meta?.reviewModels?.length ? { models: meta.reviewModels } : {}),
+    ...(meta?.reviewEfforts?.length ? { efforts: meta.reviewEfforts } : {}),
+    ...(meta?.reviewBudgetUsd !== undefined ? { budgetUsd: meta.reviewBudgetUsd } : {}),
+  }
+}
 
 /** The app's own words for a refused call: the problem's detail, untrusted, shown as text. */
 export function problemMessage(error: unknown, fallback: string): string {
@@ -68,18 +90,37 @@ export function useJobs(status?: JobStatus) {
   })
 }
 
-export function useJob(id: string) {
-  return useQuery({
-    queryKey: ['jobs', id],
-    queryFn: async () => {
-      const { data, error, response } = await apiClient.GET('/api/jobs/{id}', {
-        params: { path: { id } },
-      })
-      if (response.status === 404) return null
-      if (error || !data) throw new Error('Could not load the job')
-      return data
-    },
+async function fetchJob(id: string) {
+  const { data, error, response } = await apiClient.GET('/api/jobs/{id}', {
+    params: { path: { id } },
   })
+  if (response.status === 404) return null
+  if (error || !data) throw new Error('Could not load the job')
+  return data
+}
+
+export function useJob(id: string) {
+  return useQuery({ queryKey: ['jobs', id], queryFn: () => fetchJob(id) })
+}
+
+/**
+ * A running review's turns and cost so far (UX §1.4), from its job's latest events: the run's own figures come only
+ * when a `claude` call ends, so the PR's `lastRun` has none for most of a run.
+ */
+export function useRunningFigures(id: string | undefined): { turns?: number; costUsd?: number } {
+  const { data } = useQuery({
+    queryKey: ['jobs', id],
+    queryFn: () => fetchJob(id!),
+    enabled: id !== undefined,
+    refetchInterval: 5_000,
+  })
+  return useMemo(() => {
+    if (!data) return {}
+    const { counters } = buildTrace(data.recentEvents ?? [])
+    const turns = Math.max(counters.turns, data.turns ?? 0)
+    const costUsd = counters.costUsd ?? data.costUsd
+    return { ...(turns > 0 ? { turns } : {}), ...(costUsd !== undefined ? { costUsd } : {}) }
+  }, [data])
 }
 
 /** Enqueues a job. A refusal throws the app's problem detail as the error's message. */

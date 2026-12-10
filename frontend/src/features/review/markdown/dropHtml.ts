@@ -15,18 +15,55 @@ interface MdNode {
   children?: MdNode[]
 }
 
-const COMMENT = /<!--[\s\S]*?-->/g
-const UNCLOSED_COMMENT = /<!--[\s\S]*$/
-// Tags, declarations, processing instructions and CDATA: anything from `<` with a name or `!`/`?` to its `>`
-const MARKUP = /<(?:\/?[A-Za-z][^>]*|![^>]*|\?[^>]*)>/g
+/** A `<` that starts markup: a tag (`<a`, `</a`), a declaration or CDATA (`<!`), an instruction (`<?`). */
+function startsMarkup(text: string, at: number): boolean {
+  const next = text[at + 1] ?? ''
+  if (next === '!' || next === '?') return true
+  const letter = next === '/' ? (text[at + 2] ?? '') : next
+  return /[A-Za-z]/.test(letter)
+}
 
-/** The text of a piece of raw HTML: comments and tags removed, the words between them kept. */
+/**
+ * The text of a piece of raw HTML: comments and tags removed, the words between them kept. A scan with `indexOf`,
+ * linear in the text, where the regexes it replaces backtracked over every `<` with no `>` after it (wave UXb
+ * review, U9-6: 65 KB of `<a<a` took 0.7 s per render).
+ */
 export function htmlText(raw: string): { text: string; hidden: boolean } {
-  let text = raw.replace(COMMENT, '')
-  const hidden = UNCLOSED_COMMENT.test(text)
-  if (hidden) text = text.replace(UNCLOSED_COMMENT, '')
-  text = text.replace(MARKUP, '')
-  return { text, hidden }
+  // Complete comments go. The first one with no end hides the rest
+  let text = ''
+  let hidden = false
+  for (let at = 0; at < raw.length;) {
+    const open = raw.indexOf('<!--', at)
+    if (open < 0) {
+      text += raw.slice(at)
+      break
+    }
+    text += raw.slice(at, open)
+    const close = raw.indexOf('-->', open + 4)
+    if (close < 0) {
+      hidden = true
+      break
+    }
+    at = close + 3
+  }
+  // Then markup: from a `<` that starts it to the next `>`. With no `>` left, nothing after is markup
+  let out = ''
+  for (let at = 0; at < text.length;) {
+    let open = text.indexOf('<', at)
+    while (open >= 0 && !startsMarkup(text, open)) open = text.indexOf('<', open + 1)
+    if (open < 0) {
+      out += text.slice(at)
+      break
+    }
+    const close = text.indexOf('>', open + 1)
+    if (close < 0) {
+      out += text.slice(at)
+      break
+    }
+    out += text.slice(at, open)
+    at = close + 1
+  }
+  return { text: out, hidden }
 }
 
 function inlineText(raw: string): MdNode[] {

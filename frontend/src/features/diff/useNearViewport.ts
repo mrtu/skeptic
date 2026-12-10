@@ -7,7 +7,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
  * its neighbours pushes a little way off does not flip back and forth. `onLeave` runs just before it turns
  * false, while the content is still mounted, so the caller can measure it. Without IntersectionObserver
  * everything counts as near. The margins count from the nearest scroll container marked `data-scroll-root` (the
- * workspace's diff pane), or from the viewport when there is none.
+ * workspace's diff pane), or from the viewport when there is none. While the element is in a hidden subtree it
+ * stays as it is.
  */
 export function useNearViewport(
   ref: RefObject<Element | null>,
@@ -36,6 +37,9 @@ export function useNearViewport(
       (entries) => {
         const entry = latest(entries)
         if (!entry || entry.isIntersecting) return
+        // A hidden pane (an unchanged file in the centre) is not far away: its files stay as they were, so the
+        // same scroll shows the same file when it comes back (wave UXb review, U8-3)
+        if ((element as HTMLElement).closest?.('[hidden]')) return
         leave.current?.()
         setNear(false)
       },

@@ -60,15 +60,22 @@ export function parsePrReference(input: string, githubUrl?: string): number | un
   return n > 0 ? n : undefined
 }
 
+async function fetchMeta() {
+  const { data, error } = await apiClient.GET('/api/meta')
+  if (error || !data) throw new Error('Failed to fetch features')
+  return data
+}
+
+/** `/api/meta`, once it has answered: one query the whole app shares. */
+export function useMeta() {
+  return useQuery({ queryKey: ['meta'], queryFn: fetchMeta }).data
+}
+
 /** `Meta.githubUrl`, once `/api/meta` has answered and when the server serves it. */
 export function useGithubUrl(): string | undefined {
   const { data } = useQuery({
     queryKey: ['meta'],
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/meta')
-      if (error || !data) throw new Error('Failed to fetch features')
-      return data
-    },
+    queryFn: fetchMeta,
     select: (meta) => meta.githubUrl,
   })
   return data

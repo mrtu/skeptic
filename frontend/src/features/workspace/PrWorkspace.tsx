@@ -157,6 +157,8 @@ function Workspace({
 
   const [layout, setLayout] = usePaneLayout('pr')
   const [activePath, setActivePath] = useState<string | undefined>(search.file)
+  // Whether the selection last came from scrolling the diff, which never opens a closed folder in the tree
+  const [scrolledTo, setScrolledTo] = useState(false)
   const [reveal, setReveal] = useState<RevealRequest>()
   const [missed, setMissed] = useState<MissedJump>()
   const [adding, setAdding] = useState<Selection>()
@@ -182,10 +184,13 @@ function Workspace({
   const followAfter = useRef(0)
   const select = useCallback((path: string) => {
     setActivePath(path)
+    setScrolledTo(false)
     followAfter.current = Date.now() + JUMP_SETTLE_MS
   }, [])
   const followScroll = useCallback((path: string) => {
-    if (Date.now() >= followAfter.current) setActivePath(path)
+    if (Date.now() < followAfter.current) return
+    setActivePath(path)
+    setScrolledTo(true)
   }, [])
 
   const jumpToFile = useCallback(
@@ -275,7 +280,11 @@ function Workspace({
         go({ ...search, finding: undefined })
         return
       }
-      go({ ...search, finding: key, file: undefined, line: undefined, tab: undefined })
+      // A zone focused in the diff (Tab, a click) moves the selection without a history entry of its own (U8-4)
+      go(
+        { ...search, finding: key, file: undefined, line: undefined, tab: undefined },
+        { replace: from === 'diff' },
+      )
       if (from === 'pane' && finding) jumpToFinding(finding)
     },
     [findings.data, search, go, jumpToFinding, unchangedFile, selectedKey],
@@ -408,7 +417,8 @@ function Workspace({
   const moveFile = (by: number) => {
     const path = step(orderedPaths, activePath, by)
     if (!path) return
-    go({ ...search, file: path, line: undefined })
+    // Stepping with j and k replaces the URL: Back leaves the page, not the steps (U8-4)
+    go({ ...search, file: path, line: undefined }, { replace: true })
     jumpToFile(path)
   }
   const moveFinding = (by: number) => {
@@ -419,7 +429,10 @@ function Workspace({
     )
     if (!key) return
     const finding = findingOrder.find((f) => f.key === key)!
-    go({ ...search, finding: key, file: undefined, line: undefined, tab: undefined })
+    go(
+      { ...search, finding: key, file: undefined, line: undefined, tab: undefined },
+      { replace: true },
+    )
     jumpToFinding(finding)
   }
   useShortcut('j', () => moveFile(1), { scope: SCOPE, description: 'Next file' })
@@ -560,6 +573,7 @@ function Workspace({
   useShortcut('2', selectTabAt(1), { scope: SCOPE, description: 'Right pane: second tab' })
   useShortcut('3', selectTabAt(2), { scope: SCOPE, description: 'Right pane: third tab' })
   useShortcut('4', selectTabAt(3), { scope: SCOPE, description: 'Right pane: fourth tab' })
+  useShortcut('5', selectTabAt(4), { scope: SCOPE, description: 'Right pane: fifth tab' })
 
   const paneToggles = (
     <>
@@ -627,6 +641,7 @@ function Workspace({
           changed={changed}
           findings={summaries}
           selectedPath={unchangedFile ?? activePath}
+          followingScroll={unchangedFile === undefined && scrolledTo}
           changedOnly={layout.changedOnly}
           onOpen={openFromTree}
           label="Files"
@@ -684,6 +699,7 @@ function Workspace({
               findings={findings.data ?? []}
               readOnly={readOnlyReason(reviewFile)}
               blocked={editsBlocked}
+              shortcutScope={SCOPE}
             />
             {actions}
           </>

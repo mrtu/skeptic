@@ -1,21 +1,14 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
+
+// A security check must pass every run: no retry may hide a violation (wave UXb review, CO-7)
+test.describe.configure({ retries: 0 })
 
 // UX-7: the jobs list and job pages on the production build with the MSW mocks (`yarn e2e`), under the CSP
 const RUNNING = '01JEX0RVNG00000000000000R1'
 const FINISHED = '01JDJOB1234567890ABCDEFG'
 const STOPPED = '01JDJOB1234567890ABCDEFJ'
-
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`jobs in the ${theme} theme: the list, a running review's live trace, a finished one`, async ({
@@ -45,7 +38,9 @@ for (const theme of ['light', 'dark'] as const) {
 
     // A finished review: final cost, a step opens its input and result, never its thinking
     await page.goto(`/jobs/${FINISHED}`)
-    await expect(trace.getByTestId('trace-cost')).toHaveText('$2.45')
+    // The whole run, read once from its stream, with the budget from the app's settings (U7-2, U7-3)
+    await expect(trace.getByTestId('trace-cost')).toHaveText('$2.45 of $15.00')
+    await expect(trace.locator('.sk-stat', { hasText: 'Files read' })).toContainText('34')
     const read = trace.locator('.sk-trace-step[data-kind="TOOL"]').nth(1)
     await read.getByRole('button').click()
     await expect(read.locator('pre').first()).toContainText('"file_path"')

@@ -305,6 +305,25 @@ describe('shortcuts (UX §1.7)', () => {
     await waitFor(() => expect(search(router).tab).toBe('symbol'))
   })
 
+  it('j, k, n, p and a focused zone replace the URL, so one Back leaves the steps (U8-4)', async () => {
+    const { router, history } = mount()
+    await loaded()
+    const entries = history.length
+    press('j')
+    await waitFor(() => expect(search(router).file).toBeDefined())
+    const first = search(router).file
+    press('j')
+    await waitFor(() => expect(search(router).file).not.toBe(first))
+    press('k')
+    press('n')
+    await waitFor(() => expect(search(router).finding).toBe(BLOCKER.key))
+    press('n')
+    await waitFor(() => expect(search(router).finding).toBe(diffMockFindings[1].key))
+    fireEvent.focus(within(card(pathOf(0))!).getByRole('button', { name: BLOCKER.title }))
+    await waitFor(() => expect(search(router).finding).toBe(BLOCKER.key))
+    expect(history.length).toBe(entries)
+  })
+
   it('v marks the current file viewed', async () => {
     mount()
     await loaded()

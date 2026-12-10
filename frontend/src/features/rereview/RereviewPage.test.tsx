@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { components } from '../../api/schema'
 import { handlers } from '../../mocks/handlers'
 import { FINISHED_REVIEW, RUNNING_REVIEW } from '../../mocks/jobs'
+import { mockPrDetail } from '../../mocks/prs'
 import {
   HOSTILE_SUBJECT,
   HOSTILE_TITLE,
@@ -387,8 +388,23 @@ describe('the Agent tab (P4)', () => {
     expect(
       within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Job page' }),
     ).toHaveAttribute('href', `/jobs/${FINISHED_REVIEW}`)
-    // A finished run opens no stream
-    expect(FakeEventSource.instances).toHaveLength(0)
+    // A finished run longer than its detail is read once, from its own stream, to count all of it (U7-2)
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    expect(FakeEventSource.instances[0].url).toBe(`/api/jobs/${FINISHED_REVIEW}/events`)
+  })
+
+  it('reaches the fifth right-pane tab with 5 (UX §1.7)', async () => {
+    const { router } = mount(`/prs/${CURRENT}`)
+    const tabs = await waitFor(() => {
+      const found = screen.getAllByRole('tab')
+      expect(found.length).toBeGreaterThanOrEqual(5)
+      return found
+    })
+    act(() => {
+      fireEvent.keyDown(document.body, { key: '5' })
+    })
+    await waitFor(() => expect(tabs[4]).toHaveAttribute('aria-selected', 'true'))
+    expect(search(router).tab).toBeDefined()
   })
 
   it('says there is no run yet on a PR never reviewed', async () => {
@@ -460,5 +476,153 @@ describe('a re-run (UX §1.4)', () => {
         findingsBefore,
       ),
     )
+  })
+})
+
+// Wave UXb review, UX-9
+describe('the page across PRs, runs and syncs (U9-1 to U9-4)', () => {
+  it('a change of PR keeps nothing of the last one: its open dialog goes (U9-1)', async () => {
+    const { router } = mount(`/prs/${STALE}`)
+    const region = await bar()
+    fireEvent.click(within(region).getByRole('button', { name: 'Re-review' }))
+    await screen.findByRole('dialog', { name: `Re-review #${STALE}` })
+    await act(() => router.navigate({ to: '/prs/$number', params: { number: String(CURRENT) } }))
+    await screen.findByText(/Add experiment validation/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('after an export, the Agent tab and the dialog take the last review run (U9-2)', async () => {
+    const detail = mockPrDetail(CURRENT)!
+    const exportRun = {
+      kind: 'HUMAN_PASS',
+      source: 'SKEPTIC',
+      date: '2026-12-05T10:00:00Z',
+      job: '01JEX0EXP0RT00000000000001',
+      status: 'SUCCEEDED',
+    } as const
+    server.use(
+      http.get(`/api/prs/${CURRENT}`, () =>
+        HttpResponse.json({ ...detail, review: { ...detail.review!, lastRun: exportRun } }),
+      ),
+      http.get(`/api/prs/${CURRENT}/reviews`, () =>
+        HttpResponse.json([
+          exportRun,
+          { ...detail.review!.lastRun!, model: 'sonnet', effort: 'medium' },
+        ]),
+      ),
+    )
+    mount(`/prs/${CURRENT}?tab=agent`)
+    expect(await screen.findByText('Last run: Review')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Job page' }),
+    ).toHaveAttribute('href', `/jobs/${FINISHED_REVIEW}`)
+    fireEvent.click(screen.getByRole('button', { name: 'Re-review' }))
+    const dialog = await screen.findByRole('dialog', { name: `Re-review #${CURRENT}` })
+    expect(within(dialog).getByLabelText('Model')).toHaveValue('sonnet')
+    expect(within(dialog).getByLabelText('Effort')).toHaveValue('medium')
+  })
+
+  it('once the job it started ends, the page follows the PR again: a later review shows (U9-3)', async () => {
+    recordJobs('RUNNING')
+    const job = '01JEX0NEWJ0B0000000000000N'
+    let status: 'RUNNING' | 'SUCCEEDED' = 'RUNNING'
+    let elsewhere = false
+    const detail = mockPrDetail(STALE)!
+    server.use(
+      http.get(`/api/jobs/${job}`, () =>
+        HttpResponse.json({
+          id: job,
+          type: 'REVIEW',
+          pr: STALE,
+          status,
+          createdAt: '2026-12-10T10:00:00Z',
+          attempt: 1,
+          stages: [],
+          recentEvents: [],
+        }),
+      ),
+      http.get(`/api/prs/${STALE}`, () =>
+        HttpResponse.json(
+          elsewhere
+            ? {
+                ...detail,
+                review: {
+                  ...detail.review!,
+                  running: true,
+                  next: 'VIEW',
+                  lastRun: { ...detail.review!.lastRun!, job: RUNNING_REVIEW, status: 'RUNNING' },
+                },
+              }
+            : detail,
+        ),
+      ),
+    )
+    const { client } = mount(`/prs/${STALE}`)
+    fireEvent.click(within(await bar()).getByRole('button', { name: 'Re-review' }))
+    const dialog = await screen.findByRole('dialog', { name: `Re-review #${STALE}` })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start re-review' }))
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((e) => e.url.includes(job))).toBe(true),
+    )
+    status = 'SUCCEEDED'
+    FakeEventSource.instances.find((e) => e.url.includes(job))!.emit('end', {})
+    await waitFor(() => expect(page()).not.toHaveAttribute('data-rerun'))
+    // A review started elsewhere: the PR says so, and the page shows it, not the ended job
+    elsewhere = true
+    await act(() => client.invalidateQueries({ queryKey: ['pr', STALE] }))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Job page' }),
+      ).toHaveAttribute('href', `/jobs/${RUNNING_REVIEW}`),
+    )
+  })
+
+  it('a failed sync says so (U9-4)', async () => {
+    recordJobs()
+    server.use(
+      http.get('/api/jobs/01JEX0NEWJ0B0000000000000N', () =>
+        HttpResponse.json({
+          id: '01JEX0NEWJ0B0000000000000N',
+          type: 'SYNC',
+          pr: UNKNOWN,
+          status: 'FAILED',
+          error: 'git fetch timed out',
+          attempt: 1,
+          createdAt: '2026-12-10T10:00:00Z',
+          stages: [],
+        }),
+      ),
+    )
+    mount(`/prs/${UNKNOWN}`)
+    const region = await bar()
+    fireEvent.click(within(region).getByRole('button', { name: 'Sync' }))
+    expect(await screen.findByText('Sync failed: git fetch timed out')).toBeInTheDocument()
+  })
+
+  it('files cut alone leave the commit count exact (U9-4)', async () => {
+    server.use(
+      http.get('/api/prs/:n/since', () =>
+        HttpResponse.json({
+          from: 'c1d0a6f1234567890abcdef1234567890abcdef3',
+          to: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+          commits: [1, 2, 3].map((i) => ({
+            sha: `${i}`.repeat(40),
+            subject: `Commit ${i}`,
+            author: 'ana',
+            committedAt: '2026-12-09T10:00:00Z',
+          })),
+          commitsListed: 'COMPLETE',
+          files: [],
+          filesListed: 'CUT',
+          truncated: true,
+          findings: [],
+        }),
+      ),
+    )
+    mount(`/prs/${STALE}`)
+    const region = await bar()
+    await within(region).findByText(/new commits/)
+    expect(region).toHaveTextContent('3 new commits since the review')
+    expect(region).not.toHaveTextContent('3+')
   })
 })

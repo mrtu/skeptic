@@ -75,6 +75,26 @@ describe('StartReviewDialog', () => {
     expect(await within(dialog).findByText('$4.10-$5.20, as earlier runs')).toBeInTheDocument()
   })
 
+  it('offers the models and efforts the app allows, and its budget, on a first review (U7-3)', async () => {
+    const Screen = () => <StartReviewDialog open onClose={vi.fn()} pr={18304} />
+    mountScreen(Screen)
+    const dialog = await screen.findByRole('dialog', { name: 'Review #18304' })
+    const options = (label: string) =>
+      [...within(dialog).getByLabelText(label).querySelectorAll('option')].map((o) => o.textContent)
+    await waitFor(() => expect(options('Model')).toEqual(['App default (opus)', 'opus', 'sonnet']))
+    expect(options('Effort')).toEqual([
+      'App default (high)',
+      'high',
+      'low',
+      'medium',
+      'xhigh',
+      'max',
+    ])
+    expect(within(dialog).getByText('Budget per call').nextElementSibling).toHaveTextContent(
+      '$15.00',
+    )
+  })
+
   it('sends the context in params and closes once queued', async () => {
     const { onStarted, onClose } = mountDialog()
     const dialog = await screen.findByRole('dialog', { name: 'Re-review #18301' })

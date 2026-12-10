@@ -73,6 +73,33 @@ describe('PendingEditsBar', () => {
     expect(link).toHaveAttribute('href', '/jobs/01JDEXP0000000000000000002')
   })
 
+  it('exports on e in the page’s shortcut scope, and not while there is nothing to export (UX §1.7)', async () => {
+    renderWithClient(
+      <WithFindings pr={PR}>
+        {(findings) => (
+          <>
+            <PendingEditsBar pr={PR} findings={findings} pollMs={5} shortcutScope="PR workspace" />
+            {findings.map((f) => (
+              <FindingActions key={f.key} pr={PR} finding={f} />
+            ))}
+          </>
+        )}
+      </WithFindings>,
+    )
+    const press = () => fireEvent.keyDown(document.body, { key: 'e' })
+    await screen.findByText('No pending edits')
+    press()
+    expect(mock().state.requests.some((r) => r.path === `/api/prs/${PR}/export`)).toBe(false)
+    await changeSeverity(0, 'NIT')
+    await screen.findByText('1 pending edit on 1 finding')
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    press()
+    expect(
+      await screen.findByText(/Export|Exporting/, { selector: '.export-job span' }),
+    ).toBeTruthy()
+    expect(mock().state.requests.some((r) => r.path === `/api/prs/${PR}/export`)).toBe(true)
+  })
+
   it('says which edits lapsed when the export ends', async () => {
     configure({
       runningPolls: 1,

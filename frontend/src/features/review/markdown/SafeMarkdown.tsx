@@ -1,8 +1,8 @@
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import type { Components } from 'react-markdown'
 import { remarkDropHtml } from './dropHtml'
-import { revealBidi } from './text'
+import { REMARK_PLUGINS, remarkRevealInvisible } from './parse'
+import { revealInvisible } from './text'
 
 interface SafeMarkdownProps {
   children: string
@@ -58,7 +58,8 @@ export function safeImageSrc(raw: string | undefined): string | undefined {
  * - Links: http, https and mailto only. The shown URL is the parsed href, so it always matches the target.
  * - Images: same-origin or raster data URIs only. Anything else becomes a link, never a request.
  * - rel="noopener noreferrer" on every link.
- * - Bidi control characters are shown as visible markers, never applied (`revealBidi`).
+ * - Bidi controls and every other invisible character are shown as visible markers, never applied. That runs on the
+ *   parsed tree, so a character reference such as `&#x202E;` is caught too (`remarkRevealInvisible`, U10-2).
  */
 export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
   const components: Components = {
@@ -88,7 +89,7 @@ export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
             <>
               :{' '}
               <a href={link} rel="noopener noreferrer" target="_blank">
-                {alt || link} [{link}]
+                {alt ? revealInvisible(alt) : link} [{link}]
               </a>
             </>
           ) : null}
@@ -105,11 +106,15 @@ export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
   return (
     <div className="safe-markdown">
       <ReactMarkdown
-        remarkPlugins={html === 'drop' ? [remarkGfm, remarkDropHtml] : [remarkGfm]}
+        remarkPlugins={
+          html === 'drop'
+            ? [...REMARK_PLUGINS, remarkDropHtml, remarkRevealInvisible]
+            : [...REMARK_PLUGINS, remarkRevealInvisible]
+        }
         components={components}
         urlTransform={urlTransform}
       >
-        {revealBidi(children)}
+        {children}
       </ReactMarkdown>
     </div>
   )

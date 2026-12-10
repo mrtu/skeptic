@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
+
+// A security check must pass every run: no retry may hide a violation (wave UXb review, CO-7)
+test.describe.configure({ retries: 0 })
 
 // The five-file repository from src/mocks/code.ts, served by MSW in the production build (`yarn e2e`)
 const SHA = 'c0de000000000000000000000000000000000001'
@@ -7,17 +11,6 @@ const UNINDEXED = 'c0de000000000000000000000000000000000002'
 const SERVICE = 'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentService.java'
 const RESOLVER =
   'polymon/src/main/java/io/netspring/polymon/handlers/graphql/ExperimentResolver.java'
-
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 /** The rendered line of the editor that holds `text`. */
 const editorLine = (page: Page, text: string) =>

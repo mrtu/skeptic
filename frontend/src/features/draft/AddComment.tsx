@@ -37,6 +37,22 @@ export function commentFromFinding(finding: Finding): DraftComment | undefined {
 }
 
 /**
+ * Who a comment reads as (UX §1.5): one made from a finding with one click holds only the agent's words, so it keeps
+ * the agent's mark while its text is the finding's, and reads "edited by you" once changed. The app stores such a
+ * comment as the user's (`HUMAN`), so this is worked out from the finding each time.
+ */
+export function shownOrigin(
+  comment: DraftComment,
+  findings: readonly Finding[],
+): DraftComment['origin'] {
+  if (comment.origin !== 'HUMAN' || comment.finding === undefined) return comment.origin
+  const finding = findings.find((f) => f.key === comment.finding)
+  const generated = finding ? commentFromFinding(finding) : undefined
+  if (!generated) return comment.origin
+  return generated.body === comment.body ? 'AGENT' : 'EDITED'
+}
+
+/**
  * Adds a line comment (UX §5): free-standing at a path and lines, or from a finding the draft keeps in the summary
  * ("any finding can be ticked to become a line comment", the L2 decision).
  */

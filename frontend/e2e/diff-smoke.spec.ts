@@ -1,5 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
+
+// A security check must pass every run: no retry may hide a violation (wave UXb review, CO-7)
+test.describe.configure({ retries: 0 })
 
 // The 40-file mock PR from src/mocks/diff.ts, served by MSW in the production build (`yarn e2e`)
 const PR = 18340
@@ -9,17 +13,6 @@ const FILES = 40
 const BLOCKER_PATH =
   'polymon/src/main/java/io/netspring/polymon/experiments/Experiment00Service.java'
 const FOCUS_PATH = 'polymon/src/test/java/io/netspring/polymon/experiments/Experiment12Service.java'
-
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 test('the workspace diff loads, scrolls, focuses a file and shows finding zones', async ({
   page,
@@ -88,9 +81,14 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   // Code navigation in the diff (UI-4): F12 on a call in the head side lands on the code screen
   const line = focused.locator('.editor.modified .view-line', { hasText: 'computeNew' }).first()
   await expect(line).toBeVisible()
-  // A mouse click does not scroll: the line must be in the viewport first
-  await line.scrollIntoViewIfNeeded()
-  const box = await line.boundingBox()
+  // A mouse click does not scroll: the line must be in the viewport first. The jump keeps the file in place while
+  // the files above it settle (U8-1), and Monaco draws its lines again as it moves: until then a line may go
+  let box: { x: number; y: number; width: number; height: number } | null = null
+  await expect(async () => {
+    await line.scrollIntoViewIfNeeded({ timeout: 2000 })
+    box = await line.boundingBox()
+    expect(box).not.toBeNull()
+  }).toPass({ timeout: 15_000 })
   if (!box) throw new Error('No line to click')
   const text = (await line.textContent()) ?? ''
   const at = text.indexOf('computeNew')

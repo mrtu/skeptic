@@ -16,6 +16,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
+import { INVISIBLE_SOURCE } from '../../review/markdown/text'
 import {
   bold,
   bulletList,
@@ -46,8 +47,11 @@ export interface EditorOptions {
 /** Enter on an empty item ends the list at once, as GitHub's comment box does, rather than loosening it first */
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false })
 
-/** Invisible characters CodeMirror does not show by default: every zero-width, joiner and bidi control. */
-const MORE_SPECIALS = /\u180e|\u200c|\u200d|[\u202a-\u202c]|[\u2060-\u2064]|\u2068/
+/**
+ * Invisible characters CodeMirror does not show by default: the pre-post check's whole list (U10-2), so what it flags
+ * is a marker here too. CodeMirror joins the source into its own pattern with the `u` flag.
+ */
+const MORE_SPECIALS = new RegExp(INVISIBLE_SOURCE, 'u')
 
 /**
  * The paste rule (UX §2.1): the clipboard's plain text only, never its HTML. A single safe URL over a selection

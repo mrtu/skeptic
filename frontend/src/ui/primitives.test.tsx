@@ -366,6 +366,54 @@ describe('Dialog', () => {
     expect(dialog.contains(await screen.findByRole('menu'))).toBe(true)
   })
 
+  it('returns focus to the menu’s trigger when opened from a menu item (U7-7)', async () => {
+    function FromMenu() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <SplitButton
+            label="Go"
+            onClick={vi.fn()}
+            items={[{ label: 'Options', onSelect: () => setOpen(true) }]}
+          />
+          <Dialog open={open} title="Options" onClose={() => setOpen(false)}>
+            <p>Body</p>
+          </Dialog>
+        </>
+      )
+    }
+    render(<FromMenu />)
+    const trigger = screen.getByRole('button', { name: 'More actions' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    const item = await screen.findByRole('menuitem', { name: 'Options' })
+    act(() => item.focus())
+    fireEvent.click(item)
+    const dialog = await screen.findByRole('dialog', { name: 'Options' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('takes the first Escape while a layer outside it, such as a closing tooltip, is still open (U7-7)', () => {
+    // A layer as Radix mounts one under the body, with its Escape handler on the document
+    const layer = document.createElement('div')
+    layer.setAttribute('data-radix-popper-content-wrapper', '')
+    document.body.append(layer)
+    const swallow = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') event.preventDefault()
+    }
+    document.addEventListener('keydown', swallow, { capture: true })
+    try {
+      const onClose = vi.fn()
+      render(<Harness onClose={onClose} />)
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      document.removeEventListener('keydown', swallow, { capture: true })
+      layer.remove()
+    }
+  })
+
   it('keeps the focus a field took as it mounted', () => {
     render(
       <Dialog open title="Context" onClose={vi.fn()}>

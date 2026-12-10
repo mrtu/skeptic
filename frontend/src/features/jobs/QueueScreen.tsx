@@ -25,6 +25,7 @@ import {
 import {
   useEnqueue,
   usePrs,
+  useRunningFigures,
   type Job,
   type PrSummary,
   type ReviewRun,
@@ -82,6 +83,31 @@ interface Primary {
   label: string
   icon: IconName
   tooltip: string
+}
+
+/**
+ * The primary action of a PR's status: `VIEW` also stands for a review stopped at its budget (`resumeJob`) and a
+ * rebased review whose file fails the linter (`failsLint`), which the PR page resolves (wave UXb review, U7-4).
+ */
+export function primaryOf(review: ReviewStatus): Primary {
+  if (review.next === 'VIEW' && !review.running) {
+    if (review.resumeJob) {
+      return {
+        label: 'Resume',
+        icon: 'play',
+        tooltip: 'The last review stopped before it ended: resume or dismiss it on the PR page',
+      }
+    }
+    if (review.failsLint) {
+      return {
+        label: 'Fix lint',
+        icon: 'alert',
+        tooltip:
+          'The review file fails the skill’s linter, so it cannot be carried forward: open the PR',
+      }
+    }
+  }
+  return primaryFor(review.next)
 }
 
 /** The split button's primary action: what will happen, from `review.next` (UX §1.1, §3.2). */
@@ -190,8 +216,9 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     : controlled === undefined
       ? own
       : 'all'
-  // No row is selected until j, k or a click picks one, so r never acts on a row the user did not choose
-  const [selected, setSelected] = useState(-1)
+  // No row is selected until j, k or a click picks one, so r never acts on a row the user did not choose. The
+  // selection is the PR's number, never its position: a refetch that reorders the list keeps it (U7-1)
+  const [selected, setSelected] = useState<number>()
   const [dialog, setDialog] = useState<DialogState>(undefined)
   const [notice, setNotice] = useState<Notice | undefined>(undefined)
   const rows = useRef(new Map<number, HTMLTableRowElement>())
@@ -202,11 +229,11 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     () => (filter === 'all' ? all : all.filter((pr) => filterOf(pr) === filter)),
     [all, filter],
   )
-  const current = selected < 0 ? undefined : shown[Math.min(selected, shown.length - 1)]
+  const current = selected === undefined ? undefined : shown.find((pr) => pr.number === selected)
 
   const changeFilter = (next: string) => {
     const value = next as QueueFilter
-    setSelected(-1)
+    setSelected(undefined)
     if (controlled === undefined) setOwn(value)
     onFilterChange?.(value)
   }
@@ -247,8 +274,10 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
 
   const view = useCallback(
     (pr: PrSummary) => {
-      const job = reviewOf(pr).lastRun?.job
-      if (job) void navigate({ to: '/jobs/$id', params: { id: job } })
+      const review = reviewOf(pr)
+      const job = review.lastRun?.job
+      // A stopped review or a file that fails lint is resolved on the PR page, not the job page
+      if (review.running && job) void navigate({ to: '/jobs/$id', params: { id: job } })
       else openPr(pr)
     },
     [navigate, openPr],
@@ -278,7 +307,8 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     const review = reviewOf(pr)
     const items: SplitButtonItem[] = []
     const reviewed = review.freshness !== 'none'
-    if (!review.running) {
+    // A stopped review is resumed or dismissed first: a new review would discard its drafts, a carry is refused
+    if (!review.running && !review.resumeJob) {
       items.push({
         label: 'Review with options...',
         icon: 'gear',
@@ -293,7 +323,11 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
           onSelect: () => startReview(pr, reviewed),
         })
       }
-      if (review.next !== 'CARRY_FORWARD' && review.rebase?.result === 'REBASE_ONLY') {
+      if (
+        review.next !== 'CARRY_FORWARD' &&
+        review.rebase?.result === 'REBASE_ONLY' &&
+        !review.failsLint
+      ) {
         items.push({
           label: 'Carry forward...',
           icon: 'arrow-right',
@@ -329,7 +363,7 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     const next = current
       ? Math.max(0, Math.min(shown.length - 1, shown.indexOf(current) + delta))
       : 0
-    setSelected(next)
+    setSelected(shown[next].number)
     focusRow(next)
   }
 
@@ -365,7 +399,7 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
         if (node) rows.current.set(n, node)
         else rows.current.delete(n)
       }}
-      onSelect={(pr) => setSelected(shown.indexOf(pr))}
+      onSelect={(pr) => setSelected(pr.number)}
       onPrimary={runPrimary}
       menuFor={menuFor}
       busy={enqueue.isPending}
@@ -565,12 +599,15 @@ function QueueRow({
 }) {
   const review = reviewOf(pr)
   const last = review.lastRun
-  const primary = primaryFor(review.next)
+  const primary = primaryOf(review)
+  const figures = useRunningFigures(review.running ? last?.job : undefined)
   const behind =
     review.freshness === 'stale' || review.freshness === 'rebased' || review.freshness === 'unknown'
   const counts = (pr.findingCounts ?? last?.findings) as SeverityCounts | undefined
   const github = pullUrl(githubUrl, pr.number)
-  const running = review.running ? { turns: last?.turns, costUsd: last?.costUsd } : undefined
+  const running = review.running
+    ? { turns: figures.turns ?? last?.turns, costUsd: figures.costUsd ?? last?.costUsd }
+    : undefined
 
   return (
     <tr

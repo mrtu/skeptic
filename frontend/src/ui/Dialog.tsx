@@ -21,7 +21,24 @@ export interface DialogProps {
  *
  * Focus starts on the body, not on the Close button, so no tooltip opens with the dialog and the first Escape
  * closes it. Tooltips and menus inside mount in the dialog, which is in the top layer (wave UXa review, UX6-1).
+ *
+ * Opened from a menu item, focus returns to the menu's trigger, since the item is gone by then. A layer still open
+ * outside the dialog, such as the trigger's tooltip as it closes, never takes the first Escape (wave UXb, U7-7).
  */
+
+/** Where focus goes back to: the element focused at opening, or for a menu item, the menu's trigger. */
+function returnTarget(active: Element | null): Element | null {
+  const menu = active?.closest('[role="menu"]')
+  if (!menu?.id) return active
+  return document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`) ?? active
+}
+
+/** A Radix layer (tooltip, menu) open outside the dialog, whose Escape handler would win over the dialog's. */
+function layerOutside(dialog: HTMLDialogElement): boolean {
+  return [...document.querySelectorAll('[data-radix-popper-content-wrapper]')].some(
+    (layer) => !dialog.contains(layer),
+  )
+}
 export function Dialog({
   open,
   onClose,
@@ -53,7 +70,7 @@ export function Dialog({
     const dialog = ref.current
     if (!dialog) return
     if (open && !dialog.open) {
-      const returnTo = document.activeElement
+      const returnTo = returnTarget(document.activeElement)
       // A field the content focused as it mounted keeps the focus, anything else starts on the body
       const body = bodyRef.current
       const keep =
@@ -61,7 +78,18 @@ export function Dialog({
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '')
       keep?.focus()
+      // Before the layers' own capture listeners on the document: an Escape goes to the dialog when the only
+      // layers open are outside it
+      const escape = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || !dialog.open || !layerOutside(dialog)) return
+        if (dialog.querySelector('[data-radix-popper-content-wrapper]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+      }
+      window.addEventListener('keydown', escape, { capture: true })
       return () => {
+        window.removeEventListener('keydown', escape, { capture: true })
         if (dialog.open) {
           // Our own close is never reported, whether the event comes at once or later
           closingItself.current = true

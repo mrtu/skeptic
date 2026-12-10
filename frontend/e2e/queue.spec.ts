@@ -1,19 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import { collectServerErrors } from './server-errors'
+import { collectViolations } from './violations'
+
+// A security check must pass every run: no retry may hide a violation (wave UXb review, CO-7)
+test.describe.configure({ retries: 0 })
 
 // UX-7: the queue on the production build with the MSW mocks (`yarn e2e`), in both themes, under the CSP of
 // contracts/csp.txt. The mocks hold a PR in every freshness state and a running review
-
-async function collectViolations(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __violations: string[] }
-    w.__violations = []
-    document.addEventListener('securitypolicyviolation', (e) => {
-      w.__violations.push(`${e.violatedDirective} ${e.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => (window as unknown as { __violations: string[] }).__violations)
-}
 
 const row = (page: Page, pr: number) => page.locator(`tr[data-pr="${pr}"]`)
 

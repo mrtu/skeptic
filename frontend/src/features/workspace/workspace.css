@@ -424,16 +424,17 @@
   color: var(--sk-accent);
 }
 
+/* The previous run while a review runs: greyed, never faded, so its text keeps AA contrast (wave UXb, U9-5) */
 .findings-pane[data-dimmed] .findings-list,
 .findings-pane[data-dimmed] .pane-section,
 .pr-workspace[data-previous] .pr-badges .sk-badge-plain {
-  opacity: 0.55;
-  transition: opacity 0.2s;
+  filter: grayscale(1);
+  transition: filter 0.2s;
 }
 
 .findings-pane[data-dimmed] .findings-list:hover,
 .findings-pane[data-dimmed] .findings-list:focus-within {
-  opacity: 1;
+  filter: none;
 }
 
 /* Findings grouped by severity */

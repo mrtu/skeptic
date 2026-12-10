@@ -1,7 +1,7 @@
 import './jobs.css'
 import { useId, useMemo, useState, type FormEvent } from 'react'
 import { Button, Dialog, formatCost, Sha, useGithubUrl } from '../../ui'
-import { useEnqueue, useReviewHistory, type Job, type ReviewRun } from './api'
+import { useEnqueue, useReviewHistory, useReviewSettings, type Job, type ReviewRun } from './api'
 
 /** Efforts the app takes (`ReviewSettings.EFFORTS`). */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -89,19 +89,27 @@ function StartReviewForm({
   const history = useReviewHistory(pr)
   const githubUrl = useGithubUrl()
   const enqueue = useEnqueue()
+  const settings = useReviewSettings()
   const ids = { model: useId(), effort: useId(), context: useId(), count: useId() }
-  const [model, setModel] = useState(lastRun?.model ?? '')
-  const [effort, setEffort] = useState(lastRun?.effort ?? '')
+  // The last run's choice is the default while the app still takes it
+  const allowed = (list: string[] | undefined, value: string | undefined) =>
+    value && (!list || list.includes(value)) ? value : ''
+  const [model, setModel] = useState(allowed(settings.models, lastRun?.model))
+  const [effort, setEffort] = useState(allowed(settings.efforts, lastRun?.effort))
   const [context, setContext] = useState('')
   const length = contextLength(context)
   const over = length > CONTEXT_LIMIT
 
-  // Models the PR's runs used: the app does not list the models it allows
+  // The models the app allows (`Meta.reviewModels`, U7-3), else the ones the PR's runs used
   const models = useMemo(() => {
+    if (settings.models) return settings.models
     const seen = new Set<string>()
     for (const run of [lastRun, ...(history.data ?? [])]) if (run?.model) seen.add(run.model)
     return [...seen]
-  }, [history.data, lastRun])
+  }, [settings.models, history.data, lastRun])
+  const efforts = settings.efforts ?? EFFORTS
+  const defaultModel = settings.models?.[0]
+  const defaultEffort = settings.efforts?.[0]
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -127,7 +135,9 @@ function StartReviewForm({
         <div className="sk-field">
           <label htmlFor={ids.model}>Model</label>
           <select id={ids.model} value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="">App default</option>
+            <option value="">
+              {defaultModel ? `App default (${defaultModel})` : 'App default'}
+            </option>
             {models.map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -138,8 +148,10 @@ function StartReviewForm({
         <div className="sk-field">
           <label htmlFor={ids.effort}>Effort</label>
           <select id={ids.effort} value={effort} onChange={(e) => setEffort(e.target.value)}>
-            <option value="">App default</option>
-            {EFFORTS.map((e) => (
+            <option value="">
+              {defaultEffort ? `App default (${defaultEffort})` : 'App default'}
+            </option>
+            {efforts.map((e) => (
               <option key={e} value={e}>
                 {e}
               </option>
@@ -171,6 +183,12 @@ function StartReviewForm({
           <dt>Estimated cost</dt>
           <dd>{history.isLoading ? '...' : estimateCost(history.data)}</dd>
         </div>
+        {settings.budgetUsd !== undefined && (
+          <div>
+            <dt>Budget per call</dt>
+            <dd className="sk-num">{formatCost(settings.budgetUsd)}</dd>
+          </div>
+        )}
         {rereview && (
           <div>
             <dt>Runs so far</dt>

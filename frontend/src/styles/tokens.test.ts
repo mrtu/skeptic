@@ -132,3 +132,25 @@ describe('tokens.css', () => {
     }
   })
 })
+
+// Wave UXb review, U9-5: the previous run, shown while a review runs, is greyed and never faded: opacity would take
+// its text below AA (muted text at 0.55 was 2.3:1 in light), a grey filter keeps each colour's luminance
+describe('the dimmed previous run', () => {
+  const workspace = readFileSync(
+    resolve(process.cwd(), 'src/features/workspace/workspace.css'),
+    'utf8',
+  )
+  const rules = [...workspace.matchAll(/([^{}]*\[data-(?:dimmed|previous)\][^{}]*)\{([^}]*)\}/g)]
+
+  it('has its rules', () => {
+    expect(rules.length).toBeGreaterThan(0)
+  })
+
+  it.each(rules.map((r) => [r[1].trim().replace(/\s+/g, ' '), r[2]]))(
+    '%s fades no text',
+    (_, body) => {
+      const opacity = /opacity:\s*([0-9.]+)/.exec(body)
+      expect(opacity === null || Number(opacity[1]) >= 1).toBe(true)
+    },
+  )
+})
