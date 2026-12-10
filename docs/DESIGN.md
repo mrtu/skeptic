@@ -686,6 +686,7 @@ These are approved by the user. Each one keeps manual runs behaving as today.
 2. **`review_lint.py`:** accept a third log-entry kind, `human pass`, with the same row rules as `re-review` (R022, R024, R025). The `SKILL.md` Review log section documents it. Done in SKL-2 (2026-12-09).
 3. **`SKILL.md` preamble (optional):** print the reason with `not-a-pr` (for example, the first line of stderr), so a failure is diagnosable in any run. Done in SKL-1 as `not-a-pr: <reason>`.
 4. **`pr_context.sh` renderer:** `python3 -I` so a module planted in the checkout (for example `json.py` on a PR branch) is never imported (SKL-1, found by the wave 2a review).
+5. **`review_lint.py` R022:** a newest log entry without a disposition table is accepted when no ID was ever raised, so a review with no findings can be carried forward (user, 2026-12-10).
 
 Recording and replaying CLI calls needs no skill edit. `--fixture` stays a test feature.
 
