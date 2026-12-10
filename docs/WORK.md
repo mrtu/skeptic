@@ -94,7 +94,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-23 | M3 | yes | in-progress |  | Fable M3b frontend: code screen keeps its file on a failed refetch (NX-1), menu entries, query invalidation, notes once, meta back-off, router links, index again on cancelled |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | in-progress |  |  |
-| UX-3 | UX | yes | in-progress |  |  |
+| UX-3 | UX | yes | done | fa1f755 |  |
 | UX-4 | UX | yes | in-progress |  |  |
 | UX-5 | UX | yes | in-progress |  |  |
 | UX-6 | UX |  | todo |  |  |
