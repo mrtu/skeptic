@@ -7,7 +7,7 @@ owns:
   - "frontend/src/**"
   - "frontend/e2e/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the frontend findings of `docs/reviews/waveM3b-review-fable.md`.
@@ -29,6 +29,14 @@ status: todo
   - The sidebar's findings list runs status and id together ("OPEN 18315-W1FILE"): separate them.
   - If a fix needs an app API change, report it rather than editing `modules/app`.
 - **Smaller:** F12 asks `/definition` once. A busy call hierarchy level has Try again. Labels updated for FIX-22's renamed job code.
+
+**FIX-22 changed (render all of it):**
+- `IndexState.state` can be `UNKNOWN` on `SourceFile.index` when the index is busy, and `/file` no longer answers 503: keep the file on screen and ask again.
+- The job error for a second index is now `INDEX_RUNNING` (was `INDEX_BUSY`): update `features/jobs/labels.ts` and its tests.
+- `POST /api/jobs` for INDEX may answer 400 `INDEX_NOT_PINNED` or 409 `INDEX_QUEUE_FULL`, params are `{reindex}`: "Index again" handles both answers.
+- A cancelled or interrupted index is retried by the next sync or nightly, its run shows `FAILED` with error `cancelled` or `interrupted`: offer "Index again" on it too.
+- Searches, paths and diffs may come back `truncated` after 20 s: the existing truncated notices cover it, check the wording does not say "limit" only.
+- `definition`, `hover` and `target` resolve a caret just after a name, so N20-4's UI part may be moot: check, and drop it if so.
 
 **Acceptance:** each item has a test that fails without the fix. Vitest and Playwright green. `bin/check` green.
 
