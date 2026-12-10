@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.ReviewHistory.ReviewRunJson;
 import dev.joao.skeptic.app.api.prs.ReviewStatuses.ReviewStatusJson;
+import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -15,15 +18,18 @@ import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,7 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Snapshotted PRs ({@code /api/prs}, {@code /api/prs/{n}}) with where each one's review stands, and a PR's review
  * history ({@code /api/prs/{n}/reviews}). PR text (title, body, author) and review file text are untrusted and only
- * ever leave as JSON strings. The list reads the jobs table once for every PR, never once per PR.
+ * ever leave as JSON strings. The list reads the jobs table once for every PR, never once per PR, and sends each PR's
+ * open findings per severity, so the queue needs no findings request per PR (FIX-23, UX-7).
  */
 @RestController
 @RequestMapping(path = "/api/prs", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -51,6 +58,10 @@ public class PrsController {
     private final ObjectProvider<ReviewRuns> reviewRuns;
     private final PrHeads heads;
     private final ReviewStatuses statuses;
+    private final ObjectProvider<FindingQuery> findings;
+
+    /** Findings still to act on, the ones {@code findingCounts} counts: open, or fixed once and back. */
+    static final Set<FindingStatus> OPEN = EnumSet.of(FindingStatus.OPEN, FindingStatus.REGRESSED);
 
     @Autowired
     public PrsController(
@@ -58,12 +69,28 @@ public class PrsController {
             JobQueue queue,
             ObjectProvider<ReviewRuns> reviewRuns,
             PrHeads heads,
-            ReviewStatuses statuses) {
+            ReviewStatuses statuses,
+            ObjectProvider<FindingQuery> findings) {
         this.snapshots = snapshots;
         this.queue = queue;
         this.reviewRuns = reviewRuns;
         this.heads = heads;
         this.statuses = statuses;
+        this.findings = findings;
+    }
+
+    /** A controller with no findings store: every PR's {@code findingCounts} is empty. */
+    public PrsController(
+            PrSnapshots snapshots,
+            JobQueue queue,
+            ObjectProvider<ReviewRuns> reviewRuns,
+            PrHeads heads,
+            ReviewStatuses statuses) {
+        this(snapshots, queue, reviewRuns, heads, statuses, noFindings());
+    }
+
+    private static ObjectProvider<FindingQuery> noFindings() {
+        return new StaticListableBeanFactory().getBeanProvider(FindingQuery.class);
     }
 
     /** A controller that finds no review files and no rebase verdicts. */
@@ -75,6 +102,7 @@ public class PrsController {
      * The contract's {@code PrSummary}.
      *
      * @param reviewedHead the head of the PR's review file, the same as {@code review.reviewedHead}
+     * @param findingCounts open and regressed findings per severity, severities with none left out
      * @param review where the review stands (UX §3.2)
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -87,6 +115,7 @@ public class PrsController {
             String head,
             Optional<String> reviewedHead,
             String reviewState,
+            Map<String, Integer> findingCounts,
             Instant updatedAt,
             ReviewStatusJson review) {}
 
@@ -104,6 +133,7 @@ public class PrsController {
             String head,
             Optional<String> reviewedHead,
             String reviewState,
+            Map<String, Integer> findingCounts,
             Instant updatedAt,
             ReviewStatusJson review,
             String baseRef,
@@ -150,6 +180,7 @@ public class PrsController {
                 summary.head(),
                 summary.reviewedHead(),
                 summary.reviewState(),
+                summary.findingCounts(),
                 summary.updatedAt(),
                 summary.review(),
                 latest.baseRef(),
@@ -233,8 +264,24 @@ public class PrsController {
                 latest.head().hex(),
                 review.reviewedHead(),
                 reviewState(lastJob),
+                findingCounts(latest.pr()),
                 updatedAt,
                 review);
+    }
+
+    /** The PR's open and regressed findings per severity, by the severity's name, none when there is no store. */
+    Map<String, Integer> findingCounts(PrNumber pr) {
+        FindingQuery query = findings.getIfAvailable();
+        if (query == null) {
+            return Map.of();
+        }
+        Map<String, Integer> counts = new TreeMap<>();
+        for (FindingView finding : query.findings(pr)) {
+            if (OPEN.contains(finding.status())) {
+                counts.merge(finding.severity().name(), 1, Integer::sum);
+            }
+        }
+        return counts;
     }
 
     private static Instant lastActivity(Job job) {

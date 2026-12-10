@@ -7,9 +7,19 @@ import dev.joao.skeptic.app.api.jobs.Api;
 import dev.joao.skeptic.app.api.jobs.GateHandler;
 import dev.joao.skeptic.app.api.jobs.GateHandlerConfig;
 import dev.joao.skeptic.app.config.SkepticProperties;
+import dev.joao.skeptic.core.finding.FindingOrigin;
+import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.finding.FindingSubmission;
+import dev.joao.skeptic.core.finding.FindingView;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.Disposition;
+import dev.joao.skeptic.core.model.FindingFileId;
+import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.pr.CiCheck;
 import dev.joao.skeptic.core.pr.PrContext;
 import dev.joao.skeptic.core.pr.PrSnapshot;
@@ -27,7 +37,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +74,42 @@ class PrsApiTest {
         InMemoryRebaseVerdicts testRebaseVerdicts() {
             return new InMemoryRebaseVerdicts();
         }
+
+        @Bean
+        @Primary
+        Findings testFindings() {
+            return new Findings();
+        }
+    }
+
+    /** Findings per PR as a test sets them, the store {@code findingCounts} reads. */
+    static final class Findings implements FindingQuery {
+        final Map<PrNumber, List<FindingView>> byPr = new ConcurrentHashMap<>();
+
+        @Override
+        public List<FindingView> findings(PrNumber pr) {
+            return byPr.getOrDefault(pr, List.of());
+        }
+
+        @Override
+        public Optional<FindingView> finding(FindingKey key) {
+            return Optional.empty();
+        }
+
+        @Override
+        public List<FindingSubmission> submissions(JobId job) {
+            return List.of();
+        }
+
+        @Override
+        public Map<FindingFileId, FindingView> pendingDecisions(PrNumber pr) {
+            return Map.of();
+        }
+
+        @Override
+        public Map<FindingFileId, Disposition> latestDispositions(PrNumber pr) {
+            return Map.of();
+        }
     }
 
     private static final String HOSTILE = "<script>alert('x')</script> & \"quotes\" \u2028";
@@ -86,6 +134,9 @@ class PrsApiTest {
 
     @Autowired
     SkepticProperties skeptic;
+
+    @Autowired
+    Findings findings;
 
     Api api;
 
@@ -342,6 +393,54 @@ class PrsApiTest {
         Path file = dir.resolve(issue + "_pr_" + pr + "_review.md");
         Files.writeString(file, text);
         written.add(file);
+    }
+
+    @Test
+    void findingCountsAreTheOpenAndRegressedFindingsPerSeverity() {
+        snapshots.save(snapshot(3401, sha('9'), Instant.parse("2026-12-01T10:00:00Z"), "OPEN"));
+        snapshots.save(snapshot(3402, sha('9'), Instant.parse("2026-12-01T10:00:00Z"), "OPEN"));
+        PrNumber pr = PrNumber.of(3401);
+        findings.byPr.put(
+                pr,
+                List.of(
+                        finding(pr, 1, Severity.BLOCKER, FindingStatus.OPEN),
+                        finding(pr, 2, Severity.WARNING, FindingStatus.OPEN),
+                        finding(pr, 3, Severity.WARNING, FindingStatus.REGRESSED),
+                        finding(pr, 4, Severity.WARNING, FindingStatus.VOIDED),
+                        finding(pr, 5, Severity.SUGGESTION, FindingStatus.OPEN),
+                        finding(pr, 6, Severity.NIT, FindingStatus.FIXED),
+                        finding(pr, 7, Severity.NIT, FindingStatus.DRAFT),
+                        finding(pr, 8, Severity.BLOCKER, FindingStatus.NOT_RELEVANT)));
+
+        // Validated against the contract: an object of integers by severity, in the list and the detail
+        JsonNode listed = find(api.get("/api/prs", "/api/prs").json(), 3401);
+        JsonNode detail = api.get("/api/prs/{n}", "/api/prs/3401").json();
+        for (JsonNode node : List.of(listed, detail)) {
+            JsonNode counts = node.get("findingCounts");
+            assertThat(counts.isObject()).isTrue();
+            assertThat(counts.propertyNames()).containsExactlyInAnyOrder("BLOCKER", "WARNING", "SUGGESTION");
+            assertThat(counts.get("BLOCKER").asInt()).isEqualTo(1);
+            assertThat(counts.get("WARNING").asInt()).as("open and regressed").isEqualTo(2);
+            assertThat(counts.get("SUGGESTION").asInt()).isEqualTo(1);
+        }
+        // A PR with no open findings sends an empty object, not nothing
+        JsonNode clean = find(api.get("/api/prs", "/api/prs").json(), 3402).get("findingCounts");
+        assertThat(clean.isObject()).isTrue();
+        assertThat(clean.size()).isZero();
+    }
+
+    private static FindingView finding(PrNumber pr, int n, Severity severity, FindingStatus status) {
+        return new FindingView(
+                FindingKey.of("01J000000000000000000000" + (10 + n)),
+                pr,
+                Optional.empty(),
+                severity,
+                "Finding " + n,
+                Optional.empty(),
+                FindingOrigin.SUBMISSION,
+                status,
+                List.of(),
+                List.of());
     }
 
     @Test

@@ -1,111 +1,308 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { forgetSessionToken } from '../../api/client'
 import type { components } from '../../api/schema'
-import { QueueScreen } from './QueueScreen'
+import { handlers } from '../../mocks/handlers'
+import { filterCounts, primaryFor, QueueScreen, statusTooltip } from './QueueScreen'
+import { expectInert, HOSTILE, mountScreen, press } from './test-utils'
 
-type Finding = components['schemas']['Finding']
+type NewJob = components['schemas']['NewJob']
+type PrSummary = components['schemas']['PrSummary']
 
-/** A PR as the app's `GET /api/prs` sends it today: `PrsController.PrSummary` has no `findingCounts`. */
-const PR = {
-  number: 18315,
-  title: 'Experiment scopes',
-  author: 'alice',
-  url: 'https://github.com/netspringio/netspring/pull/18315',
-  state: 'OPEN',
-  head: 'a3b79471234567890abcdef1234567890abcdef1',
-  reviewState: 'none',
-  updatedAt: '2026-12-10T09:00:00Z',
-}
+const GITHUB = 'https://github.com/example-org/example-repo'
 
-const finding = (n: number, severity: Finding['severity'], status: Finding['status']): Finding => ({
-  key: `01JDFND000000000000000000${n}`,
-  pr: PR.number,
-  fileId: `18315-${severity[0]}${n}`,
-  severity,
-  title: `Finding ${n}`,
-  origin: 'FILE',
-  status,
-  anchors: [],
-  flow: [],
-  pendingEdits: [],
-})
+const server = setupServer(...handlers)
+let posted: NewJob[] = []
+let findingsRequests = 0
 
-// Seven open findings, as 18315 had at the first look, and three that are no longer open
-const FINDINGS: Finding[] = [
-  finding(1, 'BLOCKER', 'OPEN'),
-  finding(2, 'WARNING', 'OPEN'),
-  finding(3, 'WARNING', 'OPEN'),
-  finding(4, 'WARNING', 'REGRESSED'),
-  finding(5, 'SUGGESTION', 'OPEN'),
-  finding(6, 'SUGGESTION', 'OPEN'),
-  finding(7, 'NIT', 'OPEN'),
-  finding(8, 'WARNING', 'VOIDED'),
-  finding(9, 'NIT', 'FIXED'),
-  finding(10, 'BLOCKER', 'NOT_RELEVANT'),
-]
-
-const server = setupServer(
-  http.get('/api/prs', () => HttpResponse.json([PR, { ...PR, number: 18304, title: 'Clean' }])),
-  http.get('/api/prs/:n/findings', ({ params }) =>
-    HttpResponse.json(Number(params.n) === PR.number ? FINDINGS : []),
-  ),
-)
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+beforeEach(() => {
+  forgetSessionToken()
+  posted = []
+  findingsRequests = 0
+  server.use(
+    http.get('/api/meta', () =>
+      HttpResponse.json({ name: 'skeptic', version: 't', features: {}, githubUrl: GITHUB }),
+    ),
+    http.get('/api/prs/:n/findings', () => {
+      findingsRequests++
+      return HttpResponse.json([])
+    }),
+    http.post('/api/jobs', async ({ request }) => {
+      const body = (await request.json()) as NewJob
+      posted.push(body)
+      return HttpResponse.json(
+        {
+          id: '01JEX0QUEUED0000000000000Q',
+          type: body.type,
+          pr: body.pr,
+          status: 'QUEUED',
+          attempt: 0,
+          createdAt: '2026-12-10T10:00:00Z',
+        },
+        { status: 202 },
+      )
+    }),
+  )
+})
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
-function mountQueue() {
-  const root = createRootRoute()
-  const queue = createRoute({ getParentRoute: () => root, path: '/', component: QueueScreen })
-  const pr = createRoute({ getParentRoute: () => root, path: '/prs/$number' })
-  const router = createRouter({
-    routeTree: root.addChildren([queue, pr]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  })
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+const rowOf = (pr: number) => document.querySelector<HTMLTableRowElement>(`tr[data-pr="${pr}"]`)!
+
+async function mountQueue() {
+  const view = mountScreen(QueueScreen)
+  await screen.findByText('Save experiments per org')
+  return view
 }
 
-const cell = (row: HTMLElement) => {
+function cellOf(row: HTMLElement, column: string) {
   const headers = screen.getAllByRole('columnheader').map((h) => h.textContent)
-  return within(row).getAllByRole('cell')[headers.indexOf('Findings')]
+  return within(row).getAllByRole('cell')[headers.indexOf(column)]
 }
 
 describe('the queue', () => {
-  it('counts open findings per severity on the app’s real PR shape (first look, 2026-12-10)', async () => {
-    mountQueue()
-    const row = (await screen.findByText('Experiment scopes')).closest('tr')!
-    const findings = cell(row)
-    await within(findings).findByTitle(
-      '7 open findings: 1 blocker, 3 warnings, 2 suggestions, 1 nit',
-    )
-    expect(findings).toHaveTextContent('B1W3S2N1')
-    // A PR with none says so, not "-"
-    const clean = screen.getByText('Clean').closest('tr')!
-    expect(await within(cell(clean)).findByText('None open')).toBeInTheDocument()
+  it('labels the primary action by what will happen next (UX §3.2)', async () => {
+    await mountQueue()
+    const primary = (pr: number) => within(cellOf(rowOf(pr), 'Action')).getAllByRole('button')[0]
+    expect(primary(18304)).toHaveTextContent('Review')
+    expect(primary(18301)).toHaveTextContent('Re-review')
+    expect(primary(18302)).toHaveTextContent('Carry forward')
+    expect(primary(18303)).toHaveTextContent('Sync')
+    expect(primary(18288)).toHaveTextContent('View')
+    expect(primary(18287)).toHaveTextContent('Open')
+    expect(primaryFor('NONE').label).toBe('Open')
   })
 
-  it('uses the counts the app sends when it sends them', async () => {
-    server.use(
-      http.get('/api/prs', () => HttpResponse.json([{ ...PR, findingCounts: { WARNING: 4 } }])),
-      http.get('/api/prs/:n/findings', () => HttpResponse.error()),
+  it('counts PRs per freshness in the filter tabs and filters the table', async () => {
+    await mountQueue()
+    const tabs = screen.getByRole('tablist', { name: 'Filter PRs by review freshness' })
+    const names = within(tabs)
+      .getAllByRole('tab')
+      .map((t) => t.textContent)
+    expect(names).toEqual(['Needs review2', 'Stale3', 'Reviewed1', 'All6'])
+    fireEvent.click(within(tabs).getByRole('tab', { name: /Stale/ }))
+    const rows = await screen.findAllByRole('row')
+    expect(rows.slice(1).map((r) => r.getAttribute('data-pr'))).toEqual(['18301', '18302', '18303'])
+  })
+
+  it('shows status, verdict, findings and last run from the PR list alone, with no findings request', async () => {
+    await mountQueue()
+    const stale = rowOf(18301)
+    expect(cellOf(stale, 'Status')).toHaveTextContent('Stale')
+    expect(cellOf(stale, 'Verdict')).toHaveTextContent('Changes requested')
+    // The verdict belongs to an older head: it says which
+    expect(cellOf(stale, 'Verdict')).toHaveTextContent('at c1d0a6f')
+    expect(within(cellOf(stale, 'Findings')).getByRole('img')).toHaveAccessibleName(
+      '1 blocker, 3 warnings, 2 suggestions',
     )
-    mountQueue()
-    const row = (await screen.findByText('Experiment scopes')).closest('tr')!
-    expect(await within(cell(row)).findByTitle('4 open findings: 4 warnings')).toBeInTheDocument()
+    expect(cellOf(stale, 'Last run')).toHaveTextContent('$4.10 · 2 runs')
+    expect(cellOf(rowOf(18304), 'Findings')).toHaveTextContent('-')
+    expect(cellOf(rowOf(18288), 'Status')).toHaveTextContent('Running4 turns · $1.38')
+    expect(findingsRequests).toBe(0)
+  })
+
+  it('names the reviewed head, the current head and the rebase verdict in the Status tooltip', () => {
+    const pr = {
+      number: 1,
+      title: 't',
+      author: 'a',
+      url: '',
+      state: 'OPEN',
+      reviewState: 'behind',
+      head: 'd6e1b7a1234567890abcdef1234567890abcdef4',
+      review: {
+        freshness: 'rebased',
+        running: false,
+        runs: 1,
+        next: 'CARRY_FORWARD',
+        reviewedHead: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+        rebase: {
+          from: 'd2e1b7a1234567890abcdef1234567890abcdef4',
+          to: 'd6e1b7a1234567890abcdef1234567890abcdef4',
+          result: 'REBASE_ONLY',
+          recordedAt: '2026-12-09T09:00:00Z',
+        },
+      },
+    } satisfies PrSummary
+    expect(statusTooltip(pr)).toMatch(
+      /^Reviewed at d2e1b7a\. Head now d6e1b7a\. Rebase check: rebase only, /,
+    )
+  })
+
+  it('opens the review history from Last run, with the context as text', async () => {
+    await mountQueue()
+    fireEvent.click(within(cellOf(rowOf(18301), 'Last run')).getByRole('button'))
+    const popover = await screen.findByRole('dialog', { name: 'Review history of #18301' })
+    await within(popover).findByText('Check the org scoping in the DAO first.')
+    const runs = within(popover).getAllByRole('listitem')
+    expect(runs).toHaveLength(2)
+    expect(runs[0]).toHaveTextContent('Re-review')
+    expect(runs[0]).toHaveTextContent('opus · high')
+    expect(runs[0]).toHaveTextContent('$4.10')
+    expect(runs[1]).toHaveTextContent('Review')
+    // Skeptic runs carry the mark and link their job
+    expect(within(runs[0]).getByRole('img', { name: /Written by the agent/ })).toBeInTheDocument()
+    expect(within(runs[0]).getByRole('link', { name: 'job' })).toHaveAttribute(
+      'href',
+      '/jobs/01JEX0STA1E000000000000002',
+    )
+    fireEvent.keyDown(popover, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Review history of #18301' })).toBeNull()
+  })
+
+  it('starts a first review from the primary action and says it was queued', async () => {
+    await mountQueue()
+    fireEvent.click(within(cellOf(rowOf(18304), 'Action')).getByRole('button', { name: 'Review' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Review of #18304 queued')
+    expect(posted).toEqual([{ type: 'REVIEW', pr: 18304, params: {} }])
+    expect(screen.getByRole('link', { name: 'View job' })).toHaveAttribute(
+      'href',
+      '/jobs/01JEX0QUEUED0000000000000Q',
+    )
+  })
+
+  it('re-reviews with the last run’s model and effort', async () => {
+    await mountQueue()
+    fireEvent.click(
+      within(cellOf(rowOf(18301), 'Action')).getByRole('button', { name: 'Re-review' }),
+    )
+    await screen.findByRole('status')
+    expect(posted).toEqual([
+      { type: 'REVIEW', pr: 18301, params: { model: 'opus', effort: 'high' } },
+    ])
+  })
+
+  it('carries a rebased review forward only after confirming, with no AI', async () => {
+    await mountQueue()
+    fireEvent.click(
+      within(cellOf(rowOf(18302), 'Action')).getByRole('button', { name: 'Carry forward' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Carry forward #18302' })
+    expect(posted).toEqual([])
+    expect(dialog).toHaveTextContent('runs no AI')
+    expect(dialog).toHaveTextContent('human pass')
+    expect(within(dialog).getByText('Rebase only')).toBeInTheDocument()
+    expect(within(dialog).getByText('d6e1b7a')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Carry forward' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Carry forward of #18302 queued')
+    expect(posted).toEqual([{ type: 'CARRY_FORWARD', pr: 18302 }])
+  })
+
+  it('syncs a PR whose rebase check is unknown', async () => {
+    await mountQueue()
+    fireEvent.click(within(cellOf(rowOf(18303), 'Action')).getByRole('button', { name: 'Sync' }))
+    await screen.findByRole('status')
+    expect(posted).toEqual([{ type: 'SYNC', pr: 18303 }])
+  })
+
+  it('shows a refusal in the app’s own words', async () => {
+    server.use(
+      http.post('/api/jobs', () =>
+        HttpResponse.json(
+          { status: 409, detail: 'A review of #18304 is already running' },
+          { status: 409 },
+        ),
+      ),
+    )
+    await mountQueue()
+    fireEvent.click(within(cellOf(rowOf(18304), 'Action')).getByRole('button', { name: 'Review' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A review of #18304 is already running',
+    )
+  })
+
+  it('moves with j and k, opens with Enter and runs the primary action with r', async () => {
+    const { router } = await mountQueue()
+    // Nothing is selected until the user picks a row, so r does nothing yet
+    expect(document.querySelector('tr[data-selected]')).toBeNull()
+    press('r')
+    expect(posted).toEqual([])
+    press('j')
+    expect(screen.getAllByRole('row')[1]).toHaveAttribute('data-selected')
+    press('j')
+    press('j')
+    const third = screen.getAllByRole('row')[3]
+    expect(third).toHaveAttribute('data-selected')
+    expect(document.activeElement).toBe(third)
+    press('k')
+    expect(screen.getAllByRole('row')[2]).toHaveAttribute('data-selected')
+    press('j')
+    press('j')
+    const second = screen.getAllByRole('row')[4]
+    expect(second).toHaveAttribute('data-selected')
+    // 18302 is rebased: r opens the carry forward dialog
+    expect(second.getAttribute('data-pr')).toBe('18302')
+    press('r')
+    expect(await screen.findByRole('dialog', { name: 'Carry forward #18302' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Carry forward/ })).toBeNull())
+    second.focus()
+    press('Enter')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18302'))
+  })
+
+  it('links each PR to its page and to GitHub from the configured repository', async () => {
+    await mountQueue()
+    const row = rowOf(18301)
+    expect(within(row).getByRole('link', { name: '#18301' })).toHaveAttribute('href', '/prs/18301')
+    const github = await within(row).findByRole('link', { name: /#18301 on GitHub/ })
+    expect(github).toHaveAttribute('href', `${GITHUB}/pull/18301`)
+    expect(github).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('renders hostile PR text as text', async () => {
+    server.use(
+      http.get('/api/prs', () =>
+        HttpResponse.json([
+          {
+            number: 7,
+            title: HOSTILE,
+            author: HOSTILE,
+            url: 'javascript:alert(1)',
+            state: 'OPEN',
+            reviewState: 'none',
+            findingCounts: {},
+            review: {
+              freshness: 'stale',
+              running: false,
+              runs: 1,
+              next: 'RE_REVIEW',
+              verdict: { kind: 'OTHER', text: HOSTILE },
+            },
+          },
+        ]),
+      ),
+    )
+    mountScreen(QueueScreen)
+    await waitFor(() => expect(rowOf(7)).not.toBeNull())
+    const row = rowOf(7)
+    expect(row.textContent).toContain('<img src=x onerror=alert(1)><script>alert(2)</script>')
+    expect(row.textContent).toContain('‮evil')
+    expectInert(row)
+    expect(row.querySelector('a[href^="javascript"]')).toBeNull()
+  })
+
+  it('says why the queue is empty and what to do', async () => {
+    server.use(http.get('/api/prs', () => HttpResponse.json([])))
+    mountScreen(QueueScreen)
+    expect(await screen.findByText('No PRs yet')).toBeInTheDocument()
+  })
+
+  it('counts filters from freshness alone', () => {
+    const pr = (freshness: 'none' | 'current' | 'stale' | 'rebased' | 'unknown'): PrSummary => ({
+      number: 1,
+      title: '',
+      author: '',
+      url: '',
+      state: 'OPEN',
+      reviewState: 'none',
+      review: { freshness, running: false, runs: 0, next: 'NONE' },
+    })
+    expect(
+      filterCounts([pr('none'), pr('current'), pr('stale'), pr('rebased'), pr('unknown')]),
+    ).toEqual({ 'needs-review': 1, stale: 3, reviewed: 1, all: 5 })
   })
 })

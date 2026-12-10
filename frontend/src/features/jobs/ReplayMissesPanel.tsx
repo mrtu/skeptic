@@ -4,6 +4,20 @@ import type { components } from '../../api/schema'
 
 type ReplayCall = components['schemas']['ReplayCall']
 
+/** The replay logs of a job, shared by the panel and the section's count. */
+export function useReplayMisses(jobId: string) {
+  return useQuery({
+    queryKey: ['replay-misses', jobId],
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/api/jobs/{id}/replay-misses', {
+        params: { path: { id: jobId } },
+      })
+      if (error || !data) throw new Error('Could not load the replay logs')
+      return data
+    },
+  })
+}
+
 interface ReplayMissesPanelProps {
   jobId: string
 }
@@ -14,22 +28,13 @@ interface ReplayMissesPanelProps {
  * logs, so every value is a text node.
  */
 export function ReplayMissesPanel({ jobId }: ReplayMissesPanelProps) {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['replay-misses', jobId],
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/jobs/{id}/replay-misses', {
-        params: { path: { id: jobId } },
-      })
-      if (error || !data) throw new Error('Could not load the replay logs')
-      return data
-    },
-  })
+  const { data, isLoading, error } = useReplayMisses(jobId)
 
-  if (isLoading) return <div>Loading replay logs...</div>
-  if (error || !data) return <div role="alert">Could not load the replay logs</div>
+  if (isLoading) return <p className="sk-loading">Loading replay logs...</p>
+  if (error || !data) return <p role="alert">Could not load the replay logs</p>
 
   return (
-    <div className="replay-logs">
+    <div className="sk-panel-stack">
       <CallTable
         label="Calls not recorded at sync"
         empty="No replay misses"
@@ -43,7 +48,9 @@ export function ReplayMissesPanel({ jobId }: ReplayMissesPanelProps) {
         repeats
       />
       {data.truncated && (
-        <div role="status">The logs are longer than the app reads: only the start is shown.</div>
+        <p role="status" className="sk-trace-note">
+          The logs are longer than the app reads: only the start is shown.
+        </p>
       )}
     </div>
   )
@@ -54,27 +61,25 @@ function CallTable(props: { label: string; empty: string; calls: ReplayCall[]; r
     <section aria-label={props.label}>
       <h3>{props.label}</h3>
       {props.calls.length === 0 ? (
-        <div style={{ padding: '1rem', background: '#f5f5f5', borderRadius: '4px' }}>
-          {props.empty}
-        </div>
+        <p className="sk-muted">{props.empty}</p>
       ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="sk-table">
           <thead>
-            <tr style={{ borderBottom: '2px solid #ccc', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem' }}>CLI</th>
-              <th style={{ padding: '0.5rem' }}>Arguments</th>
-              {props.repeats && <th style={{ padding: '0.5rem' }}>Replayed</th>}
+            <tr>
+              <th scope="col">CLI</th>
+              <th scope="col">Arguments</th>
+              {props.repeats && <th scope="col">Replayed</th>}
             </tr>
           </thead>
           <tbody>
             {props.calls.map((call, idx) => (
-              <tr key={idx} style={{ borderBottom: '1px solid #eee' }}>
-                <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{call.cli}</td>
-                <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                  {call.argv.length > 0 ? call.argv.join(' ') : '-'}
+              <tr key={idx}>
+                <td>
+                  <code>{call.cli}</code>
                 </td>
+                <td className="sk-cell-code">{call.argv.length > 0 ? call.argv.join(' ') : '-'}</td>
                 {props.repeats && (
-                  <td style={{ padding: '0.5rem' }}>
+                  <td>
                     {call.call !== undefined && call.replayed !== undefined
                       ? `call ${call.call + 1} got recording ${call.replayed + 1}`
                       : '-'}

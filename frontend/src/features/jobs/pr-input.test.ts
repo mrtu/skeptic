@@ -1,43 +1,32 @@
-import { describe, it, expect } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { parsePrReference } from '../../ui'
 
-function parsePrInput(input: string): number | null {
-  const trimmed = input.trim()
+// The queue has no PR input of its own: the header's reads PRs with parsePrReference against Meta.githubUrl,
+// the configured repository, never a hard-coded one
+const GITHUB = 'https://github.com/example-org/example-repo'
 
-  // Check if it's just a number
-  if (/^\d+$/.test(trimmed)) {
-    return Number(trimmed)
-  }
-
-  // Check if it's a GitHub URL
-  const urlPattern = /^https:\/\/github\.com\/netspringio\/netspring\/pull\/(\d+)/
-  const match = trimmed.match(urlPattern)
-  if (match) {
-    return Number(match[1])
-  }
-
-  return null
-}
-
-describe('PR input parsing', () => {
-  it('parses PR number', () => {
-    expect(parsePrInput('18287')).toBe(18287)
-    expect(parsePrInput('  18287  ')).toBe(18287)
+describe('PR references against the configured repository', () => {
+  it('reads a number, with or without #', () => {
+    expect(parsePrReference('18287', GITHUB)).toBe(18287)
+    expect(parsePrReference('  #18287  ', GITHUB)).toBe(18287)
   })
 
-  it('parses GitHub URL', () => {
-    expect(parsePrInput('https://github.com/netspringio/netspring/pull/18287')).toBe(18287)
-    expect(parsePrInput('https://github.com/netspringio/netspring/pull/18288')).toBe(18288)
+  it('reads a pull request URL of the configured repository, any subpage', () => {
+    expect(parsePrReference(`${GITHUB}/pull/18287`, GITHUB)).toBe(18287)
+    expect(parsePrReference(`${GITHUB}/pull/18288/files#diff-1`, GITHUB)).toBe(18288)
   })
 
-  it('rejects invalid inputs', () => {
-    expect(parsePrInput('not-a-pr')).toBeNull()
-    expect(parsePrInput('https://gitlab.com/someorg/repo/pull/123')).toBeNull()
-    expect(parsePrInput('')).toBeNull()
-    expect(parsePrInput('  ')).toBeNull()
-  })
-
-  it('rejects other hosts', () => {
-    expect(parsePrInput('https://github.com/otherorg/netspring/pull/123')).toBeNull()
-    expect(parsePrInput('https://github.com/netspringio/other-repo/pull/123')).toBeNull()
+  it('refuses other repositories, other hosts and anything else', () => {
+    expect(
+      parsePrReference('https://github.com/other-org/example-repo/pull/123', GITHUB),
+    ).toBeUndefined()
+    expect(
+      parsePrReference('https://gitlab.com/example-org/example-repo/pull/123', GITHUB),
+    ).toBeUndefined()
+    expect(parsePrReference(`${GITHUB}/pull/12x`, GITHUB)).toBeUndefined()
+    expect(parsePrReference('javascript:alert(1)', GITHUB)).toBeUndefined()
+    expect(parsePrReference('not-a-pr', GITHUB)).toBeUndefined()
+    expect(parsePrReference('', GITHUB)).toBeUndefined()
+    expect(parsePrReference('0', GITHUB)).toBeUndefined()
   })
 })

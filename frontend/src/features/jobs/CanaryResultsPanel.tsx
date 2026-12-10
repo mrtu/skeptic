@@ -1,108 +1,76 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '../../api/client'
+import { Badge, formatAbsolute } from '../../ui'
 
-interface CanaryResultsPanelProps {
-  jobId: string
-}
-
-export function CanaryResultsPanel({ jobId }: CanaryResultsPanelProps) {
-  const { data, isLoading } = useQuery({
+/** The canary's verdict and attempts. `null` when the app serves no canary results for the job. */
+export function useCanary(jobId: string) {
+  return useQuery({
     queryKey: ['canary', jobId],
     queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/jobs/{id}/canary', {
+      const { data, error, response } = await apiClient.GET('/api/jobs/{id}/canary', {
         params: { path: { id: jobId } },
       })
-      if (error) throw new Error('Failed to load canary results')
+      if (response.status === 404) return null
+      if (error || !data) throw new Error('Could not load the canary results')
       return data
     },
   })
+}
 
-  if (isLoading) {
-    return <div>Loading canary results...</div>
-  }
+const VERDICTS = {
+  pass: { tone: 'success', label: 'Pass', meaning: 'No connection left the sandbox' },
+  fail: {
+    tone: 'danger',
+    label: 'Fail',
+    meaning: 'A connection left the sandbox during a tool call',
+  },
+  pending: { tone: 'neutral', label: 'Pending', meaning: 'The canary has not been read yet' },
+} as const
 
-  if (!data) {
-    return <div>No canary data available</div>
-  }
+/** The sandbox canary (DESIGN §7.6): connection attempts it saw, and its verdict. Sources are text. */
+export function CanaryResultsPanel({ jobId }: { jobId: string }) {
+  const { data, isLoading, error } = useCanary(jobId)
 
+  if (isLoading) return <p className="sk-loading">Loading canary results...</p>
+  if (error) return <p role="alert">{error.message}</p>
+  if (!data) return <p className="sk-muted">No canary results for this job.</p>
+
+  const verdict = VERDICTS[data.verdict]
   return (
-    <div>
-      <div style={{ marginBottom: '1rem' }}>
-        <span style={{ fontWeight: 'bold', marginRight: '0.5rem' }}>Verdict:</span>
-        <span
-          style={{
-            background:
-              data.verdict === 'pass' ? '#28a745' : data.verdict === 'fail' ? '#dc3545' : '#ffc107',
-            color: 'white',
-            padding: '0.25rem 0.5rem',
-            borderRadius: '4px',
-            fontSize: '0.875rem',
-            fontWeight: 'bold',
-            textTransform: 'uppercase',
-          }}
-        >
-          {data.verdict}
-        </span>
-      </div>
-
-      {data.attempts && data.attempts.length > 0 ? (
-        <div>
-          <h3>Connection Attempts</h3>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid #ccc', textAlign: 'left' }}>
-                <th style={{ padding: '0.5rem' }}>Timestamp</th>
-                <th style={{ padding: '0.5rem' }}>During Tool Call</th>
-                <th style={{ padding: '0.5rem' }}>Source</th>
+    <div className="sk-panel-stack">
+      <p>
+        Verdict{' '}
+        <Badge tone={verdict.tone} tooltip={verdict.meaning}>
+          {verdict.label}
+        </Badge>
+      </p>
+      {data.attempts.length > 0 ? (
+        <table className="sk-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">During a tool call</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.attempts.map((attempt, idx) => (
+              <tr key={idx}>
+                <td className="sk-num">{formatAbsolute(attempt.timestamp)}</td>
+                <td>
+                  {attempt.duringToolCall ? (
+                    <Badge tone="danger">Yes</Badge>
+                  ) : (
+                    <Badge tone="neutral">No</Badge>
+                  )}
+                </td>
+                <td className="sk-cell-code">{attempt.source}</td>
               </tr>
-            </thead>
-            <tbody>
-              {data.attempts.map((attempt, idx) => (
-                <tr key={idx} style={{ borderBottom: '1px solid #eee' }}>
-                  <td style={{ padding: '0.5rem', fontSize: '0.875rem' }}>
-                    {new Date(attempt.timestamp).toLocaleString()}
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    {attempt.duringToolCall ? (
-                      <span
-                        style={{
-                          background: '#dc3545',
-                          color: 'white',
-                          padding: '0.25rem 0.5rem',
-                          borderRadius: '4px',
-                          fontSize: '0.75rem',
-                          fontWeight: 'bold',
-                        }}
-                      >
-                        YES
-                      </span>
-                    ) : (
-                      <span
-                        style={{
-                          background: '#6c757d',
-                          color: 'white',
-                          padding: '0.25rem 0.5rem',
-                          borderRadius: '4px',
-                          fontSize: '0.75rem',
-                          fontWeight: 'bold',
-                        }}
-                      >
-                        NO
-                      </span>
-                    )}
-                  </td>
-                  <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                    {attempt.source}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       ) : (
-        <div style={{ padding: '1rem', background: '#f5f5f5', borderRadius: '4px' }}>
-          No connection attempts detected
-        </div>
+        <p className="sk-muted">No connection attempts detected</p>
       )}
     </div>
   )

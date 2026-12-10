@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { CSSProperties } from 'react'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { Button } from '../../ui'
 
 type Job = components['schemas']['Job']
 type Problem = components['schemas']['Problem']
@@ -49,26 +49,22 @@ export function useIndexAgain(head: string) {
 export function IndexAgain({
   head,
   disabled = false,
-  style,
   onQueued,
 }: {
   head: string
   disabled?: boolean
-  style?: CSSProperties
   onQueued?: (job: Job) => void
 }) {
   const reindex = useIndexAgain(head)
   return (
     <span className="index-again">
-      <button
-        type="button"
+      <Button
+        icon="sync"
         onClick={() => reindex.mutate(undefined, { onSuccess: (job) => onQueued?.(job) })}
         disabled={disabled || reindex.isPending}
-        title="Index this commit again, from the start"
-        style={style}
       >
         Index again
-      </button>
+      </Button>
       {reindex.data && (
         <span role="status">
           {' '}

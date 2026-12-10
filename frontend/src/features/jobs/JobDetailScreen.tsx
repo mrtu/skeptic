@@ -1,308 +1,272 @@
-import { useEffect, useState } from 'react'
-import { useParams, Link } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiClient } from '../../api/client'
-import type { components } from '../../api/schema'
-import { TraceViewer } from './TraceViewer'
-import { PermissionDenialsPanel } from './PermissionDenialsPanel'
-import { CanaryResultsPanel } from './CanaryResultsPanel'
-import { ReplayMissesPanel } from './ReplayMissesPanel'
+import { Link, useParams } from '@tanstack/react-router'
+import { useState, type ReactNode } from 'react'
+import {
+  Badge,
+  EmptyState,
+  formatCost,
+  Icon,
+  JobStatusBadge,
+  RelativeTime,
+  Sha,
+  Tooltip,
+  useGithubUrl,
+} from '../../ui'
+import { useJob, type JobDetail } from './api'
+import { CanaryResultsPanel, useCanary } from './CanaryResultsPanel'
+import {
+  elapsedMs,
+  formatCount,
+  formatDuration,
+  formatTokens,
+  jobTypeIcon,
+  jobTypeLabel,
+  jobTypeMeaning,
+  modelAndEffort,
+} from './format'
 import { JobActions, JobEnding } from './JobActions'
+import './jobs.css'
+import { LiveTrace } from './LiveTrace'
+import { PermissionDenialsPanel } from './PermissionDenialsPanel'
+import { ReplayMissesPanel, useReplayMisses } from './ReplayMissesPanel'
+import { StageTimeline } from './StageTimeline'
+import { TraceViewer } from './TraceViewer'
+import { useJobEvents } from './useJobEvents'
 
-type JobEvent = components['schemas']['JobEvent']
+const AI_JOBS: readonly JobDetail['type'][] = ['REVIEW', 'ASK', 'VERIFY', 'ANALYSE']
 
 export function JobDetailScreen() {
-  const { id } = useParams({ from: '/jobs/$id' })
-  const queryClient = useQueryClient()
-  const [liveEvents, setLiveEvents] = useState<JobEvent[]>([])
-  const [activePanel, setActivePanel] = useState<'trace' | 'denials' | 'canary' | 'misses'>('trace')
+  // Not strict: the page is the same wherever the route tree nests it
+  const { id } = useParams({ strict: false }) as { id?: string }
+  return id ? <JobDetailView id={id} /> : null
+}
 
-  const { data: job, isLoading } = useQuery({
-    queryKey: ['jobs', id],
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/jobs/{id}', {
-        params: { path: { id } },
-      })
-      if (error) throw new Error('Failed to load job')
-      return data
-    },
-  })
+/**
+ * A job (UX §1.1 Jobs, P6): one header line, its figures, the context it ran with, how it ended, a timeline of its
+ * stages, the live trace, then denials, canary and replay misses as sections with counts. Job, trace and outcome
+ * text is untrusted: text nodes only.
+ */
+export function JobDetailView({ id }: { id: string }) {
+  const job = useJob(id)
+  const active =
+    job.data !== undefined && job.data !== null && ['QUEUED', 'RUNNING'].includes(job.data.status)
+  const events = useJobEvents(id, job.data?.recentEvents, active)
 
-  // A boolean, not the job object: a refetch makes a new object and would reopen the stream each time
-  const isActive = job !== undefined && ['QUEUED', 'RUNNING'].includes(job.status)
-
-  useEffect(() => {
-    if (!isActive) return
-
-    const eventSource = new EventSource(`/api/jobs/${id}/events`)
-
-    eventSource.addEventListener('job-event', (e) => {
-      const event = JSON.parse(e.data) as JobEvent
-      setLiveEvents((prev) => [...prev, event])
-    })
-
-    eventSource.addEventListener('job', () => {
-      queryClient.invalidateQueries({ queryKey: ['jobs', id] })
-    })
-
-    eventSource.addEventListener('end', () => {
-      queryClient.invalidateQueries({ queryKey: ['jobs', id] })
-      eventSource.close()
-    })
-
-    // EventSource reconnects by itself and resends Last-Event-ID, so an error must not close it
-    eventSource.onerror = () => {
-      console.warn('SSE connection lost, the browser will reconnect')
-    }
-
-    return () => {
-      eventSource.close()
-    }
-  }, [id, isActive, queryClient])
-
-  if (isLoading) return <div style={{ padding: '1rem' }}>Loading...</div>
-  if (!job) return <div style={{ padding: '1rem' }}>Job not found</div>
-
-  // Refetched recent events and live events overlap, so keep one per sequence number
-  const allEvents = Array.from(
-    new Map([...(job.recentEvents || []), ...liveEvents].map((e) => [e.sequence, e])).values(),
-  ).sort((a, b) => a.sequence - b.sequence)
+  if (job.isLoading) return <p className="sk-loading">Loading the job...</p>
+  if (job.isError) return <p role="alert">{job.error.message}</p>
+  if (!job.data) {
+    return (
+      <EmptyState icon="question" title="No such job" action={<Link to="/jobs">All jobs</Link>}>
+        The app has no job {id}. It may have expired.
+      </EmptyState>
+    )
+  }
+  const data = job.data
+  const context = typeof data.params?.context === 'string' ? data.params.context : undefined
+  const ai = AI_JOBS.includes(data.type) || data.model !== undefined
 
   return (
-    <div style={{ padding: '1rem' }}>
-      <div style={{ marginBottom: '1rem' }}>
-        <Link to="/jobs" style={{ marginRight: '1rem' }}>
-          ← Back to jobs
-        </Link>
-      </div>
-
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'start',
-          marginBottom: '1rem',
-        }}
-      >
-        <div>
-          <h1 style={{ margin: 0 }}>
-            Job {job.id.substring(0, 8)}
-            <JobTypeBadge type={job.type} style={{ marginLeft: '1rem' }} />
-            <JobStatusBadge status={job.status} style={{ marginLeft: '0.5rem' }} />
-          </h1>
-          {job.pr && (
-            <div style={{ marginTop: '0.5rem' }}>
-              PR:{' '}
-              <Link to="/prs/$number" params={{ number: String(job.pr) }}>
-                #{job.pr}
-              </Link>
-            </div>
-          )}
-        </div>
-
-        <JobActions job={job} />
-      </div>
-
-      <JobEnding error={job.error} outcome={job.outcome} />
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem',
-          marginBottom: '1rem',
-        }}
-      >
-        <MetricCard label="Model" value={job.model || '-'} />
-        <MetricCard label="Effort" value={job.effort || '-'} />
-        <MetricCard label="Cost" value={job.costUsd ? `$${job.costUsd.toFixed(2)}` : '-'} />
-        <MetricCard label="Tokens" value={job.tokens ? job.tokens.toLocaleString() : '-'} />
-        <MetricCard label="Turns" value={job.turns?.toString() || '-'} />
-        <MetricCard label="Duration" value={formatDuration(job.startedAt, job.finishedAt)} />
-      </div>
-
-      {job.stages && job.stages.length > 0 && (
-        <div style={{ marginBottom: '1rem' }}>
-          <h2>Stages</h2>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid #ccc', textAlign: 'left' }}>
-                <th style={{ padding: '0.5rem' }}>Stage</th>
-                <th style={{ padding: '0.5rem' }}>Status</th>
-                <th style={{ padding: '0.5rem' }}>Duration</th>
-                <th style={{ padding: '0.5rem' }}>Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {job.stages.map((stage) => (
-                <tr key={stage.stage} style={{ borderBottom: '1px solid #eee' }}>
-                  <td style={{ padding: '0.5rem' }}>{stage.stage}</td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <StageStatusBadge status={stage.status} />
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    {stage.durationMs ? `${stage.durationMs}ms` : '-'}
-                  </td>
-                  <td style={{ padding: '0.5rem', color: '#dc3545' }}>{stage.error || '-'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+    <div className="sk-job">
+      <JobHeader job={data} />
+      <JobFacts job={data} ai={ai} />
+      {context && (
+        <section className="sk-job-section" aria-label="Context for this review">
+          <h2 className="sk-section-title">Context for this review</h2>
+          <blockquote className="sk-history-context">{context}</blockquote>
+        </section>
       )}
-
-      <div style={{ marginBottom: '1rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '2px solid #ccc' }}>
-          {(['trace', 'denials', 'canary', 'misses'] as const).map((panel) => (
-            <button
-              key={panel}
-              onClick={() => setActivePanel(panel)}
-              style={{
-                padding: '0.5rem 1rem',
-                background: activePanel === panel ? '#007bff' : 'transparent',
-                color: activePanel === panel ? 'white' : 'black',
-                border: 'none',
-                borderBottom: activePanel === panel ? '2px solid #007bff' : 'none',
-                cursor: 'pointer',
-                fontWeight: activePanel === panel ? 'bold' : 'normal',
-              }}
-            >
-              {panel === 'trace' && 'Trace'}
-              {panel === 'denials' && 'Permissions'}
-              {panel === 'canary' && 'Canary'}
-              {panel === 'misses' && 'Replay Misses'}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ marginTop: '1rem' }}>
-          {activePanel === 'trace' && <TraceViewer jobId={id} events={allEvents} />}
-          {activePanel === 'denials' && (
-            <PermissionDenialsPanel denials={job.permissionDenials || []} />
-          )}
-          {activePanel === 'canary' && <CanaryResultsPanel jobId={id} />}
-          {activePanel === 'misses' && <ReplayMissesPanel jobId={id} />}
-        </div>
-      </div>
+      <JobEnding error={data.error} outcome={data.outcome} />
+      {data.stages.length > 0 && (
+        <section className="sk-job-section" aria-label="Stage timeline">
+          <h2 className="sk-section-title">Stages</h2>
+          <StageTimeline stages={data.stages} />
+        </section>
+      )}
+      <section className="sk-job-section">
+        <h2 className="sk-section-title">{ai ? 'Agent' : 'Events'}</h2>
+        <LiveTrace job={data} events={events} />
+      </section>
+      <JobSections job={data} />
     </div>
   )
 }
 
-function JobTypeBadge({ type, style }: { type: string; style?: React.CSSProperties }) {
-  const colors: Record<string, string> = {
-    SYNC: '#6c757d',
-    ANALYSE: '#17a2b8',
-    REVIEW: '#007bff',
-    EXPORT: '#28a745',
-    VERIFY: '#ffc107',
-    ASK: '#fd7e14',
-    OVERLAY_APPLY: '#6610f2',
-    INDEX: '#20c997',
-  }
-
+function JobHeader({ job }: { job: JobDetail }) {
   return (
-    <span
-      style={{
-        background: colors[type] || '#6c757d',
-        color: 'white',
-        padding: '0.25rem 0.5rem',
-        borderRadius: '4px',
-        fontSize: '0.75rem',
-        fontWeight: 'bold',
-        ...style,
-      }}
-    >
-      {type}
-    </span>
-  )
-}
-
-function JobStatusBadge({ status, style }: { status: string; style?: React.CSSProperties }) {
-  const colors: Record<string, { background: string; color: string }> = {
-    QUEUED: { background: '#6c757d', color: 'white' },
-    RUNNING: { background: '#ffc107', color: 'black' },
-    SUCCEEDED: { background: '#28a745', color: 'white' },
-    FAILED: { background: '#dc3545', color: 'white' },
-    NEEDS_ATTENTION: { background: '#fd7e14', color: 'white' },
-    ABORTED: { background: '#dc3545', color: 'white' },
-    CANCELLED: { background: '#6c757d', color: 'white' },
-    INTERRUPTED: { background: '#ffc107', color: 'black' },
-    BUDGET_EXCEEDED: { background: '#fd7e14', color: 'white' },
-  }
-
-  const statusStyle = colors[status] || { background: '#6c757d', color: 'white' }
-
-  return (
-    <span
-      style={{
-        ...statusStyle,
-        padding: '0.25rem 0.5rem',
-        borderRadius: '4px',
-        fontSize: '0.75rem',
-        fontWeight: 'bold',
-        ...style,
-      }}
-    >
-      {status.replace(/_/g, ' ')}
-    </span>
-  )
-}
-
-function StageStatusBadge({ status }: { status: string }) {
-  const colors: Record<string, { background: string; color: string }> = {
-    pending: { background: '#6c757d', color: 'white' },
-    running: { background: '#ffc107', color: 'black' },
-    succeeded: { background: '#28a745', color: 'white' },
-    failed: { background: '#dc3545', color: 'white' },
-    skipped: { background: '#6c757d', color: 'white' },
-  }
-
-  const style = colors[status] || { background: '#6c757d', color: 'white' }
-
-  return (
-    <span
-      style={{
-        ...style,
-        padding: '0.25rem 0.5rem',
-        borderRadius: '4px',
-        fontSize: '0.75rem',
-        fontWeight: 'bold',
-      }}
-    >
-      {status}
-    </span>
-  )
-}
-
-function MetricCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div
-      style={{
-        border: '1px solid #ccc',
-        borderRadius: '4px',
-        padding: '1rem',
-      }}
-    >
-      <div style={{ fontSize: '0.75rem', color: '#6c757d', marginBottom: '0.25rem' }}>{label}</div>
-      <div style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>{value}</div>
+    <div className="sk-job-head">
+      <nav aria-label="Breadcrumb" className="sk-crumbs">
+        <Link to="/jobs">Jobs</Link>
+        <Icon name="chevron-right" size={12} />
+      </nav>
+      <h1 className="sk-page-title sk-job-title">
+        <Tooltip content={jobTypeMeaning(job.type)}>
+          <span className="sk-job-type" tabIndex={0}>
+            <Icon name={jobTypeIcon(job.type)} size={16} />
+          </span>
+        </Tooltip>
+        <span>{jobTypeLabel(job.type)}</span>
+        {job.pr !== undefined && (
+          <Link to="/prs/$number" params={{ number: String(job.pr) }} className="sk-num">
+            #{job.pr}
+          </Link>
+        )}
+      </h1>
+      <JobStatusBadge status={job.status} />
+      <code className="sk-job-full-id" aria-label={`Job ${job.id}`}>
+        {job.id}
+      </code>
+      <span className="sk-header-spacer" />
+      <JobActions job={job} />
     </div>
   )
 }
 
-function formatDuration(startedAt?: string, finishedAt?: string): string {
-  if (!startedAt) return '-'
-  if (!finishedAt) {
-    const duration = Date.now() - new Date(startedAt).getTime()
-    return formatMs(duration)
-  }
-
-  const duration = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
-  return formatMs(duration)
+function Fact({
+  label,
+  tooltip,
+  children,
+}: {
+  label: string
+  tooltip: string
+  children: ReactNode
+}) {
+  return (
+    <div className="sk-stat">
+      <Tooltip content={tooltip}>
+        <dt tabIndex={0}>{label}</dt>
+      </Tooltip>
+      <dd>{children}</dd>
+    </div>
+  )
 }
 
-function formatMs(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  if (ms < 3600000) return `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`
-  return `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m`
+/**
+ * The job's own figures. The agent's header shows model, turns, tokens, cost and elapsed time for an AI job, so
+ * they are not repeated here.
+ */
+function JobFacts({ job, ai }: { job: JobDetail; ai: boolean }) {
+  const githubUrl = useGithubUrl()
+  const duration = elapsedMs(job.startedAt, job.finishedAt, Date.now())
+  const model = ai ? undefined : modelAndEffort(job.model, job.effort)
+  return (
+    <dl className="sk-job-facts">
+      {model && (
+        <Fact label="Model" tooltip="The model and effort of the run">
+          {model}
+        </Fact>
+      )}
+      {!ai && job.turns !== undefined && (
+        <Fact label="Turns" tooltip="Agent turns">
+          <span className="sk-num">{job.turns}</span>
+        </Fact>
+      )}
+      {!ai && job.tokens !== undefined && (
+        <Fact label="Tokens" tooltip={`${formatCount(job.tokens)} tokens in and out`}>
+          <span className="sk-num">{formatTokens(job.tokens)}</span>
+        </Fact>
+      )}
+      {!ai && (
+        <Fact label="Cost" tooltip="What the job cost">
+          <span className="sk-num">
+            {job.costUsd !== undefined ? formatCost(job.costUsd) : 'none'}
+          </span>
+        </Fact>
+      )}
+      {!(ai && !job.finishedAt) && (
+        <Fact label="Duration" tooltip={job.finishedAt ? 'From start to end' : 'So far'}>
+          <span className="sk-num">{Number.isNaN(duration) ? '-' : formatDuration(duration)}</span>
+        </Fact>
+      )}
+      <Fact
+        label={job.startedAt ? 'Started' : 'Queued'}
+        tooltip="When the job started, or was queued"
+      >
+        <RelativeTime date={job.startedAt ?? job.createdAt} />
+      </Fact>
+      {job.head && (
+        <Fact label="Head" tooltip="The commit the job worked on">
+          <Sha sha={job.head} githubUrl={githubUrl} />
+        </Fact>
+      )}
+      {job.attempt > 1 && (
+        <Fact label="Attempt" tooltip="Resumed jobs run again in the same directory">
+          <span className="sk-num">{job.attempt}</span>
+        </Fact>
+      )}
+      {(job.cliVersion || job.skillVersion) && (
+        <Fact label="Versions" tooltip="The claude CLI and /code-review skill the run used">
+          <span className="sk-muted">
+            {[
+              job.cliVersion && `claude ${job.cliVersion}`,
+              job.skillVersion && `skill ${job.skillVersion}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </Fact>
+      )}
+    </dl>
+  )
+}
+
+function Section({
+  title,
+  count,
+  tone,
+  open: initiallyOpen = false,
+  children,
+}: {
+  title: string
+  count?: number | string
+  tone?: 'danger'
+  open?: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(initiallyOpen)
+  return (
+    <details
+      className="sk-job-details"
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary>
+        <Icon name="chevron-right" size={12} className="sk-details-chevron" />
+        <span className="sk-details-title">{title}</span>
+        {count !== undefined &&
+          (tone ? <Badge tone={tone}>{count}</Badge> : <span className="sk-counter">{count}</span>)}
+      </summary>
+      {open && <div className="sk-details-body">{children}</div>}
+    </details>
+  )
+}
+
+function JobSections({ job }: { job: JobDetail }) {
+  const denials = job.permissionDenials ?? []
+  const canary = useCanary(job.id)
+  const misses = useReplayMisses(job.id)
+  const missCount = misses.data ? misses.data.misses.length + misses.data.repeats.length : undefined
+  const flagged = denials.some((d) => d.flagged)
+  return (
+    <div className="sk-job-sections">
+      <Section
+        title="Permission denials"
+        count={denials.length}
+        tone={flagged ? 'danger' : undefined}
+      >
+        <PermissionDenialsPanel denials={denials} />
+      </Section>
+      <Section
+        title="Canary"
+        count={canary.data ? canary.data.attempts.length : undefined}
+        tone={canary.data?.verdict === 'fail' ? 'danger' : undefined}
+      >
+        <CanaryResultsPanel jobId={job.id} />
+      </Section>
+      <Section title="Replay misses" count={missCount}>
+        <ReplayMissesPanel jobId={job.id} />
+      </Section>
+      <Section title="Raw trace">
+        <TraceViewer jobId={job.id} />
+      </Section>
+    </div>
+  )
 }

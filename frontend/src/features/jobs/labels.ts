@@ -33,6 +33,14 @@ export function reasonLabel(error: string | undefined): string | undefined {
 }
 
 const EVENT_LABELS: Record<string, string> = {
+  queued: 'Queued',
+  'stage-started': 'Stage',
+  'claude-started': 'Agent started',
+  'canary-hit': 'Canary hit',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  'needs-attention': 'Needs attention',
   dismissed: 'Dismissed',
   settled: 'Status settled at start',
   'review-superseded': 'Replaced a stopped review',

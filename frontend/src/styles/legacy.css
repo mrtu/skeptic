@@ -2,21 +2,11 @@
  * Transitional: the screens UX-7 and UX-8 restyle still carry inline light-only colours (panels on a light grey,
  * white boxes, grey rules). These rules map them to tokens so the dark theme is readable until then. Each matches the
  * style attribute React writes. Delete a rule once no screen writes its colour (UX-7, UX-8).
+ *
+ * UX-7 removed the light grey and white panels, the light rules and the muted text: only the queue and jobs screens
+ * wrote them. The grey border stays for the dev Monaco demo.
  */
-
-[style*='background: rgb(245, 245, 245)'],
-[style*='background: white'] {
-  background: var(--sk-bg-subtle) !important;
-}
 
 [style*='solid rgb(204, 204, 204)'] {
   border-color: var(--sk-border) !important;
-}
-
-[style*='solid rgb(238, 238, 238)'] {
-  border-color: var(--sk-border-muted) !important;
-}
-
-[style*='color: rgb(108, 117, 125)'] {
-  color: var(--sk-fg-muted) !important;
 }

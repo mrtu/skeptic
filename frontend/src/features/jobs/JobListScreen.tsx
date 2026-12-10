@@ -1,163 +1,269 @@
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { apiClient } from '../../api/client'
+import { useId, useState } from 'react'
+import {
+  EmptyState,
+  formatCost,
+  Icon,
+  JobStatusBadge,
+  jobStatusLabel,
+  RelativeTime,
+  Tooltip,
+} from '../../ui'
+import { useJobs, type Job, type JobStatus, type JobType } from './api'
+import {
+  elapsedMs,
+  formatCount,
+  formatDuration,
+  formatTokens,
+  JOB_TYPES,
+  jobTypeIcon,
+  jobTypeLabel,
+  jobTypeMeaning,
+  modelAndEffort,
+} from './format'
+import './jobs.css'
 
-export function JobListScreen() {
-  const { data: jobs, isLoading } = useQuery({
-    queryKey: ['jobs'],
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/jobs')
-      if (error) throw new Error('Failed to load jobs')
-      return data || []
-    },
-  })
+const STATUSES: readonly JobStatus[] = [
+  'QUEUED',
+  'RUNNING',
+  'SUCCEEDED',
+  'NEEDS_ATTENTION',
+  'FAILED',
+  'BUDGET_EXCEEDED',
+  'INTERRUPTED',
+  'CANCELLED',
+  'ABORTED',
+]
+
+export interface JobFilters {
+  status?: JobStatus
+  type?: JobType
+}
+
+/** The filters in a URL's search, unknown values dropped. */
+export function parseJobFilters(search: Record<string, unknown>): JobFilters {
+  const filters: JobFilters = {}
+  if (STATUSES.includes(search.status as JobStatus)) filters.status = search.status as JobStatus
+  if (JOB_TYPES.includes(search.type as JobType)) filters.type = search.type as JobType
+  return filters
+}
+
+export interface JobListScreenProps {
+  filters?: JobFilters
+  onFiltersChange?: (filters: JobFilters) => void
+}
+
+/**
+ * Every job, newest first (UX §1.1 Jobs, P6): type, PR, status, model and effort, turns, tokens, cost, duration and
+ * start, each explained in a tooltip, filtered by status and type.
+ */
+export function JobListScreen({ filters: controlled, onFiltersChange }: JobListScreenProps = {}) {
+  const [own, setOwn] = useState<JobFilters>({})
+  // The URL may hold anything: unknown values are dropped
+  const filters = controlled ? parseJobFilters({ ...controlled }) : own
+  const jobs = useJobs(filters.status)
+  const ids = { status: useId(), type: useId() }
+  const shown = (jobs.data ?? []).filter((j) => !filters.type || j.type === filters.type)
+
+  const change = (next: JobFilters) => {
+    const clean: JobFilters = {}
+    if (next.status) clean.status = next.status
+    if (next.type) clean.type = next.type
+    if (controlled === undefined) setOwn(clean)
+    onFiltersChange?.(clean)
+  }
 
   return (
-    <div style={{ padding: '1rem' }}>
-      <h1>Jobs</h1>
-
-      {isLoading ? (
-        <div>Loading...</div>
-      ) : !jobs || jobs.length === 0 ? (
-        <div>No jobs found</div>
-      ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr style={{ borderBottom: '2px solid #ccc', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem' }}>ID</th>
-              <th style={{ padding: '0.5rem' }}>Type</th>
-              <th style={{ padding: '0.5rem' }}>PR</th>
-              <th style={{ padding: '0.5rem' }}>Status</th>
-              <th style={{ padding: '0.5rem' }}>Created</th>
-              <th style={{ padding: '0.5rem' }}>Duration</th>
-              <th style={{ padding: '0.5rem' }}>Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {jobs.map((job) => (
-              <tr key={job.id} style={{ borderBottom: '1px solid #eee' }}>
-                <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                  <Link to="/jobs/$id" params={{ id: job.id }}>
-                    {job.id.substring(0, 8)}
-                  </Link>
-                </td>
-                <td style={{ padding: '0.5rem' }}>
-                  <JobTypeBadge type={job.type} />
-                </td>
-                <td style={{ padding: '0.5rem' }}>
-                  {job.pr ? (
-                    <Link to="/prs/$number" params={{ number: String(job.pr) }}>
-                      #{job.pr}
-                    </Link>
-                  ) : (
-                    '-'
-                  )}
-                </td>
-                <td style={{ padding: '0.5rem' }}>
-                  <JobStatusBadge status={job.status} />
-                </td>
-                <td style={{ padding: '0.5rem', fontSize: '0.875rem' }}>
-                  {formatTimestamp(job.createdAt)}
-                </td>
-                <td style={{ padding: '0.5rem', fontSize: '0.875rem' }}>
-                  {formatDuration(job.startedAt, job.finishedAt)}
-                </td>
-                <td style={{ padding: '0.5rem', fontSize: '0.875rem' }}>
-                  {job.costUsd ? `$${job.costUsd.toFixed(2)}` : '-'}
-                </td>
-              </tr>
+    <div className="sk-jobs">
+      <div className="sk-page-head">
+        <h1 className="sk-page-title">Jobs</h1>
+        <div className="sk-filters" role="group" aria-label="Filter jobs">
+          <label htmlFor={ids.status} className="sk-filter-label">
+            Status
+          </label>
+          <select
+            id={ids.status}
+            value={filters.status ?? ''}
+            onChange={(e) =>
+              change({ ...filters, status: (e.target.value || undefined) as JobStatus })
+            }
+          >
+            <option value="">Any</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {jobStatusLabel(s)}
+              </option>
             ))}
-          </tbody>
-        </table>
+          </select>
+          <label htmlFor={ids.type} className="sk-filter-label">
+            Type
+          </label>
+          <select
+            id={ids.type}
+            value={filters.type ?? ''}
+            onChange={(e) => change({ ...filters, type: (e.target.value || undefined) as JobType })}
+          >
+            <option value="">Any</option>
+            {JOB_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {jobTypeLabel(t)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {jobs.isLoading ? (
+        <p className="sk-loading">Loading the jobs...</p>
+      ) : jobs.isError ? (
+        <p role="alert" className="sk-form-error">
+          {jobs.error.message}
+        </p>
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon="history"
+          title={filters.status || filters.type ? 'No jobs match' : 'No jobs yet'}
+        >
+          {filters.status || filters.type
+            ? 'No job has this status and type. Clear a filter to see more.'
+            : 'Jobs appear here when you start a review, sync a PR or export edits.'}
+        </EmptyState>
+      ) : (
+        <JobTable jobs={shown} />
       )}
     </div>
   )
 }
 
-function JobTypeBadge({ type }: { type: string }) {
-  const colors: Record<string, string> = {
-    SYNC: '#6c757d',
-    ANALYSE: '#17a2b8',
-    REVIEW: '#007bff',
-    EXPORT: '#28a745',
-    VERIFY: '#ffc107',
-    ASK: '#fd7e14',
-    OVERLAY_APPLY: '#6610f2',
-    INDEX: '#20c997',
-  }
-
+function Th({ label, tooltip, numeric }: { label: string; tooltip: string; numeric?: boolean }) {
   return (
-    <span
-      style={{
-        background: colors[type] || '#6c757d',
-        color: 'white',
-        padding: '0.25rem 0.5rem',
-        borderRadius: '4px',
-        fontSize: '0.75rem',
-        fontWeight: 'bold',
-      }}
-    >
-      {type}
-    </span>
+    <th scope="col" className={numeric ? 'sk-col-num' : undefined}>
+      <Tooltip content={tooltip}>
+        <span tabIndex={0} className="sk-th-help">
+          {label}
+        </span>
+      </Tooltip>
+    </th>
   )
 }
 
-function JobStatusBadge({ status }: { status: string }) {
-  const colors: Record<string, { background: string; color: string }> = {
-    QUEUED: { background: '#6c757d', color: 'white' },
-    RUNNING: { background: '#ffc107', color: 'black' },
-    SUCCEEDED: { background: '#28a745', color: 'white' },
-    FAILED: { background: '#dc3545', color: 'white' },
-    NEEDS_ATTENTION: { background: '#fd7e14', color: 'white' },
-    ABORTED: { background: '#dc3545', color: 'white' },
-    CANCELLED: { background: '#6c757d', color: 'white' },
-    INTERRUPTED: { background: '#ffc107', color: 'black' },
-    BUDGET_EXCEEDED: { background: '#fd7e14', color: 'white' },
+function Cell({
+  value,
+  tooltip,
+  numeric = true,
+}: {
+  value: string | undefined
+  tooltip?: string
+  numeric?: boolean
+}) {
+  if (value === undefined) {
+    return (
+      <td className={numeric ? 'sk-col-num' : undefined}>
+        <span className="sk-muted">-</span>
+      </td>
+    )
   }
-
-  const style = colors[status] || { background: '#6c757d', color: 'white' }
-
   return (
-    <span
-      style={{
-        ...style,
-        padding: '0.25rem 0.5rem',
-        borderRadius: '4px',
-        fontSize: '0.75rem',
-        fontWeight: 'bold',
-      }}
-    >
-      {status.replace(/_/g, ' ')}
-    </span>
+    <td className={numeric ? 'sk-col-num sk-num' : undefined}>
+      {tooltip ? (
+        <Tooltip content={tooltip}>
+          <span tabIndex={0}>{value}</span>
+        </Tooltip>
+      ) : (
+        value
+      )}
+    </td>
   )
 }
 
-function formatTimestamp(timestamp: string): string {
-  const date = new Date(timestamp)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-
-  if (diff < 60000) return 'just now'
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-
-  return date.toLocaleString()
-}
-
-function formatDuration(startedAt?: string, finishedAt?: string): string {
-  if (!startedAt) return '-'
-  if (!finishedAt) {
-    const duration = Date.now() - new Date(startedAt).getTime()
-    return formatMs(duration)
-  }
-
-  const duration = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
-  return formatMs(duration)
-}
-
-function formatMs(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  if (ms < 3600000) return `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`
-  return `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m`
+function JobTable({ jobs }: { jobs: readonly Job[] }) {
+  const now = Date.now()
+  return (
+    <div className="sk-table-wrap">
+      <table className="sk-table sk-jobs-table">
+        <thead>
+          <tr>
+            <Th
+              label="Job"
+              tooltip="The job's type and id. Open it for its stages, trace and outcome"
+            />
+            <Th label="PR" tooltip="The PR the job works on" />
+            <Th label="Status" tooltip="Where the job is: queued, running, or how it ended" />
+            <Th label="Model" tooltip="The model and effort of an AI job" />
+            <Th label="Turns" tooltip="Agent turns so far" numeric />
+            <Th label="Tokens" tooltip="Tokens in and out so far" numeric />
+            <Th label="Cost" tooltip="What the job cost, or has cost so far" numeric />
+            <Th label="Duration" tooltip="From start to end, or so far" numeric />
+            <Th label="Started" tooltip="When the job started, or was queued if it has not" />
+          </tr>
+        </thead>
+        <tbody>
+          {jobs.map((job) => {
+            const duration = elapsedMs(job.startedAt, job.finishedAt, now)
+            const model = modelAndEffort(job.model, job.effort)
+            return (
+              <tr key={job.id} className="sk-job-row" data-status={job.status}>
+                <td>
+                  <span className="sk-job-cell">
+                    <Tooltip content={jobTypeMeaning(job.type)}>
+                      <span className="sk-job-type" tabIndex={0}>
+                        <Icon name={jobTypeIcon(job.type)} size={14} />
+                      </span>
+                    </Tooltip>
+                    <Link to="/jobs/$id" params={{ id: job.id }} className="sk-job-link">
+                      {jobTypeLabel(job.type)}
+                    </Link>
+                    <Tooltip content={`Job ${job.id}`}>
+                      <code className="sk-job-id" tabIndex={0}>
+                        {job.id.slice(-8)}
+                      </code>
+                    </Tooltip>
+                  </span>
+                </td>
+                <td>
+                  {job.pr !== undefined ? (
+                    <Link to="/prs/$number" params={{ number: String(job.pr) }} className="sk-num">
+                      #{job.pr}
+                    </Link>
+                  ) : (
+                    <span className="sk-muted">-</span>
+                  )}
+                </td>
+                <td>
+                  <JobStatusBadge
+                    status={job.status}
+                    tooltip={job.error ? `${jobStatusLabel(job.status)}: ${job.error}` : undefined}
+                  />
+                </td>
+                <Cell value={model} numeric={false} />
+                <Cell value={job.turns !== undefined ? String(job.turns) : undefined} />
+                <Cell
+                  value={job.tokens !== undefined ? formatTokens(job.tokens) : undefined}
+                  tooltip={
+                    job.tokens !== undefined ? `${formatCount(job.tokens)} tokens` : undefined
+                  }
+                />
+                <Cell
+                  value={job.costUsd !== undefined ? formatCost(job.costUsd) : undefined}
+                  tooltip={
+                    job.costUsd !== undefined
+                      ? job.status === 'RUNNING'
+                        ? 'So far: the job is still running'
+                        : `$${job.costUsd.toFixed(4)}`
+                      : undefined
+                  }
+                />
+                <Cell
+                  value={Number.isNaN(duration) ? undefined : formatDuration(duration)}
+                  tooltip={job.finishedAt ? undefined : job.startedAt ? 'Still running' : undefined}
+                />
+                <td>
+                  <RelativeTime date={job.startedAt ?? job.createdAt} />
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
 }

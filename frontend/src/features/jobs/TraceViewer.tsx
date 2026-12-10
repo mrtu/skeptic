@@ -1,199 +1,95 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { apiClient } from '../../api/client'
-import type { components } from '../../api/schema'
-import { eventLabel } from './labels'
+import { Button } from '../../ui'
+import { formatCount } from './format'
 
-type JobEvent = components['schemas']['JobEvent']
+const PAGE = 65536
 
-interface TraceViewerProps {
-  jobId: string
-  events: JobEvent[]
+const THINKING = new Set(['thinking', 'redacted_thinking'])
+
+/** A trace line with its thinking blocks' text left out (UX §4: thinking is never shown). Other lines as they are. */
+export function withoutThinking(line: string): string {
+  let event: { message?: { content?: unknown } }
+  try {
+    event = JSON.parse(line) as typeof event
+  } catch {
+    return line
+  }
+  const content = event?.message?.content
+  if (
+    !Array.isArray(content) ||
+    !content.some((b) => THINKING.has((b as { type?: string })?.type ?? ''))
+  ) {
+    return line
+  }
+  return JSON.stringify({
+    ...event,
+    message: {
+      ...event.message,
+      content: content.map((b) =>
+        THINKING.has((b as { type?: string })?.type ?? '')
+          ? { type: (b as { type: string }).type, omitted: true }
+          : b,
+      ),
+    },
+  })
 }
 
-export function TraceViewer({ jobId, events }: TraceViewerProps) {
+/**
+ * The raw stream-json trace, a page at a time, as text with thinking left out. It quotes PR code and comments, so
+ * it is never parsed into markup.
+ */
+export function TraceViewer({ jobId }: { jobId: string }) {
   const [fromByte, setFromByte] = useState(0)
-  const [expandedLines, setExpandedLines] = useState<Set<number>>(new Set())
-
-  const { data: trace } = useQuery({
+  const trace = useQuery({
     queryKey: ['trace', jobId, fromByte],
     queryFn: async () => {
-      const { data, error } = await apiClient.GET('/api/jobs/{id}/trace', {
-        params: {
-          path: { id: jobId },
-          query: { fromByte, maxBytes: 65536 },
-        },
+      const { data, error, response } = await apiClient.GET('/api/jobs/{id}/trace', {
+        params: { path: { id: jobId }, query: { fromByte, maxBytes: PAGE } },
       })
-      if (error) throw new Error('Failed to load trace')
+      if (response.status === 404) return null
+      if (error || !data) throw new Error('Could not load the trace')
       return data
     },
   })
 
-  const toggleLine = (byteOffset: number) => {
-    setExpandedLines((prev) => {
-      const next = new Set(prev)
-      if (next.has(byteOffset)) {
-        next.delete(byteOffset)
-      } else {
-        next.add(byteOffset)
-      }
-      return next
-    })
-  }
-
-  const handlePrevPage = () => {
-    if (!trace) return
-    const newFromByte = Math.max(0, fromByte - 65536)
-    setFromByte(newFromByte)
-  }
-
-  const handleNextPage = () => {
-    if (!trace) return
-    setFromByte(trace.toByte)
-  }
-
-  if (!trace) {
-    return <div>Loading trace...</div>
-  }
+  if (trace.isLoading) return <p className="sk-loading">Loading the trace...</p>
+  if (trace.isError) return <p role="alert">{trace.error.message}</p>
+  const data = trace.data
+  if (!data) return <p className="sk-muted">This job has no trace the app serves.</p>
 
   return (
-    <div>
-      <div style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between' }}>
-        <div>
-          Showing bytes {trace.fromByte.toLocaleString()} to {trace.toByte.toLocaleString()} of{' '}
-          {trace.totalBytes.toLocaleString()}
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button
-            onClick={handlePrevPage}
-            disabled={fromByte === 0}
-            style={{
-              padding: '0.25rem 0.5rem',
-              background: fromByte === 0 ? '#ccc' : '#007bff',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: fromByte === 0 ? 'not-allowed' : 'pointer',
-            }}
-          >
-            ← Previous
-          </button>
-          <button
-            onClick={handleNextPage}
-            disabled={trace.toByte >= trace.totalBytes}
-            style={{
-              padding: '0.25rem 0.5rem',
-              background: trace.toByte >= trace.totalBytes ? '#ccc' : '#007bff',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: trace.toByte >= trace.totalBytes ? 'not-allowed' : 'pointer',
-            }}
-          >
-            Next →
-          </button>
-        </div>
+    <div className="sk-raw-trace">
+      <div className="sk-raw-trace-bar">
+        <span className="sk-num sk-muted">
+          Bytes {formatCount(data.fromByte)} to {formatCount(data.toByte)} of{' '}
+          {formatCount(data.totalBytes)}
+        </span>
+        <Button
+          size="sm"
+          icon="arrow-left"
+          onClick={() => setFromByte(Math.max(0, fromByte - PAGE))}
+          disabled={fromByte === 0}
+        >
+          Previous
+        </Button>
+        <Button
+          size="sm"
+          trailingIcon="arrow-right"
+          onClick={() => setFromByte(data.toByte)}
+          disabled={data.toByte >= data.totalBytes}
+        >
+          Next
+        </Button>
       </div>
-
-      {events.length > 0 && (
-        <div style={{ marginBottom: '1rem' }}>
-          <h3>Recent Events</h3>
-          <div
-            style={{
-              maxHeight: '200px',
-              overflowY: 'auto',
-              border: '1px solid #ccc',
-              borderRadius: '4px',
-              padding: '0.5rem',
-            }}
-          >
-            {events.map((event, idx) => (
-              <div
-                key={idx}
-                style={{
-                  padding: '0.25rem',
-                  borderBottom: idx < events.length - 1 ? '1px solid #eee' : 'none',
-                  fontSize: '0.875rem',
-                }}
-              >
-                <span style={{ fontWeight: 'bold', marginRight: '0.5rem' }} title={event.type}>
-                  {eventLabel(event.type)}
-                </span>
-                <span>{event.summary}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div
-        style={{
-          fontFamily: 'monospace',
-          fontSize: '0.75rem',
-          background: '#f5f5f5',
-          padding: '1rem',
-          borderRadius: '4px',
-          maxHeight: '600px',
-          overflowY: 'auto',
-        }}
-      >
-        {trace.lines.map((line) => {
-          const isExpanded = expandedLines.has(line.byteOffset)
-          const isToolUse = line.text.includes('"type":"tool_use"')
-          const isToolResult = line.text.includes('"type":"tool_result"')
-
-          let parsed: any = null
-          try {
-            parsed = JSON.parse(line.text)
-          } catch {
-            // Not JSON, render as-is
-          }
-
-          if (parsed && (isToolUse || isToolResult)) {
-            return (
-              <div
-                key={line.byteOffset}
-                style={{
-                  marginBottom: '0.5rem',
-                  padding: '0.5rem',
-                  background: 'white',
-                  border: '1px solid #ccc',
-                  borderRadius: '4px',
-                }}
-              >
-                <div
-                  onClick={() => toggleLine(line.byteOffset)}
-                  style={{ cursor: 'pointer', fontWeight: 'bold', marginBottom: '0.25rem' }}
-                >
-                  {isExpanded ? '▼' : '▶'} {parsed.type}
-                  {parsed.name && <span style={{ marginLeft: '0.5rem' }}>({parsed.name})</span>}
-                </div>
-                {isExpanded && (
-                  <pre
-                    style={{
-                      margin: 0,
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-all',
-                      fontSize: '0.75rem',
-                    }}
-                  >
-                    {JSON.stringify(parsed, null, 2)}
-                  </pre>
-                )}
-              </div>
-            )
-          }
-
-          return (
-            <div key={line.byteOffset} style={{ marginBottom: '0.25rem' }}>
-              <span style={{ color: '#6c757d', marginRight: '1rem' }}>
-                {line.byteOffset.toString().padStart(8, '0')}
-              </span>
-              <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{line.text}</span>
-            </div>
+      <pre className="sk-trace-pre sk-raw-trace-lines">
+        {data.lines
+          .map(
+            (line) => `${String(line.byteOffset).padStart(8, ' ')}  ${withoutThinking(line.text)}`,
           )
-        })}
-      </div>
+          .join('\n')}
+      </pre>
     </div>
   )
 }

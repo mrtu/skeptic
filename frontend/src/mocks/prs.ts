@@ -11,8 +11,8 @@ function run(fields: Omit<ReviewRun, 'source'>): ReviewRun {
 }
 
 /**
- * One PR in each freshness state of `ReviewStatus` (UX §3.2), plus a review that is running. No `findingCounts`:
- * the app's `PrsController.PrSummary` does not send them, so the queue counts the PR's findings itself.
+ * One PR in each freshness state of `ReviewStatus` (UX §3.2), plus a review that is running, with `findingCounts`
+ * (open and regressed per severity) as `PrsController.PrSummary` sends them.
  */
 const mockPrs: PrSummary[] = [
   {
@@ -24,6 +24,7 @@ const mockPrs: PrSummary[] = [
     head: 'a3b79471234567890abcdef1234567890abcdef1',
     reviewedHead: 'a3b79471234567890abcdef1234567890abcdef1',
     reviewState: 'reviewed',
+    findingCounts: { WARNING: 2, SUGGESTION: 3, NIT: 1 },
     updatedAt: '2026-12-04T10:00:00Z',
     review: {
       freshness: 'current',
@@ -53,6 +54,7 @@ const mockPrs: PrSummary[] = [
     state: 'OPEN',
     head: 'b4c89571234567890abcdef1234567890abcdef2',
     reviewState: 'running',
+    findingCounts: {},
     updatedAt: '2026-12-04T11:00:00Z',
     review: {
       freshness: 'none',
@@ -64,8 +66,11 @@ const mockPrs: PrSummary[] = [
         head: 'b4c89571234567890abcdef1234567890abcdef2',
         job: '01JEX0RVNG00000000000000R1',
         status: 'RUNNING',
-        costUsd: 1.2,
-        turns: 12,
+        model: 'opus',
+        effort: 'high',
+        costUsd: 1.38,
+        turns: 4,
+        context: 'Focus on the org scoping of archived experiments.',
       }),
       next: 'VIEW',
     },
@@ -79,6 +84,7 @@ const mockPrs: PrSummary[] = [
     head: 'c5d0a6f1234567890abcdef1234567890abcdef3',
     reviewedHead: 'c1d0a6f1234567890abcdef1234567890abcdef3',
     reviewState: 'behind',
+    findingCounts: { BLOCKER: 1, WARNING: 3, SUGGESTION: 2 },
     updatedAt: '2026-12-08T15:00:00Z',
     review: {
       freshness: 'stale',
@@ -116,6 +122,7 @@ const mockPrs: PrSummary[] = [
     head: 'd6e1b7a1234567890abcdef1234567890abcdef4',
     reviewedHead: 'd2e1b7a1234567890abcdef1234567890abcdef4',
     reviewState: 'behind',
+    findingCounts: { WARNING: 1 },
     updatedAt: '2026-12-09T09:00:00Z',
     review: {
       freshness: 'rebased',
@@ -152,6 +159,7 @@ const mockPrs: PrSummary[] = [
     head: 'e7f2c8b1234567890abcdef1234567890abcdef5',
     reviewedHead: 'e3f2c8b1234567890abcdef1234567890abcdef5',
     reviewState: 'behind',
+    findingCounts: { SUGGESTION: 1, NIT: 2 },
     updatedAt: '2026-12-09T12:00:00Z',
     review: {
       freshness: 'unknown',
@@ -177,14 +185,57 @@ const mockPrs: PrSummary[] = [
     state: 'OPEN',
     head: 'f803d9c1234567890abcdef1234567890abcdef6',
     reviewState: 'none',
+    findingCounts: {},
     updatedAt: '2026-12-03T08:00:00Z',
     review: { freshness: 'none', running: false, runs: 0, next: 'REVIEW' },
   },
 ]
 
+/** Each PR's review history, newest first: its last run, and the runs before it. */
+const earlierRuns: Record<number, ReviewRun[]> = {
+  18301: [
+    run({
+      kind: 'INITIAL',
+      date: '2026-12-06T10:00:00Z',
+      head: 'c0d0a6f1234567890abcdef1234567890abcdef3',
+      job: '01JEX0STA1E000000000000001',
+      status: 'SUCCEEDED',
+      costUsd: 5.2,
+      turns: 52,
+      verdict: { text: 'Request changes', kind: 'REQUEST_CHANGES' },
+      findings: { BLOCKER: 2, WARNING: 3, SUGGESTION: 2 },
+    }),
+  ],
+  18303: [
+    {
+      kind: 'HUMAN_PASS',
+      source: 'FILE_LOG',
+      date: '2026-12-06',
+      head: 'e1f2c8b',
+    },
+  ],
+}
+
+function history(n: number): ReviewRun[] {
+  const pr = mockPrs.find((p) => p.number === n)
+  const last = pr?.review?.lastRun
+  return [...(last ? [last] : []), ...(earlierRuns[n] ?? [])]
+}
+
 export const prsHandlers = [
   http.get('/api/prs', () => {
     return HttpResponse.json(mockPrs)
+  }),
+
+  http.get('/api/prs/:n/reviews', ({ params }) => {
+    const n = Number(params.n)
+    if (!mockPrs.some((p) => p.number === n)) {
+      return HttpResponse.json(
+        { title: 'Not Found', status: 404, detail: `PR ${String(params.n)} is not synced` },
+        { status: 404, headers: { 'Content-Type': 'application/problem+json' } },
+      )
+    }
+    return HttpResponse.json(history(n))
   }),
 
   http.get('/api/prs/:n', ({ params }) => {
