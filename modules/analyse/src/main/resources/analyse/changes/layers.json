@@ -1,0 +1,120 @@
+{
+  "layers": [
+    {
+      "name": "generated",
+      "weight": 0.1,
+      "paths": ["**/generated/**", "**/__generated__/**", "*.generated.java", "*.generated.ts", "*.generated.tsx"]
+    },
+    {
+      "name": "tests",
+      "weight": 0.5,
+      "testOnly": true,
+      "paths": [
+        "**/test/**",
+        "**/tests/**",
+        "**/__tests__/**",
+        "*Test.java",
+        "*Tests.java",
+        "*IT.java",
+        "*.test.ts",
+        "*.test.tsx",
+        "*.spec.ts",
+        "*.spec.tsx"
+      ]
+    },
+    {
+      "name": "docs",
+      "weight": 0.2,
+      "docsOnly": true,
+      "paths": ["*.md", "*.adoc", "*.rst", "**/docs/**"]
+    },
+    {
+      "name": "build",
+      "weight": 1.5,
+      "paths": [
+        "BUILD",
+        "BUILD.bazel",
+        "*.bzl",
+        "WORKSPACE",
+        "WORKSPACE.bazel",
+        "MODULE.bazel",
+        ".bazelrc",
+        ".bazelversion",
+        "maven_install.json",
+        "package.json",
+        "yarn.lock"
+      ]
+    },
+    {
+      "name": "migrations",
+      "weight": 3.0,
+      "paths": ["**/migrations/**", "**/migration/**", "V[0-9]*__*.java", "V[0-9]*__*.sql"]
+    },
+    {
+      "name": "frontend",
+      "weight": 1.0,
+      "paths": ["firewatch/**"]
+    },
+    {
+      "name": "graphql",
+      "weight": 3.0,
+      "paths": ["**/handlers/graphql/**", "**/graphql/**", "*.graphql", "*.graphqls"]
+    },
+    {
+      "name": "rest",
+      "weight": 3.0,
+      "paths": ["**/handlers/rest/**", "**/rest/**", "*Controller.java", "*Resource.java"]
+    },
+    {
+      "name": "dao",
+      "weight": 2.5,
+      "paths": ["**/dao/**", "**/sql/**", "*Dao.java", "*DAO.java", "*Repository.java", "*.sql"]
+    },
+    {
+      "name": "services",
+      "weight": 2.0,
+      "paths": ["**/service/**", "**/services/**", "*Service.java", "*ServiceImpl.java"]
+    },
+    {
+      "name": "model",
+      "weight": 1.5,
+      "paths": ["**/model/**", "**/models/**", "**/domain/**", "**/entity/**", "**/entities/**"]
+    },
+    {
+      "name": "config",
+      "weight": 1.5,
+      "paths": [
+        "**/config/**",
+        "*Config.java",
+        "*Configuration.java",
+        "*.properties",
+        "*.yml",
+        "*.yaml",
+        "*.conf",
+        "*.toml"
+      ]
+    }
+  ],
+  "fallback": {
+    "name": "other",
+    "weight": 1.0
+  },
+  "references": [
+    {
+      "reference": "backend-polymon.md",
+      "paths": ["polymon/**"]
+    },
+    {
+      "reference": "frontend.md",
+      "paths": ["firewatch/**"]
+    },
+    {
+      "reference": "opal-tools.md",
+      "paths": ["opal/**"]
+    },
+    {
+      "reference": "opal-scenario-tests.md",
+      "paths": ["opal/**/scenario*/**", "opal/**/*Scenario*Test.java"]
+    }
+  ]
+}
