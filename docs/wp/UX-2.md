@@ -13,6 +13,7 @@ owns:
   - "modules/workflows/src/*/java/dev/joao/skeptic/workflows/internal/since/**"
   - "modules/ai/src/main/java/dev/joao/skeptic/ai/internal/rundir/AddendumGenerator.java"
   - "modules/ai/src/main/java/dev/joao/skeptic/ai/rundir/RunSpec.java"
+  - "modules/ai/src/main/java/dev/joao/skeptic/ai/internal/rundir/RunDirectoryBuilderImpl.java"
   - "modules/ai/src/test/java/dev/joao/skeptic/ai/rundir/Addendum*.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/api/prs/SinceController.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/api/prs/Since*.java"
