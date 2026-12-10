@@ -15,6 +15,9 @@ import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.core.review.RebaseRecord;
+import dev.joao.skeptic.core.review.RebaseResult;
+import dev.joao.skeptic.core.review.RebaseVerdicts;
 import dev.joao.skeptic.git.MainClone;
 import dev.joao.skeptic.jobs.JobContext;
 import dev.joao.skeptic.jobs.JobHandler;
@@ -71,7 +74,12 @@ public final class SyncHandler implements JobHandler {
     private final ProcessRunner processRunner;
     private final SyncSettings settings;
     private final Clock clock;
+    private final RebaseVerdicts verdicts;
 
+    /**
+     * A sync that records no rebase verdict: for tests that don't look at verdicts. The app passes its
+     * {@link RebaseVerdicts} to the other constructor.
+     */
     public SyncHandler(
             MainClone mainClone,
             GitObjects gitObjects,
@@ -82,6 +90,44 @@ public final class SyncHandler implements JobHandler {
             ProcessRunner processRunner,
             SyncSettings settings,
             Clock clock) {
+        this(
+                mainClone,
+                gitObjects,
+                diffSource,
+                prSnapshots,
+                factsBuilder,
+                factsStore,
+                processRunner,
+                settings,
+                clock,
+                new RebaseVerdicts() {
+                    @Override
+                    public void record(RebaseRecord record) {
+                        // Not kept
+                    }
+
+                    @Override
+                    public Optional<RebaseRecord> forHead(PrNumber pr, CommitSha head) {
+                        return Optional.empty();
+                    }
+                });
+    }
+
+    /**
+     * @param verdicts where the verdict of {@code rebase_check.sh} is stored, for each sync of a PR with a previous
+     *     review (UX §3.1)
+     */
+    public SyncHandler(
+            MainClone mainClone,
+            GitObjects gitObjects,
+            DiffSource diffSource,
+            PrSnapshots prSnapshots,
+            FactsBuilder factsBuilder,
+            FactsStore factsStore,
+            ProcessRunner processRunner,
+            SyncSettings settings,
+            Clock clock,
+            RebaseVerdicts verdicts) {
         this.mainClone = mainClone;
         this.gitObjects = gitObjects;
         this.diffSource = diffSource;
@@ -91,6 +137,7 @@ public final class SyncHandler implements JobHandler {
         this.processRunner = processRunner;
         this.settings = settings;
         this.clock = clock;
+        this.verdicts = verdicts;
     }
 
     @Override
@@ -191,6 +238,10 @@ public final class SyncHandler implements JobHandler {
                                 "rebase_check.sh found the previous review of PR " + pr.value()
                                         + " unreachable, recorded as is");
                     }
+                    // Every answer is stored, UNREACHABLE included. A resumed recording stage stores the same pair
+                    // again, which replaces the verdict (UX §3.1)
+                    verdicts.record(
+                            new RebaseRecord(pr, previous.get().head(), head, rebaseResult(check), clock.instant()));
                 }
 
                 // pr_context.sh --json --linear, Skeptic's own snapshot
@@ -264,6 +315,14 @@ public final class SyncHandler implements JobHandler {
     @Override
     public List<String> stages() {
         return List.of("refs", "job-clone", "recording", "snapshot", "diff", "facts");
+    }
+
+    private static RebaseResult rebaseResult(SkillScriptRunner.RebaseCheck check) {
+        return switch (check) {
+            case IDENTICAL_OR_REBASE -> RebaseResult.REBASE_ONLY;
+            case SUBSTANTIVE -> RebaseResult.SUBSTANTIVE;
+            case UNREACHABLE -> RebaseResult.UNREACHABLE;
+        };
     }
 
     private static void deleteRecursively(Path dir) throws IOException {

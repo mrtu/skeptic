@@ -175,6 +175,28 @@ final class SyncFixture {
                 new dev.joao.skeptic.core.testing.MutableClock());
     }
 
+    /** A handler that stores its rebase verdicts in {@code verdicts}, stamped by {@code clock}. */
+    SyncHandler handler(
+            SyncSettings settings,
+            PrSnapshots snapshots,
+            FactsBuilder factsBuilder,
+            FactsStore facts,
+            dev.joao.skeptic.core.review.RebaseVerdicts verdicts,
+            java.time.Clock clock) {
+        GitModule git = new GitModule(runner);
+        return new SyncHandler(
+                git.mainClone(main, GITHUB_URL),
+                git.objects(main),
+                git.diffs(main),
+                snapshots,
+                factsBuilder,
+                facts,
+                runner,
+                settings,
+                clock,
+                verdicts);
+    }
+
     Path runDir(dev.joao.skeptic.core.job.JobId job) {
         return root.resolve("runs").resolve(job.value());
     }

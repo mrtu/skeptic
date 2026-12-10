@@ -11,15 +11,30 @@ import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.LineMapper;
+import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
+import dev.joao.skeptic.core.review.RebaseVerdicts;
+import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.anchors.AnchorService;
+import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.export.ExportLint;
+import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.git.MainClone;
+import dev.joao.skeptic.jobs.JobEventStream;
+import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.store.ModuleSchema;
 import dev.joao.skeptic.workflows.WorkflowsModule;
+import dev.joao.skeptic.workflows.carry.CarryForwardHandler;
 import dev.joao.skeptic.workflows.cleanup.RunDirectoryCleanup;
 import dev.joao.skeptic.workflows.facts.FactsStores;
+import dev.joao.skeptic.workflows.rebase.SqliteRebaseVerdicts;
+import dev.joao.skeptic.workflows.review.ResumableReviews;
+import dev.joao.skeptic.workflows.review.ReviewSources;
 import dev.joao.skeptic.workflows.sync.SyncHandler;
 import dev.joao.skeptic.workflows.sync.SyncSettings;
 import java.io.File;
@@ -38,8 +53,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * PR snapshots, facts packs and the sync handler (DESIGN §6.1). Sync is registered for {@link JobType#SYNC} only
- * when {@code gh} can be found: without it every sync would fail, so the API refuses SYNC jobs instead.
+ * PR snapshots, facts packs, rebase verdicts, the sync handler (DESIGN §6.1) and the carry forward handler (UX §3.3).
+ * Sync is registered for {@link JobType#SYNC} only when {@code gh} can be found: without it every sync would fail, so
+ * the API refuses SYNC jobs instead. {@link JobType#CARRY_FORWARD} is always registered: it runs no external CLI but
+ * git and the user's linter.
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
@@ -58,6 +75,59 @@ public class WorkflowsWiring {
     @Bean
     FactsStore factsStore(DataSource dataSource, MigratedSchema migrated) {
         return FactsStores.sqlite(dataSource);
+    }
+
+    /** The verdicts of {@code rebase_check.sh} that sync records (UX §3.1), read by the PR status API and the carry. */
+    @Bean
+    RebaseVerdicts rebaseVerdicts(DataSource dataSource, MigratedSchema migrated) {
+        return new SqliteRebaseVerdicts(dataSource);
+    }
+
+    /**
+     * The carry forward (UX §3.3, UX-1): the app's one exporter and pending edits for the export first, the user's lint
+     * and linter probe, and FIN-2's anchoring in the merger that re-maps the anchors to the new head. The queue holds the
+     * PR writer lock for it ({@link JobType#writesReviewFile()}).
+     */
+    @Bean
+    JobHandlers.Registration carryForwardRegistration(
+            SkepticProperties skeptic,
+            MainCloneLocation clone,
+            ObjectProvider<JobQueue> queue,
+            PrSnapshots snapshots,
+            RebaseVerdicts verdicts,
+            ResumableReviews resumable,
+            Exporter exporter,
+            PendingEdits pendingEdits,
+            ExportLint lint,
+            LinterProbe probe,
+            GitObjects git,
+            DiffSource diffs,
+            LineMapper lines,
+            JobEventStream events,
+            ProcessRunner processes,
+            DataSource dataSource,
+            UlidGenerator ids,
+            Clock clock) {
+        CarryForwardHandler handler = new CarryForwardHandler(
+                skeptic.reviewsDir().toAbsolutePath().normalize(),
+                new CarryForwardHandler.Ports(
+                        ReviewSources.jobs(queue::getObject),
+                        pr -> queue.getObject().list(JobFilter.forPr(pr.value())),
+                        snapshots,
+                        verdicts,
+                        resumable,
+                        exporter,
+                        pendingEdits,
+                        lint,
+                        probe,
+                        FindingsModule.promoter(),
+                        FindingsModule.merger(dataSource, ids, AnchorService.create(git, diffs, lines)),
+                        key -> FindingsModule.anchorStatuses(dataSource, key),
+                        CarryForwardHandler.commitTimes(processes, clone.path(), System.getenv()),
+                        events,
+                        clock));
+        log.info("CARRY_FORWARD jobs registered: review files in {}", skeptic.reviewsDir());
+        return new JobHandlers.Registration(JobType.CARRY_FORWARD, handler);
     }
 
     /**
@@ -134,6 +204,7 @@ public class WorkflowsWiring {
             FactsBuilder factsBuilder,
             FactsStore factsStore,
             ProcessRunner processRunner,
+            RebaseVerdicts verdicts,
             Clock clock) {
         return syncSettings(skeptic, clone)
                 .map(s -> new JobHandlers.Registration(
@@ -147,7 +218,8 @@ public class WorkflowsWiring {
                                 factsStore,
                                 processRunner,
                                 s,
-                                clock)))
+                                clock,
+                                verdicts)))
                 .orElse(null);
     }
 

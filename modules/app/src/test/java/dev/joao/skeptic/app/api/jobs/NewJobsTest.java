@@ -13,7 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.ErrorResponseException;
 
 /**
- * SYNC params as the API stores them for {@code SyncHandler}. X1: {@code oldBase} and {@code oldHead} name the
+ * Params as the API stores them. REVIEW {@code context} (UX §3.5) and CARRY_FORWARD (UX §3.3, none at all). SYNC params
+ * as the API stores them for {@code SyncHandler}. X1: {@code oldBase} and {@code oldHead} name the
  * previous review, so a re-review whose review file is elsewhere still records {@code rebase_check.sh}.
  */
 class NewJobsTest {
@@ -54,6 +55,80 @@ class NewJobsTest {
                             ErrorResponseException.class,
                             e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
         }
+    }
+
+    @Test
+    void aReviewContextIsStoredTrimmedWithTheOtherParamsAsGiven() {
+        EnqueueRequest request = review(Map.of("context", "  Look at the retry loop first.\n", "effort", "high"));
+
+        assertThat(request.params()).isEqualTo("{\"context\":\"Look at the retry loop first.\",\"effort\":\"high\"}");
+    }
+
+    @Test
+    void aContextOfTwoThousandCharactersAfterTrimmingIsAccepted() {
+        String limit = "x".repeat(2_000);
+        assertThat(review(Map.of("context", "   " + limit + "\n\n")).params())
+                .isEqualTo("{\"context\":\"" + limit + "\"}");
+        // Characters, not UTF-16 units: 2,000 emoji are 4,000 chars in Java
+        String emoji = "\uD83D\uDE00".repeat(2_000);
+        assertThat(review(Map.of("context", emoji)).params()).contains(emoji);
+    }
+
+    @Test
+    void aContextOverTwoThousandCharactersIsRefused() {
+        assertBadRequest(() -> review(Map.of("context", "x".repeat(2_001))), "at most 2,000 characters after trimming");
+        assertBadRequest(() -> review(Map.of("context", "\uD83D\uDE00".repeat(2_001))), "it has 2001");
+    }
+
+    @Test
+    void aContextThatIsNotAStringIsRefused() {
+        Map<String, Object> nullContext = new LinkedHashMap<>();
+        nullContext.put("context", null);
+        for (Map<String, Object> params : List.of(
+                Map.<String, Object>of("context", 42),
+                Map.<String, Object>of("context", List.of("a")),
+                Map.<String, Object>of("context", Map.of("text", "a")),
+                nullContext)) {
+            assertBadRequest(() -> review(params), "context must be a string");
+        }
+    }
+
+    @Test
+    void aBlankContextIsNoContext() {
+        assertThat(review(Map.of("context", " \n\t ")).params()).isEqualTo("{}");
+        assertThat(review(Map.of()).params()).isEqualTo("{}");
+    }
+
+    @Test
+    void aCarryForwardTakesNoParams() {
+        assertThat(carryForward(7, Map.of()).params()).isEqualTo("{}");
+        assertThat(carryForward(7, Map.of()).type()).isEqualTo(JobType.CARRY_FORWARD);
+        assertBadRequest(() -> carryForward(7, Map.of("from", OLD_HEAD)), "takes no params");
+        assertBadRequest(() -> carryForward(7, Map.of("to", OLD_HEAD, "context", "x")), "context, to");
+    }
+
+    @Test
+    void aCarryForwardNeedsAPr() {
+        assertBadRequest(() -> carryForward(null, Map.of()), "needs pr");
+    }
+
+    private static void assertBadRequest(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String detail) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+            assertThat(e.getStatusCode().value()).isEqualTo(400);
+            assertThat(e.getBody().getDetail()).contains(detail);
+        });
+    }
+
+    private static EnqueueRequest review(Map<String, Object> params) {
+        return NewJobs.toRequest(
+                new NewJobs.NewJob(JobType.REVIEW, 7, null, new LinkedHashMap<>(params)), new InMemoryPrSnapshots());
+    }
+
+    private static EnqueueRequest carryForward(
+            @org.jspecify.annotations.Nullable Integer pr, Map<String, Object> params) {
+        return NewJobs.toRequest(
+                new NewJobs.NewJob(JobType.CARRY_FORWARD, pr, null, new LinkedHashMap<>(params)),
+                new InMemoryPrSnapshots());
     }
 
     private static EnqueueRequest sync(Map<String, Object> params) {

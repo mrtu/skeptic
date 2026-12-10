@@ -29,6 +29,8 @@ final class NewJobs {
     private static final String SHA = "^[0-9a-f]{40}$";
     private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents", "oldBase", "oldHead");
     private static final String BRANCH = "^[A-Za-z0-9._/-]{1,200}$";
+    /** The longest REVIEW {@code context}, in characters after trimming (UX §3.5). */
+    static final int CONTEXT_LIMIT = 2_000;
 
     private NewJobs() {}
 
@@ -54,7 +56,12 @@ final class NewJobs {
         }
         Map<String, Object> params = job.params() == null ? Map.of() : job.params();
 
-        Map<String, Object> stored = type == JobType.SYNC ? syncParams(pr, params, snapshots) : params;
+        Map<String, Object> stored = switch (type) {
+            case SYNC -> syncParams(pr, params, snapshots);
+            case CARRY_FORWARD -> carryForwardParams(pr, params);
+            case REVIEW -> reviewParams(params);
+            default -> params;
+        };
         return new EnqueueRequest(
                 type,
                 pr == null ? OptionalInt.empty() : OptionalInt.of(pr),
@@ -118,6 +125,48 @@ final class NewJobs {
             sync.put("oldHead", sha(params.get("oldHead"), "oldHead"));
         }
         return sync;
+    }
+
+    /**
+     * A carry forward takes its from and to heads from the stored rebase verdict, never from the request (UX §3.3), so
+     * it takes no params at all.
+     */
+    private static Map<String, Object> carryForwardParams(@Nullable Integer pr, Map<String, Object> params) {
+        if (pr == null) {
+            throw ApiProblems.badRequest("a CARRY_FORWARD job needs pr");
+        }
+        if (!params.isEmpty()) {
+            throw ApiProblems.badRequest(
+                    "a CARRY_FORWARD job takes no params, its heads come from the stored rebase verdict. Got "
+                            + String.join(", ", new java.util.TreeSet<>(params.keySet())));
+        }
+        return params;
+    }
+
+    /**
+     * REVIEW params as given, except {@code context} (UX §3.5): a string of at most {@value #CONTEXT_LIMIT} characters
+     * after trimming, stored trimmed so two reviews told the same thing deduplicate. A blank context is no context.
+     * The review handler checks the other params.
+     */
+    private static Map<String, Object> reviewParams(Map<String, Object> params) {
+        if (!params.containsKey("context")) {
+            return params;
+        }
+        if (!(params.get("context") instanceof String text)) {
+            throw ApiProblems.badRequest("context must be a string of at most 2,000 characters");
+        }
+        String trimmed = text.strip();
+        int length = trimmed.codePointCount(0, trimmed.length());
+        if (length > CONTEXT_LIMIT) {
+            throw ApiProblems.badRequest("context must be at most 2,000 characters after trimming, it has " + length);
+        }
+        Map<String, Object> review = new LinkedHashMap<>(params);
+        if (trimmed.isEmpty()) {
+            review.remove("context");
+        } else {
+            review.put("context", trimmed);
+        }
+        return review;
     }
 
     private static String sha(@Nullable Object value, String name) {
