@@ -93,10 +93,10 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-22 | M3 | yes | done | f07b8d3 | Fable M3b backend: kept drafts not reused by another job (N19-1), index readers and /file never 503 (NX-1), undo and recovery corners, master tips READY, deadlines, compile_errors on the snapshot, caret at a name end, navigation default, cancelled index not failed, prune serialised, INDEX jobs pinned and capped, contract fixes |
 | FIX-23 | M3 | yes | done | 80fc578 | Fable M3b frontend: code screen keeps its file on a failed refetch (NX-1), menu entries, query invalidation, notes once, meta back-off, router links, index again on cancelled |
 | UX-1 | UX | yes | done | cc8e284 |  |
-| UX-2 | UX | yes | in-progress |  |  |
+| UX-2 | UX | yes | done | 87d9934 |  |
 | UX-3 | UX | yes | done | fa1f755 |  |
 | UX-4 | UX | yes | done | f70fd8b |  |
-| UX-5 | UX | yes | in-progress |  |  |
+| UX-5 | UX | yes | done | 187218f |  |
 | UX-6 | UX |  | in-progress |  |  |
 | UX-7 | UX | yes | todo |  |  |
 | UX-8 | UX | yes | todo |  |  |
@@ -155,4 +155,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
   - ANA-3 has 17 signals, not size S. Its interface is `SignalDetector`, since `core.plan.Signal` exists.
   - Coordinator before the UI briefs: register empty `mocks/flow.ts`, `overlay.ts`, `plan.ts`, and give `ReviewUnit.bundle` a schema mirroring the MCP `unit` output plus change kinds per symbol.
 - Decided (user, 2026-12-10): the overlay format and its builder may change to fit Skeptic. A design note `docs/design/overlay-format.md` comes before OVL-2, and OVL-1's name-based join and `sourceHash` majority vote are interim until then.
-- Flaky tests to fix after the UX round (2026-12-10): `e2e/diff-smoke.spec.ts` fails under load at `scrollIntoViewIfNeeded` (seen in FIX-22, UX-4 gates, passes alone), and `SyncCancellationTest.cancelAfterTheScriptExitedWhileAnOrphanHoldsItsOutputStopsWaiting` races `ProcessHandle.of(pid).isEmpty()` against `orElseThrow()` (line 124).
+- Fixed (2026-12-10): the e2e "flakes" were two gates in two worktrees sharing port 7780 with a reused server (6ad1576), and seven parallel browsers on a loaded machine (45b1a54, the gate runs e2e with CI settings). Still to fix: `SyncCancellationTest.cancelAfterTheScriptExitedWhileAnOrphanHoldsItsOutputStopsWaiting` races `ProcessHandle.of(pid).isEmpty()` against `orElseThrow()` (line 124).
