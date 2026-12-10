@@ -79,10 +79,17 @@ class SinceApiTest {
         @Bean
         @Primary
         SinceLastReviews testSinceLastReviews(RebaseVerdicts verdicts) {
-            CommitLog commits = (to, excluded, limit) -> Optional.of(new CommitLog.Listing(
-                    List.of(new SinceLastReview.Commit(
-                            HOSTILE_COMMIT, HOSTILE, "author " + HOSTILE, Instant.parse("2026-12-01T10:00:00Z"))),
-                    false));
+            // As git: a commit the repository lacks cannot be listed
+            CommitLog commits = (to, excluded, limit) ->
+                    excluded.stream().anyMatch(c -> GIT.resolve(c.hex()).isEmpty())
+                            ? Optional.empty()
+                            : Optional.of(new CommitLog.Listing(
+                                    List.of(new SinceLastReview.Commit(
+                                            HOSTILE_COMMIT,
+                                            HOSTILE,
+                                            "author " + HOSTILE,
+                                            Instant.parse("2026-12-01T10:00:00Z"))),
+                                    false));
             return new SinceLastReviews(new SinceLastReviews.Ports(
                     REVIEWS,
                     commits,
@@ -182,6 +189,8 @@ class SinceApiTest {
         assertThat(since.get("from").asString()).isEqualTo(sha("head").hex());
         assertThat(since.get("to").asString()).isEqualTo(sha("head2").hex());
         assertThat(since.get("truncated").asBoolean()).isFalse();
+        assertThat(since.get("commitsListed").asString()).isEqualTo("COMPLETE");
+        assertThat(since.get("filesListed").asString()).isEqualTo("COMPLETE");
         assertThat(since.get("rebase").get("result").asString()).isEqualTo("SUBSTANTIVE");
         assertThat(since.get("rebase").get("from").asString())
                 .isEqualTo(sha("head").hex());
@@ -205,6 +214,26 @@ class SinceApiTest {
         assertThat(first.get("title").asString()).isEqualTo("Title " + HOSTILE);
         assertThat(first.get("severity").asString()).isEqualTo("WARNING");
         assertThat(first.get("status").asString()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void listsGitCouldNotReadSayNotReadRatherThanEmpty() {
+        // UX2-3 (FIX-27): the review file names a head the clone lacks, so neither list could be read
+        synced(3506);
+        String unknown = "0123456789".repeat(4);
+        WorkspaceFixture.writeReviewFile(
+                REVIEWS,
+                3506,
+                WorkspaceFixture.reviewFile(3506, "since").replace(sha("head").hex(), unknown));
+
+        JsonNode since = api.get("/api/prs/{n}/since", "/api/prs/3506/since").json();
+
+        assertThat(since.get("from").asString()).isEqualTo(unknown);
+        assertThat(since.get("commits")).isEmpty();
+        assertThat(since.get("files")).isEmpty();
+        assertThat(since.get("truncated").asBoolean()).isTrue();
+        assertThat(since.get("commitsListed").asString()).isEqualTo("UNREAD");
+        assertThat(since.get("filesListed").asString()).isEqualTo("UNREAD");
     }
 
     @Test

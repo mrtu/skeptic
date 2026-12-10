@@ -1,6 +1,6 @@
 package dev.joao.skeptic.workflows.internal.trace;
 
-import dev.joao.skeptic.workflows.internal.text.UntrustedText;
+import dev.joao.skeptic.workflows.text.UntrustedText;
 import java.util.Optional;
 
 /**

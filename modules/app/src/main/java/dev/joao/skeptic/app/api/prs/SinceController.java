@@ -29,6 +29,9 @@ import org.springframework.web.bind.annotation.RestController;
  * be that head or a commit one of the PR's synced snapshots pinned (head, merge-base or base tip), so git only ever
  * reads commits sync fetched. 404 when the PR was never synced, has no previous review and no {@code from}, or the
  * {@code from} is not pinned. 400 for a {@code from} that is not a full commit id.
+ *
+ * <p>{@code commitsListed} and {@code filesListed} say for each list whether it is whole, cut at its limit, or not read
+ * because git could not list it (UX2-3): an empty list that was not read does not mean none.
  */
 @RestController
 @RequestMapping(path = "/api/prs", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -50,6 +53,8 @@ public class SinceController {
             Optional<RebaseJson> rebase,
             List<CommitJson> commits,
             boolean truncated,
+            String commitsListed,
+            String filesListed,
             List<FileJson> files,
             List<FindingJson> findings) {}
 
@@ -113,6 +118,8 @@ public class SinceController {
                         .map(c -> new CommitJson(c.sha().hex(), c.subject(), c.author(), c.committedAt()))
                         .toList(),
                 since.truncated(),
+                since.commitsListed().name(),
+                since.filesListed().name(),
                 since.files().stream()
                         .map(f -> new FileJson(f.path().value(), f.change().name(), f.additions(), f.deletions()))
                         .toList(),

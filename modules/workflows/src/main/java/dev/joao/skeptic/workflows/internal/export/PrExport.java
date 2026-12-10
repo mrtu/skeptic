@@ -11,8 +11,10 @@ import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
 import dev.joao.skeptic.reviewfile.lint.LintViolation;
 import dev.joao.skeptic.workflows.export.ExportOutcome;
+import dev.joao.skeptic.workflows.internal.review.LogEntryEvents;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -73,6 +75,8 @@ public final class PrExport {
             Optional<ExportResult.Exported> recovered = exporter.recover(new ExportRequest(pr, file, job, kind));
             if (recovered.isPresent() && edits.pending(pr).isEmpty()) {
                 events.emit(job, "export-recovered", "completed an export of PR " + pr.value() + " that stopped");
+                // The file before that export is gone: its entry is the newest
+                read(file).ifPresent(after -> LogEntryEvents.emitNewest(events, job, after));
                 return new Attempt.Ran(file, recovered.get());
             }
         }
@@ -85,9 +89,19 @@ public final class PrExport {
         }
         Path file = reviewsDir.resolve(existing.get().name());
         events.emit(job, "export-started", pending.size() + " pending edit(s) of PR " + pr.value() + " into " + file);
+        Optional<byte[]> before = read(file);
         ExportResult result = exporter.export(new ExportRequest(pr, file, job, kind));
         if (result instanceof ExportResult.Conflict conflict) {
             events.emit(job, "export-conflict", cut(conflict.threeWayDiff()));
+        }
+        if (result instanceof ExportResult.Exported) {
+            // Under the PR writer lock: the entries the file gained are the export's (UX3-4)
+            Optional<byte[]> after = read(file);
+            if (after.isPresent() && before.isPresent()) {
+                LogEntryEvents.emitWritten(events, job, before, after.get());
+            } else if (after.isPresent()) {
+                LogEntryEvents.emitNewest(events, job, after.get());
+            }
         }
         return new Attempt.Ran(file, result);
     }
@@ -163,6 +177,15 @@ public final class PrExport {
         return errors.stream()
                 .map(v -> v.ruleId() + v.line().map(l -> " line " + l).orElse("") + ": " + v.message())
                 .collect(Collectors.joining("; "));
+    }
+
+    /** The file's bytes, empty when it cannot be read: the exporter reports that, not the record of its entries. */
+    private static Optional<byte[]> read(Path file) {
+        try {
+            return Optional.of(Files.readAllBytes(file));
+        } catch (IOException e) {
+            return Optional.empty();
+        }
     }
 
     static String cut(String text) {

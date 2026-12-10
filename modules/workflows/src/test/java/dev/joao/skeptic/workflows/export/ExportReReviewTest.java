@@ -83,8 +83,14 @@ class ExportReReviewTest {
         assertThat(run.status()).isEqualTo(JobStatus.SUCCEEDED);
         // The export's events come before the review's first
         List<String> types = h.events.types(review);
-        assertThat(types.subList(0, 2)).containsExactly("export-started", "export-outcome");
+        assertThat(types.subList(0, 3)).containsExactly("export-started", "review-log-entry", "export-outcome");
         assertThat(types).contains("review-outcome");
+        // FIX-27: both entries the job wrote, the export's human pass then the review's own, in that order (UX3-4)
+        assertThat(h.events.events().stream()
+                        .filter(e -> e.job().equals(review) && e.type().equals("review-log-entry"))
+                        .map(e -> e.summary().replaceAll("^\\S+ (.+) @ \\S+, entry (\\d+) of the log$", "$1 $2")))
+                .as("the fake agent writes a new file of one entry, so its entry is the first")
+                .containsExactly("human pass 2", "initial review 1");
     }
 
     @Test

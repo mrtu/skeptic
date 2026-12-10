@@ -132,15 +132,11 @@ public record SinceLastReview(
     }
 
     /**
-     * The same facts as the addendum's "Since the last review" section takes them. Empty when git could not read the
-     * commits or the files (UX2-3): the section would say "None." or "there are more" for a list nobody read, so the
-     * agent is given no section rather than a wrong one, and reads {@code previous.md} and the tools instead.
+     * The same facts as the addendum's "Since the last review" section takes them, with each list's completeness: a
+     * list git could not read is said to be not read there, never "None." or "there are more" (UX2-3, FIX-27).
      */
-    public Optional<RunSpec.Since> toRunSpec() {
-        if (unread()) {
-            return Optional.empty();
-        }
-        return Optional.of(new RunSpec.Since(
+    public RunSpec.Since toRunSpec() {
+        return new RunSpec.Since(
                 from,
                 fromBase,
                 to,
@@ -152,7 +148,8 @@ public record SinceLastReview(
                 files.stream()
                         .map(f -> new RunSpec.File(f.path(), f.change(), f.additions(), f.deletions()))
                         .toList(),
-                truncated(),
+                listed(commitsListed),
+                listed(filesListed),
                 findings.stream()
                         .map(f -> new RunSpec.Finding(
                                 f.fileId(),
@@ -160,6 +157,14 @@ public record SinceLastReview(
                                 f.title(),
                                 f.status(),
                                 f.anchorState().name()))
-                        .toList()));
+                        .toList());
+    }
+
+    private static RunSpec.Listed listed(Listed listed) {
+        return switch (listed) {
+            case COMPLETE -> RunSpec.Listed.COMPLETE;
+            case CUT -> RunSpec.Listed.CUT;
+            case UNREAD -> RunSpec.Listed.UNREAD;
+        };
     }
 }

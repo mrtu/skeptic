@@ -42,6 +42,8 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -274,8 +276,9 @@ public class ReviewStatuses {
             CommitSha head = latest.head();
             Optional<RebaseRecord> rebase = reviewedHead
                     .filter(reviewed -> !reviewed.equals(head))
+                    // By pair: a newer verdict for the head against another old head never hides this one (UXC-1)
                     .flatMap(reviewed -> verdicts.get()
-                            .flatMap(v -> v.forHead(latest.pr(), head))
+                            .flatMap(v -> v.forPair(latest.pr(), reviewed, head))
                             .filter(r -> r.from().equals(reviewed) && r.to().equals(head)));
             String freshness = freshness(file.isPresent(), reviewedHead, head, rebase);
             Optional<JobId> resumable = running.isPresent() ? Optional.empty() : resumable(latest.pr(), jobs);
@@ -351,8 +354,32 @@ public class ReviewStatuses {
         }
     }
 
-    /** A heading from a {@link ReviewHistory#LOG_ENTRY_EVENT}'s detail, empty when it does not hold one. */
+    /**
+     * The summary the workflows' handlers write for a {@link ReviewHistory#LOG_ENTRY_EVENT} (FIX-27): {@code <date>
+     * <kind> @ <hex sha>, entry <position> of the log}. The kind is greedy, so the last {@code " @ "} splits it from the
+     * sha whatever the kind holds.
+     */
+    private static final Pattern LOG_ENTRY_SUMMARY =
+            Pattern.compile("(\\d{4}-\\d{2}-\\d{2}) (.{1,64}) @ ([0-9a-fA-F]{1,40}), entry (\\d{1,9}) of the log");
+
+    /**
+     * A heading from a {@link ReviewHistory#LOG_ENTRY_EVENT}: its summary as the handlers write it, or a detail with
+     * {@code date}, {@code kind}, {@code sha} and {@code position}. Empty when it holds neither.
+     */
     static Optional<Heading> heading(JobEvent event) {
+        Matcher m = LOG_ENTRY_SUMMARY.matcher(event.summary());
+        if (event.detail().isEmpty() && m.matches()) {
+            try {
+                int position = Integer.parseInt(m.group(4));
+                return Optional.of(new Heading(
+                        LocalDate.parse(m.group(1)),
+                        m.group(2),
+                        m.group(3),
+                        position >= 1 ? Optional.of(position) : Optional.empty()));
+            } catch (DateTimeParseException e) {
+                return Optional.empty();
+            }
+        }
         Map<String, Object> detail = event.detail().orElse(Map.of());
         if (!(detail.get("date") instanceof String date)
                 || !(detail.get("kind") instanceof String kind)

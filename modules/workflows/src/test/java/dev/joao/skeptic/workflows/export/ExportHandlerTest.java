@@ -92,13 +92,42 @@ class ExportHandlerTest {
         assertThat(h.edits.pending(PR)).isEmpty();
         assertThat(context.stages()).containsOnlyKeys(ExportHandler.STAGE);
         assertThat(events(job))
-                .hasSize(2)
+                .hasSize(3)
                 .first()
                 .asString()
                 .startsWith("export-started 2 pending edit(s) of PR 101 into " + h.target());
-        assertThat(events(job).get(1))
+        assertThat(events(job).get(1)).startsWith("review-log-entry ");
+        assertThat(events(job).get(2))
                 .startsWith("export-outcome succeeded: EXPORTED: 2 edit(s) written into " + h.target())
                 .endsWith("new ids 101-S1");
+    }
+
+    @Test
+    void anExportRecordsTheHeadingAndPlaceOfTheEntryItWrote() throws Exception {
+        // FIX-27: the history pairs the job with exactly this entry (UX3-4), never a guess by kind and day
+        h.severityOfW1();
+        JobId job = h.exportJob();
+
+        h.handler().handle(job, "{}", context);
+
+        List<JobEvent> written = h.events.events().stream()
+                .filter(e -> e.job().equals(job) && e.type().equals("review-log-entry"))
+                .toList();
+        assertThat(written).singleElement().satisfies(e -> {
+            assertThat(e.detail())
+                    .as("JobEvent.detail is a trace step in the contract")
+                    .isEmpty();
+            assertThat(e.summary()).isEqualTo("2026-12-07 human pass @ 96c6d84847, entry 2 of the log");
+        });
+    }
+
+    @Test
+    void anExportThatWritesNothingRecordsNoEntry() throws Exception {
+        JobId job = h.exportJob();
+
+        h.handler().handle(job, "{}", context);
+
+        assertThat(events(job)).noneMatch(e -> e.startsWith("review-log-entry"));
     }
 
     @Test

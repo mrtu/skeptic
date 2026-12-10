@@ -135,6 +135,10 @@ class OverlayReaderTest {
         SymbolOverlay byId = reader.symbol(GET_BY_ID, fixture.overlay()).getFirst();
         assertThat(byId.join()).isEqualTo(JoinKind.INDEX);
         assertThat(byId.ambiguous()).as("the entry names its parameters").isFalse();
+        assertThat(reader.forSymbol(ADD_INTS, fixture.overlay()))
+                .as("joined through the index, no note is a guess (OVL1-11)")
+                .isNotEmpty()
+                .noneMatch(OverlayNote::byName);
     }
 
     @Test
@@ -161,6 +165,10 @@ class OverlayReaderTest {
         SymbolOverlay add = fixture.reader().symbol(ADD_INTS, fixture.other()).getFirst();
         assertThat(add.join()).isEqualTo(JoinKind.NAME);
         assertThat(add.file()).contains(RepoPath.of(CALCULATOR_FILE));
+        assertThat(fixture.reader().forSymbol(ADD_INTS, fixture.other()))
+                .as("OVL1-11: a note joined by name says it is a guess, so a client never shows it as fact")
+                .isNotEmpty()
+                .allMatch(OverlayNote::byName);
     }
 
     @Test
@@ -182,6 +190,9 @@ class OverlayReaderTest {
             assertThat(s.contract()).contains(ADD_CONTRACT);
             assertThat(s.stale()).isFalse();
         });
+        assertThat(fixture.reader().forSymbol(ADD_INTS, fixture.other()))
+                .isNotEmpty()
+                .allMatch(OverlayNote::byName);
         assertThat(fixture.reader()
                         .symbol(
                                 SymbolId.of("io.example.polymon.rest.ExperimentController#getExperiment(String)"),

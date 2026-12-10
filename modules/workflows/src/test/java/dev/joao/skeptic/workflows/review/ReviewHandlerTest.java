@@ -143,6 +143,16 @@ class ReviewHandlerTest {
                 .filteredOn(e -> e.type().equals("review-file"))
                 .extracting(JobEvent::summary)
                 .containsExactly(h.target().toString());
+        // FIX-27: the heading and place of the entry the review wrote, which the history pairs it with (UX3-4)
+        assertThat(events)
+                .filteredOn(e -> e.type().equals("review-log-entry"))
+                .singleElement()
+                .satisfies(e -> {
+                    assertThat(e.detail())
+                            .as("JobEvent.detail is a trace step in the contract")
+                            .isEmpty();
+                    assertThat(e.summary()).isEqualTo("2026-01-10 initial review @ 96c6d84, entry 1 of the log");
+                });
     }
 
     @Test

@@ -182,7 +182,8 @@ final class CarryForwardFixesTest {
         assertThat(outcome.code()).isEqualTo("LINT_FAILED");
         assertThat(outcome.reason()).contains("| export first: succeeded: EXPORTED: 1 edit(s) written");
         assertThat(harness.events.types(job))
-                .containsExactly("carry-started", "export-started", "export-outcome", "carry-outcome");
+                .containsExactly(
+                        "carry-started", "export-started", "review-log-entry", "export-outcome", "carry-outcome");
         assertThat(event(job, "export-outcome")).startsWith("succeeded: EXPORTED: 1 edit(s) written");
     }
 

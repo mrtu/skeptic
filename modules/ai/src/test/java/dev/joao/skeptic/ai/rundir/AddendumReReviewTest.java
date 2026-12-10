@@ -353,6 +353,94 @@ class AddendumReReviewTest {
         assertThat(context).contains("x".repeat(1_999) + "…\n```").doesNotContain("x".repeat(2_000));
     }
 
+    private static RunSpec.Since listed(
+            List<RunSpec.Commit> commits,
+            RunSpec.Listed commitsListed,
+            List<RunSpec.File> files,
+            RunSpec.Listed filesListed) {
+        return new RunSpec.Since(
+                FROM,
+                Optional.of(FROM_BASE),
+                TO,
+                TO_BASE,
+                Optional.empty(),
+                commits,
+                files,
+                commitsListed,
+                filesListed,
+                List.of());
+    }
+
+    @Test
+    void aListGitCouldNotReadIsSaidPlainlyNeverNoneOrThereAreMore() throws IOException {
+        // UX2-3: what Skeptic could not read reaches the agent as "not read", never as "None." or "there are more"
+        RunSpec.Since commitsUnread = listed(
+                List.of(),
+                RunSpec.Listed.UNREAD,
+                List.of(new RunSpec.File(RepoPath.of("src/A.java"), ChangeType.MODIFIED, 3, 1)),
+                RunSpec.Listed.COMPLETE);
+        String section = section(addendum(Optional.empty(), Optional.of(commitsUnread)), "## Since the last review");
+
+        assertThat(section)
+                .contains("- Skeptic could not read the commits from git. Their list below is not read, not"
+                        + " empty.\n")
+                .contains("oldest first\n\n" + AddendumTexts.NOT_READ_COMMITS + "\n")
+                .contains("MODIFIED +3 -1 src/A.java")
+                .doesNotContain("there are more")
+                .doesNotContain("oldest first\n\nNone.");
+
+        RunSpec.Since bothUnread = listed(List.of(), RunSpec.Listed.UNREAD, List.of(), RunSpec.Listed.UNREAD);
+        String both = section(addendum(Optional.empty(), Optional.of(bothUnread)), "## Since the last review");
+        assertThat(both)
+                .contains("- Skeptic could not read the commits or the files from git. Their lists below are not"
+                        + " read, not empty.\n")
+                .contains("oldest first\n\n" + AddendumTexts.NOT_READ_COMMITS + "\n")
+                .contains("previous head\n\n" + AddendumTexts.NOT_READ_FILES + "\n")
+                .doesNotContain("there are more")
+                .doesNotContain("head\n\nNone.")
+                .doesNotContain("first\n\nNone.");
+    }
+
+    @Test
+    void aCutListSaysWhichListHasMore() throws IOException {
+        RunSpec.Since filesCut = listed(
+                List.of(new RunSpec.Commit(COMMIT, "Ann", "One")),
+                RunSpec.Listed.COMPLETE,
+                List.of(new RunSpec.File(RepoPath.of("src/A.java"), ChangeType.ADDED, 1, 0)),
+                RunSpec.Listed.CUT);
+        assertThat(section(addendum(Optional.empty(), Optional.of(filesCut)), "## Since the last review"))
+                .contains("- Skeptic lists at most 200 files, and there are more.\n")
+                .doesNotContain("not read")
+                .doesNotContain("50 commits");
+        RunSpec.Since commitsCutFilesUnread = listed(
+                List.of(new RunSpec.Commit(COMMIT, "Ann", "One")),
+                RunSpec.Listed.CUT,
+                List.of(),
+                RunSpec.Listed.UNREAD);
+        assertThat(section(addendum(Optional.empty(), Optional.of(commitsCutFilesUnread)), "## Since the last review"))
+                .contains("- Skeptic lists at most 50 commits, and there are more.\n")
+                .contains("- Skeptic could not read the files from git. Their list below is not read, not empty.\n")
+                .contains("previous head\n\n" + AddendumTexts.NOT_READ_FILES + "\n");
+    }
+
+    @Test
+    void aSinceWithAnUnreadListThatHoldsItemsIsRefused() {
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> listed(
+                        List.of(new RunSpec.Commit(COMMIT, "Ann", "One")),
+                        RunSpec.Listed.UNREAD,
+                        List.of(),
+                        RunSpec.Listed.COMPLETE));
+    }
+
+    /** The fixed sentences the addendum writes for a list it could not read: Skeptic's own words, no input in them. */
+    static final class AddendumTexts {
+        static final String NOT_READ_COMMITS = "Not read: Skeptic could not read the commits between the two heads"
+                + " from git, so this is not a list of none. Read them with `previous.md` and the tools.";
+        static final String NOT_READ_FILES = "Not read: Skeptic could not read the files changed between the two"
+                + " heads from git, so this is not a list of none. Read them with `previous.md` and the tools.";
+    }
+
     @Test
     void longListsAreCappedNearFifteenHundredTokensWithANoteOnTheRest() throws IOException {
         List<RunSpec.Commit> commits = new ArrayList<>();

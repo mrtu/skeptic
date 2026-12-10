@@ -20,6 +20,7 @@ import dev.joao.skeptic.jobs.Job;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -224,5 +225,36 @@ class ReviewStatusNextTest {
         });
         assertThat(ReviewStatuses.heading(wrote))
                 .hasValueSatisfying(h -> assertThat(h.position()).contains(3));
+    }
+
+    private static JobEvent logEntryEvent(String summary) {
+        return new JobEvent(
+                JobId.of("01JF0000000000000000000009"),
+                1,
+                Instant.parse("2026-12-05T09:30:00Z"),
+                ReviewHistory.LOG_ENTRY_EVENT,
+                summary,
+                OptionalLong.empty());
+    }
+
+    @Test
+    void theHeadingIsReadFromTheSummaryTheHandlersWrite() {
+        // FIX-27: the workflows' handlers carry the heading in the summary, since JobEvent.detail is a trace step
+        assertThat(ReviewStatuses.heading(logEntryEvent("2026-12-05 re-review @ 2222222, entry 3 of the log")))
+                .contains(new ReviewHistory.Heading(
+                        LocalDate.parse("2026-12-05"), "re-review", "2222222", Optional.of(3)));
+        assertThat(ReviewStatuses.heading(
+                        logEntryEvent("2026-12-05 human pass @ 1111111, entry 9 of the log @ abc, entry 2 of the log")))
+                .as("a kind holding the format splits at the last @, as the writer's hex-only sha guarantees")
+                .hasValueSatisfying(h -> {
+                    assertThat(h.kind()).isEqualTo("human pass @ 1111111, entry 9 of the log");
+                    assertThat(h.sha()).isEqualTo("abc");
+                    assertThat(h.position()).contains(2);
+                });
+        assertThat(ReviewStatuses.heading(logEntryEvent("wrote its entry"))).isEmpty();
+        assertThat(ReviewStatuses.heading(logEntryEvent("2026-13-45 re-review @ 2222222, entry 3 of the log")))
+                .isEmpty();
+        assertThat(ReviewStatuses.heading(logEntryEvent("2026-12-05 re-review @ 2222222, entry 0 of the log")))
+                .hasValueSatisfying(h -> assertThat(h.position()).isEmpty());
     }
 }

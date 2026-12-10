@@ -73,12 +73,13 @@ class CarrySkillTest {
     }
 
     @Test
-    void aReviewThatRaisedNoIdFailsTheRealLintAsItIsSoItIsNotCarried() throws IOException {
-        // UX1-1: the real linter wants a disposition row in the newest entry whatever the file holds (R022), so a
-        // file that never raised an id fails it as it is, and the carry refuses it before writing anything. The
-        // documented rules (a row per id) accept it: CarryForwardFixesTest carries it under them
+    void aReviewThatRaisedNoIdIsCarriedAndLintsClean() throws IOException {
+        // UX1-1 after the user's R022 change (2026-12-10): the real linter accepts a newest entry without a disposition
+        // table when no id was ever raised, so a review with no finding id is carried forward, and the carried file,
+        // whose new entry has no table either, lints clean against the file it replaced
         try (CarryHarness h = new CarryHarness(temp)) {
-            h.lint = realLint(h)::lint;
+            ReviewLint lint = realLint(h);
+            h.lint = lint::lint;
             String text = h.fileText();
             String noFindings = text.substring(0, text.indexOf("## Findings"))
                     + "## Findings\nNo findings.\n\n"
@@ -91,13 +92,19 @@ class CarrySkillTest {
                                     | 101-W1 | Open | Raised: `scripts/build.sh:3` missing `set -e` |
                                     """, "Reviewed build script addition. Nothing to raise.\n");
             Files.writeString(h.target(), noFindings);
+            LintResult first = lint.lint(h.target(), PR, SKILL_VERSION, Optional.empty());
+            assertThat(first.violations()).as(first.rawOutput()).isEmpty();
+            Path before = Files.copy(h.target(), temp.resolve("before.md"));
 
             CarryOutcome outcome = h.carry();
 
-            assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
-            assertThat(outcome.code()).isEqualTo("FILE_FAILS_LINT");
-            assertThat(outcome.reason()).contains("R022");
-            assertThat(h.fileText()).isEqualTo(noFindings);
+            assertThat(outcome.status()).as(outcome.describe()).isEqualTo(JobStatus.SUCCEEDED);
+            assertThat(h.fileText())
+                    .contains("| Reviewed at head | `" + REBASED.hex() + "` |")
+                    .contains("the review raised no finding id to carry")
+                    .doesNotContain("| ID | Disposition | Rationale |");
+            LintResult again = lint.lint(h.target(), PR, SKILL_VERSION, Optional.of(before));
+            assertThat(again.violations()).as(again.rawOutput()).isEmpty();
         }
     }
 }

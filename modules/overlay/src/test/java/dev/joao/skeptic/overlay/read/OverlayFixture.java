@@ -13,8 +13,6 @@ import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -34,8 +32,6 @@ final class OverlayFixture {
     /** {@code pr101.head} from {@code fixtures/git/expected-manifest.json}, as every fixture {@code meta.json} has it. */
     static final String SOURCE_HASH = "96c6d8484715281fdbe6dd51828350e4a113ae41";
 
-    static final String COMMIT_SUFFIX = "^{commit}";
-
     static final String COMMON_FETCHERS_FILE = "polymon/handlers/graphql/CommonFetchers.java";
     static final String SCHEMA_FILE = "polymon/schema/schema.graphqls";
     static final String MIGRATION_FILE = "opal/migrations/V001__CreateExperimentsTable.java";
@@ -43,7 +39,7 @@ final class OverlayFixture {
     final Path checkout;
     final InMemoryGit git;
 
-    /** {@link #git} as the reader sees it: {@code <hash>^{commit}} resolves as the hash, as git's {@code rev-parse} does. */
+    /** {@link #git} as the reader sees it. It resolves {@code <hash>^{commit}} as git's {@code rev-parse} does. */
     final GitObjects objects;
 
     final InMemoryCodeFacts facts = new InMemoryCodeFacts();
@@ -66,7 +62,7 @@ final class OverlayFixture {
                 .change("other", "overlay", Map.of("README.md", "unrelated\n"))
                 .ref(SOURCE_HASH, "overlay")
                 .build());
-        this.objects = commitSuffixed(git);
+        this.objects = git;
         facts.at(overlay())
                 .type("io.example.polymon.handlers.graphql.ExperimentHandler", HANDLER_FILE, 10, 50)
                 .method(
@@ -128,24 +124,6 @@ final class OverlayFixture {
 
     OverlayReader reader(OverlayLimits limits) {
         return new OverlayReader(checkout, objects, facts, clock, limits);
-    }
-
-    /** Git objects where {@code ref^{commit}} resolves as {@code ref}: every object of {@link InMemoryGit} is a commit. */
-    static GitObjects commitSuffixed(GitObjects delegate) {
-        return (GitObjects) Proxy.newProxyInstance(
-                OverlayFixture.class.getClassLoader(), new Class<?>[] {GitObjects.class}, (proxy, method, args) -> {
-                    Object[] actual = args;
-                    if (method.getName().equals("resolve")
-                            && args[0] instanceof String ref
-                            && ref.endsWith(COMMIT_SUFFIX)) {
-                        actual = new Object[] {ref.substring(0, ref.length() - COMMIT_SUFFIX.length())};
-                    }
-                    try {
-                        return method.invoke(delegate, actual);
-                    } catch (InvocationTargetException e) {
-                        throw e.getCause();
-                    }
-                });
     }
 
     Path file(String relative) {

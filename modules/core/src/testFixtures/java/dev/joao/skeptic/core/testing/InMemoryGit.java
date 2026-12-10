@@ -31,6 +31,9 @@ import java.util.regex.Pattern;
  * Renames are detected by line similarity of at least 50%, which approximates git's default.
  */
 public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
+    /** The peel suffix {@link #resolve} takes, as {@code git rev-parse} does. */
+    private static final String COMMIT_SUFFIX = "^{commit}";
+
     private static final int RENAME_THRESHOLD = 50;
 
     private record Commit(
@@ -105,10 +108,17 @@ public final class InMemoryGit implements GitObjects, DiffSource, LineMapper {
         return blob(commit, path).map(b -> java.util.OptionalLong.of(b.length)).orElse(java.util.OptionalLong.empty());
     }
 
+    /**
+     * A ref name or a full commit id. {@code <rev>^{commit}} resolves as {@code <rev>}, as {@code git rev-parse} peels
+     * it: every object this fake addresses by id is a commit.
+     */
     @Override
     public Optional<CommitSha> resolve(String ref) {
         if (ref.startsWith("-")) {
             throw new IllegalArgumentException("ref must not start with -: " + ref);
+        }
+        if (ref.endsWith(COMMIT_SUFFIX) && ref.length() > COMMIT_SUFFIX.length()) {
+            return resolve(ref.substring(0, ref.length() - COMMIT_SUFFIX.length()));
         }
         if (refs.containsKey(ref)) {
             return Optional.of(refs.get(ref));

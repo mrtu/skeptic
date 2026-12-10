@@ -175,20 +175,27 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
 
     /**
      * Contract, logic, flags and open findings of every overlay entry joined to the symbol. Each note's symbol is the
-     * one asked for. Whether a join is ambiguous or by name only is in {@link #symbol}.
+     * one asked for. A note joined by name only says so ({@link OverlayNote#byName}, OVL1-11). Whether a join is
+     * ambiguous is in {@link #symbol}.
      */
     @Override
     public List<OverlayNote> forSymbol(SymbolId symbol, CommitSha viewed) {
         Set<OverlayNote> notes = new LinkedHashSet<>();
         for (SymbolOverlay o : symbol(symbol, viewed)) {
             Optional<SymbolId> id = Optional.of(symbol);
-            o.contract().ifPresent(t -> notes.add(new OverlayNote(o.module(), "contract", id, o.file(), t, o.stale())));
-            o.logic().ifPresent(t -> notes.add(new OverlayNote(o.module(), "logic", id, o.file(), t, o.stale())));
+            // A join by name only is a guess, and the note says so (OVL1-11)
+            boolean byName = o.join() == JoinKind.NAME;
+            o.contract()
+                    .ifPresent(t ->
+                            notes.add(new OverlayNote(o.module(), "contract", id, o.file(), t, o.stale(), byName)));
+            o.logic()
+                    .ifPresent(
+                            t -> notes.add(new OverlayNote(o.module(), "logic", id, o.file(), t, o.stale(), byName)));
             for (OverlayFlag f : o.flags()) {
-                notes.add(flagNote(o.module(), id, f, o.file()));
+                notes.add(flagNote(o.module(), id, f, o.file(), byName));
             }
             for (OverlayFinding f : o.findings()) {
-                notes.add(findingNote(f, id, o.file()));
+                notes.add(findingNote(f, id, o.file(), byName));
             }
         }
         return List.copyOf(notes);
@@ -209,7 +216,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         Set<OverlayNote> notes = new LinkedHashSet<>();
         for (Entry e : m.get().entries()) {
             for (FlagData f : e.flags()) {
-                notes.add(flagNote(module, symbolId(e.raw()), flag(commit, e, f, viewed), e.file()));
+                notes.add(flagNote(module, symbolId(e.raw()), flag(commit, e, f, viewed), e.file(), false));
             }
         }
         for (FindingData f : m.get().findings()) {
@@ -217,7 +224,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 notes.add(findingNote(
                         finding(commit, module, f, viewed),
                         f.symbol().flatMap(OverlayReader::symbolId),
-                        Optional.empty()));
+                        Optional.empty(),
+                        false));
             }
         }
         for (SurfaceData surface : m.get().surfaces()) {
@@ -317,7 +325,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 f.id(), module, f.status(), f.summary(), f.kind(), f.severity(), f.symbol(), f.evidence(), stale);
     }
 
-    private OverlayNote flagNote(String module, Optional<SymbolId> symbol, OverlayFlag f, Optional<RepoPath> file) {
+    private OverlayNote flagNote(
+            String module, Optional<SymbolId> symbol, OverlayFlag f, Optional<RepoPath> file, boolean byName) {
         String text = f.evidence().isEmpty() ? f.note() : f.note() + " (evidence: " + f.evidence() + ")";
         return new OverlayNote(
                 module,
@@ -325,10 +334,12 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 symbol,
                 f.location().map(OverlayEvidence::file).or(() -> file),
                 Text.clean(text, limits.maxNoteChars()),
-                f.stale());
+                f.stale(),
+                byName);
     }
 
-    private OverlayNote findingNote(OverlayFinding f, Optional<SymbolId> symbol, Optional<RepoPath> file) {
+    private OverlayNote findingNote(
+            OverlayFinding f, Optional<SymbolId> symbol, Optional<RepoPath> file, boolean byName) {
         String text = f.id() + " [" + f.status() + "] " + f.summary();
         return new OverlayNote(
                 f.module(),
@@ -336,7 +347,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 symbol,
                 f.evidence().stream().findFirst().map(OverlayEvidence::file).or(() -> file),
                 Text.clean(text, limits.maxNoteChars()),
-                f.stale());
+                f.stale(),
+                byName);
     }
 
     /**

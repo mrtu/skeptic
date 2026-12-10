@@ -38,6 +38,7 @@ import dev.joao.skeptic.workflows.export.ExportOutcome;
 import dev.joao.skeptic.workflows.internal.carry.CarriedFile;
 import dev.joao.skeptic.workflows.internal.carry.CommitTimes;
 import dev.joao.skeptic.workflows.internal.export.PrExport;
+import dev.joao.skeptic.workflows.internal.review.LogEntryEvents;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import dev.joao.skeptic.workflows.review.JobLookup;
 import dev.joao.skeptic.workflows.review.ResumableReviews;
@@ -433,6 +434,8 @@ public final class CarryForwardHandler implements JobHandler {
                     target + " changed on disk during the carry forward, so nothing was written. The"
                             + " carry-conflict event has the three-way diff. Carry forward again");
         }
+        // The carried entry, for the history to pair the job with it exactly (UX3-4)
+        LogEntryEvents.emitWritten(ports.events(), job, Optional.of(before), staged);
         context.completeStage(
                 PROMOTE, Optional.of(to.from().hex() + " " + to.to().hex()));
         return remapped(

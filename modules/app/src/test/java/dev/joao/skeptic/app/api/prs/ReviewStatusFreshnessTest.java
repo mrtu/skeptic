@@ -139,6 +139,22 @@ class ReviewStatusFreshnessTest {
     }
 
     @Test
+    void theVerdictForThePairIsFoundBehindANewerOneAgainstAnotherHead() {
+        // UXC-1: REBASE_ONLY for (reviewed → head) is stored, then a sync from another old head records (older →
+        // head) later. The status asks for the pair, so the newer verdict does not hide the one it wants
+        reviewedAt(REVIEWED);
+        verdict(REVIEWED, HEAD, RebaseResult.REBASE_ONLY, "2026-12-02T10:00:00Z");
+        verdict(OLDER, HEAD, RebaseResult.SUBSTANTIVE, "2026-12-03T10:00:00Z");
+        ReviewStatusJson s = status(List.of());
+        assertThat(s.freshness()).isEqualTo("rebased");
+        assertThat(s.next()).isEqualTo("CARRY_FORWARD");
+        assertThat(s.rebase()).hasValueSatisfying(r -> {
+            assertThat(r.from()).isEqualTo(REVIEWED.hex());
+            assertThat(r.result()).isEqualTo("REBASE_ONLY");
+        });
+    }
+
+    @Test
     void aVerdictForAnotherHeadIsIgnored() {
         reviewedAt(REVIEWED);
         verdict(REVIEWED, sha('9'), RebaseResult.REBASE_ONLY, "2026-12-03T10:00:00Z");

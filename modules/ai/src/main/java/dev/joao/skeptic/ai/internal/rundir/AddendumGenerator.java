@@ -216,6 +216,16 @@ final class AddendumGenerator {
     static final String MORE_THROUGH_TOOLS =
             "Use the tools (`history`, `source`, `plan`) and `previous.md` for the rest.";
 
+    /**
+     * What a list git could not read says instead of "None." (wave UXa review, UX2-3). Skeptic's own fixed words:
+     * nothing from git, its errors or the PR is written with them.
+     */
+    static final String NOT_READ_COMMITS = "Not read: Skeptic could not read the commits between the two heads from"
+            + " git, so this is not a list of none. Read them with `previous.md` and the tools.";
+
+    static final String NOT_READ_FILES = "Not read: Skeptic could not read the files changed between the two heads"
+            + " from git, so this is not a list of none. Read them with `previous.md` and the tools.";
+
     private static String sinceSection(RunSpec.Since since) {
         var out = new StringBuilder();
         out.append(SINCE_HEADING).append("\n\n");
@@ -233,26 +243,51 @@ final class AddendumGenerator {
                 .append(since.toBase().hex())
                 .append("`\n");
         out.append("- Rebase check: ").append(rebase(since)).append('\n');
-        if (since.truncated()) {
-            out.append("- Skeptic lists at most 50 commits and 200 files, and there are more.\n");
+        boolean commitsCut = since.commitsListed() == RunSpec.Listed.CUT;
+        boolean filesCut = since.filesListed() == RunSpec.Listed.CUT;
+        if (commitsCut || filesCut) {
+            out.append("- Skeptic lists at most ")
+                    .append(
+                            commitsCut && filesCut
+                                    ? "50 commits and 200 files"
+                                    : commitsCut ? "50 commits" : "200 files")
+                    .append(", and there are more.\n");
+        }
+        boolean commitsUnread = since.commitsListed() == RunSpec.Listed.UNREAD;
+        boolean filesUnread = since.filesListed() == RunSpec.Listed.UNREAD;
+        if (commitsUnread && filesUnread) {
+            out.append("- Skeptic could not read the commits or the files from git. Their lists below are not read,"
+                    + " not empty.\n");
+        } else if (commitsUnread || filesUnread) {
+            out.append("- Skeptic could not read the ")
+                    .append(commitsUnread ? "commits" : "files")
+                    .append(" from git. Their list below is not read, not empty.\n");
         }
 
         out.append("\n### Commits since the previous head, oldest first\n\n");
-        list(
-                out,
-                since.commits().stream()
-                        .map(c -> c.sha().hex() + " " + item(c.author()) + " | " + item(c.subject()))
-                        .toList(),
-                "commits");
+        if (commitsUnread) {
+            out.append(NOT_READ_COMMITS).append('\n');
+        } else {
+            list(
+                    out,
+                    since.commits().stream()
+                            .map(c -> c.sha().hex() + " " + item(c.author()) + " | " + item(c.subject()))
+                            .toList(),
+                    "commits");
+        }
 
         out.append("\n### Files changed since the previous head\n\n");
-        list(
-                out,
-                since.files().stream()
-                        .map(f -> f.change() + " +" + f.additions() + " -" + f.deletions() + " "
-                                + item(f.path().value()))
-                        .toList(),
-                "files");
+        if (filesUnread) {
+            out.append(NOT_READ_FILES).append('\n');
+        } else {
+            list(
+                    out,
+                    since.files().stream()
+                            .map(f -> f.change() + " +" + f.additions() + " -" + f.deletions() + " "
+                                    + item(f.path().value()))
+                            .toList(),
+                    "files");
+        }
 
         out.append("\n### Prior findings at this head\n\n");
         out.append("Where each finding's primary anchor stands now: UNCHANGED, CODE_CHANGED, MOVED, LOST or"

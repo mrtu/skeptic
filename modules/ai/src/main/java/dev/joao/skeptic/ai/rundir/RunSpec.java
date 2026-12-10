@@ -93,7 +93,9 @@ public record RunSpec(
      * @param rebase what {@code rebase_check.sh} decided for {@code to} against {@code from} at sync, if recorded
      * @param commits the commits between them, oldest first
      * @param files the files changed between them, by path
-     * @param truncated true when Skeptic cut the commits or files at its limits
+     * @param commitsListed whether {@code commits} is every commit, the newest at Skeptic's limit, or nothing git could
+     *     read
+     * @param filesListed whether {@code files} is every file, the first at Skeptic's limit, or nothing git could read
      * @param findings each prior finding with its anchor state at {@code to}
      */
     public record Since(
@@ -104,13 +106,57 @@ public record RunSpec(
             Optional<RebaseResult> rebase,
             List<Commit> commits,
             List<File> files,
-            boolean truncated,
+            Listed commitsListed,
+            Listed filesListed,
             List<Finding> findings) {
         public Since {
             commits = List.copyOf(commits);
             files = List.copyOf(files);
             findings = List.copyOf(findings);
+            if ((commitsListed == Listed.UNREAD && !commits.isEmpty())
+                    || (filesListed == Listed.UNREAD && !files.isEmpty())) {
+                throw new IllegalArgumentException("a list git could not read is empty");
+            }
         }
+
+        /** Both lists read whole, or both cut at Skeptic's limits when {@code truncated}. */
+        public Since(
+                CommitSha from,
+                Optional<CommitSha> fromBase,
+                CommitSha to,
+                CommitSha toBase,
+                Optional<RebaseResult> rebase,
+                List<Commit> commits,
+                List<File> files,
+                boolean truncated,
+                List<Finding> findings) {
+            this(
+                    from,
+                    fromBase,
+                    to,
+                    toBase,
+                    rebase,
+                    commits,
+                    files,
+                    truncated ? Listed.CUT : Listed.COMPLETE,
+                    truncated ? Listed.CUT : Listed.COMPLETE,
+                    findings);
+        }
+
+        /** True when a list was cut at Skeptic's limits or could not be read. */
+        public boolean truncated() {
+            return commitsListed != Listed.COMPLETE || filesListed != Listed.COMPLETE;
+        }
+    }
+
+    /** How much of a list Skeptic read (wave UXa review, UX2-3): cut at a limit and not read are different facts. */
+    public enum Listed {
+        /** Every item. */
+        COMPLETE,
+        /** The items up to Skeptic's limit, and there are more. */
+        CUT,
+        /** Nothing: git could not read the list. */
+        UNREAD
     }
 
     /** A commit since the previous review. {@code author} and {@code subject} are untrusted. */

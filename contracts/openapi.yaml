@@ -1614,6 +1614,12 @@ components:
       description: >
         Where a finding's primary anchor stands at a newer head (FIN-2's remap): the lines are unchanged, the anchored
         code changed, the lines moved, they could not be found, or the finding has no anchor
+    Listed:
+      type: string
+      enum: [COMPLETE, CUT, UNREAD]
+      description: >
+        How much of a list Skeptic read: every item, the items up to its limit with more left, or nothing because git
+        could not read the list
     SinceLastReview:
       type: object
       description: >
@@ -1644,7 +1650,17 @@ components:
               committedAt: { type: string, format: date-time }
         truncated:
           type: boolean
-          description: True when commits or files were cut at their limits
+          description: >
+            True when commits or files were cut at their limits or could not be read. `commitsListed` and `filesListed`
+            say which
+        commitsListed:
+          $ref: '#/components/schemas/Listed'
+          description: >
+            How much of `commits` was read. Always sent by the server (FIX-27). `UNREAD` means git could not list them
+            (an unknown commit, a timeout, output over the cap): `commits` is empty, which does not mean none
+        filesListed:
+          $ref: '#/components/schemas/Listed'
+          description: How much of `files` was read, as `commitsListed`. Always sent by the server (FIX-27)
         files:
           type: array
           maxItems: 200
@@ -2638,6 +2654,12 @@ components:
         path: { $ref: '#/components/schemas/RepoPath' }
         text: { type: string, description: Untrusted. Render as text }
         stale: { type: boolean }
+        byName:
+          type: boolean
+          description: >
+            True when the entry was joined to the symbol by type and member name only, not through the index (no index
+            at the commit, or code that may have moved): a guess that may be about another declaration of that name.
+            Show it as one. Absent or false for a join the index confirmed (FIX-27, OVL1-11)
     ProposalStatus:
       type: string
       enum: [proposed, approved, applied, rejected]

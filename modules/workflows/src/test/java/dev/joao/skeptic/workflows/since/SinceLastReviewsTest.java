@@ -3,6 +3,7 @@ package dev.joao.skeptic.workflows.since;
 import static dev.joao.skeptic.workflows.since.SinceRepos.CALCULATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.joao.skeptic.ai.rundir.RunSpec;
 import dev.joao.skeptic.cli.ProcessRunners;
 import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.FindingOrigin;
@@ -448,7 +449,9 @@ class SinceLastReviewsTest {
         // UX2-3: not read, rather than cut at the limit, and the agent is not told "None."
         assertThat(result.commitsListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
         assertThat(result.filesListed()).isEqualTo(SinceLastReview.Listed.COMPLETE);
-        assertThat(result.toRunSpec()).isEmpty();
+        // FIX-27: the agent is told the commits were not read, not given no section
+        assertThat(result.toRunSpec().commitsListed()).isEqualTo(RunSpec.Listed.UNREAD);
+        assertThat(result.toRunSpec().filesListed()).isEqualTo(RunSpec.Listed.COMPLETE);
         assertThat(result.files()).hasSize(1);
         assertThat(result.rebase()).isEmpty();
     }
@@ -472,7 +475,8 @@ class SinceLastReviewsTest {
         assertThat(since.truncated()).isTrue();
         assertThat(since.commitsListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
         assertThat(since.filesListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
-        assertThat(since.toRunSpec()).isEmpty();
+        assertThat(since.toRunSpec().commitsListed()).isEqualTo(RunSpec.Listed.UNREAD);
+        assertThat(since.toRunSpec().filesListed()).isEqualTo(RunSpec.Listed.UNREAD);
         assertThat(anchorStates(since)).containsExactly("101-W1 LOST");
     }
 
@@ -631,8 +635,7 @@ class SinceLastReviewsTest {
 
         var block = repo.since()
                 .between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), rereview, base)
-                .toRunSpec()
-                .orElseThrow();
+                .toRunSpec();
 
         assertThat(block.from()).isEqualTo(head);
         assertThat(block.fromBase()).contains(base);

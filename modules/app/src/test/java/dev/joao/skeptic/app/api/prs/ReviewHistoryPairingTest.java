@@ -129,6 +129,27 @@ class ReviewHistoryPairingTest {
     }
 
     @Test
+    void aCarryThatExportedFirstShowsItsCarriedEntryNotItsExports() {
+        // FIX-27: the carry records both entries it wrote, the export's human pass first, then its own carried one.
+        // Both are human passes, so the row is the newest one written, and the export's is not a run outside Skeptic
+        Job carry = job(1, JobType.CARRY_FORWARD).head(sha('2')).at(at(10)).build();
+        List<LogEntry> log = List.of(
+                entry("human pass", "2222222", "Carried"),
+                entry("human pass", "1111111", "Exported"),
+                new LogEntry(DAY.minusDays(3), "initial review", "1111111", SKILL, "Approve", List.of()));
+        Recorded recorded = new Recorded(
+                Optional.empty(),
+                false,
+                false,
+                List.of(
+                        new Heading(DAY, "human pass", "1111111", Optional.of(2)),
+                        new Heading(DAY, "human pass", "2222222", Optional.of(3))));
+
+        assertThat(summary(ReviewHistory.rows(List.of(carry), log, j -> recorded)))
+                .containsExactly("CARRY_FORWARD SKEPTIC 0001 Carried", "INITIAL FILE_LOG - Approve");
+    }
+
+    @Test
     void aJobPairsWithTheEntryWhoseHeadingItRecordedEvenWhereAGuessWouldNot() {
         // Recorded the day after in UTC terms, at a head the job row does not name: the heading decides
         Job review =

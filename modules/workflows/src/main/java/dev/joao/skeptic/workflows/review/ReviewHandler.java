@@ -45,6 +45,7 @@ import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import dev.joao.skeptic.reviewfile.lint.LintResult;
 import dev.joao.skeptic.reviewfile.lint.ReviewLint;
+import dev.joao.skeptic.workflows.internal.review.LogEntryEvents;
 import dev.joao.skeptic.workflows.internal.review.PrLocks;
 import dev.joao.skeptic.workflows.internal.review.ProgressListener;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
@@ -715,11 +716,8 @@ public final class ReviewHandler implements JobHandler {
                                     + changes.files().size()
                                     + " file(s), " + changes.findings().size() + " prior finding(s)"
                                     + listed("commits", changes.commitsListed())
-                                    + listed("files", changes.filesListed())
-                                    + (changes.unread()
-                                            ? ". Not given to the agent: a list git could not read would read as none"
-                                            : ""));
-            return changes.toRunSpec();
+                                    + listed("files", changes.filesListed()));
+            return Optional.of(changes.toRunSpec());
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.WARNING, "Could not read what changed since the last review of " + job, e);
             ports.events().emit(job, "since-last-review", "could not be read: " + e.getMessage());
@@ -1001,6 +999,8 @@ public final class ReviewHandler implements JobHandler {
         }
         // The path bin/skeptic prints at the end of `review --wait` (DESIGN §5.4)
         ports.events().emit(job, "review-file", target.toString());
+        // The entry the run wrote, for the history to pair it exactly (UX3-4)
+        LogEntryEvents.emitWritten(ports.events(), job, previous.map(ExistingReview::bytes), staged.bytes());
         context.completeStage("promote");
 
         // Only now: the findings store must describe the review file on disk, so nothing merges before promotion.

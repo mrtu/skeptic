@@ -178,7 +178,7 @@ final class CarryForwardHandlerTest {
 
         harness.handler().carry(job, "{}", new CarryContext());
 
-        assertThat(harness.events.types(job)).containsExactly("carry-started", "carry-outcome");
+        assertThat(harness.events.types(job)).containsExactly("carry-started", "review-log-entry", "carry-outcome");
         assertThat(lastEvent(job).summary())
                 .startsWith("succeeded: CARRIED_FORWARD: PR 101 carried forward from"
                         + " 96c6d84 to 4f8b569, 1 log row(s) kept");
@@ -194,7 +194,20 @@ final class CarryForwardHandlerTest {
         assertThat(outcome.status()).as(outcome.describe()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(outcome.reason()).contains("| export first: succeeded: EXPORTED");
         assertThat(harness.events.types(job))
-                .containsExactly("carry-started", "export-started", "export-outcome", "carry-outcome");
+                .containsExactly(
+                        "carry-started",
+                        "export-started",
+                        "review-log-entry",
+                        "export-outcome",
+                        "review-log-entry",
+                        "carry-outcome");
+        // FIX-27: the history pairs the job with exactly the two entries it wrote, in the order written (UX3-4)
+        assertThat(harness.events.events().stream()
+                        .filter(e -> e.job().equals(job) && e.type().equals("review-log-entry"))
+                        .map(JobEvent::summary))
+                .containsExactly(
+                        "2026-12-07 human pass @ 96c6d84847, entry 2 of the log",
+                        "2026-12-07 human pass @ 4f8b569e6a, entry 3 of the log");
         assertThat(harness.db
                         .jdbc()
                         .sql("SELECT state || ' ' || exported_by_job FROM pending_edit WHERE id = ?")

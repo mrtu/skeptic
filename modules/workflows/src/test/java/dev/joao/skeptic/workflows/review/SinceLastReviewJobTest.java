@@ -134,6 +134,35 @@ class SinceLastReviewJobTest {
     }
 
     @Test
+    void aPreviousHeadGitCannotReadIsSaidPlainlyToTheAgent() throws Exception {
+        // UX2-3 (FIX-27): the lists git could not read reach the agent as "not read", never "None." and never left
+        // out, in Skeptic's own fixed words: no git error text
+        previousHead = CommitSha.of("0123456789".repeat(4));
+        previousReview();
+        JobId job = h.job(Optional.of(HEAD), "{}");
+
+        handler().review(job, new ReviewContext());
+
+        String addendum = addendum(job);
+        assertThat(addendum)
+                .contains("## Since the last review\n")
+                .contains("- Previous review: head `" + previousHead.hex() + "`")
+                .contains("- Skeptic could not read the commits or the files from git. Their lists below are not"
+                        + " read, not empty.\n")
+                .contains("oldest first\n\nNot read: Skeptic could not read the commits")
+                .contains("previous head\n\nNot read: Skeptic could not read the files")
+                .doesNotContain("there are more")
+                .doesNotContain("fatal:");
+        assertThat(h.events.events().stream()
+                        .filter(e -> e.job().equals(job) && e.type().equals("since-last-review"))
+                        .map(dev.joao.skeptic.core.job.JobEvent::summary))
+                .singleElement()
+                .asString()
+                .contains("commits not read", "files not read")
+                .doesNotContain("Not given to the agent");
+    }
+
+    @Test
     void aFirstReviewWithoutContextHasNeitherSection() throws Exception {
         JobId job = h.job(Optional.of(HEAD), "{}");
 

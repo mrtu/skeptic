@@ -97,7 +97,7 @@ class ExportBeforeReviewTest {
         assertThat(review.seen.getFirst()).isEqualTo(h.fileText());
         assertThat(h.state(severity)).isEqualTo("EXPORTED " + job.value());
         assertThat(h.state(added)).isEqualTo("EXPORTED " + job.value());
-        assertThat(eventTypes(job)).containsExactly("export-started", "export-outcome");
+        assertThat(eventTypes(job)).containsExactly("export-started", "review-log-entry", "export-outcome");
         // The export is part of the review job, not a stage of its own
         assertThat(context.stages()).isEmpty();
     }

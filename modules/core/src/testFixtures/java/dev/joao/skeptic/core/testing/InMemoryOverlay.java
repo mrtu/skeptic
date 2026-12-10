@@ -15,7 +15,8 @@ import java.util.Set;
 
 /**
  * An {@link OverlayQuery} over notes put into it. A note is stale when it was put in stale, or when its path was
- * marked {@link #changed} at the viewed commit.
+ * marked {@link #changed} at the viewed commit. A note put in as joined by name ({@link OverlayNote#byName}) keeps
+ * the marker, as the reader fills it for a by-name join.
  */
 public final class InMemoryOverlay implements OverlayQuery {
     private final Optional<CommitSha> commit;
@@ -78,6 +79,8 @@ public final class InMemoryOverlay implements OverlayQuery {
     private OverlayNote at(OverlayNote n, CommitSha viewed) {
         boolean stale = n.stale()
                 || n.path().map(p -> changed.contains(Map.entry(viewed, p))).orElse(false);
-        return stale == n.stale() ? n : new OverlayNote(n.module(), n.kind(), n.symbol(), n.path(), n.text(), true);
+        return stale == n.stale()
+                ? n
+                : new OverlayNote(n.module(), n.kind(), n.symbol(), n.path(), n.text(), true, n.byName());
     }
 }

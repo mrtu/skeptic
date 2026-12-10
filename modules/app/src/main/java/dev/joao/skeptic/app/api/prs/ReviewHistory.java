@@ -313,7 +313,9 @@ public final class ReviewHistory {
                         || logKind(log.get(found).kind())
                                 .filter(k -> !k.equals("HUMAN_PASS"))
                                 .isPresent();
-                if (isOwn && !own.containsKey(job)) {
+                // A review's own entry is its first that is not its export's human pass. A carry or an export that
+                // exported first wrote only human passes, its own the last (FIX-27)
+                if (isOwn && (!own.containsKey(job) || job.type() != JobType.REVIEW)) {
                     own.put(job, found);
                 }
             }
