@@ -10,7 +10,8 @@
 #
 # A slot is an exclusive flock(2) on a lock file, held by a small Perl parent while the command runs as its child.
 # The kernel releases the lock when the holder exits for any reason, so a slot can neither leak nor be taken twice,
-# and there is no stale-slot takeover to race (wave UXa review CO-1, CO-2). macOS has no flock(1), Perl has flock.
+# and there is no stale-slot takeover to race (wave UXa review CO-1, CO-2). The command inherits the lock, so a build
+# whose wrapper was killed still holds its slot (UXb CO-6). macOS has no flock(1), Perl has flock.
 # Waiting prints a line every minute. INT and TERM are passed to the command, and its exit status is returned.
 set -u
 
@@ -32,7 +33,7 @@ mkdir -p "$dir"
 exec perl -e '
 use strict;
 use warnings;
-use Fcntl qw(:flock);
+use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use POSIX qw(:sys_wait_h);
 
 my ($dir, $slots, @cmd) = @ARGV;
@@ -53,11 +54,16 @@ until ($held) {
 my $pid = fork();
 die "build-slot: fork failed: $!\n" unless defined $pid;
 if ($pid == 0) {
-    close($held);    # the child must not hold the lock: it is the parent that owns the slot
+    # The command keeps the lock too (close-on-exec cleared), so the slot stays held while the build runs even if this
+    # wrapper is killed, and it runs in its own process group so a signal reaches the whole build (UXb review CO-6).
+    # Java and Node do not pass extra descriptors to their own children, so a long-lived daemon never holds a slot.
+    my $flags = fcntl($held, F_GETFD, 0);
+    fcntl($held, F_SETFD, $flags & ~FD_CLOEXEC);
+    setpgrp(0, 0);
     exec { $cmd[0] } @cmd or do { print STDERR "build-slot: cannot run $cmd[0]: $!\n"; POSIX::_exit(127) };
 }
 for my $sig (qw(INT TERM HUP)) {
-    $SIG{$sig} = sub { kill $sig, $pid };
+    $SIG{$sig} = sub { kill $sig, -$pid };
 }
 my $done;
 do { $done = waitpid($pid, 0) } until $done == $pid || $done == -1;
