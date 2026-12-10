@@ -7,55 +7,53 @@
 #
 # Every agent and the coordinator wrap Gradle, yarn and bin/check in it, so any number of agents may work while at
 # most SKEPTIC_BUILD_SLOTS builds (default 2) run at once (the global rule after the 2026-12-08 out-of-memory reboot).
-# A slot is a directory holding the holder's pid. It is released when the command ends, also on a signal, and a slot
-# whose holder died is taken over. Waiting prints a line every minute.
+#
+# A slot is an exclusive flock(2) on a lock file, held by a small Perl parent while the command runs as its child.
+# The kernel releases the lock when the holder exits for any reason, so a slot can neither leak nor be taken twice,
+# and there is no stale-slot takeover to race (wave UXa review CO-1, CO-2). macOS has no flock(1), Perl has flock.
+# Waiting prints a line every minute. INT and TERM are passed to the command, and its exit status is returned.
 set -u
-
-slots="${SKEPTIC_BUILD_SLOTS:-2}"
-dir="${SKEPTIC_BUILD_SLOT_DIR:-/tmp/skeptic-build-slots}"
-mkdir -p "$dir"
 
 if [ "$#" -eq 0 ]; then
     echo "usage: bin/build-slot <command> [args...]" >&2
     exit 64
 fi
 
-held=""
-release() {
-    if [ -n "$held" ]; then
-        rm -rf "$held"
-        held=""
-    fi
+dir="${SKEPTIC_BUILD_SLOT_DIR:-/tmp/skeptic-build-slots}"
+mkdir -p "$dir"
+
+exec perl -e '
+use strict;
+use warnings;
+use Fcntl qw(:flock);
+use POSIX qw(:sys_wait_h);
+
+my ($dir, $slots, @cmd) = @ARGV;
+my $held;
+my $waited = 0;
+until ($held) {
+    for my $i (1 .. $slots) {
+        open(my $fh, ">>", "$dir/slot-$i.lock") or die "build-slot: cannot open $dir/slot-$i.lock: $!\n";
+        if (flock($fh, LOCK_EX | LOCK_NB)) { $held = $fh; last }
+        close($fh);
+    }
+    last if $held;
+    print STDERR "build-slot: waiting for one of $slots build slots (${waited}s)\n" if $waited % 60 == 0;
+    sleep 5;
+    $waited += 5;
 }
-trap release EXIT
-trap 'release; exit 130' INT
-trap 'release; exit 143' TERM
 
-waited=0
-while [ -z "$held" ]; do
-    for i in $(seq 1 "$slots"); do
-        slot="$dir/slot-$i"
-        if mkdir "$slot" 2>/dev/null; then
-            echo "$$" > "$slot/pid"
-            held="$slot"
-            break
-        fi
-        pid=$(cat "$slot/pid" 2>/dev/null || true)
-        # A slot just made may not have its pid yet: only a slot with a dead pid is taken over
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-            rm -rf "$slot"
-        fi
-    done
-    if [ -z "$held" ]; then
-        if [ $((waited % 60)) -eq 0 ]; then
-            echo "build-slot: waiting for one of $slots build slots (${waited}s)" >&2
-        fi
-        sleep 5
-        waited=$((waited + 5))
-    fi
-done
-
-"$@"
-status=$?
-release
-exit "$status"
+my $pid = fork();
+die "build-slot: fork failed: $!\n" unless defined $pid;
+if ($pid == 0) {
+    close($held);    # the child must not hold the lock: it is the parent that owns the slot
+    exec { $cmd[0] } @cmd or do { print STDERR "build-slot: cannot run $cmd[0]: $!\n"; POSIX::_exit(127) };
+}
+for my $sig (qw(INT TERM HUP)) {
+    $SIG{$sig} = sub { kill $sig, $pid };
+}
+my $done;
+do { $done = waitpid($pid, 0) } until $done == $pid || $done == -1;
+my $status = $?;
+exit(WIFEXITED($status) ? WEXITSTATUS($status) : 128 + WTERMSIG($status));
+' "$dir" "${SKEPTIC_BUILD_SLOTS:-2}" "$@"
