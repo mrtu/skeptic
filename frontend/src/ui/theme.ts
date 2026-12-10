@@ -77,6 +77,15 @@ function onSystemChange(): void {
   if (state.choice === 'system') apply('system')
 }
 
+/** A choice made in another tab of the app: this one follows it (UX6-9). */
+function onStorage(event: StorageEvent): void {
+  if (event.key !== THEME_STORAGE_KEY && event.key !== null) return
+  const choice = readThemeChoice()
+  if (choice !== state.choice) apply(choice)
+}
+
+let followingTabs = false
+
 /**
  * Reads the stored choice and sets `<html data-theme>`. `main.tsx` calls it before the first render, so the page
  * never paints in the wrong theme. Also follows the system setting while the choice is System.
@@ -89,6 +98,10 @@ export function initTheme(): ResolvedTheme {
     } catch {
       mediaQuery = undefined
     }
+  }
+  if (!followingTabs && typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage)
+    followingTabs = true
   }
   apply(readThemeChoice())
   return state.theme

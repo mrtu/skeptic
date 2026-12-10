@@ -35,14 +35,23 @@ function Level({
     retry: false,
   })
   const what = direction === 'incoming' ? 'callers' : 'callees'
-  if (level.isPending) return <p className="code-loading">Loading {what}...</p>
-  if (level.isError) {
-    return <CodeErrorNotice error={level.error} what={what} retry={() => void level.refetch()} />
-  }
+  // From the data whenever there is some: a failed ask again is a notice over it (F23-4)
+  const notice = level.isError ? (
+    <CodeErrorNotice error={level.error} what={what} retry={() => void level.refetch()} />
+  ) : null
   const { data } = level
-  if (notReady(data.index)) return <IndexNotice index={data.index} />
+  if (data === undefined) return notice ?? <p className="code-loading">Loading {what}...</p>
+  if (notReady(data.index)) {
+    return (
+      <>
+        {notice}
+        <IndexNotice index={data.index} />
+      </>
+    )
+  }
   return (
     <>
+      {notice}
       {data.calls.length === 0 ? (
         <>
           <p className="code-empty">No {what} found.</p>

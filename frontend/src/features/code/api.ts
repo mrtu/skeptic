@@ -178,6 +178,46 @@ export function useSourceFile(sha: string, path: string, pollMs = INDEX_POLL_MS,
   return file
 }
 
+const LIVE_JOB = new Set(['QUEUED', 'RUNNING'])
+
+/**
+ * Follows the INDEX job "Index again" queued (wave UXa review, F23-2): asked for every `pollMs` until it ends.
+ * True while it is queued or running, or not read yet. Once it ends the commit's file is asked for once more, and
+ * nothing is asked for after that, whether the index is READY or failed again.
+ */
+export function useIndexJobRunning(
+  job: string | undefined,
+  sha: string,
+  pollMs = INDEX_POLL_MS,
+): boolean {
+  const client = useQueryClient()
+  const status = useQuery({
+    // Its own key: the jobs screens keep the job's whole detail under ['jobs', id]
+    queryKey: ['code', 'index-job', job ?? 'none'],
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/api/jobs/{id}', {
+        params: { path: { id: job! } },
+      })
+      // A job the app no longer knows is over for this screen
+      if (error || !data) return 'GONE'
+      return data.status
+    },
+    enabled: job !== undefined,
+    refetchInterval: (query) =>
+      query.state.data === undefined || LIVE_JOB.has(query.state.data) ? pollMs : false,
+  }).data
+  const running = job !== undefined && (status === undefined || LIVE_JOB.has(status))
+  const ended = job !== undefined && status !== undefined && !LIVE_JOB.has(status)
+  useEffect(() => {
+    if (ended) {
+      void client.invalidateQueries({
+        predicate: (query) => query.queryKey[0] === 'code' && query.queryKey[2] === sha,
+      })
+    }
+  }, [client, ended, sha])
+  return running
+}
+
 export function useDefinition(position: CodePosition | undefined) {
   return useQuery({
     queryKey: position ? codeKeys.definition(position) : ['code', 'definition', 'none'],

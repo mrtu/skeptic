@@ -160,6 +160,45 @@ describe('SafeMarkdown', () => {
     expect(screen.getByText('now').tagName).toBe('STRONG')
   })
 
+  it.each([
+    [
+      'details',
+      '<details>\n<summary>Why</summary>\nThe cache key ignores the org.\n</details>',
+      'Why The cache key ignores the org.',
+    ],
+    ['a table', '<table>\n<tr><td>org</td><td>missing</td></tr>\n</table>', 'orgmissing'],
+    ['a div', '<div align="center">\nCentred words\n</div>', 'Centred words'],
+    ['a heading', '<h3>Summary</h3>', 'Summary'],
+  ])(
+    'keeps the text of an HTML block with html="drop", tags removed (F23-1): %s',
+    (_, markdown, text) => {
+      const { container } = render(<SafeMarkdown html="drop">{markdown}</SafeMarkdown>)
+      expect(container.textContent).toContain(text)
+      expect(container.textContent).not.toMatch(/[<>]/)
+      expect(container.querySelector('details, summary, table, td, h3, div[align]')).toBeNull()
+    },
+  )
+
+  it('marks a comment with no end, which hides the rest of the text, with html="drop" (F23-1)', () => {
+    // CommonMark runs it to the end, as GitHub hides it: the mark says something is not shown
+    const markdown = 'Before.\n\n<!-- generated\nhidden words\n\nAfter.'
+    const { container } = render(<SafeMarkdown html="drop">{markdown}</SafeMarkdown>)
+    expect(container.textContent).toContain('Before.')
+    expect(container.textContent).toContain('[HTML comment not shown]')
+    expect(container.textContent).not.toContain('hidden words')
+    // A closed comment goes without a mark, as on GitHub
+    const closed = render(<SafeMarkdown html="drop">{'<!-- bot -->\n\nText'}</SafeMarkdown>)
+    expect(closed.container.textContent).toBe('Text')
+  })
+
+  it('keeps hostile HTML inert with html="drop"', () => {
+    const markdown =
+      '<div>\n<img src=x onerror="window.__drop=1"><iframe src="https://evil.example"></iframe>\n<a href="javascript:alert(1)">click</a>\n</div>'
+    const { container } = render(<SafeMarkdown html="drop">{markdown}</SafeMarkdown>)
+    expect(container.querySelector('img, iframe, a, .safe-markdown div')).toBeNull()
+    expect(container.textContent).toBe('click')
+  })
+
   it('shows raw HTML as text by default, so generics outside code stay', () => {
     render(<SafeMarkdown>{'Returns a List<String> here'}</SafeMarkdown>)
     expect(screen.getByText('Returns a List<String> here')).toBeInTheDocument()

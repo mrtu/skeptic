@@ -1,6 +1,7 @@
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { buttonClass, type ButtonSize, type ButtonVariant } from './Button'
 import { Icon, type IconName } from './Icon'
+import { usePortalContainer } from './portal'
 import { Tooltip } from './Tooltip'
 
 export interface SplitButtonItem {
@@ -42,6 +43,7 @@ export function SplitButton({
   disabled = false,
   tooltip,
 }: SplitButtonProps) {
+  const container = usePortalContainer()
   const primary = (
     <button
       type="button"
@@ -63,13 +65,14 @@ export function SplitButton({
               type="button"
               aria-label={menuLabel}
               className={buttonClass(variant, size, 'sk-split-trigger')}
-              disabled={items.length === 0}
+              // A disabled action disables its menu too, so nothing starts twice (UX6-3)
+              disabled={disabled || items.length === 0}
             >
               <Icon name="chevron-down" size={size === 'sm' ? 12 : 16} />
             </button>
           </Menu.Trigger>
         </Tooltip>
-        <Menu.Portal>
+        <Menu.Portal container={container}>
           <Menu.Content className="sk-menu" align="end" sideOffset={4} collisionPadding={8}>
             {items.map((item) => (
               <Menu.Item

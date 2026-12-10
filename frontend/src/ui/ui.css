@@ -174,6 +174,15 @@
   gap: var(--sk-space-1);
 }
 
+/* Untrusted badge text (an OTHER verdict): one line, cut with an ellipsis */
+.sk-badge-text {
+  display: inline-block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .sk-badge-detail {
   color: var(--sk-fg-muted);
   font-weight: 400;
@@ -422,6 +431,11 @@ code.sk-sha {
 .sk-dialog-body {
   padding: var(--sk-space-4);
   overflow: auto;
+}
+
+/* Focus starts on the body (UX6-1): a place to start from, not a control, so no ring */
+.sk-dialog-body:focus {
+  outline: none;
 }
 
 .sk-dialog-footer {

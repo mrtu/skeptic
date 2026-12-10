@@ -6,7 +6,7 @@ import { usePaneLayout } from '../../workspace/layout'
 import { RepoTree } from '../../workspace/tree/RepoTree'
 import '../code.css'
 import { IndexAgain } from '../../jobs/IndexAgain'
-import { BUSY_TEXT, CodeError, useSourceFile } from '../api'
+import { BUSY_TEXT, CodeError, useIndexJobRunning, useSourceFile } from '../api'
 import { shortSha } from '../location'
 import type { CodeAction } from '../monaco/navigation'
 import { trail as appTrail, type Trail, type TrailEntry } from '../trail'
@@ -107,9 +107,15 @@ export function CodeScreen({
   store = appTrail,
   indexPollMs,
 }: CodeScreenProps) {
-  // Set once "Index again" queued a job here: the file is asked for again until its commit is ready (NX-3)
-  const [reindexed, setReindexed] = useState<string>()
-  const file = useSourceFile(sha, path, indexPollMs, reindexed === sha)
+  // Set once "Index again" queued a job here: the file is asked for again while that job runs (NX-3), and no
+  // longer once it ends, READY or not (F23-2)
+  const [reindexed, setReindexed] = useState<{ sha: string; job: string }>()
+  const indexing = useIndexJobRunning(
+    reindexed?.sha === sha ? reindexed.job : undefined,
+    sha,
+    indexPollMs,
+  )
+  const file = useSourceFile(sha, path, indexPollMs, indexing)
   const [target, setTarget] = useState<CodePosition | undefined>(
     line && column ? { sha, path, line, column } : undefined,
   )
@@ -177,7 +183,7 @@ export function CodeScreen({
         {index?.state === 'FAILED' && (
           // A failed, cancelled or interrupted index of the commit (FIX-22, wave M3b review NX-3)
           <p className="code-index-again">
-            <IndexAgain head={sha} onQueued={() => setReindexed(sha)} />
+            <IndexAgain head={sha} onQueued={(job) => setReindexed({ sha, job: job.id })} />
           </p>
         )}
         <Suspense fallback={<p className="code-loading">Opening the editor...</p>}>

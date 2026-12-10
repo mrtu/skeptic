@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { useState } from 'react'
+import { StrictMode, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   Badge,
@@ -144,6 +144,14 @@ describe('badges', () => {
     expect(screen.getByText('at a1b2c3d')).toBeInTheDocument()
   })
 
+  it('cuts a long verdict of its own words to the badge, whole in the tooltip', async () => {
+    const long = 'Approve once the org scope is fixed and the migration is split. '.repeat(10)
+    render(<VerdictBadge kind="OTHER" text={long} />)
+    expect(screen.getByText(long.trim())).toHaveClass('sk-badge-text')
+    focus(firstFocusable())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(`Verdict: ${long.trim()}`)
+  })
+
   it('job statuses are coloured by outcome', () => {
     render(
       <>
@@ -280,6 +288,19 @@ describe('SplitButton', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Carry forward/ }))
     expect(carry).toHaveBeenCalledOnce()
   })
+
+  it('disables its menu with its action, so nothing starts twice (UX6-3)', () => {
+    render(
+      <SplitButton
+        label="Review"
+        onClick={vi.fn()}
+        disabled
+        items={[{ label: 'Review with options...', onSelect: vi.fn() }]}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeDisabled()
+  })
 })
 
 describe('Dialog', () => {
@@ -320,6 +341,68 @@ describe('Dialog', () => {
     })
     expect(onClose).toHaveBeenCalled()
   })
+
+  it('starts focus on its body, so no tooltip opens and the first Escape is the dialog’s (UX6-1)', async () => {
+    render(<Harness />)
+    const dialog = screen.getByRole('dialog', { name: 'Review with options' })
+    expect(document.activeElement).toHaveClass('sk-dialog-body')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    // A tooltip inside mounts in the dialog, the top layer, not under it on the body
+    focus(within(dialog).getByRole('button', { name: 'Close' }))
+    const tip = await screen.findByRole('tooltip')
+    expect(dialog.contains(tip)).toBe(true)
+  })
+
+  it('mounts a menu opened inside it in the dialog too', async () => {
+    render(
+      <Dialog open title="Actions" onClose={vi.fn()}>
+        <SplitButton label="Go" onClick={vi.fn()} items={[{ label: 'Other', onSelect: vi.fn() }]} />
+      </Dialog>,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Actions' })
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'More actions' }), {
+      key: 'Enter',
+    })
+    expect(dialog.contains(await screen.findByRole('menu'))).toBe(true)
+  })
+
+  it('keeps the focus a field took as it mounted', () => {
+    render(
+      <Dialog open title="Context" onClose={vi.fn()}>
+        <textarea aria-label="Context" autoFocus />
+      </Dialog>,
+    )
+    expect(screen.getByRole('textbox', { name: 'Context' })).toHaveFocus()
+  })
+
+  it('closes on a click on the backdrop, not when a drag from inside ends there (UX6-7)', () => {
+    const onClose = vi.fn()
+    render(
+      <Dialog open title="Context" onClose={onClose}>
+        <textarea aria-label="Context" />
+      </Dialog>,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Context' })
+    // Selecting text in the field and letting go past the edge
+    fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Context' }))
+    fireEvent.click(dialog)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.pointerDown(dialog)
+    fireEvent.click(dialog)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('stays open when StrictMode mounts it twice', async () => {
+    const onClose = vi.fn()
+    render(
+      <StrictMode>
+        <Harness onClose={onClose} />
+      </StrictMode>,
+    )
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Review with options' })).toHaveAttribute('open')
+  })
 })
 
 describe('Tabs', () => {
@@ -349,6 +432,10 @@ describe('Tabs', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
     expect(agent).toHaveFocus()
     fireEvent.keyDown(document.activeElement!, { key: 'Home' })
+    expect(findings).toHaveAttribute('aria-selected', 'true')
+    // Arrows with Command, Control or Option are the browser's
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight', metaKey: true })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight', altKey: true })
     expect(findings).toHaveAttribute('aria-selected', 'true')
   })
 

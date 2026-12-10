@@ -1,5 +1,6 @@
 import * as RadixTooltip from '@radix-ui/react-tooltip'
 import { createContext, useContext, type ReactElement, type ReactNode } from 'react'
+import { usePortalContainer } from './portal'
 
 /** Hover opens after this long (UX §1.6). Keyboard focus opens at once. */
 export const TOOLTIP_DELAY_MS = 400
@@ -43,10 +44,12 @@ export interface TooltipProps {
  */
 export function Tooltip({ content, children, side = 'top', align = 'center' }: TooltipProps) {
   const provided = useContext(InProvider)
+  // Inside a modal dialog, in the dialog: the top layer would hide it otherwise (UX6-1)
+  const container = usePortalContainer()
   const tooltip = (
     <RadixTooltip.Root>
       <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
-      <RadixTooltip.Portal>
+      <RadixTooltip.Portal container={container}>
         <RadixTooltip.Content
           className="sk-tooltip"
           side={side}

@@ -17,12 +17,18 @@ const MODIFIERS = ['ctrl', 'alt', 'shift', 'meta'] as const
 type Modifier = (typeof MODIFIERS)[number]
 
 export interface ShortcutOptions {
-  /** `global` unless set. A key may be taken once per scope, and a screen's key never shadows a global one. */
+  /**
+   * `global` unless set: names the screen or pane in the `?` list. A key is taken once among the live shortcuts,
+   * whatever their scopes, so two panes mounted together can never both claim `j` and leave one dead (wave UXa
+   * review, UX6-4). Screens that are never mounted together may use the same key, one after the other.
+   */
   scope?: string
   /** What it does, for the `?` list. */
   description: string
   /** Off while false, as if not registered. */
   enabled?: boolean
+  /** Runs again while the key is held. Off by default, so a held `⇧D` does not spin through the themes. */
+  repeat?: boolean
 }
 
 export interface ShortcutEntry {
@@ -33,6 +39,7 @@ export interface ShortcutEntry {
 
 interface Registered extends ShortcutEntry {
   handler: (event: KeyboardEvent) => void
+  repeat: boolean
 }
 
 export class ShortcutConflictError extends Error {
@@ -120,20 +127,35 @@ export function eventStep(event: KeyboardEvent): string | undefined {
   const key = event.key.toLowerCase()
   // Shift counts for letters and named keys. For a symbol it is part of the symbol (`?` is Shift and /)
   const shiftMatters = /^[a-z]$/.test(key) || event.key.length > 1
+  // A symbol typed with Option or AltGr (`[` on a Portuguese or German Mac, `]` on a Spanish one) is the symbol:
+  // the layout already put the modifier into the key. AltGr on Windows also reports Control (UX6-6)
+  const typedSymbol = event.key.length === 1 && !/^[a-z]$/.test(key) && event.altKey
   const mods: Modifier[] = []
-  if (event.ctrlKey) mods.push('ctrl')
-  if (event.altKey) mods.push('alt')
+  if (event.ctrlKey && !typedSymbol) mods.push('ctrl')
+  if (event.altKey && !typedSymbol) mods.push('alt')
   if (event.shiftKey && shiftMatters) mods.push('shift')
   if (event.metaKey) mods.push('meta')
   return [...mods, key].join('+')
 }
 
 /**
- * Where typing is text, not commands: inputs, text areas, selects, editable content, the Monaco and CodeMirror
- * editors, and open menus. Shortcuts other than Escape are ignored there.
+ * Where typing is text, not commands: text-like inputs, text areas, selects, editable content, the Monaco and
+ * CodeMirror editors, and open menus. Shortcuts other than Escape are ignored there. A checkbox, radio or button
+ * takes no letters, so `j` and `v` still work on one (UX6-5).
  */
+const NOT_TEXT_INPUTS = [
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'file',
+  'color',
+  'range',
+]
 const TEXT_TARGETS = [
-  'input',
+  `input${NOT_TEXT_INPUTS.map((type) => `:not([type="${type}"])`).join('')}`,
   'textarea',
   'select',
   '[contenteditable]:not([contenteditable="false"])',
@@ -167,13 +189,20 @@ export class ShortcutRegistry {
   ): () => void {
     const scope = options.scope ?? GLOBAL_SCOPE
     const normal = normaliseKeys(keys)
+    // Dispatch knows no focus, so a key held by two live scopes would run in one and be dead in the other: any
+    // live scope clashes (UX6-4)
     const clash = this.entries.find(
       (e) =>
-        (e.scope === scope || e.scope === GLOBAL_SCOPE || scope === GLOBAL_SCOPE) &&
-        (e.keys === normal || e.keys.startsWith(`${normal} `) || normal.startsWith(`${e.keys} `)),
+        e.keys === normal || e.keys.startsWith(`${normal} `) || normal.startsWith(`${e.keys} `),
     )
     if (clash) throw new ShortcutConflictError(normal, scope, clash)
-    const entry: Registered = { keys: normal, scope, description: options.description, handler }
+    const entry: Registered = {
+      keys: normal,
+      scope,
+      description: options.description,
+      handler,
+      repeat: options.repeat ?? false,
+    }
     this.entries.push(entry)
     this.changed()
     return () => {
@@ -216,10 +245,18 @@ export class ShortcutRegistry {
     if (event.defaultPrevented || event.isComposing) return
     const step = eventStep(event)
     if (!step) return
-    if (step !== 'escape') {
-      if (isTextTarget(event.target)) return
-      // A modal dialog owns the keyboard: its own controls and Escape only
-      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return
+    // A modal dialog owns the keyboard, Escape included: it closes the dialog (UX6-5)
+    if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return
+    if (step !== 'escape' && isTextTarget(event.target)) return
+    // Enter on a button, a link or a menu item presses it, as the browser does
+    if (
+      step === 'enter' &&
+      event.target instanceof Element &&
+      event.target.closest(
+        'a[href], button, summary, [role="button"], [role="link"], [role="menuitem"], [role="tab"]',
+      )
+    ) {
+      return
     }
     const tried = this.pending ? [`${this.pending} ${step}`, step] : [step]
     this.clearPending()
@@ -227,6 +264,7 @@ export class ShortcutRegistry {
       const exact = this.entries.find((e) => e.keys === candidate)
       if (exact) {
         event.preventDefault()
+        if (event.repeat && !exact.repeat) return
         exact.handler(event)
         return
       }
@@ -274,12 +312,16 @@ export function useShortcut(
   useEffect(() => {
     handlerRef.current = handler
   })
-  const { scope, description, enabled = true } = options
+  const { scope, description, enabled = true, repeat } = options
   useEffect(() => {
     if (!enabled) return
     if (!registry.attached && typeof document !== 'undefined') registry.attach(document)
-    return registry.register(keys, (event) => handlerRef.current(event), { scope, description })
-  }, [registry, keys, scope, description, enabled])
+    return registry.register(keys, (event) => handlerRef.current(event), {
+      scope,
+      description,
+      ...(repeat !== undefined ? { repeat } : {}),
+    })
+  }, [registry, keys, scope, description, enabled, repeat])
 }
 
 /** Every registered shortcut, kept current. */

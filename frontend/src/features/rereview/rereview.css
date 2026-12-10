@@ -1,0 +1,411 @@
+/*
+ * Re-reviews on the PR page (UX §1.4, §3, §4): the freshness bar, the "Since review" and Agent tabs, and the
+ * previous run's look. Tokens only, spacing on the scale.
+ */
+
+/*
+ * The page takes the workspace's place in the shell, and the workspace's own box steps aside (`display: contents`),
+ * so the bar sits in the same column right under the PR header line. The workspace has no slot there yet.
+ */
+.rr-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--sk-row-header));
+  min-height: 0;
+  margin: calc(-1 * var(--sk-space-4));
+}
+
+.rr-page > .pr-workspace {
+  display: contents;
+}
+
+.rr-page > .pr-workspace > * {
+  order: 2;
+}
+
+.rr-page > .pr-workspace > .pr-header {
+  order: 0;
+}
+
+.rr-page > .rr-bar-slot {
+  order: 1;
+}
+
+/* ---- The freshness bar */
+
+.rr-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row-toolbar);
+  padding: var(--sk-space-1) var(--sk-space-4);
+  border-bottom: var(--sk-border-width) solid var(--sk-border);
+  border-left: 3px solid var(--sk-tone);
+  background: var(--sk-tone-subtle);
+  font-size: var(--sk-text-ui);
+}
+
+.rr-bar-icon {
+  flex: none;
+  color: var(--sk-tone);
+}
+
+.rr-bar-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sk-space-2);
+  min-width: 0;
+  margin: 0;
+  line-height: var(--sk-leading);
+}
+
+.rr-bar-headline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  font-weight: var(--sk-weight-semibold, 600);
+}
+
+.rr-bar-detail {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-bar-quote {
+  color: var(--sk-fg);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  overflow-wrap: anywhere;
+}
+
+.rr-bar-progress {
+  margin-left: var(--sk-space-1);
+  font-weight: 400;
+}
+
+.rr-bar-error {
+  color: var(--sk-danger);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-bar-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+.rr-bar-link,
+.rr-agent-link {
+  font-size: var(--sk-text-meta);
+}
+
+.rr-notice {
+  margin: 0;
+  padding: var(--sk-space-1) var(--sk-space-4);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+/* ---- A review from an older head, and the previous run while a new one runs (UX §1.4) */
+
+.rr-page[data-behind] .findings-pane .pane-title::after,
+.rr-page[data-behind] .diff-zone-finding .diff-zone-head::after {
+  margin-left: var(--sk-space-2);
+  color: var(--sk-attention);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-meta);
+  font-weight: 400;
+  content: var(--rr-at);
+}
+
+.rr-page[data-rerun] .findings-pane .pane-title::after {
+  color: var(--sk-accent);
+}
+
+.rr-page[data-rerun] .findings-pane .findings-list,
+.rr-page[data-rerun] .findings-pane .pane-section,
+.rr-page[data-rerun] .pr-badges .sk-badge-plain {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+
+.rr-page[data-rerun] .findings-pane .findings-list:hover,
+.rr-page[data-rerun] .findings-pane .findings-list:focus-within {
+  opacity: 1;
+}
+
+/* ---- "Since review" */
+
+.rr-since {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  padding: var(--sk-space-3);
+  overflow: auto;
+}
+
+.rr-since-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--sk-space-4);
+}
+
+.rr-col {
+  min-width: 0;
+}
+
+.rr-col-title {
+  margin: 0 0 var(--sk-space-2);
+  font-size: var(--sk-text-ui);
+  font-weight: 600;
+}
+
+.rr-sub-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: var(--sk-space-3) 0 var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: 600;
+}
+
+.rr-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  margin-bottom: var(--sk-space-2);
+}
+
+.rr-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-note {
+  margin: 0;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-pad {
+  padding: var(--sk-space-3);
+}
+
+.rr-error {
+  margin: 0;
+  color: var(--sk-danger);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-findings,
+.rr-commits,
+.rr-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rr-finding,
+.rr-file {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row-tree);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.rr-row-button {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-width: 0;
+  padding: var(--sk-space-0) 0;
+  border: 0;
+  background: none;
+  color: var(--sk-fg);
+  font: inherit;
+  font-size: var(--sk-text-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rr-row-button:hover:not(:disabled) {
+  color: var(--sk-accent);
+}
+
+.rr-row-button:disabled {
+  color: var(--sk-fg-muted);
+  cursor: default;
+}
+
+.rr-row-button:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.rr-sev {
+  display: inline-flex;
+  flex: none;
+  color: var(--sk-tone);
+}
+
+.rr-finding-id {
+  flex: none;
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.rr-finding-title,
+.rr-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rr-file-path {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.rr-finding-status {
+  flex: none;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-finding-status[data-status='FIXED'] {
+  color: var(--sk-success);
+}
+
+.rr-finding-status[data-status='REGRESSED'] {
+  color: var(--sk-danger);
+}
+
+.rr-anchor {
+  flex: none;
+}
+
+.rr-commit {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--sk-space-2);
+  padding: var(--sk-space-1) 0;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.rr-commit-subject {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rr-commit-meta {
+  grid-column: 2;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.rr-change {
+  flex: none;
+  width: 16px;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  font-weight: 600;
+  text-align: center;
+}
+
+.rr-change-added {
+  color: var(--sk-success);
+}
+
+.rr-change-modified,
+.rr-change-renamed,
+.rr-change-copied {
+  color: var(--sk-attention);
+}
+
+.rr-change-deleted {
+  color: var(--sk-danger);
+}
+
+.rr-counts {
+  flex: none;
+  font-size: var(--sk-text-meta);
+}
+
+.rr-add {
+  color: var(--sk-success);
+}
+
+.rr-del {
+  color: var(--sk-danger);
+}
+
+.rr-range {
+  gap: var(--sk-space-1);
+}
+
+/* The history list is the queue's popover list: in a pane it wraps */
+.rr-since-history {
+  padding-top: var(--sk-space-3);
+  border-top: var(--sk-border-width) solid var(--sk-border);
+}
+
+.rr-since-history .sk-history-line {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+/* ---- Agent */
+
+.rr-agent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.rr-agent-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row-toolbar);
+  padding: 0 var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.rr-agent-title {
+  font-weight: 600;
+}
+
+.rr-spacer {
+  flex: 1;
+}
+
+.rr-context {
+  flex: none;
+  margin: var(--sk-space-2) var(--sk-space-3) 0;
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-left: 3px solid var(--sk-border);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rr-trace {
+  flex: 1;
+  min-height: 0;
+}

@@ -1,3 +1,5 @@
+import type { UseQueryResult } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { BUSY_TEXT, CodeError } from '../api'
 import { fileName } from '../location'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
@@ -108,6 +110,32 @@ export function CodeErrorNotice({
     <p className="code-error" role="alert">
       {error.message}
     </p>
+  )
+}
+
+/**
+ * An answer from the index, drawn from its data whenever there is some: a failed ask again (a busy index on a
+ * window focus, say) puts its notice over the answer and never takes the answer off the screen (wave UXa review,
+ * F23-4, as NX-1 did for the file). With no data yet, the notice or "Loading".
+ */
+export function Answer<T>({
+  query,
+  what,
+  children,
+}: {
+  query: Pick<UseQueryResult<T, Error>, 'data' | 'error' | 'refetch'>
+  what: string
+  children: (data: T) => ReactNode
+}) {
+  const notice = query.error ? (
+    <CodeErrorNotice error={query.error} what={what} retry={() => void query.refetch()} />
+  ) : null
+  if (query.data === undefined) return notice ?? <p className="code-loading">Loading {what}...</p>
+  return (
+    <>
+      {notice}
+      {children(query.data)}
+    </>
   )
 }
 

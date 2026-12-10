@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CODE_MOCK_FULL_SHA,
   CODE_MOCK_SHA,
@@ -353,6 +353,34 @@ describe('explainDefinition', () => {
     expect(await explainDefinition(position(SERVICE_PATH, 16, 'load'))).toEqual({
       message: 'Could not look up the definition: the request failed.',
     })
+  })
+
+  it('hands a slow answer to the jump it starts, counting from the answer (F23-3)', async () => {
+    let clock = 1_000_000
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    let asks = 0
+    server.use(
+      // Counted, then answered by the code mocks
+      http.get('/api/code/:sha/definition', () => {
+        asks++
+        // The answer takes 2.2 s, more than the hand-off
+        clock += 2_200
+        return undefined
+      }),
+    )
+    try {
+      const { model, position: caret } = at(SERVICE_PATH, 16, 'load')
+      const answer = await explainDefinition(position(SERVICE_PATH, 16, 'load'))
+      expect(answer).toMatchObject({ symbol: { id: SYMBOLS.daoLoad } })
+      const explained = asks
+      // Monaco's jump follows at once: it takes the answer, it does not ask again
+      clock += 50
+      const locations = await createDefinitionProvider(deps).provideDefinition(model, caret)
+      expect(locations).toHaveLength(1)
+      expect(asks).toBe(explained)
+    } finally {
+      now.mockRestore()
+    }
   })
 })
 

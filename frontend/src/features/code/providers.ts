@@ -131,7 +131,11 @@ export const NO_SYMBOL_TEXT =
 /** How long F12's answer waits for the Monaco jump it starts. */
 const HANDOFF_MS = 2000
 
-let primed: { key: string; asked: number; answer: Promise<Definition> } | undefined
+/**
+ * F12's answer for the jump it starts. `answered` is stamped when the answer arrives, not when it was asked: an
+ * answer slower than the hand-off was otherwise asked for again, and that ask could be busy (wave UXa review, F23-3).
+ */
+let primed: { key: string; answered?: number; answer: Promise<Definition> } | undefined
 
 const positionKey = (at: CodePosition) => `${at.sha}\n${at.path}\n${at.line}\n${at.column}`
 
@@ -143,7 +147,10 @@ const positionKey = (at: CodePosition) => `${at.sha}\n${at.path}\n${at.line}\n${
 function takePrimed(at: CodePosition, now: number): Promise<Definition> | undefined {
   const entry = primed
   primed = undefined
-  return entry && entry.key === positionKey(at) && now - entry.asked < HANDOFF_MS
+  // Still on its way, or arrived within the hand-off
+  return entry &&
+    entry.key === positionKey(at) &&
+    (entry.answered === undefined || now - entry.answered < HANDOFF_MS)
     ? entry.answer
     : undefined
 }
@@ -160,8 +167,10 @@ export async function explainDefinition(at: CodePosition): Promise<DefinitionAns
   let definition
   try {
     const answer = fetchDefinition(at)
-    primed = { key: positionKey(at), asked: Date.now(), answer }
+    const entry: NonNullable<typeof primed> = { key: positionKey(at), answer }
+    primed = entry
     definition = await answer
+    entry.answered = Date.now()
   } catch (error) {
     // No jump follows a failure: nothing may take the failed answer
     primed = undefined

@@ -1,0 +1,432 @@
+// Re-reviews on the PR page (UX-9), mounted through the PR route with the app's mocks: the freshness bar and its
+// action in each state, "Since review", the Agent tab live and after, the previous run while a new one runs, and
+// untrusted text kept inert. Monaco cannot run in happy-dom: the focused diff and the editor are stand-ins
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  type AnyRoute,
+} from '@tanstack/react-router'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { components } from '../../api/schema'
+import { handlers } from '../../mocks/handlers'
+import { FINISHED_REVIEW, RUNNING_REVIEW } from '../../mocks/jobs'
+import {
+  HOSTILE_SUBJECT,
+  HOSTILE_TITLE,
+  resetRereviewMocks,
+  STOPPED_JOB,
+  STOPPED_PR,
+  LINT_PR,
+} from '../../mocks/rereview'
+import { ShortcutRegistry, ShortcutRegistryContext } from '../../ui'
+import type { CodeEditorProps } from '../code/components/CodeEditor'
+import { FakeIntersectionObserver } from '../diff/testing'
+import { expectInert, HOSTILE } from '../jobs/test-utils'
+
+type NewJob = components['schemas']['NewJob']
+type JobEvent = components['schemas']['JobEvent']
+
+vi.mock('../diff/components/FocusedDiff', () => ({
+  default: () => <div data-testid="focused-diff" />,
+}))
+vi.mock('../code/components/CodeEditor', () => ({
+  default: (props: CodeEditorProps) => <div data-testid="code-editor" data-path={props.path} />,
+}))
+
+const { Route: PrRoute } = await import('../../routes/prs.$number')
+
+const STALE = 18301
+const REBASED = 18302
+const UNKNOWN = 18303
+const CURRENT = 18287
+const RUNNING = 18288
+const NONE = 18304
+
+const server = setupServer(...handlers)
+let posted: NewJob[] = []
+let requests: string[] = []
+
+/** A stand-in for the browser's EventSource: the test sends what the server would. */
+class FakeEventSource {
+  static instances: FakeEventSource[] = []
+  readonly listeners = new Map<string, ((e: MessageEvent) => void)[]>()
+  onerror: (() => void) | null = null
+  closed = false
+  readonly url: string
+  constructor(url: string) {
+    this.url = url
+    FakeEventSource.instances.push(this)
+  }
+  addEventListener(type: string, listener: (e: MessageEvent) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+  }
+  close() {
+    this.closed = true
+  }
+  emit(type: string, data: unknown) {
+    act(() => {
+      for (const l of this.listeners.get(type) ?? []) {
+        l(new MessageEvent(type, { data: JSON.stringify(data) }))
+      }
+    })
+  }
+}
+
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+beforeEach(() => {
+  posted = []
+  requests = []
+  resetRereviewMocks()
+  window.localStorage.clear()
+  FakeEventSource.instances = []
+  vi.stubGlobal('EventSource', FakeEventSource)
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
+  FakeIntersectionObserver.revealOnObserve = true
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+  server.events.on('request:start', ({ request }) => {
+    requests.push(`${request.method} ${new URL(request.url).pathname}`)
+  })
+})
+afterEach(() => {
+  server.resetHandlers()
+  server.events.removeAllListeners()
+  FakeIntersectionObserver.reset()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+afterAll(() => server.close())
+
+/** Records the jobs the page posts, and answers as the app does: queued, with an id. */
+function recordJobs(status: 'QUEUED' | 'RUNNING' = 'QUEUED') {
+  server.use(
+    http.post('/api/jobs', async ({ request }) => {
+      const body = (await request.json()) as NewJob
+      posted.push(body)
+      return HttpResponse.json(
+        {
+          id: '01JEX0NEWJ0B0000000000000N',
+          type: body.type,
+          pr: body.pr,
+          status,
+          createdAt: '2026-12-10T10:00:00Z',
+          attempt: 0,
+        },
+        { status: 202 },
+      )
+    }),
+  )
+}
+
+function mount(at: string) {
+  const root = createRootRoute({ component: () => <Outlet /> })
+  const pr = PrRoute.update({
+    id: '/prs/$number',
+    path: '/prs/$number',
+    getParentRoute: () => root,
+  } as never) as unknown as AnyRoute
+  const stub = (path: string) =>
+    createRoute({ getParentRoute: () => root, path, component: () => <p>{`page ${path}`}</p> })
+  const history = createMemoryHistory({ initialEntries: [at] })
+  const router = createRouter({
+    routeTree: root.addChildren([pr, stub('/code/$sha/$'), stub('/jobs/$id')]),
+    history,
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  render(
+    <ShortcutRegistryContext.Provider value={new ShortcutRegistry()}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ShortcutRegistryContext.Provider>,
+  )
+  return { router, client }
+}
+
+const bar = () => screen.findByRole('region', { name: 'Review freshness' })
+const search = (router: ReturnType<typeof mount>['router']) =>
+  router.state.location.search as Record<string, unknown>
+const page = () => document.querySelector<HTMLElement>('.rr-page')!
+
+async function header() {
+  return within(await screen.findByRole('banner'))
+}
+
+describe('the freshness bar (R1, R2)', () => {
+  it('stale: counts the new commits since the reviewed head, and Re-review opens the dialog', async () => {
+    recordJobs()
+    mount(`/prs/${STALE}`)
+    const region = await bar()
+    await within(region).findByText(/3 new commits/)
+    expect(region).toHaveTextContent('3 new commits since the review at c1d0a6f')
+    fireEvent.click(within(region).getByRole('button', { name: 'Re-review' }))
+    const dialog = await screen.findByRole('dialog', { name: `Re-review #${STALE}` })
+    expect(dialog).toBeInTheDocument()
+  })
+
+  it('stale: the findings pane and the zones say which head they are from', async () => {
+    mount(`/prs/${STALE}`)
+    await bar()
+    await waitFor(() => expect(page()).toHaveAttribute('data-behind'))
+    expect(page().style.getPropertyValue('--rr-at')).toBe('"at c1d0a6f"')
+    expect(page()).not.toHaveAttribute('data-rerun')
+  })
+
+  it('rebased: carries the review forward from the PR page, with no AI', async () => {
+    recordJobs()
+    const { router } = mount(`/prs/${REBASED}`)
+    const region = await bar()
+    expect(region).toHaveTextContent('Rebased onto master, same changes')
+    fireEvent.click(within(region).getByRole('button', { name: 'Carry forward' }))
+    const dialog = await screen.findByRole('dialog', { name: `Carry forward #${REBASED}` })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Carry forward' }))
+    await waitFor(() => expect(posted).toEqual([{ type: 'CARRY_FORWARD', pr: REBASED }]))
+    // The Agent tab follows the job it queued
+    await waitFor(() => expect(search(router).tab).toBe('agent'))
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Agent' })).toHaveAttribute('aria-selected', 'true'),
+    )
+  })
+
+  it('unknown with no check yet: Sync queues a sync in one click', async () => {
+    recordJobs()
+    mount(`/prs/${UNKNOWN}`)
+    const region = await bar()
+    expect(region).toHaveTextContent("Can't tell what changed: sync again")
+    fireEvent.click(within(region).getByRole('button', { name: 'Sync' }))
+    await waitFor(() => expect(posted).toEqual([{ type: 'SYNC', pr: UNKNOWN }]))
+    expect(await screen.findByRole('status')).toHaveTextContent('Sync queued')
+  })
+
+  it('current: no bar, and the header offers a plain Re-review', async () => {
+    mount(`/prs/${CURRENT}`)
+    const h = await header()
+    expect(await h.findByRole('button', { name: 'Re-review' })).not.toHaveClass('sk-button-primary')
+    expect(screen.queryByRole('region', { name: 'Review freshness' })).toBeNull()
+  })
+
+  it('not reviewed: says so and offers the first review', async () => {
+    mount(`/prs/${NONE}`)
+    const region = await bar()
+    expect(region).toHaveTextContent('Not reviewed yet')
+    fireEvent.click(within(region).getByRole('button', { name: 'Review' }))
+    expect(await screen.findByRole('dialog', { name: `Review #${NONE}` })).toBeInTheDocument()
+  })
+
+  it('stopped: names why and resumes it, the Agent tab following the resumed run', async () => {
+    const { router } = mount(`/prs/${STOPPED_PR}`)
+    const region = await bar()
+    await within(region).findByText(/budget exceeded/)
+    expect(region).toHaveTextContent('BUDGET_EXCEEDED: the review reached its budget of $20.00')
+    fireEvent.click(within(region).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(requests).toContain(`POST /api/jobs/${STOPPED_JOB}/resume`))
+    await waitFor(() => expect(search(router).tab).toBe('agent'))
+    expect(await within(await bar()).findByText('Review running')).toBeInTheDocument()
+  })
+
+  it('stopped: Dismiss ends it for good', async () => {
+    mount(`/prs/${STOPPED_PR}`)
+    const region = await bar()
+    fireEvent.click(within(region).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(requests).toContain(`POST /api/jobs/${STOPPED_JOB}/dismiss`))
+    // The PR is read again: no stopped review now, so a re-review comes next
+    await waitFor(async () => expect(await bar()).toHaveTextContent(/new commit since the review/))
+  })
+
+  it('a rebased review whose file fails the linter says so, and offers the re-review that fixes it', async () => {
+    mount(`/prs/${LINT_PR}`)
+    const region = await bar()
+    expect(region).toHaveTextContent('but the review file fails the linter')
+    expect(within(region).queryByRole('button', { name: 'Carry forward' })).toBeNull()
+    expect(within(region).getByRole('button', { name: 'Re-review' })).toBeInTheDocument()
+  })
+
+  it('r opens the re-review dialog', async () => {
+    mount(`/prs/${STALE}`)
+    await bar()
+    act(() => {
+      fireEvent.keyDown(document.body, { key: 'r' })
+    })
+    expect(await screen.findByRole('dialog', { name: `Re-review #${STALE}` })).toBeInTheDocument()
+  })
+})
+
+describe('since the last review (R3)', () => {
+  it('shows the previous review, what changed and each finding’s anchor state', async () => {
+    const { router } = mount(`/prs/${STALE}?tab=since`)
+    const previous = await screen.findByRole('region', { name: 'Previous review' })
+    const rows = await within(previous).findAllByRole('listitem')
+    expect(rows.map((r) => r.getAttribute('data-anchor'))).toEqual([
+      'CODE_CHANGED',
+      'MOVED',
+      'UNCHANGED',
+      'LOST',
+      'NO_ANCHOR',
+    ])
+    expect(within(rows[0]).getByText('code changed')).toBeInTheDocument()
+    expect(within(rows[4]).getByText('fixed')).toBeInTheDocument()
+    // The agent's findings carry the mark: the key joins the PR's findings
+    expect(within(rows[0]).getByRole('img', { name: /agent/i })).toBeInTheDocument()
+
+    const changed = screen.getByRole('region', { name: 'What changed' })
+    expect(within(changed).getByText('Changes differ')).toBeInTheDocument()
+    const commits = within(changed).getByRole('list', { name: 'Commits since the review' })
+    expect(within(commits).getAllByRole('listitem')).toHaveLength(3)
+    const files = within(changed).getByRole('list', { name: 'Files changed since the review' })
+    expect(within(files).getAllByRole('listitem')).toHaveLength(4)
+
+    // A file links into the diff, a finding into the Findings tab
+    fireEvent.click(within(files).getByRole('button', { name: 'polymon/db/OrgScope.java' }))
+    await waitFor(() => expect(search(router).file).toBe('polymon/db/OrgScope.java'))
+    fireEvent.click(within(rows[1]).getByRole('button'))
+    await waitFor(() => expect(search(router).finding).toBe('01JDABCDEF1234567890ABCDEFG'))
+    expect(search(router).tab).toBeUndefined()
+  })
+
+  it('keeps commit subjects, authors and finding titles as text', async () => {
+    mount(`/prs/${STALE}?tab=since`)
+    const changed = await screen.findByRole('region', { name: 'What changed' })
+    await within(changed).findByText(/fix: scope by org/)
+    // The bidi override is shown, never applied
+    expect(changed.textContent).toContain('⟨U+202E⟩')
+    expect(changed.textContent).toContain('<b>mallory</b>')
+    expect(HOSTILE_SUBJECT).toContain('<img')
+    expect(screen.getByRole('region', { name: 'Previous review' }).textContent).toContain(
+      HOSTILE_TITLE,
+    )
+    expectInert()
+    expect((window as unknown as { __rrXss?: boolean }).__rrXss).toBeUndefined()
+  })
+
+  it('a 404 from /since says there is no previous review, and the history still shows', async () => {
+    server.use(
+      http.get('/api/prs/:n/since', () =>
+        HttpResponse.json({ title: 'Not Found', status: 404 }, { status: 404 }),
+      ),
+    )
+    mount(`/prs/${REBASED}?tab=since`)
+    expect(await screen.findByText('No previous review')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Review history' })).toBeInTheDocument()
+  })
+
+  it('lists the review history with each run’s context as text', async () => {
+    mount(`/prs/${STALE}?tab=since`)
+    const history = await screen.findByRole('region', { name: 'Review history' })
+    expect(
+      await within(history).findByText('Check the org scoping in the DAO first.'),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('the Agent tab (P4)', () => {
+  it('follows the running review over its stream', async () => {
+    mount(`/prs/${RUNNING}?tab=agent`)
+    const trace = await screen.findByRole('region', { name: 'Agent trace' })
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))
+    const source = FakeEventSource.instances.find((s) => s.url.includes(RUNNING_REVIEW))!
+    const step: JobEvent = {
+      job: RUNNING_REVIEW,
+      sequence: 500,
+      at: '2026-12-10T10:00:00Z',
+      type: 'tool-use',
+      summary: 'Read',
+      detail: { turn: 9, kind: 'TOOL', toolUseId: 'tu_live', tool: 'Read', target: HOSTILE },
+    }
+    source.emit('job-event', step)
+    await within(trace).findByText(HOSTILE)
+    expectInert()
+    expect(screen.getByText('Running: Review')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Job page' }),
+    ).toHaveAttribute('href', `/jobs/${RUNNING_REVIEW}`)
+  })
+
+  it('falls back to the last review when none runs', async () => {
+    mount(`/prs/${CURRENT}?tab=agent`)
+    expect(await screen.findByText('Last run: Review')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('tabpanel')).getByRole('link', { name: 'Job page' }),
+    ).toHaveAttribute('href', `/jobs/${FINISHED_REVIEW}`)
+    // A finished run opens no stream
+    expect(FakeEventSource.instances).toHaveLength(0)
+  })
+
+  it('says there is no run yet on a PR never reviewed', async () => {
+    mount(`/prs/${NONE}?tab=agent`)
+    expect(await screen.findByText('No agent run yet')).toBeInTheDocument()
+  })
+})
+
+describe('a re-run (UX §1.4)', () => {
+  it('keeps the previous findings, dimmed, until the job ends, then reads them again', async () => {
+    recordJobs('RUNNING')
+    const job = '01JEX0NEWJ0B0000000000000N'
+    let status: 'RUNNING' | 'SUCCEEDED' = 'RUNNING'
+    server.use(
+      http.get(`/api/jobs/${job}`, () =>
+        HttpResponse.json({
+          id: job,
+          type: 'REVIEW',
+          pr: STALE,
+          status,
+          createdAt: '2026-12-10T10:00:00Z',
+          startedAt: '2026-12-10T10:00:01Z',
+          attempt: 1,
+          stages: [],
+          params: { context: 'Did the org scoping land everywhere?' },
+          recentEvents: [],
+        }),
+      ),
+    )
+    mount(`/prs/${STALE}`)
+    const region = await bar()
+    fireEvent.click(within(region).getByRole('button', { name: 'Re-review' }))
+    const dialog = await screen.findByRole('dialog', { name: `Re-review #${STALE}` })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Context for this review' }), {
+      target: { value: 'Did the org scoping land everywhere?' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start re-review' }))
+    await waitFor(() =>
+      expect(posted).toEqual([
+        {
+          type: 'REVIEW',
+          pr: STALE,
+          params: {
+            model: 'opus',
+            effort: 'high',
+            context: 'Did the org scoping land everywhere?',
+          },
+        },
+      ]),
+    )
+
+    // Running: the previous run stays, dimmed and labelled
+    await waitFor(() => expect(page()).toHaveAttribute('data-rerun'))
+    expect(page().style.getPropertyValue('--rr-at')).toBe('"previous run, at c1d0a6f"')
+    expect(await bar()).toHaveTextContent("The findings and verdict below are the previous run's")
+    expect(await screen.findByText('Did the org scoping land everywhere?')).toBeInTheDocument()
+
+    // The job ends: the stream says so, the page reads the findings again and drops the previous-run look
+    const findingsBefore = requests.filter((r) => r === `GET /api/prs/${STALE}/findings`).length
+    status = 'SUCCEEDED'
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes(job))).toBe(true),
+    )
+    FakeEventSource.instances.find((s) => s.url.includes(job))!.emit('end', {})
+    await waitFor(() => expect(page()).not.toHaveAttribute('data-rerun'))
+    await waitFor(() =>
+      expect(requests.filter((r) => r === `GET /api/prs/${STALE}/findings`).length).toBeGreaterThan(
+        findingsBefore,
+      ),
+    )
+  })
+})

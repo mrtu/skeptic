@@ -97,6 +97,23 @@ describe('the theme choice', () => {
     expect(seen).toEqual(['dark', 'light'])
   })
 
+  it('follows a choice made in another tab (UX6-9)', () => {
+    fakeMedia(false)
+    initTheme()
+    setThemeChoice('light')
+    // Another tab wrote the choice: this tab hears a storage event, never its own write
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark', oldValue: 'light' }),
+    )
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.themeChoice).toBe('dark')
+    // Other keys leave it alone
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'skeptic.layout', newValue: 'x' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+  })
+
   it('cycles System, Light, Dark', () => {
     expect(nextThemeChoice('system')).toBe('light')
     expect(nextThemeChoice('light')).toBe('dark')

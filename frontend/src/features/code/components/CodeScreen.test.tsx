@@ -416,6 +416,18 @@ describe('CodeScreen', () => {
         )
       }),
     )
+    server.use(
+      http.get('/api/jobs/:id', ({ params }) =>
+        HttpResponse.json({
+          id: params.id,
+          type: 'INDEX',
+          status: state === 'READY' ? 'SUCCEEDED' : 'RUNNING',
+          attempt: 1,
+          createdAt: '2026-12-10T09:00:00Z',
+          stages: [],
+        }),
+      ),
+    )
     renderScreen({ indexPollMs: 20 })
     await screen.findByTestId('editor')
     expect(screen.getAllByRole('status')[0].textContent).toMatch(
@@ -427,6 +439,55 @@ describe('CodeScreen', () => {
     expect(await screen.findByText(/is being indexed/)).toBeTruthy()
     state = 'READY'
     await waitFor(() => expect(screen.queryByText(/is being indexed/)).toBeNull())
+  })
+
+  it('stops asking for the file once the job "Index again" queued ends, failed again or not (F23-2)', async () => {
+    let files = 0
+    let jobStatus = 'RUNNING'
+    server.use(
+      // The index fails again for the same cause: the file stays FAILED throughout
+      http.get('/api/code/:sha/file', ({ params }) => {
+        files++
+        return fileAnswer(params.sha, { state: 'FAILED' })
+      }),
+      http.post('/api/session', () => HttpResponse.json({ token: 'tok' })),
+      http.post('/api/jobs', () =>
+        HttpResponse.json(
+          {
+            id: '01JDIDX0000000000000000010',
+            type: 'INDEX',
+            head: CODE_MOCK_SHA,
+            status: 'QUEUED',
+            attempt: 1,
+            createdAt: '2026-12-10T09:00:00Z',
+          },
+          { status: 202 },
+        ),
+      ),
+      http.get('/api/jobs/:id', ({ params }) =>
+        HttpResponse.json({
+          id: params.id,
+          type: 'INDEX',
+          status: jobStatus,
+          attempt: 1,
+          createdAt: '2026-12-10T09:00:00Z',
+          stages: [],
+        }),
+      ),
+    )
+    renderScreen({ indexPollMs: 20 })
+    await screen.findByTestId('editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
+    await screen.findByText(/Indexing queued/)
+    // While the job runs, the file is followed
+    const before = files
+    await waitFor(() => expect(files).toBeGreaterThan(before + 1))
+    jobStatus = 'FAILED'
+    // One last read once it ended, then none
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    const settled = files
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(files).toBe(settled)
   })
 
   it('offers no Index again for a commit that is not failed', async () => {

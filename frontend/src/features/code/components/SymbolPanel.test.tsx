@@ -422,6 +422,29 @@ describe('SymbolPanel', () => {
     expect(await screen.findByText('ExperimentService.findById(long, long)')).toBeTruthy()
   })
 
+  it('keeps a loaded symbol and its lists when asking again is busy, with the notice over them (F23-4)', async () => {
+    let free = true
+    server.use(
+      http.get('/api/code/:sha/definition', () => (free ? undefined : busy())),
+      http.get('/api/code/:sha/callers', () => (free ? undefined : busy())),
+    )
+    const { client } = renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    expect(await screen.findByText('ExperimentService.findById(long, long)')).toBeTruthy()
+    await waitFor(() =>
+      expect(within(section('Callers')).queryByText(/Loading callers/)).toBeNull(),
+    )
+    const sites = () => section('Callers').querySelectorAll('.code-site-link').length
+    const callersBefore = sites()
+    expect(callersBefore).toBeGreaterThan(0)
+    // A window focus asks again, and the index is busy
+    free = false
+    await client.refetchQueries()
+    await waitFor(() => expect(screen.getAllByText(/^The index is busy/).length).toBeGreaterThan(1))
+    expect(screen.getByText('ExperimentService.findById(long, long)')).toBeTruthy()
+    expect(sites()).toBe(callersBefore)
+    expect(within(section('Callers')).getByText(/^The index is busy/)).toBeTruthy()
+  })
+
   it('says a section is busy rather than empty', async () => {
     server.use(http.get('/api/code/:sha/callers', busy))
     renderPanel(at(SERVICE_PATH, 15, 'findById'))

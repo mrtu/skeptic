@@ -181,7 +181,8 @@ export function VerdictBadge({ kind, text, at, tooltip }: VerdictBadgeProps) {
       appearance="plain"
       tooltip={tooltip ?? `Verdict: ${text}`}
     >
-      {look?.label ?? text}
+      {/* The review file's own words may run long: cut to the badge, whole in the tooltip */}
+      {look ? look.label : <span className="sk-badge-text">{text}</span>}
       {detail}
     </Badge>
   )

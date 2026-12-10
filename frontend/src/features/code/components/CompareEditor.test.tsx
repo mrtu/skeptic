@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CODE_MOCK_SHA, RESOLVER_PATH, codeHandlers } from '../../../mocks/code'
@@ -27,6 +28,23 @@ describe('CompareEditor', () => {
     const diff = await screen.findByTestId('diff')
     expect(diff.dataset.original).toContain('public class ExperimentResolver')
     expect(screen.getByText('c0de000000 on the left, c0de000000 on the right.')).toBeTruthy()
+  })
+
+  it('keeps the diff when reading the base again fails, with the failure over it (F23-4)', async () => {
+    let fail = false
+    server.use(
+      http.get('/api/code/:sha/file', () =>
+        fail ? new HttpResponse(null, { status: 500 }) : undefined,
+      ),
+    )
+    const { client } = renderWithQueries(
+      <CompareEditor base={CODE_MOCK_SHA} sha={CODE_MOCK_SHA} path={RESOLVER_PATH} content="new" />,
+    )
+    await screen.findByTestId('diff')
+    fail = true
+    await client.refetchQueries()
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByTestId('diff').dataset.original).toContain('public class ExperimentResolver')
   })
 
   it('says the path is not at the base without claiming why (UI4-5)', async () => {

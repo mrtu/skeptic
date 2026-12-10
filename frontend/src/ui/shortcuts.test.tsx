@@ -54,9 +54,18 @@ describe('the registry', () => {
     ).toThrow(ShortcutConflictError)
   })
 
-  it('allows the same key in two screens, but never over a global one', () => {
-    registry.register('j', vi.fn(), { scope: 'queue', description: 'Next row' })
-    registry.register('j', vi.fn(), { scope: 'pr', description: 'Next file' })
+  it('rejects a key two live scopes would share, and never takes one over a global one (UX6-4)', () => {
+    const off = registry.register('j', vi.fn(), { scope: 'queue', description: 'Next row' })
+    // Both mounted at once: one of them would never run
+    expect(() =>
+      registry.register('j', vi.fn(), { scope: 'pr', description: 'Next file' }),
+    ).toThrow(ShortcutConflictError)
+    // One screen after the other is fine
+    off()
+    const next = vi.fn()
+    registry.register('j', next, { scope: 'pr', description: 'Next file' })
+    press('j')
+    expect(next).toHaveBeenCalledOnce()
     registry.register('?', vi.fn(), { description: 'Help' })
     expect(() => registry.register('?', vi.fn(), { scope: 'pr', description: 'x' })).toThrow(
       ShortcutConflictError,
@@ -145,12 +154,72 @@ describe('the registry', () => {
     expect(escape).toHaveBeenCalledOnce()
   })
 
-  it('ignores keys while a modal dialog is open', () => {
+  it('ignores keys while a modal dialog is open, Escape included, so it closes the dialog (UX6-5)', () => {
     const typed = vi.fn()
+    const escape = vi.fn()
     registry.register('j', typed, { description: 'Next' })
+    registry.register('escape', escape, { description: 'Close the pane' })
     document.body.innerHTML = '<dialog open><p>x</p></dialog>'
     press('j')
+    expect(press('Escape').defaultPrevented).toBe(false)
     expect(typed).not.toHaveBeenCalled()
+    expect(escape).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a checkbox', '<input type="checkbox" />'],
+    ['a radio', '<input type="radio" />'],
+    ['a button', '<button type="button">x</button>'],
+  ])('takes letters on %s, which types no text (UX6-5)', (_, html) => {
+    const typed = vi.fn()
+    registry.register('v', typed, { description: 'Viewed' })
+    document.body.innerHTML = html
+    press('v', {}, document.body.firstElementChild!)
+    expect(typed).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['a button', '<button type="button">x</button>'],
+    ['a link', '<a href="/x">x</a>'],
+    ['a menu item', '<div role="menuitem" tabindex="0">x</div>'],
+  ])('leaves Enter to %s, which it presses (UX6-5)', (_, html) => {
+    const open = vi.fn()
+    registry.register('enter', open, { scope: 'queue', description: 'Open' })
+    document.body.innerHTML = html
+    expect(press('Enter', {}, document.body.firstElementChild!).defaultPrevented).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+    press('Enter')
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('takes a symbol typed with Option or AltGr as the symbol (UX6-6)', () => {
+    const left = vi.fn()
+    const right = vi.fn()
+    registry.register('[', left, { scope: 'pr', description: 'Files pane' })
+    registry.register(']', right, { scope: 'pr', description: 'Right pane' })
+    // Option+8 on a Portuguese Mac, and AltGr+9 on Windows, which also reports Control
+    press('[', { altKey: true })
+    press(']', { altKey: true, ctrlKey: true })
+    expect(left).toHaveBeenCalledOnce()
+    expect(right).toHaveBeenCalledOnce()
+    // A letter with Option is still another key
+    const typed = vi.fn()
+    registry.register('r', typed, { description: 'Review' })
+    press('r', { altKey: true })
+    expect(typed).not.toHaveBeenCalled()
+  })
+
+  it('does not run again while a key is held, unless asked to', () => {
+    const theme = vi.fn()
+    const next = vi.fn()
+    registry.register('shift+d', theme, { description: 'Theme' })
+    registry.register('n', next, { scope: 'pr', description: 'Next finding', repeat: true })
+    press('D', { shiftKey: true })
+    expect(press('D', { shiftKey: true, repeat: true }).defaultPrevented).toBe(true)
+    press('n')
+    press('n', { repeat: true })
+    expect(theme).toHaveBeenCalledOnce()
+    expect(next).toHaveBeenCalledTimes(2)
   })
 
   it('leaves keys with other modifiers alone', () => {
@@ -191,7 +260,7 @@ describe('useShortcut', () => {
     expect(registry.list()).toEqual([])
   })
 
-  it('a second screen taking the same key in the same scope fails loudly', () => {
+  it('a second screen taking the same key while the first is mounted fails loudly', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(() =>
       render(

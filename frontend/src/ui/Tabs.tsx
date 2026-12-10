@@ -37,6 +37,8 @@ export function Tabs({ label, tabs, selected, onSelect, defaultSelected, classNa
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Command, Control or Option with an arrow belong to the browser and the system (history, words)
+    if (event.metaKey || event.ctrlKey || event.altKey) return
     const index = tabs.findIndex((t) => t.id === active?.id)
     const target = {
       ArrowRight: (index + 1) % tabs.length,

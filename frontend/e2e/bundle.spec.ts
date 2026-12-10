@@ -39,8 +39,12 @@ test('the workspace loads without Monaco, and focusing a file loads it', async (
   const bytes = before.reduce((sum, s) => sum + s.text.length, 0)
   expect(bytes).toBeLessThan(1_500_000)
 
-  // The marker is real: the editor's chunk carries it
-  await page.getByRole('navigation', { name: 'Changed files' }).getByTitle(FOCUS_PATH).click()
+  // The marker is real: the editor's chunk carries it. A click on a changed file in the repository tree (UX-8)
+  // focuses it in the editor
+  await page
+    .getByRole('tree', { name: 'Files' })
+    .locator(`[role="treeitem"][data-path="${FOCUS_PATH}"] > .tree-row`)
+    .click()
   await expect(page.locator('.monaco-diff-editor')).toBeVisible()
   const after = await scripts()
   expect(after.some((s) => s.text.includes(MARKER))).toBe(true)

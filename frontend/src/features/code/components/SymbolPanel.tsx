@@ -13,6 +13,7 @@ import { entryKindLabel, shortSymbol } from '../symbols'
 import type { CodePosition, CodeSymbol, EntryPath, EntryPaths } from '../types'
 import { CallHierarchy } from './CallHierarchy'
 import {
+  Answer,
   CallSiteList,
   CodeErrorNotice,
   CUT_REASON,
@@ -163,17 +164,22 @@ function OverridesList({
   onNavigate: Navigate
 }) {
   const overrides = useOverrides(sha, symbol)
-  if (overrides.isPending) return <p className="code-loading">Loading overrides...</p>
-  if (overrides.isError) {
-    return (
-      <CodeErrorNotice
-        error={overrides.error}
-        what="overrides"
-        retry={() => void overrides.refetch()}
-      />
-    )
-  }
-  const { data } = overrides
+  return (
+    <Answer query={overrides} what="overrides">
+      {(data) => <OverridesView sha={sha} data={data} onNavigate={onNavigate} />}
+    </Answer>
+  )
+}
+
+function OverridesView({
+  sha,
+  data,
+  onNavigate,
+}: {
+  sha: string
+  data: NonNullable<ReturnType<typeof useOverrides>['data']>
+  onNavigate: Navigate
+}) {
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   return (
     <>
@@ -334,17 +340,22 @@ function EntryPathList({
 
 function ReferenceList({ target, onNavigate }: { target: CodePosition; onNavigate: Navigate }) {
   const references = useReferences(target)
-  if (references.isPending) return <p className="code-loading">Loading references...</p>
-  if (references.isError) {
-    return (
-      <CodeErrorNotice
-        error={references.error}
-        what="references"
-        retry={() => void references.refetch()}
-      />
-    )
-  }
-  const { data } = references
+  return (
+    <Answer query={references} what="references">
+      {(data) => <ReferencesView target={target} data={data} onNavigate={onNavigate} />}
+    </Answer>
+  )
+}
+
+function ReferencesView({
+  target,
+  data,
+  onNavigate,
+}: {
+  target: CodePosition
+  data: NonNullable<ReturnType<typeof useReferences>['data']>
+  onNavigate: Navigate
+}) {
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   // A position on no name (a local, a keyword) names no symbol: that is not "no references" (FIX-20)
   if (!data.symbol) return <p className="code-empty">{NO_SYMBOL_TEXT}</p>
@@ -431,32 +442,38 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
     </Section>
   )
 
+  // A failed ask again sits over the answer already shown, never in its place (F23-4)
+  const definitionNotice = definition.isError ? (
+    <CodeErrorNotice
+      error={definition.error}
+      what="symbol here"
+      retry={() => void definition.refetch()}
+    />
+  ) : null
   let body: ReactNode
   if (!target) {
     body = <p className="code-empty">Click a name in the code to see its symbol here.</p>
-  } else if (definition.isPending) {
-    body = <p className="code-loading">Looking up the symbol...</p>
-  } else if (definition.isError) {
-    body = (
-      <CodeErrorNotice
-        error={definition.error}
-        what="symbol here"
-        retry={() => void definition.refetch()}
-      />
-    )
+  } else if (definition.data === undefined) {
+    body = definitionNotice ?? <p className="code-loading">Looking up the symbol...</p>
   } else if (notReady(definition.data.index)) {
-    body = <IndexNotice index={definition.data.index} />
+    body = (
+      <>
+        {definitionNotice}
+        <IndexNotice index={definition.data.index} />
+      </>
+    )
   } else if (!symbol) {
     body = (
       <>
+        {definitionNotice}
         <IndexNotice index={definition.data.index} />
         <p className="code-empty">{NO_SYMBOL_TEXT}</p>
       </>
     )
   } else {
-    const pending = (what: string) => <p className="code-loading">Loading {what}...</p>
     body = (
       <>
+        {definitionNotice}
         <IndexNotice index={definition.data.index} />
         {section(
           'symbol',
@@ -466,42 +483,20 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
         {section(
           'callers',
           'Callers',
-          callers.isPending ? (
-            pending('callers')
-          ) : callers.isError ? (
-            <CodeErrorNotice
-              error={callers.error}
-              what="callers"
-              retry={() => void callers.refetch()}
-            />
-          ) : (
-            <CallSiteList
-              sha={sha}
-              result={callers.data}
-              direction="callers"
-              onNavigate={onNavigate}
-            />
-          ),
+          <Answer query={callers} what="callers">
+            {(data) => (
+              <CallSiteList sha={sha} result={data} direction="callers" onNavigate={onNavigate} />
+            )}
+          </Answer>,
         )}
         {section(
           'callees',
           'Callees',
-          callees.isPending ? (
-            pending('callees')
-          ) : callees.isError ? (
-            <CodeErrorNotice
-              error={callees.error}
-              what="callees"
-              retry={() => void callees.refetch()}
-            />
-          ) : (
-            <CallSiteList
-              sha={sha}
-              result={callees.data}
-              direction="callees"
-              onNavigate={onNavigate}
-            />
-          ),
+          <Answer query={callees} what="callees">
+            {(data) => (
+              <CallSiteList sha={sha} result={data} direction="callees" onNavigate={onNavigate} />
+            )}
+          </Answer>,
         )}
         {section(
           'overrides',
@@ -511,37 +506,18 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
         {section(
           'tests',
           'Tests',
-          entryPaths.isPending ? (
-            pending('tests')
-          ) : entryPaths.isError ? (
-            <CodeErrorNotice
-              error={entryPaths.error}
-              what="tests"
-              retry={() => void entryPaths.refetch()}
-            />
-          ) : (
-            <EntryPathList sha={sha} result={entryPaths.data} tests onNavigate={onNavigate} />
-          ),
+          <Answer query={entryPaths} what="tests">
+            {(data) => <EntryPathList sha={sha} result={data} tests onNavigate={onNavigate} />}
+          </Answer>,
         )}
         {section(
           'entryPaths',
           'Entry points',
-          entryPaths.isPending ? (
-            pending('entry points')
-          ) : entryPaths.isError ? (
-            <CodeErrorNotice
-              error={entryPaths.error}
-              what="entry points"
-              retry={() => void entryPaths.refetch()}
-            />
-          ) : (
-            <EntryPathList
-              sha={sha}
-              result={entryPaths.data}
-              tests={false}
-              onNavigate={onNavigate}
-            />
-          ),
+          <Answer query={entryPaths} what="entry points">
+            {(data) => (
+              <EntryPathList sha={sha} result={data} tests={false} onNavigate={onNavigate} />
+            )}
+          </Answer>,
         )}
         {section(
           'hierarchy',

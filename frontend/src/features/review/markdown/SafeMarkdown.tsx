@@ -1,14 +1,16 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Components } from 'react-markdown'
+import { remarkDropHtml } from './dropHtml'
 import { revealBidi } from './text'
 
 interface SafeMarkdownProps {
   children: string
   /**
    * Raw HTML in the text: `escape` (the default) shows it as text, as review files write `List<String>` outside
-   * code. `drop` leaves it out, comments and tags alike, and keeps the text between tags: for GitHub comments,
-   * whose bots write HTML comments and pictures GitHub itself would not show as markup. Never rendered as HTML.
+   * code. `drop` leaves tags and complete comments out and keeps the text between them, HTML blocks included, as
+   * text nodes: for GitHub comments, whose bots write HTML comments and pictures GitHub itself would not show as
+   * markup. A comment with no end says "[HTML comment not shown]". Never rendered as HTML.
    */
   html?: 'escape' | 'drop'
 }
@@ -103,10 +105,9 @@ export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
   return (
     <div className="safe-markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={html === 'drop' ? [remarkGfm, remarkDropHtml] : [remarkGfm]}
         components={components}
         urlTransform={urlTransform}
-        skipHtml={html === 'drop'}
       >
         {revealBidi(children)}
       </ReactMarkdown>
