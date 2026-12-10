@@ -37,6 +37,11 @@ record StoredDraft(
         return heads.head();
     }
 
+    /** This draft with other generated parts. */
+    StoredDraft withGenerated(Optional<Generated> other) {
+        return new StoredDraft(pr, heads, version, event, body, bodyOrigin, comments, other, generatedFrom);
+    }
+
     /**
      * A comment's text and place.
      *

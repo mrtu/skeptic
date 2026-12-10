@@ -29,6 +29,9 @@ final class NewJobs {
     private static final String SHA = "^[0-9a-f]{40}$";
     private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents", "oldBase", "oldHead");
     private static final String BRANCH = "^[A-Za-z0-9._/-]{1,200}$";
+    /** Jobs posted without {@code head} that are pinned to the PR's latest synced head. */
+    static final Set<JobType> PINNED_TO_LATEST = Set.of(JobType.REVIEW, JobType.CARRY_FORWARD);
+
     /** The longest REVIEW {@code context}, in characters after trimming (UX §3.5). */
     static final int CONTEXT_LIMIT = 2_000;
 
@@ -62,6 +65,12 @@ final class NewJobs {
             case REVIEW -> reviewParams(params);
             default -> params;
         };
+        if (head == null && PINNED_TO_LATEST.contains(type) && pr != null) {
+            // The head the handler would take, recorded now, so the job names the head it reviews or carries to and
+            // the history pairs it with the entry it writes (wave UXa review, UX3-1). A carry forward whose head
+            // moves before it runs ends HEAD_MOVED rather than carry to a head the user did not see
+            head = snapshots.latest(PrNumber.of(pr)).map(s -> s.head().hex()).orElse(null);
+        }
         return new EnqueueRequest(
                 type,
                 pr == null ? OptionalInt.empty() : OptionalInt.of(pr),
@@ -138,7 +147,7 @@ final class NewJobs {
         if (!params.isEmpty()) {
             throw ApiProblems.badRequest(
                     "a CARRY_FORWARD job takes no params, its heads come from the stored rebase verdict. Got "
-                            + String.join(", ", new java.util.TreeSet<>(params.keySet())));
+                            + echoedKeys(params.keySet()));
         }
         return params;
     }
@@ -167,6 +176,29 @@ final class NewJobs {
             review.put("context", trimmed);
         }
         return review;
+    }
+
+    /** The most param keys a refusal names, and the longest each may be: the keys are the client's. */
+    static final int ECHOED_KEYS = 5;
+
+    static final int ECHOED_KEY_LENGTH = 40;
+
+    /**
+     * Param keys as a refusal names them: sorted, at most {@link #ECHOED_KEYS}, each cut to
+     * {@link #ECHOED_KEY_LENGTH} characters with only letters, digits, {@code _} and {@code -} kept, so untrusted
+     * input is never echoed back whole (FIX-24's request).
+     */
+    static String echoedKeys(java.util.Set<String> keys) {
+        java.util.List<String> sorted = new java.util.ArrayList<>(new java.util.TreeSet<>(keys));
+        java.util.List<String> shown = sorted.stream()
+                .limit(ECHOED_KEYS)
+                .map(k -> {
+                    String safe = k.replaceAll("[^A-Za-z0-9_-]", "?");
+                    return safe.length() <= ECHOED_KEY_LENGTH ? safe : safe.substring(0, ECHOED_KEY_LENGTH) + "...";
+                })
+                .toList();
+        String more = sorted.size() > ECHOED_KEYS ? " and " + (sorted.size() - ECHOED_KEYS) + " more" : "";
+        return String.join(", ", shown) + more;
     }
 
     private static String sha(@Nullable Object value, String name) {

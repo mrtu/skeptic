@@ -26,6 +26,37 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
     private static final Pattern FIELD_MARKER = Pattern.compile("\\*\\*([A-Za-z][A-Za-z ]*):\\*\\*");
     private static final Pattern FIELD_SEPARATOR = Pattern.compile("[\\s·,-]+$");
 
+    /**
+     * A code fence: three or more backticks or tildes, indented by anything (a fence inside a list item is indented
+     * too). Lines inside one are text, never a heading or a table (wave UXa review, UX5-7).
+     */
+    private static final Pattern FENCE = Pattern.compile("^\\s*(`{3,}|~{3,}).*$");
+
+    /** Sections whose body keeps its own sub-headings: their text is prose, never findings or log entries. */
+    private static final Pattern PROSE_SECTION = Pattern.compile("(?i)#{1,6}\\s*(summary|verdict)\\s*");
+
+    /** Tracks whether the lines read so far leave an open code fence, and which one. */
+    private static final class Fence {
+        private String open = "";
+
+        /** Reads one line, true when it is inside a fence or opens or closes one. */
+        boolean read(String line) {
+            Matcher m = FENCE.matcher(line);
+            if (open.isEmpty()) {
+                if (m.matches()) {
+                    open = m.group(1);
+                    return true;
+                }
+                return false;
+            }
+            String closer = line.strip();
+            if (m.matches() && closer.chars().allMatch(c -> c == open.charAt(0)) && closer.length() >= open.length()) {
+                open = "";
+            }
+            return true;
+        }
+    }
+
     @Override
     public ParseResult parse(byte[] bytes) {
         String text = new String(bytes, StandardCharsets.UTF_8);
@@ -119,11 +150,13 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                     Map<String, String> fields = new LinkedHashMap<>();
                     i++;
 
-                    // Collect finding body until next heading
+                    // Collect finding body until next heading outside a code fence
+                    Fence fence = new Fence();
                     while (i < lineCount) {
                         String bodyLine = lines[i];
+                        boolean fenced = fence.read(bodyLine);
                         Matcher nextHeading = HEADING.matcher(bodyLine);
-                        if (nextHeading.matches()) {
+                        if (!fenced && nextHeading.matches()) {
                             break;
                         }
                         rawText.append(bodyLine).append("\n");
@@ -152,11 +185,15 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                     StringBuilder rawText = new StringBuilder(line).append("\n");
                     i++;
 
-                    // Collect the log entry body until the next heading of level <= 3
+                    // Collect the log entry body until the next heading of level <= 3 outside a code fence
+                    Fence fence = new Fence();
                     while (i < lineCount) {
                         String bodyLine = lines[i];
+                        boolean fenced = fence.read(bodyLine);
                         Matcher nextHeading = HEADING.matcher(bodyLine);
-                        if (nextHeading.matches() && nextHeading.group(1).length() <= 3) {
+                        if (!fenced
+                                && nextHeading.matches()
+                                && nextHeading.group(1).length() <= 3) {
                             break;
                         }
                         rawText.append(bodyLine).append("\n");
@@ -182,11 +219,21 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                 StringBuilder sectionText = new StringBuilder(line).append("\n");
                 i++;
 
-                // Blocks are flat: a section's body ends at the next heading of any level. Nesting by level
-                // would swallow the findings under "## Findings" and the log entries under "## Review log"
+                // Blocks are flat: a section's body ends at the next heading of any level outside a code fence.
+                // Nesting by level would swallow the findings under "## Findings" and the log entries under
+                // "## Review log". The Summary and the Verdict are prose: a deeper heading in them is theirs
+                boolean prose = PROSE_SECTION.matcher(line.strip()).matches();
+                Fence fence = new Fence();
                 while (i < lineCount) {
                     String bodyLine = lines[i];
-                    if (HEADING.matcher(bodyLine).matches()) {
+                    boolean fenced = fence.read(bodyLine);
+                    Matcher nextHeading = HEADING.matcher(bodyLine);
+                    // A deeper heading is the prose section's own, unless it starts another Summary or Verdict
+                    boolean own = prose
+                            && nextHeading.matches()
+                            && nextHeading.group(1).length() > level
+                            && !PROSE_SECTION.matcher(bodyLine.strip()).matches();
+                    if (!fenced && nextHeading.matches() && !own) {
                         break;
                     }
                     sectionText.append(bodyLine).append("\n");
@@ -197,13 +244,18 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                 continue;
             }
 
-            // Not a heading - collect as unknown until next heading or table
+            // Not a heading - collect as unknown until next heading or table outside a code fence
             StringBuilder unknownText = new StringBuilder(line).append("\n");
+            Fence fence = new Fence();
+            fence.read(line);
             i++;
 
             while (i < lineCount) {
                 String nextLine = lines[i];
-                if (HEADING.matcher(nextLine).matches() || nextLine.strip().startsWith("|")) {
+                boolean fenced = fence.read(nextLine);
+                if (!fenced
+                        && (HEADING.matcher(nextLine).matches()
+                                || nextLine.strip().startsWith("|"))) {
                     break;
                 }
                 unknownText.append(nextLine).append("\n");

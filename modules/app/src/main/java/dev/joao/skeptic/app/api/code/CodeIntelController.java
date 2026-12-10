@@ -273,6 +273,11 @@ public class CodeIntelController {
         CommitSha head = pinned(sha);
         CommitSha from = pinned(base);
         Optional<SymbolId> id = symbol.map(CodeIntelController::symbol);
+        if (id.isEmpty()) {
+            // The whole-commit diff first, on the root instance: a call of the same pair in progress is waited for
+            // without holding a read connection, and the diff it keeps is answered in the snapshot below (F22-4)
+            intel.graphDiff(from, head, Optional.empty());
+        }
         return read((f, in) -> {
             IndexStateJson headIndex = IndexStateJson.of(head, f.status(head));
             IndexStateJson baseIndex = IndexStateJson.of(from, f.status(from));

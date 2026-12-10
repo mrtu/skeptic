@@ -725,6 +725,20 @@ class CodeIntelApiTest {
         assertThat(file.get("indexed").asBoolean()).isFalse();
     }
 
+    /**
+     * Wave UXa review, F22 smaller: {@code /file} forgave only a busy index, so any other failure to read the index
+     * state (an unreadable {@code index.db}) was a 500 for a file git could serve.
+     */
+    @Test
+    void aFileIsServedWhenTheIndexStateCannotBeReadAtAll() {
+        CODE.broken = new org.springframework.dao.DataAccessResourceFailureException("unable to open index.db");
+
+        JsonNode file = ok("file", "head", "path=" + q(SERVICE));
+
+        assertThat(file.get("content").asString()).contains("service line 1");
+        assertThat(file.get("index").get("state").asString()).isEqualTo("UNKNOWN");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static String validQuery(String template) {

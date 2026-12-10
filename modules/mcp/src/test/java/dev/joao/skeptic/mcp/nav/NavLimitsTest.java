@@ -29,6 +29,56 @@ final class NavLimitsTest {
         return f.ok(registry.call(f.scopeA, tool, args));
     }
 
+    /**
+     * Wave UXa review, F22-7: the paths were listed shortest first and the output budget drops items from the end, so
+     * with a few hundred tests reaching a symbol the agent saw only tests and never the {@code main} path. Entry
+     * points that are not tests are listed first.
+     */
+    @Test
+    void aMainPathBehindHundredsOfTestsSurvivesTheOutputBudget() {
+        List<dev.joao.skeptic.core.code.EntryPath> paths = new ArrayList<>();
+        for (int i = 0; i < 1_200; i++) {
+            dev.joao.skeptic.core.model.SymbolId test =
+                    dev.joao.skeptic.core.model.SymbolId.of("io.x.ServiceTest#test" + i + "()");
+            paths.add(new dev.joao.skeptic.core.code.EntryPath(
+                    new dev.joao.skeptic.core.code.EntryPointFact(
+                            test,
+                            dev.joao.skeptic.core.code.EntryPointKind.TEST,
+                            "ServiceTest.test" + i,
+                            false,
+                            java.util.Map.of()),
+                    List.of(NavFixture.site(
+                            test, HELPER, NavFixture.SERVICE, 7, Confidence.RESOLVED, Optional.empty(), 1))));
+        }
+        paths.add(new dev.joao.skeptic.core.code.EntryPath(
+                new dev.joao.skeptic.core.code.EntryPointFact(
+                        HANDLE, dev.joao.skeptic.core.code.EntryPointKind.MAIN, "Main", false, java.util.Map.of()),
+                List.of(
+                        NavFixture.site(
+                                HANDLE, RUN, NavFixture.CONTROLLER, 5, Confidence.RESOLVED, Optional.empty(), 2),
+                        NavFixture.site(
+                                RUN, HELPER, NavFixture.SERVICE, 7, Confidence.RESOLVED, Optional.empty(), 1))));
+        f.stub.paths(HELPER, paths);
+
+        JsonNode out = call("paths_to_entry_points", f.symbolArgs(HELPER));
+
+        assertThat(out.get("paths").size()).as("cut by the budget").isLessThan(paths.size());
+        assertThat(out.get("paths").get(0).get("entryKind").asString()).isEqualTo("main");
+    }
+
+    /** Wave UXa review, F22 smaller: a cut diff of one symbol no longer tells the agent to pass a symbol. */
+    @Test
+    void aCutDiffOfOneSymbolDoesNotSayPassASymbol() {
+        f.stub.graphDiff(new dev.joao.skeptic.core.code.GraphDiff(
+                java.util.Set.of(), java.util.Set.of(), true, java.util.Set.of()));
+
+        JsonNode whole = call("call_graph_diff", f.args());
+        JsonNode one = call("call_graph_diff", f.symbolArgs(RUN));
+
+        assertThat(whole.get("note").asString()).contains("Pass a symbol");
+        assertThat(one.get("note").asString()).doesNotContain("Pass a symbol").contains("one method's diff");
+    }
+
     @Test
     void calleesCutAtTheResultLimitSayTheyAreTruncated() {
         f.stub.callees(

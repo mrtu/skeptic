@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.NewJobs.NewJob;
 import dev.joao.skeptic.app.api.prs.PrHeads;
 import dev.joao.skeptic.core.code.CodeFacts;
+import dev.joao.skeptic.core.code.IndexBusyException;
+import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.id.Ulid;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
@@ -21,6 +23,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -108,44 +111,75 @@ public class JobsController {
         if (handlers.handler(request.type()).isEmpty()) {
             throw ApiProblems.noHandler(request.type());
         }
+        Enqueued enqueued;
         if (request.type() == JobType.INDEX) {
-            checkIndex(request);
+            enqueued = submitIndex(request);
+        } else {
+            enqueued = queue.submit(request);
         }
-        Enqueued enqueued = queue.submit(request);
         HttpStatus status = enqueued.created() ? HttpStatus.ACCEPTED : HttpStatus.OK;
         return ResponseEntity.status(status).body(JobJson.of(enqueued.job()));
     }
 
+    /** INDEX jobs this API queued, while they may still be queued: only these count against the cap (F22-3). */
+    private final Set<JobId> apiIndexJobs = new HashSet<>();
+
     /**
      * An {@code INDEX} job's head must be a commit a synced PR pinned, or one with an index run (master's tip, which
      * the nightly indexed, to index again), as the code endpoints read only those: {@code INDEX_NOT_PINNED} (400)
-     * otherwise. At most {@link #MAX_QUEUED_INDEX} are queued, {@code INDEX_QUEUE_FULL} (409) beyond, unless the same
-     * job is queued already, which the queue answers with (wave M3b review, N21-4).
+     * otherwise, and {@code INDEX_BUSY} (503) when the index is too busy to say. At most {@link #MAX_QUEUED_INDEX}
+     * that this API queued wait at once, {@code INDEX_QUEUE_FULL} (409) beyond, unless the same job is queued
+     * already, which the queue answers with (wave M3b review, N21-4). Jobs the syncs and the nightly queued do not
+     * count, and the count and the submit are one step, so parallel posts can't pass it together (wave UXa review,
+     * F22-3).
      */
-    private void checkIndex(EnqueueRequest request) {
+    private Enqueued submitIndex(EnqueueRequest request) {
         Optional<CommitSha> commit = PrHeads.sha(request.headSha());
         if (commit.isEmpty()) {
             throw ApiProblems.coded(HttpStatus.BAD_REQUEST, "INDEX_NOT_PINNED", "an INDEX job needs head");
         }
-        if (!heads.isPinned(commit.get()) && code.status(commit.get()).isEmpty()) {
+        if (!heads.isPinned(commit.get()) && indexStatus(commit.get()).isEmpty()) {
             throw ApiProblems.coded(
                     HttpStatus.BAD_REQUEST,
                     "INDEX_NOT_PINNED",
                     "Not a commit a synced PR pinned or one with an index run: "
                             + commit.get().hex());
         }
-        List<Job> queued = queue.list(JobFilter.byStatus(JobStatus.QUEUED)).stream()
-                .filter(j -> j.type() == JobType.INDEX)
-                .toList();
-        boolean same = queued.stream()
-                .anyMatch(j -> j.headSha().equals(Optional.of(request.headSha()))
-                        && j.params().equals(request.params()));
-        if (!same && queued.size() >= MAX_QUEUED_INDEX) {
+        synchronized (apiIndexJobs) {
+            List<Job> queued = queue.list(JobFilter.byStatus(JobStatus.QUEUED)).stream()
+                    .filter(j -> j.type() == JobType.INDEX)
+                    .toList();
+            Set<JobId> stillQueued = new HashSet<>();
+            queued.forEach(j -> stillQueued.add(j.id()));
+            apiIndexJobs.retainAll(stillQueued);
+            boolean same = queued.stream()
+                    .anyMatch(j -> j.headSha().equals(Optional.of(request.headSha()))
+                            && j.params().equals(request.params()));
+            if (!same && apiIndexJobs.size() >= MAX_QUEUED_INDEX) {
+                throw ApiProblems.coded(
+                        HttpStatus.CONFLICT,
+                        "INDEX_QUEUE_FULL",
+                        apiIndexJobs.size() + " index jobs queued from here are waiting already, the most this API"
+                                + " queues. Try again once some ran");
+            }
+            Enqueued enqueued = queue.submit(request);
+            if (enqueued.created()) {
+                apiIndexJobs.add(enqueued.job().id());
+            }
+            return enqueued;
+        }
+    }
+
+    /** The commit's index state, a 503 {@code INDEX_BUSY} when the index is too busy to say. */
+    private Optional<IndexStatus> indexStatus(CommitSha commit) {
+        try {
+            return code.status(commit);
+        } catch (IndexBusyException e) {
             throw ApiProblems.coded(
-                    HttpStatus.CONFLICT,
-                    "INDEX_QUEUE_FULL",
-                    queued.size() + " index jobs are queued already, the most this API queues. Try again once some"
-                            + " ran");
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "INDEX_BUSY",
+                    "The code index is too busy to say whether " + commit.hex() + " has an index run. Try again"
+                            + " shortly");
         }
     }
 
@@ -163,14 +197,11 @@ public class JobsController {
                 outcome(job, recent));
     }
 
-    /** How far back a review's detail looks for its export when the latest events do not have it (F13-2). */
-    static final int EXPORT_LOOKBACK = 2_000;
-
     /**
      * The handler's own account of how the job ended ({@code JobDetail.outcome}). A review's {@code review-outcome}
      * names its export already. Until it has one, a review says how the export it ran first ended, or why it was
-     * skipped (wave M2c review, F13-2), looking further back than the latest events: the export runs before
-     * {@code claude}, whose calls can push it out of them.
+     * skipped (wave M2c review, F13-2), read by its type when the latest events do not have it: the export runs
+     * before {@code claude}, whose calls push it out of them however many are read (wave UXa review, UX4-7).
      */
     Optional<String> outcome(Job job, List<JobJson.Event> recent) {
         if (job.type() != JobType.REVIEW) {
@@ -184,7 +215,7 @@ public class JobsController {
         // review ran first is named all the same (F17-4)
         List<JobJson.Event> export = recent;
         if (latestEvent(recent, EXPORT_EVENTS).isEmpty() && recent.size() >= RECENT_EVENTS) {
-            export = events.latest(job.id(), EXPORT_LOOKBACK).stream()
+            export = events.ofTypes(job.id(), EXPORT_EVENTS, 1).stream()
                     .map(JobJson.Event::of)
                     .toList();
         }

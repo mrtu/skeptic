@@ -8,11 +8,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
@@ -150,6 +156,84 @@ public final class JobEventsImpl implements JobEventStream {
                 .query((rs, row) -> event(job, rs))
                 .list();
         return newestFirst.reversed();
+    }
+
+    @Override
+    public List<JobEvent> ofTypes(JobId job, Set<String> types, int limit) {
+        if (limit < 1 || types.isEmpty()) {
+            return List.of();
+        }
+        List<String> sorted = new ArrayList<>(new TreeSet<>(types));
+        List<Object> params = new ArrayList<>();
+        params.add(job.value());
+        params.addAll(sorted);
+        params.add(limit);
+        List<JobEvent> newestFirst = jdbc.sql("""
+                        SELECT sequence, at, type, summary, trace_offset, detail
+                        FROM job_event
+                        WHERE job_id = ? AND type IN (%s)
+                        ORDER BY sequence DESC
+                        LIMIT ?
+                        """.formatted(placeholders(sorted.size())))
+                .params(params)
+                .query((rs, row) -> event(job, rs))
+                .list();
+        return newestFirst.reversed();
+    }
+
+    @Override
+    public int prune(Instant endedBefore, Set<String> keep) {
+        List<Object> params = new ArrayList<>();
+        params.add(endedBefore.toString());
+        List<String> kept = new ArrayList<>(new TreeSet<>(keep));
+        params.addAll(kept);
+        String notKept = kept.isEmpty() ? "" : " AND type NOT IN (" + placeholders(kept.size()) + ")";
+        return jdbc.sql("DELETE FROM job_event WHERE job_id IN (SELECT id FROM job WHERE finished_at IS NOT NULL"
+                        + " AND finished_at < ?)" + notKept)
+                .params(params)
+                .update();
+    }
+
+    /** At most this many jobs go in one query, well below SQLite's limit on parameters. */
+    static final int JOBS_PER_QUERY = 400;
+
+    @Override
+    public Map<JobId, List<JobEvent>> ofTypes(Collection<JobId> jobs, Set<String> types) {
+        Map<JobId, List<JobEvent>> found = new LinkedHashMap<>();
+        if (types.isEmpty()) {
+            return found;
+        }
+        List<String> sortedTypes = new ArrayList<>(new TreeSet<>(types));
+        List<JobId> all = List.copyOf(new LinkedHashSet<>(jobs));
+        for (int from = 0; from < all.size(); from += JOBS_PER_QUERY) {
+            List<JobId> batch = all.subList(from, Math.min(all.size(), from + JOBS_PER_QUERY));
+            List<Object> params = new ArrayList<>();
+            batch.forEach(j -> params.add(j.value()));
+            params.addAll(sortedTypes);
+            jdbc.sql("""
+                            SELECT job_id, sequence, at, type, summary, trace_offset, detail
+                            FROM job_event
+                            WHERE job_id IN (%s) AND type IN (%s)
+                            ORDER BY job_id, sequence
+                            """.formatted(placeholders(batch.size()), placeholders(sortedTypes.size())))
+                    .params(params)
+                    .query((rs, row) -> event(JobId.of(rs.getString("job_id")), rs))
+                    .list()
+                    .forEach(e -> found.computeIfAbsent(e.job(), k -> new ArrayList<>())
+                            .add(e));
+        }
+        Map<JobId, List<JobEvent>> ordered = new LinkedHashMap<>();
+        for (JobId job : all) {
+            List<JobEvent> events = found.get(job);
+            if (events != null) {
+                ordered.put(job, List.copyOf(events));
+            }
+        }
+        return ordered;
+    }
+
+    private static String placeholders(int n) {
+        return String.join(", ", Collections.nCopies(n, "?"));
     }
 
     private static JobEvent event(JobId job, ResultSet rs) throws SQLException {

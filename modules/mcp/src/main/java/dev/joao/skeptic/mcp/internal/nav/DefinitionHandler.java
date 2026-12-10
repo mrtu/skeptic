@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.mcp.internal.read.PathValidator;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
@@ -59,16 +60,24 @@ public final class DefinitionHandler implements ToolHandler {
             fact.javadoc().ifPresent(doc -> result.put("javadoc", doc));
             return ToolResult.success(result);
         }
-        Optional<ReferenceFact> reference = facts.referenceAt(at.commit(), path, line, col);
-        if (reference.isPresent()) {
-            ReferenceFact ref = reference.get();
-            result.put("symbol", ref.target().value());
-            result.put("confidence", Nav.wire(ref.confidence()));
+        // The symbol by the queries' own rule, a caret just after a name on that name, as the declaration above: the
+        // reference is looked up where the id came from, at the column or the one before it (wave UXa review, F22-6)
+        Optional<ReferenceFact> atColumn = facts.referenceAt(at.commit(), path, line, col);
+        Optional<SymbolId> target =
+                intel.target(at.commit(), path, line, col).or(() -> atColumn.map(ReferenceFact::target));
+        Optional<ReferenceFact> reference = target.flatMap(id -> atColumn.or(
+                        () -> col > 1 ? facts.referenceAt(at.commit(), path, line, col - 1) : Optional.empty())
+                .filter(r -> r.target().equals(id)));
+        if (target.isPresent()) {
+            result.put("symbol", target.get().value());
+            Optional<dev.joao.skeptic.core.code.Confidence> confidence = reference.map(ReferenceFact::confidence);
+            confidence.ifPresent(c -> result.put("confidence", Nav.wire(c)));
             Nav.note(
                     result,
                     "Declared outside the indexed source (JDK, a library or an unresolved type), so there is no"
                             + " location to show."
-                            + Nav.confidenceNote(ref.confidence(), Optional.empty())
+                            + confidence
+                                    .flatMap(c -> Nav.confidenceNote(c, Optional.empty()))
                                     .map(n -> " This is a " + n + ".")
                                     .orElse(""));
             return ToolResult.success(result);

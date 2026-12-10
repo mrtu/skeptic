@@ -213,8 +213,20 @@ public final class RealGitObjects implements GitObjects, AutoCloseable {
     public Optional<List<TreeEntry>> tree(CommitSha commit, RepoPath dir) {
         // <sha>:<path> looks the path up in the commit's tree, entry by entry: a link or a submodule on the way is not
         // a tree, so nothing outside the commit's own tree is reached. The path is one argument, never a pathspec,
-        // and starts with the sha, so it is never read as an option
-        return listTree(commit.hex() + ":" + dir.value(), dir.value() + "/");
+        // and starts with the sha, so it is never read as an option. The path itself must name a tree: ls-tree peels
+        // a submodule entry whose commit the clone has to that commit's root, which is no folder of this commit
+        // (wave UXa review, UX3-5)
+        String rev = commit.hex() + ":" + dir.value();
+        ProcessResult type = catFile("-t", rev);
+        if (!type.succeeded() || !type.stdoutText().strip().equals("tree")) {
+            return Optional.empty();
+        }
+        Optional<List<TreeEntry>> listed = listTree(rev, dir.value() + "/");
+        if (listed.isEmpty()) {
+            // git said it is a tree and then could not list it: a broken clone, not a missing folder
+            throw new InfrastructureException("git ls-tree could not list the tree " + rev + " in " + repoPath);
+        }
+        return listed;
     }
 
     /**

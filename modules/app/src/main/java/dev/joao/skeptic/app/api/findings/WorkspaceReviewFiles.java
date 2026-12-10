@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -32,6 +33,13 @@ public class WorkspaceReviewFiles {
     static final long MAX_BYTES = 4L * 1024 * 1024;
 
     private final Path reviewsDir;
+    private final Lister lister;
+
+    /** Lists a directory's entries. */
+    @FunctionalInterface
+    interface Lister {
+        List<Path> list(Path dir) throws IOException;
+    }
 
     @Autowired
     public WorkspaceReviewFiles(SkepticProperties skeptic) {
@@ -39,7 +47,18 @@ public class WorkspaceReviewFiles {
     }
 
     WorkspaceReviewFiles(Path reviewsDir) {
+        this(reviewsDir, WorkspaceReviewFiles::listDirectory);
+    }
+
+    WorkspaceReviewFiles(Path reviewsDir, Lister lister) {
         this.reviewsDir = reviewsDir.toAbsolutePath().normalize();
+        this.lister = lister;
+    }
+
+    private static List<Path> listDirectory(Path dir) throws IOException {
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.toList();
+        }
     }
 
     /** A review file read from disk. */
@@ -67,17 +86,35 @@ public class WorkspaceReviewFiles {
 
     /** The PR's review file, or empty when it has none. Several, a link or an oversized file are a 409. */
     public Optional<Read> find(PrNumber pr) {
+        return find(pr, entries());
+    }
+
+    /**
+     * A reader of review files over one listing of the reviews directory, for a request about many PRs (wave UXa
+     * review, UX3-6): each PR's file as {@link #find} reads it, from that listing.
+     */
+    public Function<PrNumber, Optional<Read>> listing() {
+        List<Path> entries = entries();
+        return pr -> find(pr, entries);
+    }
+
+    private List<Path> entries() {
         if (!Files.isDirectory(reviewsDir)) {
-            return Optional.empty();
+            return List.of();
         }
-        List<Path> matches;
-        try (Stream<Path> files = Files.list(reviewsDir)) {
-            matches = files.filter(p -> isReviewFileName(p.getFileName().toString(), pr))
-                    .sorted()
-                    .toList();
+        try {
+            return lister.list(reviewsDir);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private Optional<Read> find(PrNumber pr, List<Path> entries) {
+        List<Path> matches = entries.stream()
+                .filter(p -> p.getFileName() != null
+                        && isReviewFileName(p.getFileName().toString(), pr))
+                .sorted()
+                .toList();
         if (matches.isEmpty()) {
             return Optional.empty();
         }

@@ -115,6 +115,32 @@ class IndexStoreTest {
                 .isEqualTo(new IndexStatus(A, IndexStatus.State.READY, 12, 0.9975, report.unresolvedTypes(), 2, id));
     }
 
+    /**
+     * Wave UXa review, F22-2: a busy {@code index.db} at the start of a store transaction surfaces as a Spring
+     * exception whose text has no {@code SQLITE_BUSY}, so the run failed for good. The failure is told from the cause
+     * chain and stored as {@link IndexStore#BUSY}, which a scheduler indexes again.
+     */
+    @Test
+    void aBusyIndexDbAnywhereInTheCauseChainIsOnlyStopped() {
+        Exception busy = new org.springframework.transaction.CannotCreateTransactionException(
+                "Could not open JDBC Connection for transaction",
+                new java.sql.SQLException("The database file is locked", "", 5));
+        Exception locked = new IllegalStateException(
+                "store failed", new RuntimeException("x", new java.sql.SQLException("[SQLITE_BUSY] locked")));
+        Exception other = new IllegalStateException("disk full", new java.sql.SQLException("disk I/O error", "", 10));
+
+        assertThat(JavaIndexer.failure(busy)).isEqualTo(IndexStore.BUSY);
+        assertThat(JavaIndexer.failure(locked)).isEqualTo(IndexStore.BUSY);
+        assertThat(JavaIndexer.failure(other)).isEqualTo("IllegalStateException: disk full");
+
+        long run = store.begin(B, Instant.EPOCH);
+        store.failed(run, JavaIndexer.failure(busy), Instant.EPOCH.plusSeconds(1));
+        assertThat(IndexStore.onlyStopped(store.run(run).orElseThrow())).isTrue();
+        long disk = store.begin(B, Instant.EPOCH.plusSeconds(2));
+        store.failed(disk, JavaIndexer.failure(other), Instant.EPOCH.plusSeconds(3));
+        assertThat(IndexStore.onlyStopped(store.run(disk).orElseThrow())).isFalse();
+    }
+
     @Test
     void failIndexingKeepsTheReasonGivenAndSaysWhichRunsWereOnlyStopped() {
         long cancelled = store.begin(B, Instant.EPOCH);

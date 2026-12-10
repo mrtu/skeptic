@@ -20,7 +20,9 @@ public record DraftJson(
         String bodyOrigin,
         List<CommentJson> comments,
         Optional<GeneratedFromJson> generatedFrom,
-        boolean outdated) {
+        boolean outdated,
+        boolean reviewChanged,
+        Optional<String> generatedBody) {
 
     /** The contract's {@code DraftComment}. */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -33,14 +35,15 @@ public record DraftJson(
             String body,
             String origin,
             Optional<String> anchorState,
-            boolean posted) {}
+            boolean posted,
+            Optional<LinesJson> latestLines) {}
 
     public record LinesJson(int start, int end) {}
 
     public record GeneratedFromJson(String sha256, String at) {}
 
     /** The contract's {@code DraftRegeneration}. */
-    public record RegenerationJson(DraftJson draft, List<String> changed) {}
+    public record RegenerationJson(DraftJson draft, List<String> changed, List<String> kept) {}
 
     static DraftJson of(ReviewDraft draft) {
         return new DraftJson(
@@ -52,7 +55,9 @@ public record DraftJson(
                 draft.bodyOrigin().name(),
                 draft.comments().stream().map(DraftJson::of).toList(),
                 draft.generatedFrom().map(g -> new GeneratedFromJson(g.sha256(), g.at().toString())),
-                draft.outdated());
+                draft.outdated(),
+                draft.reviewChanged(),
+                draft.generatedBody());
     }
 
     private static CommentJson of(DraftComment c) {
@@ -65,6 +70,7 @@ public record DraftJson(
                 c.body(),
                 c.origin().name(),
                 c.anchorState().map(Enum::name),
-                c.posted());
+                c.posted(),
+                c.latestLines().map(l -> new LinesJson(l.start(), l.end())));
     }
 }

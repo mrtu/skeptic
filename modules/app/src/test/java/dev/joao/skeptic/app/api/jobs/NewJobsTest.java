@@ -107,9 +107,83 @@ class NewJobsTest {
         assertBadRequest(() -> carryForward(7, Map.of("to", OLD_HEAD, "context", "x")), "context, to");
     }
 
+    /** FIX-24's request: the refused keys are the client's, so a refusal names a few, cut and cleaned. */
+    @Test
+    void aCarryForwardsRefusalNamesAFewCleanedKeysOnly() {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("k".repeat(500), 1);
+        params.put("<script>", 1);
+        for (int i = 0; i < 20; i++) {
+            params.put("p" + i, i);
+        }
+        assertThatThrownBy(() -> carryForward(7, params)).isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+            String detail = e.getBody().getDetail();
+            assertThat(detail)
+                    .doesNotContain("<script>")
+                    .doesNotContain("k".repeat(41))
+                    .contains("?script?");
+            assertThat(detail).contains("and 17 more");
+            assertThat(detail.length()).isLessThan(400);
+        });
+    }
+
     @Test
     void aCarryForwardNeedsAPr() {
         assertBadRequest(() -> carryForward(null, Map.of()), "needs pr");
+    }
+
+    /**
+     * Wave UXa review, UX3-1: a REVIEW posted without {@code head} (the queue screen's button) was stored with no head,
+     * so the history could never pair it with the log entry it wrote. It is pinned to the latest synced head, the one
+     * the review handler would take.
+     */
+    @Test
+    void aReviewWithoutAHeadIsPinnedToTheLatestSyncedHead() {
+        InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
+        dev.joao.skeptic.core.model.CommitSha older = dev.joao.skeptic.core.model.CommitSha.of("1".repeat(40));
+        dev.joao.skeptic.core.model.CommitSha latest = dev.joao.skeptic.core.model.CommitSha.of("2".repeat(40));
+        snapshots.save(snapshot(7, older, "2026-12-01T10:00:00Z"));
+        snapshots.save(snapshot(7, latest, "2026-12-02T10:00:00Z"));
+
+        EnqueueRequest pinned =
+                NewJobs.toRequest(new NewJobs.NewJob(JobType.REVIEW, 7, null, new LinkedHashMap<>()), snapshots);
+        EnqueueRequest given =
+                NewJobs.toRequest(new NewJobs.NewJob(JobType.REVIEW, 7, older.hex(), new LinkedHashMap<>()), snapshots);
+        EnqueueRequest unsynced =
+                NewJobs.toRequest(new NewJobs.NewJob(JobType.REVIEW, 8, null, new LinkedHashMap<>()), snapshots);
+
+        assertThat(pinned.headSha()).isEqualTo(latest.hex());
+        assertThat(given.headSha()).as("a head given is kept").isEqualTo(older.hex());
+        assertThat(NewJobs.toRequest(
+                                new NewJobs.NewJob(JobType.CARRY_FORWARD, 7, null, new LinkedHashMap<>()), snapshots)
+                        .headSha())
+                .as("a carry forward goes to the head the user saw")
+                .isEqualTo(latest.hex());
+        assertThat(NewJobs.toRequest(new NewJobs.NewJob(JobType.ANALYSE, 7, null, new LinkedHashMap<>()), snapshots)
+                        .headSha())
+                .as("other jobs are left as posted")
+                .isEmpty();
+        assertThat(unsynced.headSha())
+                .as("a PR never synced has no head: the handler fails it NO_SNAPSHOT")
+                .isEmpty();
+    }
+
+    private static dev.joao.skeptic.core.pr.PrSnapshot snapshot(
+            int n, dev.joao.skeptic.core.model.CommitSha head, String at) {
+        dev.joao.skeptic.core.model.PrNumber pr = dev.joao.skeptic.core.model.PrNumber.of(n);
+        dev.joao.skeptic.core.model.CommitSha base = dev.joao.skeptic.core.model.CommitSha.of("4".repeat(40));
+        return new dev.joao.skeptic.core.pr.PrSnapshot(
+                pr,
+                "t",
+                "a",
+                "https://example/pull/" + n,
+                "master",
+                head,
+                base,
+                base,
+                java.time.Instant.parse(at),
+                new dev.joao.skeptic.core.pr.PrContext(
+                        pr, "t", "a", "", "open", "master", base, List.of(), List.of(), List.of(), List.of()));
     }
 
     private static void assertBadRequest(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String detail) {

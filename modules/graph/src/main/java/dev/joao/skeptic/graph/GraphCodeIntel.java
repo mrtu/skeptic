@@ -27,6 +27,7 @@ import dev.joao.skeptic.graph.internal.paths.EntryPaths;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
 import dev.joao.skeptic.graph.internal.query.CallerSearch;
 import dev.joao.skeptic.graph.internal.query.Deadline;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -34,6 +35,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -99,15 +103,15 @@ public final class GraphCodeIntel implements CodeIntel {
     private static final class Caches {
         final Map<CommitSha, EntryPoints> entryPoints = lru(CACHED_COMMITS);
         final Map<DiffKey, KeptDiff> diffs = lru(CACHED_DIFFS);
-        final Object[] diffLocks = new Object[DIFF_LOCKS];
+        final ReentrantLock[] diffLocks = new ReentrantLock[DIFF_LOCKS];
 
         Caches() {
             for (int i = 0; i < diffLocks.length; i++) {
-                diffLocks[i] = new Object();
+                diffLocks[i] = new ReentrantLock();
             }
         }
 
-        Object lockFor(DiffKey key) {
+        ReentrantLock lockFor(DiffKey key) {
             return diffLocks[Math.floorMod(key.hashCode(), diffLocks.length)];
         }
     }
@@ -297,11 +301,17 @@ public final class GraphCodeIntel implements CodeIntel {
         });
     }
 
+    /** How long a whole-commit diff cut at its time is answered again, so waiters and repeats don't each redo it. */
+    static final Duration CUT_DIFF_KEPT = Duration.ofMinutes(1);
+
     /**
      * {@inheritDoc}
      *
      * <p>Both commits are read in one snapshot. The last whole-commit diff of each recent pair is kept and answered
-     * again while both commits keep the index run it was read from.
+     * again while both commits keep the index run it was read from, one cut at its time for {@link #CUT_DIFF_KEPT}.
+     * A call that waits for another's diff of the pair waits within its own time and gives up on an interrupt: past
+     * its time it answers an empty diff marked {@code truncated} (wave UXa review, F22-5). A caller that opens its own
+     * snapshot first should call the root instance once before it, so it waits without holding a reader (F22-4).
      */
     @Override
     public GraphDiff graphDiff(CommitSha base, CommitSha head, Optional<SymbolId> symbol) {
@@ -310,9 +320,23 @@ public final class GraphCodeIntel implements CodeIntel {
                     f, base, head, symbol, limits.maxResults(), limits.maxEdges(), Deadline.after(limits.maxTime())));
         }
         DiffKey key = new DiffKey(base, head);
-        // Parallel first calls of one pair wait for the first to compute it, then answer what it kept (F18-4). They
-        // wait before they open their snapshot, so a waiting call holds no read connection (wave M3b review, NX-1)
-        synchronized (caches.lockFor(key)) {
+        // The call's time starts now and counts its wait for the pair's lock
+        Deadline deadline = Deadline.after(limits.maxTime());
+        // Parallel first calls of one pair wait for the first to compute it, then answer what it kept (F18-4). Called
+        // on the root instance they wait before they open their snapshot, so a waiting call holds no read connection
+        // (wave M3b review, NX-1)
+        ReentrantLock lock = caches.lockFor(key);
+        boolean locked;
+        try {
+            locked = lock.tryLock(limits.maxTime().toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("The code query was interrupted");
+        }
+        if (!locked) {
+            return new GraphDiff(Set.of(), Set.of(), true, Set.of());
+        }
+        try {
             return facts.snapshot(f -> {
                 Optional<IndexStatus> baseStatus = f.status(base);
                 Optional<IndexStatus> headStatus = f.status(head);
@@ -320,25 +344,30 @@ public final class GraphCodeIntel implements CodeIntel {
                 if (kept.isPresent()) {
                     return kept.get();
                 }
-                Deadline deadline = Deadline.after(limits.maxTime());
                 GraphDiff diff =
                         EdgeDiff.between(f, base, head, symbol, limits.maxResults(), limits.maxEdges(), deadline);
-                // A diff cut at its time is not kept: the next call may have the time to finish it
-                if (diff.notReady().isEmpty() && !deadline.expired()) {
+                if (diff.notReady().isEmpty()) {
+                    // A diff cut at its time is kept a while only: a later call may have the time to finish it
+                    long until = deadline.expired() ? System.nanoTime() + CUT_DIFF_KEPT.toNanos() : Long.MAX_VALUE;
                     synchronized (caches.diffs) {
-                        caches.diffs.put(key, new KeptDiff(baseStatus, headStatus, diff));
+                        caches.diffs.put(key, new KeptDiff(baseStatus, headStatus, diff, until));
                     }
                 }
                 return diff;
             });
+        } finally {
+            lock.unlock();
         }
     }
 
-    /** The kept diff of the pair, if it was read from the runs these statuses name. */
+    /** The kept diff of the pair, if it was read from the runs these statuses name and is still kept. */
     private Optional<GraphDiff> keptDiff(DiffKey key, Optional<IndexStatus> base, Optional<IndexStatus> head) {
         synchronized (caches.diffs) {
             KeptDiff kept = caches.diffs.get(key);
-            if (kept != null && kept.base().equals(base) && kept.head().equals(head)) {
+            if (kept != null
+                    && kept.base().equals(base)
+                    && kept.head().equals(head)
+                    && (kept.until() == Long.MAX_VALUE || System.nanoTime() - kept.until() < 0)) {
                 return Optional.of(kept.diff());
             }
             return Optional.empty();
@@ -370,8 +399,13 @@ public final class GraphCodeIntel implements CodeIntel {
 
     private record DiffKey(CommitSha base, CommitSha head) {}
 
-    /** A whole-commit diff and the statuses of the runs it was read from. */
-    private record KeptDiff(Optional<IndexStatus> base, Optional<IndexStatus> head, GraphDiff diff) {}
+    /**
+     * A whole-commit diff and the statuses of the runs it was read from.
+     *
+     * @param until on the monotonic clock, when a diff cut at its time stops being answered, else
+     *     {@link Long#MAX_VALUE}
+     */
+    private record KeptDiff(Optional<IndexStatus> base, Optional<IndexStatus> head, GraphDiff diff, long until) {}
 
     /**
      * A commit's entry points, and their symbols for the searches.

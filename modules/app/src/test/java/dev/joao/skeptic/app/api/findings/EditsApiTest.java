@@ -419,9 +419,14 @@ class EditsApiTest {
 
     @Test
     void aWriterOfTheFileInTheQueueMakesTheExportWait() {
+        // A carry forward writes the file too (wave UXa review, UX-3 smaller): the writers are JobType's own
         assertThat(EditsController.WRITERS)
                 .containsExactlyInAnyOrder(
-                        dev.joao.skeptic.core.job.JobType.EXPORT, dev.joao.skeptic.core.job.JobType.REVIEW);
+                        dev.joao.skeptic.core.job.JobType.EXPORT,
+                        dev.joao.skeptic.core.job.JobType.REVIEW,
+                        dev.joao.skeptic.core.job.JobType.CARRY_FORWARD);
+        assertThat(EditsController.busy(List.of(JobsForTest.job("CARRY_FORWARD", "QUEUED"))))
+                .isTrue();
         assertThat(EditsController.busy(List.of(JobsForTest.job("EXPORT", "RUNNING"))))
                 .isTrue();
         assertThat(EditsController.busy(List.of(JobsForTest.job("REVIEW", "QUEUED"))))

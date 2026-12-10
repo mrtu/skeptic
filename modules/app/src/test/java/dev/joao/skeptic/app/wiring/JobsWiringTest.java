@@ -35,6 +35,25 @@ class JobsWiringTest {
                 .isEqualByComparingTo("5.00");
     }
 
+    @Autowired
+    @Qualifier("jobEventPrune")
+    DailyTask prune;
+
+    /**
+     * Wave UXa review, UX4-7: nothing pruned {@code job_event}. The step events of jobs ended 30 days ago are pruned
+     * daily, and every kind the API and the history read later is kept.
+     */
+    @Test
+    void theJobEventPruneRunsDailyAndKeepsWhatIsReadLater() {
+        assertThat(prune.isRunning()).isTrue();
+        assertThat(prune.period()).isEqualTo(Duration.ofDays(1));
+        assertThat(JobsWiring.EVENTS_KEPT).isEqualTo(Duration.ofDays(30));
+        assertThat(JobsWiring.EVENTS_KEPT_FOR_GOOD)
+                .contains("export-outcome", "export-skipped", "review-outcome", "review-file", "carry-outcome")
+                .contains(dev.joao.skeptic.app.api.prs.ReviewHistory.LOG_ENTRY_EVENT)
+                .doesNotContain("tool-use", "tool-result", "usage", "text");
+    }
+
     @Test
     void theRunDirectoryCleanupRunsDaily() {
         assertThat(cleanup.isRunning()).isTrue();

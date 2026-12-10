@@ -63,7 +63,8 @@ class ReviewStatusVerdictTest {
     void longTextIsCutToTheContractsLimitWithoutSplittingACharacter() {
         String text = "x".repeat(ReviewHistory.MAX_TEXT - 1) + "😀" + "tail";
         VerdictJson verdict = ReviewHistory.verdict(text).orElseThrow();
-        assertThat(verdict.text()).isEqualTo("x".repeat(ReviewHistory.MAX_TEXT - 1));
+        // The contract's maxLength counts code points, so the emoji is the 2,000th character and stays
+        assertThat(verdict.text()).isEqualTo("x".repeat(ReviewHistory.MAX_TEXT - 1) + "😀");
         assertThat(verdict.kind()).isEqualTo("OTHER");
         String plain = "y".repeat(ReviewHistory.MAX_TEXT + 5);
         assertThat(ReviewHistory.verdict(plain).orElseThrow().text()).hasSize(ReviewHistory.MAX_TEXT);

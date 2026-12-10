@@ -310,6 +310,51 @@ public record SkepticProperties(
         public boolean preflightAtStartUpEnabled() {
             return Boolean.TRUE.equals(preflightAtStartUp);
         }
+
+        /** The model of a review whose params name none. */
+        public static final String DEFAULT_MODEL = "claude-opus-5-5";
+
+        /** The effort of a review whose params name none. */
+        public static final String DEFAULT_EFFORT = "high";
+
+        /** The effort values {@code claude} accepts, in increasing order. */
+        public static final List<String> EFFORTS = List.of("low", "medium", "high", "xhigh", "max");
+
+        /** The per-call budget of a review when none is set (DESIGN §5.6). */
+        public static final BigDecimal DEFAULT_BUDGET_USD = new BigDecimal("20");
+
+        /** The model of a review whose params name none. */
+        public String modelOrDefault() {
+            return model != null ? model : DEFAULT_MODEL;
+        }
+
+        /** The effort of a review whose params name none. */
+        public String effortOrDefault() {
+            return effort != null ? effort : DEFAULT_EFFORT;
+        }
+
+        /** The models a review's params may name: the default first, then the other allowed ones, sorted. */
+        public List<String> models() {
+            java.util.Set<String> others = new java.util.TreeSet<>(allowedModels == null ? List.of() : allowedModels);
+            others.remove(modelOrDefault());
+            List<String> all = new java.util.ArrayList<>();
+            all.add(modelOrDefault());
+            all.addAll(others);
+            return List.copyOf(all);
+        }
+
+        /** The efforts a review's params may name: the default first, then the others in increasing order. */
+        public List<String> efforts() {
+            List<String> all = new java.util.ArrayList<>();
+            all.add(effortOrDefault());
+            EFFORTS.stream().filter(e -> !e.equals(effortOrDefault())).forEach(all::add);
+            return List.copyOf(all);
+        }
+
+        /** The per-call budget of a review. */
+        public BigDecimal budgetUsd() {
+            return typeBudgetUsd != null ? typeBudgetUsd : DEFAULT_BUDGET_USD;
+        }
     }
 
     /**

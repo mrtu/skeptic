@@ -77,6 +77,9 @@ final class DraftFixture implements AutoCloseable {
     final InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
     final Findings findings = new Findings();
     final Map<PrNumber, byte[]> reviewFiles = new ConcurrentHashMap<>();
+    /** The PR's pending human-pass edits, in the order made. */
+    final List<dev.joao.skeptic.findings.edits.PendingEdit> pending = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     final ReviewDrafts drafts = FindingsModule.reviewDrafts(
             db.dataSource(),
             snapshots,
@@ -85,7 +88,19 @@ final class DraftFixture implements AutoCloseable {
             AnchorService.create(git, git, git),
             git,
             git,
+            pr -> pending.stream().filter(e -> e.pr().equals(pr)).toList(),
             clock);
+
+    /** A pending edit of the store's finding with file id {@code fileId}. */
+    void pendingEdit(String fileId, dev.joao.skeptic.findings.edits.EditPayload payload) {
+        FindingKey key = findings.findings(PR).stream()
+                .filter(v -> v.fileId().map(Object::toString).equals(Optional.of(fileId)))
+                .findFirst()
+                .orElseThrow()
+                .key();
+        pending.add(new dev.joao.skeptic.findings.edits.PendingEdit(
+                dev.joao.skeptic.findings.edits.EditId.of(ids.next()), PR, key, payload, "user", clock.instant()));
+    }
 
     DraftFixture() {
         sync("head");

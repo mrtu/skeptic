@@ -108,6 +108,170 @@ final class NavSnapshotTest {
         assertThat(readers).containsExactly(f.memory);
     }
 
+    /**
+     * Wave UXa review, F22-4: a whole-commit diff waits for a parallel call of the same pair. The tool waited inside its
+     * snapshot, holding a reader for the whole wait. It asks the root instance first, outside any snapshot, and only
+     * then reads its snapshot. A diff of one symbol computes no shared diff, so it goes straight to its snapshot.
+     */
+    @Test
+    void aWholeCommitDiffIsAskedOfTheRootBeforeTheSnapshotIsOpened() {
+        NavFixture f = new NavFixture();
+        boolean[] inSnapshot = {false};
+        List<String> calls = new ArrayList<>();
+        CodeFacts facts = (CodeFacts) Proxy.newProxyInstance(
+                CodeFacts.class.getClassLoader(), new Class<?>[] {CodeFacts.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("snapshot")) {
+                        inSnapshot[0] = true;
+                        try {
+                            @SuppressWarnings("unchecked")
+                            Function<CodeFacts, Object> query = (Function<CodeFacts, Object>) args[0];
+                            return query.apply(f.facts);
+                        } finally {
+                            inSnapshot[0] = false;
+                        }
+                    }
+                    try {
+                        return method.invoke(f.facts, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        CodeIntel root = (CodeIntel) Proxy.newProxyInstance(
+                CodeIntel.class.getClassLoader(), new Class<?>[] {CodeIntel.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("graphDiff")) {
+                        calls.add((inSnapshot[0] ? "in snapshot " : "outside ")
+                                + (((Optional<?>) args[2]).isPresent() ? "symbol" : "whole"));
+                    }
+                    if (method.getName().equals("reading")) {
+                        return proxy;
+                    }
+                    try {
+                        return method.invoke(f.intel, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        ToolRegistry registry = registry(f, root, facts);
+
+        registry.call(f.scopeA, "call_graph_diff", f.args());
+        assertThat(calls).containsExactly("outside whole", "in snapshot whole");
+
+        calls.clear();
+        registry.call(f.scopeA, "call_graph_diff", f.symbolArgs(RUN));
+        assertThat(calls).containsExactly("in snapshot symbol");
+    }
+
+    /**
+     * Wave UXa review, F22-6: just after a library method's name the queries answer the name, the end-of-name rule,
+     * but the tool looked the reference up itself at the column given and said {@code not_found}. It takes the id from
+     * the queries and the reference's confidence from where the name is.
+     */
+    @Test
+    void definitionJustAfterALibraryNameAnswersThatName() {
+        NavFixture f = new NavFixture();
+        dev.joao.skeptic.core.model.SymbolId size = dev.joao.skeptic.core.model.SymbolId.of("java.util.List#size()");
+        dev.joao.skeptic.core.model.RepoPath path = dev.joao.skeptic.core.model.RepoPath.of(CONTROLLER);
+        dev.joao.skeptic.core.code.ReferenceFact call = new dev.joao.skeptic.core.code.ReferenceFact(
+                HANDLE, size, dev.joao.skeptic.core.code.ReferenceKind.CALL, path, 5, 9, 5, 13, Confidence.DISPATCH);
+        CodeIntel intel = (CodeIntel) Proxy.newProxyInstance(
+                CodeIntel.class.getClassLoader(), new Class<?>[] {CodeIntel.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "reading":
+                            return proxy;
+                        case "definition":
+                            return Optional.empty();
+                        case "target":
+                            int col = (Integer) args[3];
+                            return col >= 9 && col <= 13 ? Optional.of(size) : Optional.empty();
+                        default:
+                            try {
+                                return method.invoke(f.intel, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                    }
+                });
+        CodeFacts facts = (CodeFacts) Proxy.newProxyInstance(
+                CodeFacts.class.getClassLoader(), new Class<?>[] {CodeFacts.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("snapshot")) {
+                        @SuppressWarnings("unchecked")
+                        Function<CodeFacts, Object> query = (Function<CodeFacts, Object>) args[0];
+                        return query.apply((CodeFacts) proxy);
+                    }
+                    if (method.getName().equals("referenceAt")) {
+                        int col = (Integer) args[3];
+                        return col >= 9 && col <= 12 ? Optional.of(call) : Optional.empty();
+                    }
+                    try {
+                        return method.invoke(f.facts, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+
+        JsonNode after = f.ok(registry(f, intel, facts)
+                .call(
+                        f.scopeA,
+                        "definition",
+                        f.args().put("path", CONTROLLER).put("line", 5).put("col", 13)));
+
+        assertThat(after.get("symbol").asString()).isEqualTo(size.value());
+        assertThat(after.get("confidence").asString()).isEqualTo("dispatch");
+        assertThat(after.get("note").asString()).contains("Declared outside the indexed source");
+    }
+
+    /**
+     * Wave UXa review, F22-8: {@code tests_for} checks the interrupt in its loop over references, so a timed-out call
+     * stops there and gives its reader back. Unpinned until now: the check could go with every test green.
+     */
+    @Test
+    void testsForStopsInItsLoopOnceInterrupted() {
+        NavFixture f = new NavFixture();
+        int[] lookups = {0};
+        List<dev.joao.skeptic.core.code.ReferenceFact> many = new ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            many.add(new dev.joao.skeptic.core.code.ReferenceFact(
+                    dev.joao.skeptic.core.model.SymbolId.of("io.x.Caller" + i + "#call()"),
+                    HELPER,
+                    dev.joao.skeptic.core.code.ReferenceKind.CALL,
+                    dev.joao.skeptic.core.model.RepoPath.of(CONTROLLER),
+                    i + 1,
+                    1,
+                    i + 1,
+                    5,
+                    Confidence.RESOLVED));
+        }
+        CodeFacts facts = (CodeFacts) Proxy.newProxyInstance(
+                CodeFacts.class.getClassLoader(), new Class<?>[] {CodeFacts.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("referencesTo") && args.length == 2) {
+                        // The call's timeout passes as its references are read
+                        Thread.currentThread().interrupt();
+                        return many;
+                    }
+                    if (method.getName().equals("symbol")) {
+                        lookups[0]++;
+                    }
+                    try {
+                        return method.invoke(f.facts, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        dev.joao.skeptic.mcp.internal.nav.TestsForHandler handler =
+                new dev.joao.skeptic.mcp.internal.nav.TestsForHandler(f.intel, facts, f.git, f.mapper);
+        int before;
+        try {
+            before = lookups[0];
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> handler.execute(f.scopeA, f.symbolArgs(HELPER)))
+                    .isInstanceOf(java.util.concurrent.CancellationException.class);
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(lookups[0] - before)
+                .as("no reference was followed after the interrupt")
+                .isLessThan(5);
+    }
+
     @Test
     void anIndexWhoseReadersAreAllBusyIsIndexBusyNotAnEmptyResult() {
         NavFixture f = new NavFixture();

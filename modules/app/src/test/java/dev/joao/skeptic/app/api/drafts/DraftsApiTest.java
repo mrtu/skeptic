@@ -406,12 +406,18 @@ class DraftsApiTest {
     @Test
     void aNewerHeadServesTheDraftOutdatedWithEachCommentsState() {
         seed(7912, "S.");
-        JsonNode draft = get(7912);
+        // A draft the user touched: an untouched one follows the new head by itself (wave UXa review, UX5-2)
+        ObjectNode touched = copy(get(7912));
+        touched.put("body", touched.get("body").asString() + "\n\nMine.");
+        JsonNode draft = put(7912, touched).json();
 
         snapshots.save(snapshot(7912, "head2", SYNCED.plusSeconds(60)));
         JsonNode outdated = get(7912);
 
         assertThat(outdated.get("outdated").asBoolean()).isTrue();
+        assertThat(outdated.get("comments").get(0).get("latestLines"))
+                .as("where a move puts it")
+                .isEqualTo(draft.get("comments").get(0).get("lines"));
         assertThat(outdated.get("head").asString()).isEqualTo(sha("head").hex());
         // Service.java line 5 is untouched by head2
         assertThat(outdated.get("comments").get(0).get("anchorState").asString())
@@ -424,6 +430,22 @@ class DraftsApiTest {
         JsonNode saved = put(7912, moved).json();
         assertThat(saved.get("outdated").asBoolean()).isFalse();
         assertThat(saved.get("head").asString()).isEqualTo(sha("head2").hex());
+    }
+
+    /** Wave UXa review, UX5-2: an untouched draft read after a new head is generated there, not served outdated. */
+    @Test
+    void anUntouchedDraftFollowsANewHead() {
+        seed(7913, "S.");
+        JsonNode first = get(7913);
+
+        snapshots.save(snapshot(7913, "head2", SYNCED.plusSeconds(60)));
+        JsonNode followed = get(7913);
+
+        assertThat(followed.get("outdated").asBoolean()).isFalse();
+        assertThat(followed.get("head").asString()).isEqualTo(sha("head2").hex());
+        assertThat(followed.get("version").asLong())
+                .isGreaterThan(first.get("version").asLong());
+        assertThat(followed.get("reviewChanged").asBoolean()).isFalse();
     }
 
     private static Path tempDir() {

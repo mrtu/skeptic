@@ -123,12 +123,60 @@ class DraftOutdatedTest {
             assertThat(s.draft().outdated()).isFalse();
             assertThat(s.draft().version()).isEqualTo(outdated.version() + 1);
             assertThat(s.draft().comments()).allMatch(c -> c.anchorState().isEmpty());
-            // Moved by the user, so no longer as generated
-            assertThat(byId(s.draft(), "101-W1").origin()).isEqualTo(DraftOrigin.EDITED);
+            // Placed where the move carries it: still the agent's (wave UXa review, UX5-1)
+            assertThat(byId(s.draft(), "101-W1").origin()).isEqualTo(DraftOrigin.AGENT);
             assertThat(s.draft().generatedFrom()).isEqualTo(outdated.generatedFrom());
         });
         assertThat(f.get().head()).isEqualTo(f.sha("head2"));
         assertThat(f.get().outdated()).isFalse();
+    }
+
+    /**
+     * Wave UXa review, UX5-1: a draft sent back unchanged with the new head kept its old line numbers, now other lines.
+     * The served draft says where each comment's lines are at the new head, a comment sent back at its old lines is
+     * carried there and stays the agent's, and a move that would leave a comment whose lines are gone is refused.
+     */
+    @Test
+    void aMoveCarriesCommentsSentAtTheirOldLinesAndRefusesOnesWhoseLinesAreGone() {
+        ReviewDraft before = withReadmeComment();
+        f.sync("head2");
+        ReviewDraft outdated = f.get();
+        assertThat(byId(outdated, "101-W1").latestLines())
+                .contains(byId(before, "101-W1").lines().shift(2));
+        assertThat(byId(outdated, "mine-1").latestLines())
+                .contains(byId(before, "mine-1").lines());
+        assertThat(byId(outdated, "101-W2").latestLines()).as("lost at head2").isEmpty();
+
+        SaveResult refused = f.drafts.save(new DraftInput(
+                outdated.pr(),
+                f.sha("head2"),
+                outdated.version(),
+                outdated.event(),
+                outdated.body(),
+                input(outdated).comments()));
+        assertThat(refused)
+                .isInstanceOfSatisfying(
+                        SaveResult.Invalid.class,
+                        i -> assertThat(i.errors()).singleElement().asString().contains("101-W2"));
+
+        List<DraftInput.Comment> withoutW2 = input(outdated).comments().stream()
+                .filter(c -> !c.id().equals("101-W2"))
+                .toList();
+        SaveResult moved = f.drafts.save(new DraftInput(
+                outdated.pr(), f.sha("head2"), outdated.version(), outdated.event(), outdated.body(), withoutW2));
+
+        assertThat(moved).isInstanceOfSatisfying(SaveResult.Saved.class, s -> {
+            assertThat(s.draft().head()).isEqualTo(f.sha("head2"));
+            assertThat(byId(s.draft(), "101-W1").lines())
+                    .isEqualTo(byId(before, "101-W1").lines().shift(2));
+            assertThat(byId(s.draft(), "101-W1").origin()).isEqualTo(DraftOrigin.AGENT);
+            assertThat(byId(s.draft(), "mine-1").lines())
+                    .isEqualTo(byId(before, "mine-1").lines());
+            assertThat(byId(s.draft(), "mine-1").origin()).isEqualTo(DraftOrigin.HUMAN);
+        });
+        // A save at the new head without a change keeps W1 the agent's
+        ReviewDraft again = f.saved(input(f.get()));
+        assertThat(byId(again, "101-W1").origin()).isEqualTo(DraftOrigin.AGENT);
     }
 
     @Test

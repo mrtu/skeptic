@@ -76,7 +76,10 @@ public final class GraphDiffHandler implements ToolHandler {
                 result,
                 diff.truncated(),
                 "The diff stopped at its limit, so these lists are incomplete or empty and do not show the whole"
-                        + " change. Pass a symbol to diff one method.");
+                        + " change."
+                        + (symbol.isPresent()
+                                ? " Even this one method's diff ran out of time: read its callers and callees instead."
+                                : " Pass a symbol to diff one method."));
         for (Side side : Side.values()) {
             Nav.skippedNote(facts, Nav.at(scope, side))
                     .ifPresent(note -> Nav.note(

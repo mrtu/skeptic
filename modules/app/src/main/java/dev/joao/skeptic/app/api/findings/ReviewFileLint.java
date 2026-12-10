@@ -87,6 +87,17 @@ public final class ReviewFileLint {
         }
     }
 
+    /**
+     * The verdict kept for these bytes, without running the linter: empty when none is kept (never linted, or pushed
+     * out). For a status read that must not start a process per PR.
+     */
+    public Optional<Result> cached(PrNumber pr, byte[] bytes) {
+        String key = pr.value() + ":" + sha256(bytes) + ":" + linterVersion.get();
+        synchronized (cache) {
+            return Optional.ofNullable(cache.get(key));
+        }
+    }
+
     /** The verdict for {@code file}, whose content is {@code bytes} as the caller read it. */
     public Result lint(PrNumber pr, Path file, byte[] bytes) {
         String hash = sha256(bytes);

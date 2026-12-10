@@ -244,6 +244,9 @@ public final class CodeFixture {
         /** While set, a snapshot finds every read connection busy, as a pool whose readers all hold long queries. */
         volatile boolean busy;
 
+        /** While set, a status read fails with it, as an unreadable {@code index.db} would. */
+        volatile @org.jspecify.annotations.Nullable RuntimeException broken;
+
         @Override
         public <T> T snapshot(java.util.function.Function<CodeFacts, T> query) {
             if (busy) {
@@ -265,11 +268,16 @@ public final class CodeFixture {
             forced.clear();
             prunedAround.clear();
             busy = false;
+            broken = null;
             ONLY_MAIN.set(false);
         }
 
         @Override
         public Optional<IndexStatus> status(CommitSha commit) {
+            RuntimeException failure = broken;
+            if (failure != null) {
+                throw failure;
+            }
             if (busy) {
                 // A read outside a snapshot finds the pool busy too, as SqliteCodeFacts' own reads do
                 throw new IndexBusyException("every read connection is busy", new RuntimeException("timeout"));

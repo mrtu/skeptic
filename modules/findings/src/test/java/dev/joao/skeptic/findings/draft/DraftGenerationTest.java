@@ -253,15 +253,51 @@ class DraftGenerationTest {
     }
 
     @Test
-    void theDraftIsGeneratedOnceAndStored() {
+    void theDraftIsGeneratedOnceAndStoredWhileItsReviewStaysTheSame() {
         f.promote("NO-ISSUE_pr_101_review.md");
         f.initialFindings();
         ReviewDraft first = f.get();
-
-        f.promote("NO-ISSUE_pr_101_rereview.md");
         f.clock.advance(java.time.Duration.ofHours(1));
 
         assertThat(f.get()).isEqualTo(first);
+    }
+
+    /**
+     * Wave UXa review, UX5-2: the first read pinned whatever existed then, so a read before the review was promoted,
+     * or a re-review since, left a stale draft that said nothing. A draft the user has not touched follows the review,
+     * and one the user changed is kept and says the review changed.
+     */
+    @Test
+    void anUntouchedDraftFollowsItsReviewAndATouchedOneSaysTheReviewChanged() {
+        ReviewDraft early = f.get();
+        assertThat(early.comments()).as("read before the review was promoted").isEmpty();
+
+        byte[] review = f.promote("NO-ISSUE_pr_101_review.md");
+        f.initialFindings();
+        ReviewDraft generated = f.get();
+        assertThat(generated.comments()).extracting(DraftComment::id).contains("101-W1");
+        assertThat(generated.generatedFrom())
+                .hasValueSatisfying(g -> assertThat(g.sha256()).isEqualTo(DraftFixture.sha256(review)));
+        assertThat(generated.reviewChanged()).isFalse();
+        assertThat(generated.version()).isGreaterThan(early.version());
+
+        ReviewDraft touched = f.saved(new DraftInput(
+                generated.pr(),
+                generated.head(),
+                generated.version(),
+                generated.event(),
+                generated.body() + "\n\nThanks!",
+                generated.comments().stream().map(DraftFixture::input).toList()));
+        byte[] rereview = f.promote("NO-ISSUE_pr_101_rereview.md");
+
+        ReviewDraft kept = f.get();
+        assertThat(kept.version()).isEqualTo(touched.version());
+        assertThat(kept.body()).endsWith("Thanks!");
+        assertThat(kept.reviewChanged())
+                .as("the file is no longer the one it came from")
+                .isTrue();
+        assertThat(kept.generatedFrom())
+                .hasValueSatisfying(g -> assertThat(g.sha256()).isNotEqualTo(DraftFixture.sha256(rereview)));
     }
 
     @Test

@@ -103,19 +103,117 @@ class JobsControllerTest {
     @Test
     void queuedIndexJobsAreCapped() {
         JobsController controller = indexing();
+        java.util.concurrent.atomic.AtomicInteger made = new java.util.concurrent.atomic.AtomicInteger();
+        fake.submit = request -> new Enqueued(
+                fake.put(FakeJobs.job(
+                        "01J000000000000000000000%02d".formatted(made.getAndIncrement()),
+                        JobType.INDEX,
+                        1,
+                        JobStatus.QUEUED)),
+                true);
         for (int i = 0; i < JobsController.MAX_QUEUED_INDEX; i++) {
-            fake.put(FakeJobs.job("01J000000000000000000000%02d".formatted(i), JobType.INDEX, 1, JobStatus.QUEUED));
+            assertThat(controller.create(indexWith(PINNED, i)).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         }
-        fake.submit =
-                request -> new Enqueued(fake.put(FakeJobs.job(ID.value(), JobType.INDEX, 1, JobStatus.QUEUED)), true);
 
-        assertThatThrownBy(() -> controller.create(index(PINNED)))
+        assertThatThrownBy(() -> controller.create(indexWith(PINNED, 99)))
                 .isInstanceOfSatisfying(ErrorResponseException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getBody().getProperties()).containsEntry(ApiProblems.CODE, "INDEX_QUEUE_FULL");
                 });
         fake.status(JobId.of("01J00000000000000000000000"), JobStatus.SUCCEEDED);
+        assertThat(controller.create(indexWith(PINNED, 99)).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
+
+    private static NewJobs.NewJob indexWith(String head, int n) {
+        return new NewJobs.NewJob(JobType.INDEX, null, head, Map.of("n", n));
+    }
+
+    /**
+     * Wave UXa review, F22-3: the cap counted every queued INDEX job, so a backlog the syncs and the nightly queued
+     * refused "Index again" until it drained. Only jobs this API queued count.
+     */
+    @Test
+    void indexJobsTheSchedulerQueuedDoNotCountAgainstTheCap() {
+        JobsController controller = indexing();
+        for (int i = 0; i < JobsController.MAX_QUEUED_INDEX + 5; i++) {
+            fake.put(FakeJobs.job("01J000000000000000000001%02d".formatted(i), JobType.INDEX, 1, JobStatus.QUEUED));
+        }
+        fake.submit =
+                request -> new Enqueued(fake.put(FakeJobs.job(ID.value(), JobType.INDEX, 1, JobStatus.QUEUED)), true);
+
         assertThat(controller.create(index(PINNED)).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
+
+    /**
+     * Wave UXa review, F22 smaller: the index state of an unpinned head was read outside the code endpoints' advice,
+     * so a busy index made the post a 500. It is a 503 {@code INDEX_BUSY}, as on the code endpoints.
+     */
+    @Test
+    void anUnpinnedHeadOnABusyIndexIsA503() {
+        dev.joao.skeptic.core.code.CodeFacts busy =
+                (dev.joao.skeptic.core.code.CodeFacts) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(),
+                        new Class<?>[] {dev.joao.skeptic.core.code.CodeFacts.class},
+                        (proxy, method, args) -> {
+                            throw new dev.joao.skeptic.core.code.IndexBusyException(
+                                    "every reader is busy", new RuntimeException());
+                        });
+        JobsController controller = new JobsController(
+                fake.queue,
+                fake.events,
+                JobHandlers.of(List.of(new JobHandlers.Registration(JobType.INDEX, new NoOp()))),
+                new InMemoryPrSnapshots(),
+                new dev.joao.skeptic.app.api.prs.PrHeads(new InMemoryPrSnapshots()),
+                busy);
+
+        assertThatThrownBy(() -> controller.create(index(NOWHERE)))
+                .isInstanceOfSatisfying(ErrorResponseException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(e.getBody().getProperties()).containsEntry(ApiProblems.CODE, "INDEX_BUSY");
+                });
+    }
+
+    /** F22-3: the count and the submit are one step, so parallel posts never queue more than the cap. */
+    @Test
+    void parallelIndexPostsNeverQueueMoreThanTheCap() throws Exception {
+        JobsController controller = indexing();
+        java.util.concurrent.atomic.AtomicInteger made = new java.util.concurrent.atomic.AtomicInteger();
+        fake.submit = request -> {
+            // A slow submit widens the window between a count and the job it lets in
+            try {
+                Thread.sleep(2);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new Enqueued(
+                    fake.put(FakeJobs.job(
+                            "01J00000000000000000000%03d".formatted(made.getAndIncrement()),
+                            JobType.INDEX,
+                            1,
+                            JobStatus.QUEUED)),
+                    true);
+        };
+        int posts = JobsController.MAX_QUEUED_INDEX * 3;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < posts; i++) {
+                int n = i;
+                pool.submit(() -> {
+                    start.await();
+                    try {
+                        controller.create(indexWith(PINNED, n));
+                        accepted.incrementAndGet();
+                    } catch (ErrorResponseException refused) {
+                        // the cap
+                    }
+                    return null;
+                });
+            }
+            start.countDown();
+        }
+
+        assertThat(accepted.get()).isEqualTo(JobsController.MAX_QUEUED_INDEX);
     }
 
     @Test
@@ -206,6 +304,23 @@ class JobsControllerTest {
                 java.util.OptionalLong.empty());
         assertThat(controller.get(ID.value()).outcome())
                 .hasValue("succeeded | export before the review: succeeded: EXPORTED: 1 edit(s) lapsed");
+    }
+
+    /**
+     * Wave UXa review, UX4-7: each tool call stores about three events, so a review with hundreds of calls pushed its
+     * export past any fixed look-back. The export is read by its type, however far back it is.
+     */
+    @Test
+    void aReviewsExportIsFoundBehindThousandsOfToolCallEvents() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.RUNNING));
+        fake.events.emit(
+                ID, "export-outcome", "succeeded: EXPORTED: 3 edit(s) written", java.util.OptionalLong.empty());
+        for (int i = 1; i <= 2_100; i++) {
+            fake.events.emit(ID, "tool-use", "call " + i, java.util.OptionalLong.empty());
+        }
+
+        assertThat(controller.get(ID.value()).outcome())
+                .hasValue("export before the review: succeeded: EXPORTED: 3 edit(s) written");
     }
 
     /**

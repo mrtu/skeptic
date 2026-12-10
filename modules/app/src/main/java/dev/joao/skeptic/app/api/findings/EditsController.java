@@ -57,7 +57,9 @@ public class EditsController {
     static final String BY = "user";
 
     /** Jobs that write the review file: one of them queued or running makes an export wait ({@code PR_BUSY}). */
-    static final Set<JobType> WRITERS = Set.of(JobType.EXPORT, JobType.REVIEW);
+    static final Set<JobType> WRITERS = java.util.Arrays.stream(JobType.values())
+            .filter(JobType::writesReviewFile)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private static final Set<String> ACTIONS = Set.of("severity", "text", "accept", "void");
     private static final List<String> TEXT_FIELDS = List.of("title", "where", "what", "failure", "rule");

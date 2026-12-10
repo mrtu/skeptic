@@ -3,8 +3,10 @@ package dev.joao.skeptic.app.api;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.findings.HumanPassGate;
 import dev.joao.skeptic.app.config.SkepticProperties;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +35,9 @@ public class MetaController {
      * @param editsProbing present and true while the linter's answer is not known yet, so the UI asks again (F17-1)
      * @param githubUrl the repository's web address that links are built from (UX §6), from {@code
      *     skeptic.git.github-url}
+     * @param reviewModels the models a REVIEW job's params may name, the default first (UX-7)
+     * @param reviewEfforts the efforts a REVIEW job's params may name, the default first
+     * @param reviewBudgetUsd the per-call budget of a review (DESIGN §5.6)
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record Meta(
@@ -41,7 +46,10 @@ public class MetaController {
             Map<String, Boolean> features,
             Optional<String> editsBlocked,
             Optional<Boolean> editsProbing,
-            Optional<String> githubUrl) {}
+            Optional<String> githubUrl,
+            List<String> reviewModels,
+            List<String> reviewEfforts,
+            BigDecimal reviewBudgetUsd) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
@@ -53,7 +61,10 @@ public class MetaController {
                 new TreeMap<>(properties.features()),
                 edits.refusal(),
                 edits.unknown() ? Optional.of(true) : Optional.empty(),
-                githubUrl(properties.git().url()));
+                githubUrl(properties.git().url()),
+                properties.review().models(),
+                properties.review().efforts(),
+                properties.review().budgetUsd());
     }
 
     /**

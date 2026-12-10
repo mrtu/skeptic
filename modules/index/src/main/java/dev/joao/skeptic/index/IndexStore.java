@@ -210,6 +210,9 @@ public final class IndexStore {
     /** The error of a run whose job was cancelled. */
     public static final String CANCELLED = "cancelled";
 
+    /** The error of a run that found {@code index.db} busy, whatever the exception said (wave UXa review, F22-2). */
+    public static final String BUSY = "index.db busy";
+
     /** Marks runs left indexing by a stopped process as failed. Call at start-up. Returns how many. */
     public int failInterrupted(Instant now) {
         return failIndexing(INTERRUPTED, now);
@@ -239,6 +242,7 @@ public final class IndexStore {
         String error = report.error().orElse("");
         return error.equals(INTERRUPTED)
                 || error.equals(CANCELLED)
+                || error.equals(BUSY)
                 || error.contains("SQLITE_BUSY")
                 || error.contains("database is locked");
     }

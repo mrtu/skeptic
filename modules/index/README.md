@@ -28,6 +28,9 @@ JDT indexer, classpath, symbol IDs, references, overrides, entry points, `index.
 4. **Write.** Rows go to `index.db` in 20,000-row batches on a writer thread, each in its own transaction, while JDT binds on. Symbol ids are interned per commit (`name` table), so references store integers.
 5. **Lifecycle.** Each run has its own row: `INDEXING`, then `READY` with the figures, or `FAILED` with the reason and no rows. A re-index runs beside the commit's `READY` run and replaces it only when it is `READY` itself, so a failed re-index keeps the earlier facts. A commit's status is its `READY` run, or else its latest. `prune` never touches a run that is indexing, `ready` and `failed` on a row deleted under them drop the run's rows and return, `ready` on a run that is no longer `INDEXING` leaves its state (a run failed meanwhile loses its late rows), and row ids are never reused (`AUTOINCREMENT`).
 
+6. **Stopped runs.** `IndexStore.onlyStopped` tells a run that says nothing of its commit: cancelled, interrupted by a stopped app (`failInterrupted` at start-up, `failIndexing`), or failed on a busy `index.db`. `JavaIndexer` stores `IndexStore.BUSY` for a failure with SQLite's BUSY or LOCKED anywhere in its cause chain, as a code or in a message, so a busy database at the start of a store transaction, which Spring reports without the word, is indexed again by the scheduler (wave UXa review, F22-2). Any other failure (a timeout, a child out of memory) would fail again and is kept.
+7. **Reads.** `SqliteCodeFacts.compileErrors()` reads a snapshot's own compile errors on its connection, so a caller holding a reader never waits for a second (N20-1). `isReferenced` answers with `EXISTS` on `reference_by_target`, without reading any reference.
+
 ## Symbol ids (DESIGN §9.3)
 
 - Types: the binary name, `io.x.Outer$Inner`, anonymous `io.x.Outer$1`, local `io.x.Outer$1Local`.

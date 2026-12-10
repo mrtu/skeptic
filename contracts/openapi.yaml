@@ -479,11 +479,16 @@ paths:
       summary: The GitHub review the user prepares for the PR (UX §5). Skeptic never posts it
       description: >
         The draft for the latest synced head, generated from the promoted review file on the first read: the body
-        from its Summary and Verdict, the event from the verdict, a line comment per open finding at its primary head
-        anchor. With no promoted review, an empty draft. A draft written for an older head is served as it is with
-        `outdated: true` and each comment's anchor state at the latest head, never moved silently. Agent text came
-        from a run over untrusted PR content: render it as sanitised Markdown and run the pre-post check before
-        copying. 409 when the PR has several review files
+        from its Summary and Verdict with the open suggestions and nits and the findings no comment can take, the
+        event from the verdict, a line comment per open or regressed blocker and warning at its primary head anchor.
+        Pending human-pass edits count already: a finding voided is left out, a severity or text edit applied. With no
+        promoted review, an empty draft. A draft the user has not touched (every part AGENT, nothing posted, no
+        generated comment deleted) is generated again on a read when the review file or the latest head is not the one
+        it was generated for. A touched draft is kept, with `reviewChanged` when the review file changed. A draft
+        written for an older head is served as it is with `outdated: true` and each comment's anchor state and
+        `latestLines` at the latest head, never moved silently. Agent text came from a run over untrusted PR content:
+        render it as sanitised Markdown and run the pre-post check before copying. 409 when the PR has several review
+        files, 503 DIFF_UNAVAILABLE when git can't give the PR's diff
       responses:
         '200':
           description: OK
@@ -492,6 +497,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReviewDraft' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     put:
       tags: [findings]
       operationId: saveReviewDraft
@@ -501,8 +507,12 @@ paths:
         `draft` when the stored version is newer. 400 over the limits (body at most 65,536 characters, at most 200
         comments of at most 65,536 each, GitHub's own limits), for a path that is not one of the PR's changed files at
         the draft's head, or a line range outside the file. Control characters other than tab and newline are removed
-        on save. Markdown is stored as given, never rewritten. A body or comment whose text differs from the
-        generated one becomes EDITED, one the user added is HUMAN
+        on save, and a lone surrogate becomes U+FFFD. Markdown is stored as given, never rewritten. A body or comment
+        whose text differs from the generated one becomes EDITED, one the user added is HUMAN. A `head` that is the
+        latest synced head moves an outdated draft there: a comment sent back at its lines at the draft's head is
+        carried to its `latestLines` and keeps its origin, and a comment sent back whose lines are gone at the new head
+        (anchor state LOST) is a 400, so place it again or delete it. 503 DIFF_UNAVAILABLE when git can't give the
+        PR's diff
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -519,6 +529,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DraftConflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/prs/{n}/draft/regenerate:
     parameters: [{ $ref: '#/components/parameters/PrNumber' }]
@@ -528,8 +539,9 @@ paths:
       summary: Rebuild the agent's parts of the draft from the current review file
       description: >
         Rebuilds every AGENT part (body, event, comments) from the promoted review file and keeps every EDITED and
-        HUMAN part. `changed` names what was rebuilt. 409 DRAFT_CONFLICT with the current draft when `version` is
-        stale
+        HUMAN part. `changed` names every part the review changed, `kept` those of them the user's edit kept (the
+        draft's `generatedBody` then has the agent's new body). A posted comment whose text was rewritten is no longer
+        ticked. 409 DRAFT_CONFLICT with the current draft when `version` is stale
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -550,6 +562,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DraftConflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/findings/{key}:
     parameters:
@@ -633,6 +646,10 @@ paths:
       tags: [jobs]
       operationId: createJob
       summary: Enqueue a job. Deduplicated on type, PR, head and params
+      description: >
+        A REVIEW or CARRY_FORWARD without `head` is pinned to the PR's latest synced head when it is queued, and the
+        job's `head` says so: a carry forward whose head moved before it ran ends HEAD_MOVED. An INDEX job is answered 503 INDEX_BUSY when its head is not pinned by a synced PR and the code index was
+        too busy to say whether that commit has an index run
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -653,6 +670,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /api/jobs/{id}:
     parameters: [{ $ref: '#/components/parameters/JobId' }]
@@ -757,15 +775,31 @@ paths:
       - name: fromByte
         in: query
         schema: { type: integer, minimum: 0 }
-        description: Start reading from this byte offset
+        description: >
+          Start reading from this byte offset, a `traceOffset` of the job's events. One inside a line starts at the
+          next line. Past the end of the trace is a 400
       - name: maxBytes
         in: query
         schema: { type: integer, minimum: 1, maximum: 1048576, default: 65536 }
-        description: Maximum bytes to return (up to 1 MB)
+        description: >
+          Bytes of the trace to read (up to 1 MB). The first line is read whole even past it, so a step's event is
+          never cut in the middle
     get:
       tags: [jobs]
       operationId: getJobTrace
-      summary: Raw stream-json trace with byte offsets. Used for trace slices.
+      summary: A slice of the job's agent trace, as the steps it shows, by byte offsets
+      description: >
+        The whole lines of the job's `trace.jsonl` from `fromByte`, at most 200, each at its byte offset. The trace is
+        the agent's raw stream, so no raw line is ever served: each `text` is the event rebuilt with only what a step
+        shows (UX §4), as JSON `{type, message: {content: [...]}}`. An `assistant` event keeps its `text` blocks and
+        its `tool_use` blocks (`id`, `name`, `input`), a `user` event its `tool_result` blocks (`tool_use_id`,
+        `is_error`, `content` as text). Thinking, a user's own text (the prompt and its addendum), images,
+        `system/init`, `result` and every other event are never served: such a line has an empty `text`. Every string
+        is cleaned of control, bidi and invisible characters, a `file_path` or `path` is shown relative to the
+        repository (`(work) ...` for the work directory, `(outside the run)` for anything else), the run directory
+        and the home directory are replaced wherever they appear, and a text, a result or a tool's input is cut to
+        4 KB (an input past it is its cut JSON text). Untrusted all the same: render as text. A job with no trace
+        (not an AI job, never started, or its run directory expired) is a 404
       responses:
         '200':
           description: OK
@@ -786,6 +820,7 @@ paths:
                       properties:
                         byteOffset: { type: integer }
                         text: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/jobs/{id}/canary:
@@ -794,6 +829,11 @@ paths:
       tags: [jobs]
       operationId: getCanaryResults
       summary: Canary connection attempts and verdicts
+      description: >
+        A review's connections to its run's canary port (DESIGN §7.4): `fail` when there was one, `pending` while the
+        review may still run, `pass` once it ended without one. `source` is where the stream was:
+        BEFORE_FIRST_BASH, DURING_BASH (`duringToolCall`) or AFTER_BASH. Any other job, or a review that ended
+        without starting a run, is a 404
       responses:
         '200':
           description: OK
@@ -878,8 +918,12 @@ paths:
       - $ref: '#/components/parameters/Sha'
       - name: path
         in: query
-        description: The directory to list. The repository root when absent
-        schema: { $ref: '#/components/schemas/RepoPath' }
+        description: >
+          The directory to list. The repository root when absent or empty, as `TreeListing.path` is for the root
+        schema:
+          anyOf:
+            - { $ref: '#/components/schemas/RepoPath' }
+            - { type: string, maxLength: 0 }
     get:
       tags: [code]
       operationId: getTree
@@ -1410,6 +1454,24 @@ components:
             The repository's GitHub URL from `skeptic.git.github-url`, such as `https://github.com/org/repo`, with no
             trailing slash. Links are built from it, never from PR data (UX §6): `{githubUrl}/commit/{sha}` for a
             40-hex SHA, `{githubUrl}/pull/{n}` and `{githubUrl}/pull/{n}/files`. Absent until the server serves it
+        reviewModels:
+          type: array
+          items: { type: string }
+          description: >
+            The models a REVIEW job's `params.model` may name, from `skeptic.review.model` and
+            `skeptic.review.allowed-models`. The first is the one a review without `params.model` runs
+        reviewEfforts:
+          type: array
+          items: { type: string, enum: [low, medium, high, xhigh, max] }
+          description: >
+            The efforts a REVIEW job's `params.effort` may name. The first is the one a review without
+            `params.effort` runs (`skeptic.review.effort`)
+        reviewBudgetUsd:
+          type: number
+          exclusiveMinimum: 0
+          description: >
+            The most one `claude` call of a review may spend (`skeptic.review.type-budget-usd`, DESIGN §5.6). A call
+            gets the lesser of this and what remains under the PR head's cap
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1442,8 +1504,9 @@ components:
         Where the PR's review stands (UX §3.2). `freshness` compares the head of the last promoted review with the
         latest synced head and the rebase verdict recorded for that pair: `none` with no promoted review, `current` when
         the heads match, `rebased` when the verdict is REBASE_ONLY, `stale` when it is SUBSTANTIVE, `unknown` when there
-        is no verdict for the pair yet or it is UNREACHABLE. `running` is independent of it: a REVIEW or CARRY_FORWARD
-        job of the PR is queued or running, and `lastRun` is then that job
+        is no verdict for the pair yet or it is UNREACHABLE, or when a review exists but its `Reviewed at head` is not a
+        full SHA. `running` is independent of it: a REVIEW or CARRY_FORWARD job of the PR is queued or running, and
+        `lastRun` is then that job
       required: [freshness, running, runs, next]
       properties:
         freshness: { type: string, enum: [none, current, stale, rebased, unknown] }
@@ -1464,8 +1527,24 @@ components:
           type: string
           enum: [REVIEW, RE_REVIEW, CARRY_FORWARD, SYNC, VIEW, NONE]
           description: >
-            The primary action: REVIEW (freshness `none`), NONE (`current`), CARRY_FORWARD (`rebased`), RE_REVIEW
-            (`stale`), SYNC (`unknown`, then re-review), VIEW while `running`
+            The primary action, never one the server would refuse: REVIEW (freshness `none`), NONE (`current`),
+            CARRY_FORWARD (`rebased`), RE_REVIEW (`stale`), SYNC (`unknown` with no verdict for the pair yet, so a
+            sync records one), RE_REVIEW (`unknown` where no sync can help: the review's head is not a full SHA, or the
+            check was UNREACHABLE). VIEW while `running`, while `resumeJob` is present (resume or dismiss that review
+            first: a new review would discard its drafts, and a carry forward or an export is refused
+            REVIEW_RESUMABLE), and for a `rebased` review whose file `failsLint` (the carry forward is refused
+            FILE_FAILS_LINT)
+        resumeJob:
+          $ref: '#/components/schemas/Ulid'
+          description: >
+            The PR's newest review when it stopped BUDGET_EXCEEDED or INTERRUPTED and can still be resumed
+            (`POST /api/jobs/{id}/resume`) or dismissed (`POST /api/jobs/{id}/dismiss`)
+        failsLint:
+          type: boolean
+          const: true
+          description: >
+            Present when the review file failed the skill's linter the last time it was checked (the status never runs
+            the linter itself, the workspace does). A carry forward refuses such a file until it is fixed
     ReviewVerdict:
       type: object
       required: [text, kind]
@@ -1552,7 +1631,9 @@ components:
         commits:
           type: array
           maxItems: 50
-          description: Commits in `from..to`, oldest first, at most 50
+          description: >
+            Commits reachable from `to` and from neither `from` nor the base branch's tip (`git log to ^from
+            ^toBase`), so a merge of the base branch adds none of its own commits. Oldest first, at most 50
           items:
             type: object
             required: [sha, subject, author, committedAt]
@@ -2018,6 +2099,17 @@ components:
         outdated:
           type: boolean
           description: True when the draft was written for an older head than the latest synced one
+        reviewChanged:
+          type: boolean
+          description: >
+            True when the PR's review file is no longer the one `generatedFrom` names (a re-review, an export or a carry
+            forward since) and the draft was kept because the user changed it. Regenerate to take the new review
+        generatedBody:
+          type: string
+          maxLength: 65536
+          description: >
+            The body the agent's parts give, present when `bodyOrigin` is not AGENT and it differs from `body`, so the
+            client can show what the user's body leaves out. Untrusted Markdown, as `body`
     DraftComment:
       type: object
       description: A line comment at the draft's head, tied to a finding or free-standing
@@ -2039,6 +2131,11 @@ components:
         posted:
           type: boolean
           description: Ticked by the user once posted on GitHub. Skeptic never checks
+        latestLines:
+          $ref: '#/components/schemas/LineRange'
+          description: >
+            On an outdated draft, the comment's lines at the latest synced head when its anchor state is UNCHANGED or
+            MOVED: where a move of the draft to that head puts it
     DraftRegeneration:
       type: object
       required: [draft, changed]
@@ -2046,7 +2143,15 @@ components:
         draft: { $ref: '#/components/schemas/ReviewDraft' }
         changed:
           type: array
-          description: What was rebuilt, `body`, `event` or a comment's ID
+          description: >
+            What the review changed: `body`, `event` or a comment's ID, rebuilt, added or removed, and the parts the
+            user's edit kept
+          items: { type: string }
+        kept:
+          type: array
+          description: >
+            The parts of `changed` whose new agent text the user's edit kept out: `body` (see the draft's
+            `generatedBody`) or a comment's ID
           items: { type: string }
 
     # -------------------------------------------------- jobs
@@ -2075,8 +2180,9 @@ components:
             Unknown SYNC params are refused with 400. An INDEX job indexes its `head`, which must be a commit a synced
             PR pinned or one with an index run (400 `INDEX_NOT_PINNED`), with `{"reindex": true}` to index a commit
             again whatever its state. At most 20 INDEX jobs are queued at once (409 `INDEX_QUEUE_FULL`) (wave M3b
-            review, N21-4, N21-7).
-            Unknown SYNC params are refused with 400. REVIEW also takes `context`: the user's guidance for this review,
+            review, N21-4, N21-7). Only INDEX jobs queued through this API count, never the syncs' and the nightly's
+            (wave UXa review, F22-3).
+            REVIEW also takes `context`: the user's guidance for this review,
             a string of at most 2,000 characters after trimming, else 400. It reaches the agent through the addendum,
             never the prompt, and is part of the params hash, so reviews with different context are not deduplicated.
             CARRY_FORWARD needs `pr` and takes no params (400 on any): its from and to heads come from the stored
@@ -2109,8 +2215,17 @@ components:
         costUsd: { type: number }
         model: { type: string, description: The model of an AI job. Absent for other jobs }
         effort: { type: string, description: The effort of an AI job. Absent for other jobs }
-        turns: { type: integer, minimum: 0, description: Agent turns so far. Absent for non-AI jobs }
-        tokens: { type: integer, minimum: 0, description: Tokens in and out so far. Absent for non-AI jobs }
+        turns:
+          type: integer
+          minimum: 0
+          description: >
+            Agent turns of the job's ended `claude` calls, written as each call ends: a running call's turns show in
+            its events, not here. Absent for non-AI jobs
+        tokens:
+          type: integer
+          minimum: 0
+          description: >
+            Tokens in and out of the job's ended `claude` calls, written as each call ends. Absent for non-AI jobs
     JobDetail:
       allOf:
         - $ref: '#/components/schemas/Job'
@@ -2174,8 +2289,9 @@ components:
         detail:
           $ref: '#/components/schemas/TraceStep'
           description: >
-            A structured step of the agent's run on `tool-use`, `turn`, `submission`, `usage`, `text` and `result`
-            events (UX §4). `summary` stays for clients that ignore it
+            A structured step of the agent's run on `tool-use`, `tool-result`, `submission`, `usage`, `text` and
+            `result` events (UX §4). A new turn is a step's `turn`, not an event of its own. `summary` stays for
+            clients that ignore it
     TraceStep:
       type: object
       description: >

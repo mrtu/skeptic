@@ -154,12 +154,15 @@ public class PrsController {
         if (!FILTERS.contains(filter)) {
             throw ApiProblems.badRequest("filter must be one of review-requested, all");
         }
-        Map<Integer, List<Job>> jobs = queue.list(JobFilter.all()).stream()
+        List<Job> all = queue.list(JobFilter.all()).stream()
                 .filter(j -> j.prNumber().isPresent())
-                .collect(Collectors.groupingBy(j -> j.prNumber().getAsInt()));
+                .toList();
+        Map<Integer, List<Job>> jobs =
+                all.stream().collect(Collectors.groupingBy(j -> j.prNumber().getAsInt()));
+        ReviewStatuses.Request request = statuses.forRequest(all);
         return snapshots.list().stream()
                 .flatMap(pr -> snapshots.latest(pr).stream())
-                .map(latest -> summary(latest, jobs.getOrDefault(latest.pr().value(), List.of())))
+                .map(latest -> summary(latest, jobs.getOrDefault(latest.pr().value(), List.of()), request))
                 .sorted(Comparator.comparing(PrSummary::updatedAt)
                         .reversed()
                         .thenComparing(PrSummary::number, Comparator.reverseOrder()))
@@ -170,7 +173,8 @@ public class PrsController {
     public PrDetail get(@PathVariable("n") String n) {
         PrNumber pr = PrHeads.number(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
         PrSnapshot latest = snapshots.latest(pr).orElseThrow(() -> ApiProblems.notFound("PR " + n + " is not synced"));
-        PrSummary summary = summary(latest, queue.list(JobFilter.forPr(pr.value())));
+        List<Job> jobs = queue.list(JobFilter.forPr(pr.value()));
+        PrSummary summary = summary(latest, jobs, statuses.forRequest(jobs));
         return new PrDetail(
                 summary.number(),
                 summary.title(),
@@ -248,10 +252,10 @@ public class PrsController {
     }
 
     /** The PR's summary from its latest snapshot and every job it has. */
-    private PrSummary summary(PrSnapshot latest, List<Job> jobs) {
+    private PrSummary summary(PrSnapshot latest, List<Job> jobs, ReviewStatuses.Request request) {
         Optional<Job> lastJob =
                 jobs.stream().max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
-        ReviewStatusJson review = statuses.status(latest, jobs);
+        ReviewStatusJson review = request.status(latest, jobs);
         Instant updatedAt = lastJob.map(PrsController::lastActivity)
                 .filter(t -> t.isAfter(latest.syncedAt()))
                 .orElse(latest.syncedAt());

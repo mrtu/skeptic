@@ -5,11 +5,14 @@ import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointFact;
+import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolResult;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,6 +34,18 @@ public final class PathsHandler implements ToolHandler {
         this.intel = intel;
         this.facts = facts;
         this.mapper = mapper;
+    }
+
+    /**
+     * The paths with every entry point that is not a test first, each group shortest first as found. The tool's output
+     * budget drops items from the end of the list, so a {@code main} path behind hundreds of tests was dropped before
+     * any test (wave UXa review, F22-7).
+     */
+    static List<EntryPath> entryPointsBeforeTests(List<EntryPath> paths) {
+        List<EntryPath> ordered = new ArrayList<>();
+        paths.stream().filter(p -> p.entryPoint().kind() != EntryPointKind.TEST).forEach(ordered::add);
+        paths.stream().filter(p -> p.entryPoint().kind() == EntryPointKind.TEST).forEach(ordered::add);
+        return ordered;
     }
 
     @Override
@@ -56,7 +71,7 @@ public final class PathsHandler implements ToolHandler {
         result.put("side", at.side().name());
         result.put("commit", at.commit().hex());
         ArrayNode paths = result.putArray("paths");
-        for (EntryPath path : found.paths()) {
+        for (EntryPath path : entryPointsBeforeTests(found.paths())) {
             EntryPointFact entry = path.entryPoint();
             ObjectNode node = paths.addObject();
             node.put("entryPoint", entry.displayName());

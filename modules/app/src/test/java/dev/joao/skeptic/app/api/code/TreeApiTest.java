@@ -199,6 +199,20 @@ class TreeApiTest {
                 .isEqualTo(404);
     }
 
+    /**
+     * Wave UXa review, UX-3 smaller: a listing's {@code path} is empty for the root, so a client that sends it back
+     * asks for the root, not for a bad path.
+     */
+    @Test
+    void anEmptyPathIsTheRoot() {
+        String head = sha("head").hex();
+        JsonNode root = tree("head", null);
+        JsonNode echoed = tree("head", "");
+        assertThat(echoed.get("path").asString()).isEmpty();
+        assertThat(rows(echoed)).isEqualTo(rows(root));
+        assertThat(status(head, "")).isEqualTo(200);
+    }
+
     @Test
     void aPathThatIsNotAFolderIsNotFound() {
         String head = sha("head").hex();
@@ -210,7 +224,7 @@ class TreeApiTest {
     @Test
     void refusesPathsThatCouldLeaveTheRepository() {
         String head = sha("head").hex();
-        for (String path : List.of("..", "../etc", "src/../..", "/etc", "/", "./src", "src//main", "src/", "")) {
+        for (String path : List.of("..", "../etc", "src/../..", "/etc", "/", "./src", "src//main", "src/")) {
             assertThat(status(head, path)).as(path).isEqualTo(400);
         }
         for (String encoded : List.of("%2e%2e", "%2E%2E/etc", "src/%2e%2e/%2e%2e", "%2Fetc", "src%00", "%00")) {

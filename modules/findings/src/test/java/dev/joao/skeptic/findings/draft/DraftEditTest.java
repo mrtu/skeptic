@@ -222,7 +222,9 @@ class DraftEditTest {
 
         assertThat(result).isInstanceOfSatisfying(Regeneration.Regenerated.class, r -> {
             ReviewDraft d = r.draft();
-            assertThat(r.changed()).containsExactly("body", "101-W1");
+            // W2's agent text changed too, under the user's edit: said, and kept (wave UXa review, UX5-3)
+            assertThat(r.changed()).containsExactly("body", "101-W1", "101-W2");
+            assertThat(r.kept()).containsExactly("101-W2");
             assertThat(d.version()).isEqualTo(edited.version() + 1);
             assertThat(d.body()).contains("This PR now adds a subtract");
             assertThat(d.bodyOrigin()).isEqualTo(DraftOrigin.AGENT);

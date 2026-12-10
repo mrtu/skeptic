@@ -238,8 +238,9 @@ final class NavToolsTest {
     void graphDiffComparesTheReviewsMergeBaseAndHeadSorted() {
         JsonNode out = call("call_graph_diff", f.args());
 
-        assertThat(f.intel.seen).containsExactly(f.aBase, f.aHead);
-        assertThat(f.intel.diffSymbols).containsExactly(Optional.empty());
+        // Asked once on the root before the snapshot, then in it (wave UXa review, F22-4)
+        assertThat(f.intel.seen).containsExactly(f.aBase, f.aHead, f.aBase, f.aHead);
+        assertThat(f.intel.diffSymbols).containsExactly(Optional.empty(), Optional.empty());
         JsonNode added = out.get("added");
         assertThat(added).hasSize(2);
         assertThat(added.get(0).get("from").asString()).isEqualTo(HANDLE.value());

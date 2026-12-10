@@ -113,7 +113,9 @@ class ReviewStatusFreshnessTest {
         verdict(REVIEWED, HEAD, RebaseResult.UNREACHABLE, "2026-12-02T10:00:00Z");
         ReviewStatusJson s = status(List.of());
         assertThat(s.freshness()).isEqualTo("unknown");
-        assertThat(s.next()).isEqualTo("SYNC");
+        assertThat(s.next())
+                .as("a sync would only repeat UNREACHABLE (wave UXa review, UX3-2)")
+                .isEqualTo("RE_REVIEW");
         assertThat(s.rebase()).hasValueSatisfying(r -> assertThat(r.result()).isEqualTo("UNREACHABLE"));
     }
 

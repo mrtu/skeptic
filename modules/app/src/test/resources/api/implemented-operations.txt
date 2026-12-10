@@ -11,8 +11,10 @@ GET /api/code/{sha}/references
 GET /api/code/{sha}/tree
 GET /api/jobs
 GET /api/jobs/{id}
+GET /api/jobs/{id}/canary
 GET /api/jobs/{id}/events
 GET /api/jobs/{id}/replay-misses
+GET /api/jobs/{id}/trace
 GET /api/meta
 GET /api/prs
 GET /api/prs/{n}

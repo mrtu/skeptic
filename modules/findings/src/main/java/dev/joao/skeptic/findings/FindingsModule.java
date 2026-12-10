@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
@@ -156,6 +157,25 @@ public final class FindingsModule {
             GitObjects git,
             DiffSource diffs,
             Clock clock) {
+        return reviewDrafts(dataSource, snapshots, findings, reviews, anchors, git, diffs, pr -> List.of(), clock);
+    }
+
+    /**
+     * The review drafts, whose agent parts take the PR's pending human-pass edits into account: a finding voided is
+     * left out, a severity or text edit applied (wave UXa review, UX5-4).
+     *
+     * @param pending the PR's pending edits, {@link dev.joao.skeptic.findings.edits.PendingEdits#pending(PrNumber)}
+     */
+    public static ReviewDrafts reviewDrafts(
+            DataSource dataSource,
+            PrSnapshots snapshots,
+            FindingQuery findings,
+            PromotedReviews reviews,
+            AnchorService anchors,
+            GitObjects git,
+            DiffSource diffs,
+            java.util.function.Function<PrNumber, List<dev.joao.skeptic.findings.edits.PendingEdit>> pending,
+            Clock clock) {
         return new SqliteReviewDrafts(
                 JdbcClient.create(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
@@ -165,6 +185,7 @@ public final class FindingsModule {
                 anchors,
                 git,
                 diffs,
+                pending,
                 clock);
     }
 

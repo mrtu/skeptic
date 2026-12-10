@@ -11,6 +11,7 @@ import dev.joao.skeptic.jobs.JobsModule;
 import dev.joao.skeptic.store.ModuleSchema;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Set;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,6 +38,48 @@ public class JobsWiring {
     @Bean
     JobEventStream jobEvents(DataSource dataSource, Clock clock, MigratedSchema migrated) {
         return JobsModule.events(dataSource, clock);
+    }
+
+    /** How long the step events of an ended job are kept: as long as its run directory and so its trace (30 days). */
+    static final Duration EVENTS_KEPT = Duration.ofDays(30);
+
+    /**
+     * The events kept for good: every ending and outcome, a stage's start, and what the review history pairs a job
+     * with. Everything else of an ended job (tool calls, usage, text) goes after {@link #EVENTS_KEPT} (UX4-7).
+     */
+    static final Set<String> EVENTS_KEPT_FOR_GOOD = Set.of(
+            "queued",
+            "stage-started",
+            "succeeded",
+            "failed",
+            "needs-attention",
+            "aborted",
+            "cancelled",
+            "interrupted",
+            "budget-exceeded",
+            "resumed",
+            "dismissed",
+            "settled",
+            "export-outcome",
+            "export-skipped",
+            "export-started",
+            "review-outcome",
+            "review-merged",
+            "review-superseded",
+            "review-file",
+            "carry-outcome",
+            "review-log-entry",
+            "since-last-review",
+            "index-report");
+
+    /** Prunes the step events of jobs ended {@link #EVENTS_KEPT} ago, once a day, first an hour after the start. */
+    @Bean
+    DailyTask jobEventPrune(JobEventStream events, Clock clock) {
+        return new DailyTask(
+                "job-event-prune",
+                () -> events.prune(clock.instant().minus(EVENTS_KEPT), EVENTS_KEPT_FOR_GOOD),
+                Duration.ofHours(1),
+                Duration.ofDays(1));
     }
 
     /** The per-PR-head cap is {@code skeptic.cost-cap} (F5-5), not the ledger's built-in default. */

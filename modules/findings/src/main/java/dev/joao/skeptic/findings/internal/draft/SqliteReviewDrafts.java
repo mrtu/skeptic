@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.PrSnapshot;
@@ -25,6 +26,7 @@ import dev.joao.skeptic.findings.draft.Regeneration;
 import dev.joao.skeptic.findings.draft.ReviewDraft;
 import dev.joao.skeptic.findings.draft.ReviewDrafts;
 import dev.joao.skeptic.findings.draft.SaveResult;
+import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.reviewfile.ReviewFile;
 import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import java.time.Clock;
@@ -34,6 +36,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -57,6 +60,7 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
     private final AnchorService anchors;
     private final DraftLines lines;
     private final DraftGenerator generator;
+    private final Function<PrNumber, List<PendingEdit>> pending;
     private final Clock clock;
 
     public SqliteReviewDrafts(
@@ -69,6 +73,21 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
             GitObjects git,
             DiffSource diffs,
             Clock clock) {
+        this(jdbc, tx, snapshots, findings, reviews, anchors, git, diffs, pr -> List.of(), clock);
+    }
+
+    /** @param pending the PR's pending human-pass edits, which the agent's parts take into account (UX5-4) */
+    public SqliteReviewDrafts(
+            JdbcClient jdbc,
+            TransactionTemplate tx,
+            PrSnapshots snapshots,
+            FindingQuery findings,
+            PromotedReviews reviews,
+            AnchorService anchors,
+            GitObjects git,
+            DiffSource diffs,
+            Function<PrNumber, List<PendingEdit>> pending,
+            Clock clock) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.snapshots = snapshots;
@@ -77,12 +96,55 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         this.anchors = anchors;
         this.lines = new DraftLines(git, diffs);
         this.generator = new DraftGenerator(anchors, lines);
+        this.pending = pending;
         this.clock = clock;
     }
 
+    /**
+     * The PR's draft. One the user has not touched is generated again first when the review file or the latest head
+     * is not the one it was generated for (wave UXa review, UX5-2): a read before the review was promoted, a
+     * re-review, an export, a carry forward or a new head no longer leaves a stale draft behind.
+     */
     @Override
     public Optional<ReviewDraft> get(PrNumber pr) {
-        return snapshots.latest(pr).map(latest -> served(current(pr, latest), latest));
+        return snapshots.latest(pr).map(latest -> {
+            StoredDraft current = current(pr, latest);
+            Optional<byte[]> bytes = Optional.empty();
+            boolean readable = true;
+            if (untouched(current)) {
+                try {
+                    bytes = reviews.read(pr);
+                } catch (RuntimeException unreadable) {
+                    // Several files or a link: the draft is served as it is, the workspace reports the file
+                    readable = false;
+                }
+            }
+            if (readable && untouched(current)) {
+                boolean reviewMoved = !bytes.map(DraftLines::sha256)
+                        .equals(current.generatedFrom().map(GeneratedFrom::sha256));
+                if (reviewMoved || !current.head().equals(latest.head())) {
+                    StoredDraft fresh = fresh(pr, heads(latest), bytes, current.version() + 1);
+                    current = write(fresh, current.version()) ? fresh : read(pr).orElseThrow();
+                }
+            }
+            return served(current, latest);
+        });
+    }
+
+    /**
+     * Whether the user has left the draft as generated: every part the agent's, nothing posted, no generated comment
+     * deleted, the event as generated. An empty draft with nothing generated is untouched while it is empty.
+     */
+    static boolean untouched(StoredDraft draft) {
+        Optional<StoredDraft.Generated> generated = draft.generated();
+        boolean body = draft.bodyOrigin() == DraftOrigin.AGENT
+                || (draft.bodyOrigin() == DraftOrigin.HUMAN && draft.body().isEmpty() && generated.isEmpty());
+        DraftEvent generatedEvent = generated.map(StoredDraft.Generated::event).orElse(DraftEvent.COMMENT);
+        boolean comments = draft.comments().stream().allMatch(p -> p.origin() == DraftOrigin.AGENT && !p.posted());
+        boolean noneDeleted = generated.stream()
+                .flatMap(g -> g.comments().stream())
+                .allMatch(c -> draft.comments().stream().anyMatch(p -> p.id().equals(c.id())));
+        return body && comments && noneDeleted && draft.event() == generatedEvent;
     }
 
     @Override
@@ -115,11 +177,42 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (input.comments().size() > COMMENTS_MAX) {
             errors.add(input.comments().size() + " comments, over GitHub's " + COMMENTS_MAX + " for one review");
         }
-        Optional<StoredDraft.Generated> generated = current.generated();
+        DraftLines.Reads reads = lines.at(target);
+        boolean moving = !target.equals(current.heads());
+        // A move carries the generated parts too, so a comment the move carried is still the agent's as generated
+        Optional<StoredDraft.Generated> generated =
+                moving ? current.generated().map(g -> carried(g, current.heads(), target, reads)) : current.generated();
+        StoredDraft against = moving ? current.withGenerated(generated) : current;
         List<StoredDraft.Placed> placed = new ArrayList<>();
         Set<String> ids = new HashSet<>();
-        DraftLines.Reads reads = lines.at(target);
-        for (DraftInput.Comment in : input.comments()) {
+        for (DraftInput.Comment sent : input.comments()) {
+            DraftInput.Comment in = sent;
+            if (moving) {
+                // A comment sent back at its lines at the old head is carried to the new head (UX5-1)
+                Optional<StoredDraft.Comment> stored = current.comments().stream()
+                        .map(StoredDraft.Placed::comment)
+                        .filter(c -> c.id().equals(sent.id())
+                                && c.path().equals(sent.path())
+                                && c.side() == sent.side()
+                                && c.lines().equals(sent.lines()))
+                        .findFirst();
+                if (stored.isPresent()) {
+                    Optional<StoredDraft.Comment> moved = carry(stored.get(), current.heads(), target, reads);
+                    if (moved.isEmpty()) {
+                        errors.add("comment " + sent.id() + ": its lines are gone at "
+                                + target.head().hex() + ", place it again or delete it before the move");
+                        continue;
+                    }
+                    in = new DraftInput.Comment(
+                            sent.id(),
+                            sent.finding(),
+                            moved.get().path(),
+                            moved.get().side(),
+                            moved.get().lines(),
+                            sent.body(),
+                            sent.posted());
+                }
+            }
             String id = in.id();
             if (!COMMENT_ID.matcher(id).matches()) {
                 errors.add("a comment id must match " + COMMENT_ID.pattern() + ": " + id);
@@ -143,7 +236,7 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 case DraftLines.Check.Located located -> {
                     StoredDraft.Comment comment = new StoredDraft.Comment(
                             id, in.finding(), in.path(), in.side(), in.lines(), text, located.quotedSha256());
-                    placed.add(new StoredDraft.Placed(comment, origin(current, comment), in.posted()));
+                    placed.add(new StoredDraft.Placed(comment, origin(against, comment), in.posted()));
                 }
             }
         }
@@ -166,6 +259,37 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         return new SaveResult.Saved(served(next, latest));
     }
 
+    /** A comment carried from one head to another, at its lines there, empty when they are gone. */
+    private Optional<StoredDraft.Comment> carry(
+            StoredDraft.Comment comment, Heads from, Heads to, DraftLines.Reads readsAtTo) {
+        RemappedAnchor remapped = anchors.remap(anchor(from, comment), to);
+        if (remapped.after().isEmpty()) {
+            return Optional.empty();
+        }
+        Anchor at = remapped.after().get().anchor();
+        if (!(readsAtTo.check(at.path(), at.side(), at.lines()) instanceof DraftLines.Check.Located located)) {
+            return Optional.empty();
+        }
+        return Optional.of(new StoredDraft.Comment(
+                comment.id(),
+                comment.finding(),
+                at.path(),
+                at.side(),
+                at.lines(),
+                comment.body(),
+                located.quotedSha256()));
+    }
+
+    /** The generated parts carried to another head: a comment whose lines are gone there is no longer generated. */
+    private StoredDraft.Generated carried(
+            StoredDraft.Generated generated, Heads from, Heads to, DraftLines.Reads reads) {
+        List<StoredDraft.Comment> comments = new ArrayList<>();
+        for (StoredDraft.Comment comment : generated.comments()) {
+            carry(comment, from, to, reads).ifPresent(comments::add);
+        }
+        return new StoredDraft.Generated(generated.body(), generated.event(), comments);
+    }
+
     @Override
     public Regeneration regenerate(PrNumber pr, long version) {
         Optional<PrSnapshot> synced = snapshots.latest(pr);
@@ -182,8 +306,10 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (bytes.isEmpty() || file.isEmpty()) {
             return new Regeneration.NoReview();
         }
-        StoredDraft.Generated fresh = generator.generate(file.get(), findings.findings(pr), current.heads());
+        StoredDraft.Generated fresh =
+                generator.generate(file.get(), findings.findings(pr), current.heads(), pending.apply(pr));
         List<String> changed = new ArrayList<>();
+        List<String> kept = new ArrayList<>();
 
         String body = current.body();
         DraftOrigin bodyOrigin = current.bodyOrigin();
@@ -194,6 +320,10 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
             }
             body = fresh.body();
             bodyOrigin = DraftOrigin.AGENT;
+        } else if (!current.generated().map(StoredDraft.Generated::body).equals(Optional.of(fresh.body()))) {
+            // The review's summary changed under the user's edit: said, and served beside it (UX5-3)
+            changed.add("body");
+            kept.add("body");
         }
 
         DraftEvent event = current.event();
@@ -212,14 +342,25 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 .collect(Collectors.toSet());
         List<StoredDraft.Placed> comments = new ArrayList<>();
         for (StoredDraft.Placed placed : current.comments()) {
+            Optional<StoredDraft.Comment> rebuilt = fresh.comment(placed.id());
             if (placed.origin() != DraftOrigin.AGENT) {
                 comments.add(placed);
+                Optional<StoredDraft.Comment> before = current.generated().flatMap(g -> g.comment(placed.id()));
+                if (placed.origin() == DraftOrigin.EDITED
+                        && !(rebuilt.isPresent()
+                                && before.isPresent()
+                                && rebuilt.get().sameAs(before.get()))) {
+                    // The review changed or closed the finding of a comment the user edited
+                    changed.add(placed.id());
+                    kept.add(placed.id());
+                }
                 continue;
             }
-            Optional<StoredDraft.Comment> rebuilt = fresh.comment(placed.id());
             if (rebuilt.isPresent()) {
-                comments.add(new StoredDraft.Placed(rebuilt.get(), DraftOrigin.AGENT, placed.posted()));
-                if (!rebuilt.get().sameAs(placed.comment())) {
+                boolean same = rebuilt.get().sameAs(placed.comment());
+                // A comment posted with the old text is not the new text: the user ticks it again once posted
+                comments.add(new StoredDraft.Placed(rebuilt.get(), DraftOrigin.AGENT, same && placed.posted()));
+                if (!same) {
                     changed.add(placed.id());
                 }
             } else {
@@ -248,7 +389,7 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (!write(next, current.version())) {
             return new Regeneration.Conflict(served(read(pr).orElseThrow(), latest));
         }
-        return new Regeneration.Regenerated(served(next, latest), changed);
+        return new Regeneration.Regenerated(served(next, latest), changed, kept);
     }
 
     private boolean findingOf(PrNumber pr, FindingKey key) {
@@ -290,19 +431,18 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (stored.isPresent()) {
             return stored.get();
         }
-        insertFirst(fresh(pr, heads(latest)));
+        insertFirst(fresh(pr, heads(latest), reviews.read(pr), 0));
         return read(pr).orElseThrow();
     }
 
-    /** A first draft: generated when the PR has a review file that parses, else empty and the user's. */
-    private StoredDraft fresh(PrNumber pr, Heads heads) {
-        Optional<byte[]> bytes = reviews.read(pr);
+    /** A draft as generated: from the PR's review file when it parses, else empty and the user's. */
+    private StoredDraft fresh(PrNumber pr, Heads heads, Optional<byte[]> bytes, long version) {
         Optional<ReviewFile> file = bytes.flatMap(SqliteReviewDrafts::parse);
         if (bytes.isEmpty() || file.isEmpty()) {
             return new StoredDraft(
                     pr,
                     heads,
-                    0,
+                    version,
                     DraftEvent.COMMENT,
                     "",
                     DraftOrigin.HUMAN,
@@ -310,11 +450,12 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                     Optional.empty(),
                     Optional.empty());
         }
-        StoredDraft.Generated generated = generator.generate(file.get(), findings.findings(pr), heads);
+        StoredDraft.Generated generated =
+                generator.generate(file.get(), findings.findings(pr), heads, pending.apply(pr));
         return new StoredDraft(
                 pr,
                 heads,
-                0,
+                version,
                 generated.event(),
                 generated.body(),
                 DraftOrigin.AGENT,
@@ -325,21 +466,33 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 Optional.of(new GeneratedFrom(DraftLines.sha256(bytes.get()), clock.instant())));
     }
 
-    /** The draft as served: outdated when a newer head was synced, each comment then with its state there. */
+    /**
+     * The draft as served: outdated when a newer head was synced, each comment then with its state and lines there.
+     * It says when the review file is no longer the one it was generated from, and gives the agent's body beside a
+     * body the user changed.
+     */
     private ReviewDraft served(StoredDraft draft, PrSnapshot latest) {
         boolean outdated = !draft.head().equals(latest.head());
         List<Optional<DraftAnchorState>> states;
+        List<Optional<LineRange>> latestLines;
         if (outdated) {
             List<Anchor> placed = draft.comments().stream()
                     .map(p -> anchor(draft.heads(), p.comment()))
                     .toList();
-            states = anchors.remap(placed, heads(latest)).stream()
+            List<RemappedAnchor> remapped = anchors.remap(placed, heads(latest));
+            states = remapped.stream()
                     .map(SqliteReviewDrafts::state)
                     .map(Optional::of)
+                    .toList();
+            latestLines = remapped.stream()
+                    .map(r -> r.after().map(a -> a.anchor().lines()))
                     .toList();
         } else {
             states = draft.comments().stream()
                     .map(unused -> Optional.<DraftAnchorState>empty())
+                    .toList();
+            latestLines = draft.comments().stream()
+                    .map(unused -> Optional.<LineRange>empty())
                     .toList();
         }
         List<DraftComment> comments = new ArrayList<>();
@@ -355,8 +508,12 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                     c.body(),
                     placed.origin(),
                     states.get(i),
-                    placed.posted()));
+                    placed.posted(),
+                    latestLines.get(i)));
         }
+        Optional<String> generatedBody = draft.bodyOrigin() == DraftOrigin.AGENT
+                ? Optional.empty()
+                : draft.generated().map(StoredDraft.Generated::body).filter(b -> !b.equals(draft.body()));
         return new ReviewDraft(
                 draft.pr(),
                 draft.head(),
@@ -366,7 +523,24 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 draft.bodyOrigin(),
                 comments,
                 draft.generatedFrom(),
-                outdated);
+                outdated,
+                reviewChanged(draft),
+                generatedBody);
+    }
+
+    /**
+     * Whether the PR's review file is not the one the draft was generated from. A file that can't be read now says
+     * nothing: the read of the draft does not fail for it.
+     */
+    private boolean reviewChanged(StoredDraft draft) {
+        Optional<byte[]> bytes;
+        try {
+            bytes = reviews.read(draft.pr());
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        return bytes.isPresent()
+                && !bytes.map(DraftLines::sha256).equals(draft.generatedFrom().map(GeneratedFrom::sha256));
     }
 
     private static Anchor anchor(Heads heads, StoredDraft.Comment comment) {

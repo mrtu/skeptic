@@ -10,11 +10,16 @@ import dev.joao.skeptic.findings.draft.ReviewDrafts;
 final class DraftText {
     private DraftText() {}
 
-    /** {@code text} without control characters other than tab and newline. A carriage return goes too. */
+    /**
+     * {@code text} without control characters other than tab and newline. A carriage return goes too. A lone
+     * surrogate, which no encoding can store, becomes U+FFFD, so what a save answers is what the next read gives.
+     */
     static String clean(String text) {
         StringBuilder out = new StringBuilder(text.length());
         text.codePoints().forEach(c -> {
-            if (c == '\t' || c == '\n' || Character.getType(c) != Character.CONTROL) {
+            if (c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE) {
+                out.append('\uFFFD');
+            } else if (c == '\t' || c == '\n' || Character.getType(c) != Character.CONTROL) {
                 out.appendCodePoint(c);
             }
         });

@@ -10,6 +10,7 @@ import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.findings.draft.ReviewDrafts;
+import dev.joao.skeptic.findings.edits.PendingEdits;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.context.annotation.Bean;
@@ -32,6 +33,7 @@ public class DraftsConfig {
             GitObjects git,
             DiffSource diffs,
             LineMapper lines,
+            PendingEdits pending,
             Clock clock,
             MigratedSchema migrated) {
         return FindingsModule.reviewDrafts(
@@ -42,6 +44,8 @@ public class DraftsConfig {
                 AnchorService.create(git, diffs, lines),
                 git,
                 diffs,
+                // Pending human-pass decisions count in the draft before the export (wave UXa review, UX5-4)
+                pending::pending,
                 clock);
     }
 }

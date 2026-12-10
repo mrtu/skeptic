@@ -99,7 +99,7 @@ public final class JavaIndexer {
             run(id, sourceRoot.toAbsolutePath().normalize(), workDir);
             recorded = true;
         } catch (IOException | RuntimeException e) {
-            store.failed(id, describe(e), clock.instant());
+            store.failed(id, failure(e), clock.instant());
             recorded = true;
         } finally {
             if (!recorded) {
@@ -313,6 +313,26 @@ public final class JavaIndexer {
         String trimmed = text.strip();
         int newline = trimmed.indexOf('\n');
         return newline < 0 ? trimmed : trimmed.substring(0, newline);
+    }
+
+    /**
+     * What a failed run stores: {@link IndexStore#BUSY} when {@code index.db} was busy anywhere in the cause chain
+     * (SQLite's BUSY or LOCKED, as a code or in a message), so a scheduler indexes the commit again, else the
+     * exception's own description.
+     */
+    static String failure(Exception e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof java.sql.SQLException sql && (sql.getErrorCode() == 5 || sql.getErrorCode() == 6)) {
+                return IndexStore.BUSY;
+            }
+            String message = String.valueOf(t.getMessage());
+            if (message.contains("SQLITE_BUSY")
+                    || message.contains("SQLITE_LOCKED")
+                    || message.contains("database is locked")) {
+                return IndexStore.BUSY;
+            }
+        }
+        return describe(e);
     }
 
     private static String describe(Exception e) {

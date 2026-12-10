@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  * pinned (its head, merge-base and base tip) are read, and the path must stay inside the repository, so the endpoint
  * is no general reader of the clone. Content is untrusted and leaves only as a JSON string.
  */
+@lombok.extern.slf4j.Slf4j
 @RestController
 @RequestMapping(path = "/api/code/{sha}", produces = MediaType.APPLICATION_JSON_VALUE)
 public class CodeController {
@@ -89,6 +90,10 @@ public class CodeController {
             index = IndexStateJson.of(commit, facts.status(commit));
         } catch (IndexBusyException e) {
             // Git serves the file whatever the index does: a busy index never costs the editor its file (NX-1)
+            index = IndexStateJson.unknown(commit);
+        } catch (RuntimeException e) {
+            // Nor does an index that can't be read at all (wave UXa review, F22 smaller): said in the log, UNKNOWN here
+            log.warn("The index state of {} could not be read, the file is served without it", commit.shortHex(), e);
             index = IndexStateJson.unknown(commit);
         }
         if (size.getAsLong() > MAX_CONTENT_BYTES) {

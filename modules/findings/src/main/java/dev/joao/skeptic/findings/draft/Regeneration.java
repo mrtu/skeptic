@@ -7,11 +7,20 @@ public sealed interface Regeneration {
     /**
      * The agent's parts rebuilt.
      *
-     * @param changed what changed: {@code body}, {@code event} or a comment's id (added, rebuilt or removed)
+     * @param changed what the review changed: {@code body}, {@code event} or a comment's id (added, rebuilt or
+     *     removed), the parts the user's edit kept included
+     * @param kept the parts of {@code changed} the review changed but the user's edit kept: the draft still has the
+     *     user's text, and {@link ReviewDraft#generatedBody()} the agent's new body (wave UXa review, UX5-3)
      */
-    record Regenerated(ReviewDraft draft, List<String> changed) implements Regeneration {
+    record Regenerated(ReviewDraft draft, List<String> changed, List<String> kept) implements Regeneration {
         public Regenerated {
             changed = List.copyOf(changed);
+            kept = List.copyOf(kept);
+        }
+
+        /** Nothing kept against the review. */
+        public Regenerated(ReviewDraft draft, List<String> changed) {
+            this(draft, changed, List.of());
         }
     }
 

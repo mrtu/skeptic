@@ -50,7 +50,8 @@ public class TreeController {
     @GetMapping("/tree")
     public TreeListingJson tree(@PathVariable("sha") String sha, @RequestParam("path") Optional<String> path) {
         CommitSha commit = CodeController.pinned(heads, sha);
-        Optional<RepoPath> dir = path.map(PrHeads::repoPath);
+        // The root's own listing has the path "", so a client that sends it back asks for the root
+        Optional<RepoPath> dir = path.filter(p -> !p.isEmpty()).map(PrHeads::repoPath);
         Optional<List<TreeEntry>> listed = dir.isPresent() ? git.tree(commit, dir.get()) : git.tree(commit);
         List<TreeEntry> entries = listed.orElseThrow(() ->
                 ApiProblems.notFound("No folder " + dir.map(RepoPath::value).orElse("/") + " at " + commit.shortHex()));

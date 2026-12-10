@@ -113,4 +113,45 @@ class ReviewStatusReadsTest {
         assertThat(controller.reviews("5002")).hasSize(2);
         assertThat(queue.reads).hasValue(1);
     }
+
+    /**
+     * Wave UXa review, UX3-6: each PR listed the whole reviews directory again. A list reads it once, and the run
+     * events of every PR's jobs in one read.
+     */
+    @Test
+    void fiftyPrsAreOneListingOfTheReviewsDirectoryAndOneReadOfTheEvents() {
+        AtomicInteger listings = new AtomicInteger();
+        AtomicInteger eventReads = new AtomicInteger();
+        for (int i = 1; i <= PRS; i++) {
+            int n = 6000 + i;
+            snapshots.save(snapshot(n, sha('1')));
+            files.put(PrNumber.of(n), reviewFile(n, sha('1'), "Approve"));
+            queue.jobs.add(job(i, JobType.REVIEW)
+                    .pr(n)
+                    .head(sha('1'))
+                    .at("2026-12-01T10:00:00Z")
+                    .build());
+        }
+        ReviewStatuses statuses = new ReviewStatuses(
+                () -> {
+                    listings.incrementAndGet();
+                    return pr -> Optional.ofNullable(files.get(pr));
+                },
+                () -> Optional.of(verdicts),
+                new ReviewStatuses.Sources(
+                        jobs -> {
+                            eventReads.incrementAndGet();
+                            return Map.of();
+                        },
+                        job -> Optional.empty(),
+                        pr -> Optional.empty(),
+                        (pr, file) -> Optional.empty()));
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        PrsController controller = new PrsController(
+                snapshots, queue, beans.getBeanProvider(ReviewRuns.class), new PrHeads(snapshots), statuses);
+
+        assertThat(controller.list("all")).hasSize(PRS);
+        assertThat(listings).hasValue(1);
+        assertThat(eventReads).hasValue(1);
+    }
 }

@@ -93,7 +93,9 @@ public final class NavTools {
                 case "callees" -> inSnapshot(facts, intel, (i, f) -> new CalleesHandler(i, f, mapper));
                 case "overrides" -> inSnapshot(facts, intel, (i, f) -> new OverridesHandler(i, f, mapper));
                 case "paths_to_entry_points" -> inSnapshot(facts, intel, (i, f) -> new PathsHandler(i, f, mapper));
-                case "call_graph_diff" -> inSnapshot(facts, intel, (i, f) -> new GraphDiffHandler(i, f, mapper));
+                case "call_graph_diff" ->
+                    wholeDiffFirst(
+                            intel, facts, inSnapshot(facts, intel, (i, f) -> new GraphDiffHandler(i, f, mapper)));
                 // The snapshot's own compile errors when its facts hold them, read on its connection: the call
                 // already holds a reader and must not wait for a second (wave M3b review, N20-1)
                 case "compile_errors" ->
@@ -108,6 +110,34 @@ public final class NavTools {
             JsonNode definition = tool.getValue();
             registry.register(name, definition.path("inputSchema"), definition.path("outputSchema"), handler);
         }
+    }
+
+    /**
+     * A {@code call_graph_diff} with no symbol asks for the whole-commit diff once before its snapshot, on the root
+     * instance, which waits for a parallel call of the same pair without holding a read connection and keeps what it
+     * computed. The handler's own call in its snapshot then answers the kept diff at once. Before, every waiter held
+     * its reader for the whole wait (wave UXa review, F22-4). Only when both commits are ready: a diff of a commit not
+     * indexed is the handler's error, and costs nothing to ask.
+     */
+    static ToolHandler wholeDiffFirst(CodeIntel intel, CodeFacts facts, ToolHandler handler) {
+        return (scope, args) -> {
+            if (!args.has("symbol")) {
+                try {
+                    if (ready(facts, scope.base()) && ready(facts, scope.head())) {
+                        intel.graphDiff(scope.base(), scope.head(), Optional.empty());
+                    }
+                } catch (IndexBusyException e) {
+                    // The handler's own snapshot says so
+                }
+            }
+            return handler.execute(scope, args);
+        };
+    }
+
+    private static boolean ready(CodeFacts facts, dev.joao.skeptic.core.model.CommitSha commit) {
+        return facts.status(commit)
+                .filter(s -> s.state() == dev.joao.skeptic.core.code.IndexStatus.State.READY)
+                .isPresent();
     }
 
     /**
