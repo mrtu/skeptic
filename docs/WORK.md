@@ -95,7 +95,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | in-progress |  |  |
 | UX-3 | UX | yes | done | fa1f755 |  |
-| UX-4 | UX | yes | in-progress |  |  |
+| UX-4 | UX | yes | done | f70fd8b |  |
 | UX-5 | UX | yes | in-progress |  |  |
 | UX-6 | UX |  | in-progress |  |  |
 | UX-7 | UX | yes | todo |  |  |
@@ -155,3 +155,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
   - ANA-3 has 17 signals, not size S. Its interface is `SignalDetector`, since `core.plan.Signal` exists.
   - Coordinator before the UI briefs: register empty `mocks/flow.ts`, `overlay.ts`, `plan.ts`, and give `ReviewUnit.bundle` a schema mirroring the MCP `unit` output plus change kinds per symbol.
 - Decided (user, 2026-12-10): the overlay format and its builder may change to fit Skeptic. A design note `docs/design/overlay-format.md` comes before OVL-2, and OVL-1's name-based join and `sourceHash` majority vote are interim until then.
+- Flaky tests to fix after the UX round (2026-12-10): `e2e/diff-smoke.spec.ts` fails under load at `scrollIntoViewIfNeeded` (seen in FIX-22, UX-4 gates, passes alone), and `SyncCancellationTest.cancelAfterTheScriptExitedWhileAnOrphanHoldsItsOutputStopsWaiting` races `ProcessHandle.of(pid).isEmpty()` against `orElseThrow()` (line 124).
