@@ -1,12 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { IndexAgain } from './IndexAgain'
 import { reasonLabel } from './labels'
 
 type Job = components['schemas']['Job']
 type Problem = components['schemas']['Problem']
 
 const STOPPED: readonly Job['status'][] = ['INTERRUPTED', 'BUDGET_EXCEEDED']
+/** How an index job ends without an index: its commit is offered "Index again". */
+const ENDED_WITHOUT_INDEX: readonly Job['status'][] = ['FAILED', 'CANCELLED', 'INTERRUPTED']
 
 const button = (background: string): React.CSSProperties => ({
   padding: '0.5rem 1rem',
@@ -59,21 +62,12 @@ export function JobActions({ job }: { job: Job }) {
     },
     onSuccess: refresh,
   })
-  // FIX-19: a commit whose index failed is indexed again only on request
-  const reindex = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await apiClient.POST('/api/jobs', {
-        body: { type: 'INDEX', head: job.head, params: { reindex: true } },
-      })
-      if (error || !data) throw failure(error, 'Failed to index the commit again')
-      return data
-    },
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['jobs'] }),
-  })
-  const stopped = STOPPED.includes(job.status)
-  const reindexable = job.type === 'INDEX' && job.status === 'FAILED' && job.head !== undefined
-  const busy = cancel.isPending || resume.isPending || dismiss.isPending || reindex.isPending
-  const error = cancel.error ?? resume.error ?? dismiss.error ?? reindex.error
+  // Index jobs are not resumed by hand (the app answers 409): Index again replaces resume for them
+  const stopped = STOPPED.includes(job.status) && job.type !== 'INDEX'
+  // FIX-19, FIX-22: a failed, cancelled or interrupted index is indexed again on request
+  const reindexable = job.type === 'INDEX' && ENDED_WITHOUT_INDEX.includes(job.status)
+  const busy = cancel.isPending || resume.isPending || dismiss.isPending
+  const error = cancel.error ?? resume.error ?? dismiss.error
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'end', gap: '0.5rem' }}>
@@ -98,23 +92,10 @@ export function JobActions({ job }: { job: Job }) {
             Dismiss
           </button>
         )}
-        {reindexable && (
-          <button
-            onClick={() => reindex.mutate()}
-            disabled={busy}
-            title="Index this commit again, from the start"
-            style={button('#007bff')}
-          >
-            Index again
-          </button>
+        {reindexable && job.head !== undefined && (
+          <IndexAgain head={job.head} disabled={busy} style={button('#007bff')} />
         )}
       </div>
-      {reindex.data && (
-        <div role="status">
-          Indexing queued:{' '}
-          <a href={`/jobs/${encodeURIComponent(reindex.data.id)}`}>job {reindex.data.id}</a>
-        </div>
-      )}
       {dismiss.isSuccess && (
         <div role="status">Job dismissed: it ended cancelled and can no longer be resumed.</div>
       )}

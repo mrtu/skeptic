@@ -7,7 +7,7 @@ import {
   type HierarchyCall,
 } from '../providers'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
-import { CodeErrorNotice, EmptyReasons, type Navigate } from './CallSiteList'
+import { CodeErrorNotice, CUT_REASON, EmptyReasons, type Navigate } from './CallSiteList'
 import { IndexNotice, notReady } from './IndexNotice'
 
 const provider = createCallHierarchyProvider()
@@ -36,7 +36,9 @@ function Level({
   })
   const what = direction === 'incoming' ? 'callers' : 'callees'
   if (level.isPending) return <p className="code-loading">Loading {what}...</p>
-  if (level.isError) return <CodeErrorNotice error={level.error} what={what} />
+  if (level.isError) {
+    return <CodeErrorNotice error={level.error} what={what} retry={() => void level.refetch()} />
+  }
   const { data } = level
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   return (
@@ -61,7 +63,7 @@ function Level({
       )}
       {data.truncated && (
         <p className="code-truncated">
-          More {what} exist than are listed: the search stopped at a limit.
+          More {what} may exist than are listed: {CUT_REASON}.
         </p>
       )}
     </>

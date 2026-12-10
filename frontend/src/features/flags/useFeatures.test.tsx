@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { metaHandlers } from '../../mocks/meta'
-import { useEditsBlocked, useFeatures } from './useFeatures'
+import { PROBE_MAX_POLL_MS, useEditsBlocked, useFeatures } from './useFeatures'
 
 const server = setupServer(...metaHandlers)
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
@@ -86,6 +86,36 @@ describe('useEditsBlocked', () => {
     const settled = calls
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(calls).toBe(settled)
+  })
+
+  it('backs off towards its longest wait while the linter cannot be checked (N21-6)', async () => {
+    const asked: number[] = []
+    server.use(
+      http.get('/api/meta', () => {
+        asked.push(performance.now())
+        return HttpResponse.json({
+          name: 'skeptic',
+          version: 'dev',
+          features: {},
+          editsBlocked: 'The linter could not be checked: python3 is missing',
+          editsProbing: true,
+        })
+      }),
+    )
+    renderHook(() => useEditsBlocked(10, 80), { wrapper })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    // Asks come in pairs a millisecond apart in this harness: count the rounds
+    const gaps = asked.slice(1).map((t, i) => t - asked[i])
+    const rounds = 1 + gaps.filter((gap) => gap > 5).length
+    // Every 10 ms without end would be about 60 rounds. Doubling up to 80 ms is about 10
+    expect(rounds).toBeGreaterThanOrEqual(4)
+    expect(rounds).toBeLessThanOrEqual(14)
+    expect(Math.max(...gaps)).toBeGreaterThan(60)
+    expect(Math.max(...gaps)).toBeLessThan(200)
+  })
+
+  it('waits a minute at most between asks', () => {
+    expect(PROBE_MAX_POLL_MS).toBe(60_000)
   })
 
   it('does not ask again for a rejection, which only a new linter changes', async () => {

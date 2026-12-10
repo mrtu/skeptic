@@ -18,7 +18,7 @@ import { apiClient } from '../api/client'
 import { trail } from '../features/code'
 import type { DiffActions } from '../features/diff'
 import { CODE_MOCK_SHA, SERVICE_PATH, codeMockFile } from '../mocks/code'
-import { DIFF_MOCK_HEAD, DIFF_MOCK_PR } from '../mocks/diff'
+import { DIFF_MOCK_BASE, DIFF_MOCK_HEAD, DIFF_MOCK_PR } from '../mocks/diff'
 
 /** What the route hands the diff workspace. The workspace itself needs Monaco, which happy-dom can't load. */
 const workspace = vi.hoisted(() => ({
@@ -90,6 +90,16 @@ async function ready() {
 }
 
 describe('the PR route', () => {
+  it('counts the open findings in the header, as the app sends no counts (first look, 2026-12-10)', async () => {
+    mountPrPage()
+    await ready()
+    expect(
+      await screen.findByText('6 open findings: 1 blocker, 2 warnings, 2 suggestions, 1 nit', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+  })
+
   it('has the trail and the symbol panel in the sidebar', async () => {
     mountPrPage()
     await ready()
@@ -109,6 +119,29 @@ describe('the PR route', () => {
     expect(entries[0]).toMatchObject({ path: 'a/B.java', line: 7 })
     expect(index).toBe(1)
     // The browser's back returns to the PR page
+    act(() => history.back())
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/prs/${DIFF_MOCK_PR}`))
+  })
+
+  it('carries the merge-base as base when F12 leaves the diff for the head (N21-8)', async () => {
+    const { router } = mountPrPage()
+    const code = await ready()
+    act(() => code.navigateCode!({ sha: DIFF_MOCK_HEAD, path: 'a/C.java', line: 12 }))
+    await screen.findByTestId('code-screen')
+    expect(router.state.location.pathname).toBe(`/code/${DIFF_MOCK_HEAD}/a/C.java`)
+    expect(router.state.location.search).toEqual({ base: DIFF_MOCK_BASE })
+    expect(router.state.location.hash).toBe('L12')
+    // The trail keeps it too, so Back and Forward come back to a file that still compares
+    expect(trail.getSnapshot().entries[1]).toMatchObject({ path: 'a/C.java', base: DIFF_MOCK_BASE })
+  })
+
+  it('opens "View the file" through the router with the PR on the trail (N21-8)', async () => {
+    const { router, history } = mountPrPage()
+    const code = await ready()
+    act(() => code.navigateCode!({ sha: DIFF_MOCK_HEAD, path: 'a/B.java', base: DIFF_MOCK_BASE }))
+    await screen.findByTestId('code-screen')
+    expect(router.state.location.search).toEqual({ base: DIFF_MOCK_BASE })
+    expect(trail.getSnapshot().entries.map((e) => e.pr)).toEqual([DIFF_MOCK_PR, undefined])
     act(() => history.back())
     await waitFor(() => expect(router.state.location.pathname).toBe(`/prs/${DIFF_MOCK_PR}`))
   })

@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type Query } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { apiClient } from '../../api/client'
 import type {
   CallSites,
@@ -6,6 +7,7 @@ import type {
   Definition,
   EntryPaths,
   HoverResult,
+  IndexState,
   Overrides,
   References,
   SourceFile,
@@ -136,17 +138,44 @@ const retry = (count: number, error: Error) =>
 /** How often a file whose commit is being indexed is asked for again, so the screen sees the index finish. */
 export const INDEX_POLL_MS = 5000
 
+/** States the file is asked for again in: the index is running, or was too busy to say (FIX-22). */
+const UNSETTLED: ReadonlySet<IndexState['state']> = new Set(['INDEXING', 'UNKNOWN'])
+
+/** A query of `/api/code` about a commit, but the files: what the panel, hovers and the hierarchy asked. */
+const answersAbout = (sha: string) => (query: Query) =>
+  query.queryKey[0] === 'code' && query.queryKey[1] !== 'file' && query.queryKey.includes(sha)
+
 /**
  * A file at a commit with its commit's index state (UI4-1). The content never changes but the state does, so the
- * answer is not kept for good: it is asked for again when the screen opens, and every `pollMs` while indexing.
+ * answer is not kept for good: it is asked for again when the screen opens, and every `pollMs` while indexing,
+ * while the state is unknown, and while `follow` says an index was asked for. When the state changes, every
+ * answer about the commit is asked for again (wave M3b review, N21-2): the panel said "being indexed" after the
+ * notice over the editor had cleared.
  */
-export function useSourceFile(sha: string, path: string, pollMs = INDEX_POLL_MS) {
-  return useQuery({
+export function useSourceFile(sha: string, path: string, pollMs = INDEX_POLL_MS, follow = false) {
+  const client = useQueryClient()
+  const file = useQuery({
     queryKey: codeKeys.file(sha, path),
     queryFn: () => fetchFile(sha, path),
     retry,
-    refetchInterval: (query) => (query.state.data?.index?.state === 'INDEXING' ? pollMs : false),
+    refetchInterval: (query) => {
+      const state = query.state.data?.index?.state
+      if (state === undefined) return false
+      return UNSETTLED.has(state) || (follow && state !== 'READY') ? pollMs : false
+    },
   })
+  const state = file.data?.index?.state
+  // The last state the app knew, for this commit. UNKNOWN says nothing about it
+  const known = useRef<{ sha: string; state: IndexState['state'] }>(undefined)
+  useEffect(() => {
+    if (state === undefined || state === 'UNKNOWN') return
+    const was = known.current
+    known.current = { sha, state }
+    if (was && was.sha === sha && was.state !== state) {
+      void client.invalidateQueries({ predicate: answersAbout(sha) })
+    }
+  }, [client, sha, state])
+  return file
 }
 
 export function useDefinition(position: CodePosition | undefined) {

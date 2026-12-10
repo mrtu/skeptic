@@ -44,7 +44,8 @@ function CodeRoute() {
       void navigate({
         to: '/code/$sha/$',
         params: { sha: entry.sha, _splat: entry.path },
-        search: entry.sha === sha && base ? { base } : {},
+        // The entry's own base (from a PR's diff, N21-8), else this file's for a jump within its commit
+        search: entry.base ? { base: entry.base } : entry.sha === sha && base ? { base } : {},
         hash: lineHash(entry.line, entry.column),
         replace: options?.replace ?? false,
       })

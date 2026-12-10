@@ -9,6 +9,22 @@ interface FindingsListProps {
   onSelectFinding: (key: string) => void
 }
 
+/** A finding's status and origin in words, kept apart from its id (first look at the app, 2026-12-10). */
+const STATUS: Record<Finding['status'], string> = {
+  DRAFT: 'draft',
+  OPEN: 'open',
+  FIXED: 'fixed',
+  NOT_RELEVANT: 'not relevant',
+  VOIDED: 'voided',
+  REGRESSED: 'regressed',
+}
+
+const ORIGIN: Record<Finding['origin'], string> = {
+  FILE: 'from the review file',
+  SUBMISSION: 'submitted by the agent',
+  HUMAN: 'added by hand',
+}
+
 const severityOrder: Severity[] = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
 
 const severityColors = {
@@ -51,11 +67,11 @@ export function FindingsList({ findings, selectedKey, onSelectFinding }: Finding
                   <div className="finding-item">
                     <div className="finding-header">
                       <strong>{finding.title}</strong>
-                      <span className="finding-status">{finding.status}</span>
                     </div>
                     <div className="finding-meta">
-                      {finding.fileId && <span className="file-id">{finding.fileId}</span>}
-                      <span className="origin">{finding.origin}</span>
+                      {[finding.fileId, STATUS[finding.status], ORIGIN[finding.origin]]
+                        .filter((part) => part !== undefined)
+                        .join(' · ')}
                     </div>
                   </div>
                 </li>

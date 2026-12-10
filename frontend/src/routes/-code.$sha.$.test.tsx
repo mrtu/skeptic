@@ -72,6 +72,14 @@ describe('the code route', () => {
     expect(router.state.location.pathname).toBe('/prs/18340')
   })
 
+  it('takes the base a trail entry carries (N21-8)', async () => {
+    const { router } = mountCode(`/code/${SHA}/a/B.java`)
+    await screen.findByTestId('code-screen')
+    act(() => shown.props!.onNavigate({ sha: SHA, path: 'a/C.java', line: 9, base: BASE }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/code/${SHA}/a/C.java`))
+    expect(router.state.location.search).toEqual({ base: BASE })
+  })
+
   it('keeps the base for a jump within the same commit', async () => {
     const { router } = mountCode(`/code/${SHA}/a/B.java?base=${BASE}`)
     await screen.findByTestId('code-screen')

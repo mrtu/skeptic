@@ -4,6 +4,7 @@ import { collectServerErrors } from './server-errors'
 // The 40-file mock PR from src/mocks/diff.ts, served by MSW in the production build (`yarn e2e`)
 const PR = 18340
 const HEAD = 'c0ffee0000000000000000000000000000018340'
+const BASE = 'ba5e000000000000000000000000000000018340'
 const FILES = 40
 const BLOCKER_PATH =
   'polymon/src/main/java/io/netspring/polymon/experiments/Experiment00Service.java'
@@ -88,8 +89,10 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   const at = text.indexOf('computeNew')
   await page.mouse.click(box.x + ((at + 3) * box.width) / text.length, box.y + box.height / 2)
   await page.keyboard.press('F12')
-  await expect(page).toHaveURL(new RegExp(`/code/${HEAD}/${FOCUS_PATH}#L1`))
+  // With the merge-base to compare with, as "View the file" has it (N21-8)
+  await expect(page).toHaveURL(new RegExp(`/code/${HEAD}/${FOCUS_PATH}\\?base=${BASE}#L1`))
   await expect(page.locator('.code-path')).toHaveText(FOCUS_PATH)
+  await expect(page.getByRole('button', { name: /^Compare with base/ })).toBeVisible()
   // The trail keeps the PR page it left, and Back returns to it (UI4-4)
   const trail = page.getByRole('navigation', { name: 'Trail' })
   await expect(trail.locator('li')).toHaveCount(2)

@@ -273,6 +273,24 @@
   color: #cf222e;
 }
 
+/* A failed ask for a file already shown, over the file (NX-1) */
+.code-stale {
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  margin: 0 0 0.5rem;
+  background: #fff1f0;
+  border: 1px solid #cf222e;
+}
+
+.code-stale p,
+.code-busy p {
+  margin: 0 0 0.3rem;
+}
+
+.code-index-again {
+  margin: 0 0 0.5rem;
+}
+
 .code-overlay-notes li {
   margin: 0.3rem 0;
 }

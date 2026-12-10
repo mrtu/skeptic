@@ -177,17 +177,18 @@ describe('CodeScreen', () => {
   })
 
   /** The file as the app sends it (UI4-1): `index` with the state, `indexed` deprecated. */
+  const fileAnswer = (sha: unknown, index: Record<string, unknown>) =>
+    HttpResponse.json({
+      commit: sha,
+      path: RESOLVER_PATH,
+      binary: false,
+      content: codeMockFile(RESOLVER_PATH).join('\n'),
+      index: { commit: sha, ...index },
+      indexed: index.state === 'READY',
+    })
   const appFile = (index: Record<string, unknown>) =>
-    http.get('/api/code/:sha/file', ({ params }) =>
-      HttpResponse.json({
-        commit: params.sha,
-        path: RESOLVER_PATH,
-        binary: false,
-        content: codeMockFile(RESOLVER_PATH).join('\n'),
-        index: { commit: params.sha, ...index },
-        indexed: index.state === 'READY',
-      }),
-    )
+    http.get('/api/code/:sha/file', ({ params }) => fileAnswer(params.sha, index))
+  const READY = { state: 'READY', files: 5, resolutionRate: 1, skippedUnits: 0 }
 
   it("says what the file's index state is, from the app's own field", async () => {
     server.use(appFile({ state: 'INDEXING' }))
@@ -270,6 +271,166 @@ describe('CodeScreen', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     // Ready: no more polling
     expect(calls).toBe(settled)
+  })
+
+  /** The app's answer when every read connection to the index stays busy (FIX-20). */
+  const busy = () =>
+    HttpResponse.json(
+      { status: 503, code: 'INDEX_BUSY', detail: 'busy' },
+      { status: 503, headers: { 'Retry-After': '1' } },
+    )
+
+  it('keeps the file on screen when asking again fails, and says so over it (NX-1)', async () => {
+    let answer: 'file' | 'busy' | 'refused' = 'file'
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        answer === 'busy'
+          ? busy()
+          : answer === 'refused'
+            ? HttpResponse.json({ status: 400 }, { status: 400 })
+            : fileAnswer(params.sha, READY),
+      ),
+    )
+    const { client } = renderScreen()
+    await screen.findByTestId('editor')
+    // A window focus asks again, and the index's readers are all busy
+    answer = 'busy'
+    await act(() => client.refetchQueries({ queryKey: ['code', 'file'] }))
+    expect(screen.getByTestId('editor')).toBeTruthy()
+    const notice = await screen.findByText(/^The index is busy/)
+    expect(screen.queryByText('Could not load the file')).toBeNull()
+    // Try again asks once more
+    answer = 'file'
+    fireEvent.click(
+      within(notice.closest('.code-busy') as HTMLElement).getByRole('button', {
+        name: 'Try again',
+      }),
+    )
+    await waitFor(() => expect(screen.queryByText(/^The index is busy/)).toBeNull())
+    expect(screen.getByTestId('editor')).toBeTruthy()
+
+    // Any other failure keeps the file too, with what went wrong over it
+    answer = 'refused'
+    await act(() => client.refetchQueries({ queryKey: ['code', 'file'] }))
+    expect(await screen.findByText(/^Could not check the file again/)).toBeTruthy()
+    expect(screen.getByTestId('editor')).toBeTruthy()
+  })
+
+  it('says a busy first answer is busy, with Try again, not a broken file', async () => {
+    let free = false
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        free ? fileAnswer(params.sha, READY) : busy(),
+      ),
+    )
+    renderScreen()
+    expect(await screen.findByText(/^The index is busy/)).toBeTruthy()
+    free = true
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('editor')).toBeTruthy()
+  })
+
+  it('shows a file whose index state is absent (FIX-22)', async () => {
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        HttpResponse.json({
+          commit: params.sha,
+          path: RESOLVER_PATH,
+          binary: false,
+          content: 'class A {}',
+        }),
+      ),
+    )
+    renderScreen()
+    expect(await screen.findByTestId('editor')).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('says the index state is unknown while the index is busy, and asks again (FIX-22)', async () => {
+    let calls = 0
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        fileAnswer(params.sha, ++calls < 3 ? { state: 'UNKNOWN' } : READY),
+      ),
+    )
+    renderScreen({ indexPollMs: 20 })
+    await screen.findByTestId('editor')
+    expect(screen.getByRole('status').textContent).toMatch(
+      /^The index was too busy to say whether commit c0de000000 is indexed/,
+    )
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(calls).toBeGreaterThanOrEqual(3)
+    // Known now: no more asking
+    const settled = calls
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(calls).toBe(settled)
+  })
+
+  it("asks the panel's questions again once the commit's index state changes (N21-2)", async () => {
+    let indexed = false
+    let file = 0
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) => {
+        file++
+        return fileAnswer(params.sha, indexed ? READY : { state: 'INDEXING' })
+      }),
+      http.get('/api/code/:sha/definition', ({ params }) =>
+        indexed
+          ? undefined
+          : HttpResponse.json({ index: { commit: params.sha, state: 'INDEXING' } }),
+      ),
+    )
+    const at = position(SERVICE_PATH, 15, 'findById')
+    renderScreen({ path: SERVICE_PATH, line: at.line, column: at.column, indexPollMs: 20 })
+    await waitFor(() => expect(within(panel()).getByText(/is being indexed/)).toBeTruthy())
+    // The index finishes: the notice over the editor clears, and the panel no longer says "being indexed"
+    indexed = true
+    await waitFor(() => expect(file).toBeGreaterThan(1))
+    expect(await within(panel()).findByText('ExperimentService.findById(long, long)')).toBeTruthy()
+    expect(within(panel()).queryByText(/is being indexed/)).toBeNull()
+  })
+
+  it('offers Index again when the index of the commit failed, and follows it (NX-3)', async () => {
+    let state = 'FAILED'
+    const sent: unknown[] = []
+    server.use(
+      http.get('/api/code/:sha/file', ({ params }) =>
+        fileAnswer(params.sha, state === 'READY' ? READY : { state }),
+      ),
+      http.post('/api/session', () => HttpResponse.json({ token: 'tok' })),
+      http.post('/api/jobs', async ({ request }) => {
+        sent.push(await request.json())
+        state = 'INDEXING'
+        return HttpResponse.json(
+          {
+            id: '01JDIDX0000000000000000009',
+            type: 'INDEX',
+            head: CODE_MOCK_SHA,
+            status: 'QUEUED',
+            attempt: 1,
+            createdAt: '2026-12-10T09:00:00Z',
+          },
+          { status: 202 },
+        )
+      }),
+    )
+    renderScreen({ indexPollMs: 20 })
+    await screen.findByTestId('editor')
+    expect(screen.getAllByRole('status')[0].textContent).toMatch(
+      /^Indexing commit c0de000000 failed/,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
+    expect(await screen.findByText(/Indexing queued/)).toBeTruthy()
+    expect(sent).toEqual([{ type: 'INDEX', head: CODE_MOCK_SHA, params: { reindex: true } }])
+    expect(await screen.findByText(/is being indexed/)).toBeTruthy()
+    state = 'READY'
+    await waitFor(() => expect(screen.queryByText(/is being indexed/)).toBeNull())
+  })
+
+  it('offers no Index again for a commit that is not failed', async () => {
+    renderScreen({ sha: CODE_MOCK_UNINDEXED_SHA })
+    await screen.findByTestId('editor')
+    expect(screen.queryByRole('button', { name: 'Index again' })).toBeNull()
   })
 
   it('says when the file is not available, binary or too large, with no editor', async () => {

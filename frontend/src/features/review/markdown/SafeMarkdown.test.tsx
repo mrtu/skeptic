@@ -150,6 +150,21 @@ describe('SafeMarkdown', () => {
     expect(document.querySelector('div[onclick]')).toBeNull()
   })
 
+  it('drops raw HTML, comments and pictures alike, with html="drop", keeping the text between tags', () => {
+    const markdown =
+      '<!-- bot -->\n<picture><img src="https://bot.example/a.svg" alt="Bot"></picture>\n\nSee <b>this</b> <script>x()</script> **now**'
+    const { container } = render(<SafeMarkdown html="drop">{markdown}</SafeMarkdown>)
+    expect(container.textContent).not.toMatch(/<|bot -->/)
+    expect(container.textContent).toMatch(/See this x\(\) now/)
+    expect(container.querySelector('picture, img, b, script')).toBeNull()
+    expect(screen.getByText('now').tagName).toBe('STRONG')
+  })
+
+  it('shows raw HTML as text by default, so generics outside code stay', () => {
+    render(<SafeMarkdown>{'Returns a List<String> here'}</SafeMarkdown>)
+    expect(screen.getByText('Returns a List<String> here')).toBeInTheDocument()
+  })
+
   it('handles images with no source', () => {
     const markdown = '![alt text]()'
     render(<SafeMarkdown>{markdown}</SafeMarkdown>)

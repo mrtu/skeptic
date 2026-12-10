@@ -9,7 +9,7 @@ import {
 import { parseCodeUri, type UriParts } from './location'
 import { codeBlock, escapeMarkdown } from './markdown'
 import { indexProblem } from './symbols'
-import type { CallSites, CodePosition, CodeSymbol } from './types'
+import type { CallSites, CodePosition, CodeSymbol, Definition } from './types'
 
 export { BUSY_TEXT }
 
@@ -128,6 +128,26 @@ function uriFor<U extends UriParts>(
 export const NO_SYMBOL_TEXT =
   'No indexed symbol here: a local, a parameter or a keyword, or a JDK, library or unresolved symbol.'
 
+/** How long F12's answer waits for the Monaco jump it starts. */
+const HANDOFF_MS = 2000
+
+let primed: { key: string; asked: number; answer: Promise<Definition> } | undefined
+
+const positionKey = (at: CodePosition) => `${at.sha}\n${at.path}\n${at.line}\n${at.column}`
+
+/**
+ * The answer F12 got, taken once by the Monaco jump it starts for the same place (wave M3b review: F12 asked
+ * `/definition` twice, and a failed second ask made Monaco say "No definition found" after all). Any other ask, a
+ * ⌘-click say, goes to the app.
+ */
+function takePrimed(at: CodePosition, now: number): Promise<Definition> | undefined {
+  const entry = primed
+  primed = undefined
+  return entry && entry.key === positionKey(at) && now - entry.asked < HANDOFF_MS
+    ? entry.answer
+    : undefined
+}
+
 /** The declaration at a position, or why there is none, in words for the editor to show. */
 export type DefinitionAnswer = { symbol: CodeSymbol } | { message: string }
 
@@ -139,8 +159,12 @@ export type DefinitionAnswer = { symbol: CodeSymbol } | { message: string }
 export async function explainDefinition(at: CodePosition): Promise<DefinitionAnswer> {
   let definition
   try {
-    definition = await fetchDefinition(at)
+    const answer = fetchDefinition(at)
+    primed = { key: positionKey(at), asked: Date.now(), answer }
+    definition = await answer
   } catch (error) {
+    // No jump follows a failure: nothing may take the failed answer
+    primed = undefined
     if (error instanceof CodeError && error.busy) return { message: BUSY_TEXT }
     return { message: 'Could not look up the definition: the request failed.' }
   }
@@ -157,7 +181,9 @@ export function createDefinitionProvider<U extends UriParts>(deps: ProviderDeps<
     ): Promise<LocationLike<U>[]> {
       const at = positionIn(model, position)
       if (!at) return []
-      const definition = await fetchDefinition(at).catch(() => undefined)
+      const definition = await (takePrimed(at, Date.now()) ?? fetchDefinition(at)).catch(
+        () => undefined,
+      )
       const symbol = definition?.symbol
       if (!symbol) return []
       if (

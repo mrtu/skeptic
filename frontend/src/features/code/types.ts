@@ -29,6 +29,11 @@ export interface CodeLocation {
    * line are where the cursor was in its diff, for the trail list.
    */
   pr?: number
+  /**
+   * A commit to compare the file with on the code screen: the merge-base, for a place at a PR's head reached from
+   * its diff (UI4-5, wave M3b review N21-8). Not part of the place: `sameLocation` ignores it.
+   */
+  base?: string
 }
 
 /** A 1-based position in a file at a commit, as the `/api/code` position endpoints take it. */

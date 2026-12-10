@@ -299,6 +299,11 @@ export const diffMockThreads: ReviewThread[] = [
     comments: [
       { author: 'charlie', body: 'Is this <script>window.__diffXss=true</script> safe?' },
       { author: 'alice', body: 'Yes, **it is**.', createdAt: '2026-12-04T09:15:00Z' },
+      // As a review bot writes on GitHub: an HTML comment and a picture of remote images before its Markdown
+      {
+        author: 'review-bot',
+        body: '<!-- This is an auto-generated comment by a review bot -->\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="https://bot.example/dark.svg">\n<img alt="Bot" src="https://bot.example/light.svg">\n</picture>\n\n**Potential issue:** the cache key ignores the org.',
+      },
     ],
   },
   {
@@ -340,7 +345,6 @@ const prDetail: PrDetail = {
   head: DIFF_MOCK_HEAD,
   reviewedHead: DIFF_MOCK_HEAD,
   reviewState: 'reviewed',
-  findingCounts: { BLOCKER: 1, WARNING: 2, SUGGESTION: 2, NIT: 1 },
   updatedAt: '2026-12-04T10:00:00Z',
   baseRef: 'master',
   mergeBase: DIFF_MOCK_BASE,

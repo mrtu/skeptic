@@ -90,7 +90,8 @@ function ThreadZone({ thread }: { thread: ReviewThread }) {
             {comment.author}
             {comment.createdAt && <time dateTime={comment.createdAt}> · {comment.createdAt}</time>}
           </div>
-          <SafeMarkdown>{comment.body}</SafeMarkdown>
+          {/* GitHub's own Markdown: its raw HTML (a bot's comment and picture) is dropped, never shown as markup */}
+          <SafeMarkdown html="drop">{comment.body}</SafeMarkdown>
         </li>
       ))}
     </ol>

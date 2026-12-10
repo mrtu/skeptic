@@ -4,6 +4,8 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
+  COVERAGE_NOTES,
+  CODE_MOCK_FULL_SHA,
   CODE_MOCK_SHA,
   CODE_MOCK_UNINDEXED_SHA,
   DAO_PATH,
@@ -71,8 +73,8 @@ describe('SymbolPanel', () => {
     ).toBeTruthy()
   })
 
-  it('lists callers with their entry points, and tests apart', async () => {
-    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+  it('lists callers with their entry points, and tests apart, at a commit that records every kind', async () => {
+    renderPanel(at(SERVICE_PATH, 15, 'findById', CODE_MOCK_FULL_SHA))
     const callers = await waitFor(() => {
       const list = section('Callers').querySelectorAll('.code-site')
       expect(list).toHaveLength(2)
@@ -158,14 +160,82 @@ describe('SymbolPanel', () => {
     )
   })
 
-  it('says when the list was cut at a limit', async () => {
+  it('says when the list was cut, by its size or its time (FIX-22: searches end after 20 s)', async () => {
     renderPanel(at(DAO_PATH, 7, 'save'))
     await waitFor(() =>
       expect(
         within(section('Callers')).getByText(
-          'More callers exist than are listed: the search stopped at a limit.',
+          'More callers may exist than are listed: the search stopped at its size or time limit.',
         ),
       ).toBeTruthy(),
+    )
+  })
+
+  it('says every cut list may be cut by time too, not by a limit only', async () => {
+    const cut = ({ request }: { request: Request }) => {
+      const symbol = new URL(request.url).searchParams.get('symbol')
+      const view = new URL(request.url).pathname.split('/').at(-1)
+      const index = { commit: CODE_MOCK_SHA, state: 'READY', skippedUnits: 0 }
+      if (view === 'overrides')
+        return HttpResponse.json({ index, symbol, overrides: [], truncated: true })
+      if (view === 'entry-paths')
+        return HttpResponse.json({ index, symbol, paths: [], truncated: true })
+      return HttpResponse.json({ index, symbol, sites: [], truncated: true, declared: true })
+    }
+    server.use(
+      http.get('/api/code/:sha/overrides', cut),
+      http.get('/api/code/:sha/entry-paths', cut),
+      http.get('/api/code/:sha/callers', cut),
+      http.get('/api/code/:sha/references', ({ request }) => {
+        const index = { commit: CODE_MOCK_SHA, state: 'READY', skippedUnits: 0 }
+        void request
+        return HttpResponse.json({
+          index,
+          symbol: SYMBOLS.findById,
+          references: [],
+          truncated: true,
+        })
+      }),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'), { section: 'references', nonce: 1 })
+    await screen.findByText('ExperimentService.findById(long, long)', { selector: 'h2' })
+    fireEvent.click(screen.getByText('Entry points', { selector: 'summary' }))
+    fireEvent.click(screen.getByText('Call hierarchy', { selector: 'summary' }))
+    await waitFor(() => {
+      for (const name of [
+        'Callers',
+        'Overrides',
+        'Tests',
+        'Entry points',
+        'Call hierarchy',
+        'References',
+      ]) {
+        expect(within(section(name)).getByText(/time limit/)).toBeTruthy()
+      }
+    })
+  })
+
+  it('offers to ask again when a call hierarchy level is busy', async () => {
+    let free = false
+    server.use(
+      http.get('/api/code/:sha/callers', () =>
+        free
+          ? undefined
+          : HttpResponse.json(
+              { status: 503, code: 'INDEX_BUSY', detail: 'busy' },
+              { status: 503, headers: { 'Retry-After': '1' } },
+            ),
+      ),
+    )
+    renderPanel(at(DAO_PATH, 5, 'load'), { section: 'hierarchy', nonce: 1 })
+    const hierarchy = await waitFor(() => {
+      expect(within(section('Call hierarchy')).getByText(/^The index is busy/)).toBeTruthy()
+      return section('Call hierarchy')
+    })
+    free = true
+    fireEvent.click(within(hierarchy).getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(within(hierarchy).getByText('ExperimentService.findById(long, long)')).toBeTruthy(),
     )
   })
 
@@ -296,8 +366,30 @@ describe('SymbolPanel', () => {
     ).toBeTruthy()
   })
 
+  it('lists tests found by their annotation where the index records main methods only, each note once (N21-3)', async () => {
+    renderPanel(at(SERVICE_PATH, 15, 'findById'), { section: 'entryPaths', nonce: 1 })
+    const callers = await waitFor(() => {
+      expect(section('Callers').querySelectorAll('.code-site')).toHaveLength(2)
+      return section('Callers')
+    })
+    // The resolver is no entry point to an index that records main methods only
+    expect(within(callers).queryByText('GraphQL query experiment')).toBeNull()
+    const tests = section('Tests')
+    await waitFor(() =>
+      expect(within(tests).getByText('Test ExperimentServiceTest#findsById')).toBeTruthy(),
+    )
+    expect(
+      within(tests).getByText(/^Tests here are methods with a JUnit test annotation/),
+    ).toBeTruthy()
+    const paths = section('Entry points')
+    expect(
+      within(paths).getByText('No entry point reaches this symbol through the call graph.'),
+    ).toBeTruthy()
+    for (const note of COVERAGE_NOTES) expect(within(paths).getAllByText(note)).toHaveLength(1)
+  })
+
   it('traces entry points with their steps', async () => {
-    renderPanel(at(DAO_PATH, 5, 'load'), { section: 'entryPaths', nonce: 1 })
+    renderPanel(at(DAO_PATH, 5, 'load', CODE_MOCK_FULL_SHA), { section: 'entryPaths', nonce: 1 })
     const paths = await waitFor(() => {
       expect(within(section('Entry points')).getByText('GraphQL query experiment')).toBeTruthy()
       return section('Entry points')
@@ -399,7 +491,8 @@ describe('SymbolPanel', () => {
           symbol: new URL(request.url).searchParams.get('symbol'),
           paths: [],
           truncated: false,
-          emptyReasons: EMPTY_REASONS,
+          // As the app sends them: with no path, the reasons end with the coverage notes (N21-3)
+          emptyReasons: [...EMPTY_REASONS, ...notes],
           entryPointKinds: ['MAIN'],
           testsFrom: 'TEST_ANNOTATIONS',
           coverageNotes: notes,
@@ -412,6 +505,9 @@ describe('SymbolPanel', () => {
       return section('Entry points')
     })
     expect(within(paths).getByText('Entry point kinds the index recorded: Main')).toBeTruthy()
+    // Each note once, though the app sends it in both lists
+    for (const note of notes) expect(within(paths).getAllByText(note)).toHaveLength(1)
+    expect(within(paths).getByText(EMPTY_REASONS[0])).toBeTruthy()
     const tests = section('Tests')
     expect(within(tests).getByText(notes[1])).toBeTruthy()
     expect(

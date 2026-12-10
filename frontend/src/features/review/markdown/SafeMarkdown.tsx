@@ -4,6 +4,12 @@ import type { Components } from 'react-markdown'
 
 interface SafeMarkdownProps {
   children: string
+  /**
+   * Raw HTML in the text: `escape` (the default) shows it as text, as review files write `List<String>` outside
+   * code. `drop` leaves it out, comments and tags alike, and keeps the text between tags: for GitHub comments,
+   * whose bots write HTML comments and pictures GitHub itself would not show as markup. Never rendered as HTML.
+   */
+  html?: 'escape' | 'drop'
 }
 
 const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
@@ -45,12 +51,12 @@ export function safeImageSrc(raw: string | undefined): string | undefined {
 /**
  * Markdown renderer for untrusted content (DESIGN §14).
  *
- * - No raw HTML (react-markdown's default).
+ * - No raw HTML: shown as text (react-markdown's default), or dropped with `html="drop"`.
  * - Links: http, https and mailto only. The shown URL is the parsed href, so it always matches the target.
  * - Images: same-origin or raster data URIs only. Anything else becomes a link, never a request.
  * - rel="noopener noreferrer" on every link.
  */
-export function SafeMarkdown({ children }: SafeMarkdownProps) {
+export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
   const components: Components = {
     a: ({ href, children }) => {
       const safe = safeLinkHref(href)
@@ -98,6 +104,7 @@ export function SafeMarkdown({ children }: SafeMarkdownProps) {
         remarkPlugins={[remarkGfm]}
         components={components}
         urlTransform={urlTransform}
+        skipHtml={html === 'drop'}
       >
         {children}
       </ReactMarkdown>

@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { countsTitle, openCounts, SEVERITIES } from '../review/counts'
 
 type NewJob = components['schemas']['NewJob']
 
@@ -145,7 +146,7 @@ export function QueueScreen() {
                   <ReviewStateBadge state={pr.reviewState} />
                 </td>
                 <td style={{ padding: '0.5rem' }}>
-                  <FindingCounts counts={pr.findingCounts} />
+                  <FindingCounts pr={pr.number} counts={pr.findingCounts} />
                 </td>
                 <td style={{ padding: '0.5rem' }}>
                   <select
@@ -200,23 +201,53 @@ function ReviewStateBadge({ state }: { state: string }) {
   )
 }
 
-function FindingCounts({ counts }: { counts?: Record<string, number> }) {
-  if (!counts || Object.keys(counts).length === 0) {
-    return <span style={{ color: '#6c757d' }}>-</span>
+/**
+ * Open findings per severity. The app's PR list does not send `findingCounts` yet (first look at the app,
+ * 2026-12-10), so without them they are counted from the PR's findings, the list the PR page reads too.
+ */
+function FindingCounts({ pr, counts }: { pr: number; counts?: Record<string, number> }) {
+  const findings = useQuery({
+    queryKey: ['findings', pr],
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/api/prs/{n}/findings', {
+        params: { path: { n: pr } },
+      })
+      if (error || !data) throw new Error('Could not load the findings')
+      return data
+    },
+    enabled: counts === undefined,
+  })
+  const shown = counts ?? (findings.data ? openCounts(findings.data) : undefined)
+  if (!shown) {
+    return (
+      <span
+        style={{ color: '#6c757d' }}
+        title={findings.isError ? 'Could not load the findings' : 'Loading the findings'}
+      >
+        -
+      </span>
+    )
   }
 
-  const severityOrder = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
   const severityColors: Record<string, string> = {
     BLOCKER: '#dc3545',
     WARNING: '#ffc107',
     SUGGESTION: '#17a2b8',
     NIT: '#6c757d',
   }
+  const title = countsTitle(shown)
+  if (!SEVERITIES.some((severity) => (shown[severity] ?? 0) > 0)) {
+    return (
+      <span style={{ color: '#6c757d' }} title={title}>
+        None open
+      </span>
+    )
+  }
 
   return (
-    <span style={{ display: 'flex', gap: '0.5rem' }}>
-      {severityOrder.map((severity) => {
-        const count = counts[severity]
+    <span style={{ display: 'flex', gap: '0.5rem' }} title={title}>
+      {SEVERITIES.map((severity) => {
+        const count = shown[severity]
         if (!count) return null
         return (
           <span
@@ -226,7 +257,6 @@ function FindingCounts({ counts }: { counts?: Record<string, number> }) {
               fontWeight: 'bold',
               fontSize: '0.875rem',
             }}
-            title={severity}
           >
             {severity.charAt(0)}
             {count}

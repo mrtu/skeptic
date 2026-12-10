@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
+  CODE_MOCK_FULL_SHA,
   CODE_MOCK_SHA,
   CODE_MOCK_UNINDEXED_SHA,
   DAO_PATH,
@@ -127,6 +128,21 @@ describe('definition provider', () => {
     expect(loaded).toEqual([`${CODE_MOCK_SHA}:${DAO_PATH}`])
   })
 
+  it("sends the caret's own column: just after a name is on that name, as the app answers it (FIX-22, N20-4)", async () => {
+    const { model } = at(SERVICE_PATH, 16, 'load')
+    // Where a double-click leaves the caret: the column after the last letter of `load`
+    const after = codeMockFile(SERVICE_PATH)[15].indexOf('load') + 1 + 'load'.length
+    const sent: string[] = []
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.includes('/definition'))
+        sent.push(new URL(request.url).searchParams.get('col')!)
+    })
+    const locations = await provider.provideDefinition(model, { lineNumber: 16, column: after })
+    server.events.removeAllListeners('request:start')
+    expect(sent.at(-1)).toBe(String(after))
+    expect(String(locations[0].uri)).toBe(String(codeUri(CODE_MOCK_SHA, DAO_PATH)))
+  })
+
   it('keeps the model itself for a declaration in the same file', async () => {
     const { model, position } = at(SERVICE_PATH, 15, 'findById')
     const [location] = await provider.provideDefinition(model, position)
@@ -223,9 +239,13 @@ describe('hover provider', () => {
   })
 
   it('names the entry point a symbol is', async () => {
-    const { model, position } = at(RESOLVER_PATH, 13, 'experiment')
+    const { model, position } = at(RESOLVER_PATH, 13, 'experiment', CODE_MOCK_FULL_SHA)
     const hover = await provider.provideHover(model, position)
     expect(hover!.contents.map((c) => c.value)).toContain('Entry point\\: GraphQL query experiment')
+    // An index that records main methods only names no GraphQL entry point
+    const mainOnly = at(RESOLVER_PATH, 13, 'experiment')
+    const plain = await provider.provideHover(mainOnly.model, mainOnly.position)
+    expect(plain!.contents.map((c) => c.value).join('\n')).not.toContain('Entry point')
   })
 
   it('says plainly when the commit is not indexed', async () => {
@@ -422,7 +442,10 @@ describe('call hierarchy provider', () => {
   })
 
   it('groups incoming calls by caller, with their entry points', async () => {
-    const result = await provider.incomingCalls({ sha: CODE_MOCK_SHA, symbol: SYMBOLS.findById })
+    const result = await provider.incomingCalls({
+      sha: CODE_MOCK_FULL_SHA,
+      symbol: SYMBOLS.findById,
+    })
     expect(result.index.state).toBe('READY')
     expect(result.truncated).toBe(false)
     expect(result.calls.map((c) => [c.item.symbol, c.item.path, c.item.line])).toEqual([

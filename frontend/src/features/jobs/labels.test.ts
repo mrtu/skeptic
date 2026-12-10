@@ -22,10 +22,14 @@ describe('job labels', () => {
     expect(reasonLabel('SOMETHING_ELSE: x')).toBeUndefined()
   })
 
-  it('says what an index job that found another index running means (FIX-19)', () => {
-    expect(reasonLabel('INDEX_BUSY: another index runs: one index runs at a time')).toMatch(
-      /Another index was running.*Index again/,
-    )
+  it('says what an index job that found another index running means (FIX-19, FIX-22)', () => {
+    const label = reasonLabel('INDEX_RUNNING: another index runs: one index runs at a time')
+    expect(label).toMatch(/Another index was running/)
+    // That ending leaves no run row, so the next sync or nightly indexes the commit (wave M3b review, NX-5)
+    expect(label).toMatch(/next sync or nightly/)
+    expect(label).not.toMatch(/not indexed again by itself/)
+    // The code API's busy read pool is not a job ending
+    expect(reasonLabel('INDEX_BUSY: x')).toBeUndefined()
   })
 
   it('names the events of a dismiss, a settle and a superseded review', () => {

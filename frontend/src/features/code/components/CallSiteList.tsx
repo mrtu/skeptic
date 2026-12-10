@@ -13,6 +13,12 @@ export const FALLBACK_REASONS = [
   'Reflection, Spring or framework wiring and unresolved types all call code without a call edge.',
 ]
 
+/**
+ * Why a list may be cut: at its size limit, or at its time limit, since FIX-22 ends a long search `truncated`
+ * after 20 s. Either way more may exist.
+ */
+export const CUT_REASON = 'the search stopped at its size or time limit'
+
 /** One call site: who calls whom, where, how sure the index is, and the "via" mark of a dispatch call. */
 export function CallSiteRow({
   sha,
@@ -172,7 +178,7 @@ export function CallSiteList({
       )}
       {result.truncated && (
         <p className="code-truncated" role="status">
-          More {direction} exist than are listed: the search stopped at a limit.
+          More {direction} may exist than are listed: {CUT_REASON}.
         </p>
       )}
     </div>

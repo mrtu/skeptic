@@ -23,6 +23,7 @@ import {
 } from '../features/edits'
 import { useEditsBlocked } from '../features/flags/useFeatures'
 import { FindingsList, FindingPanel, ReviewFile } from '../features/review/components'
+import { countsTitle, openCounts } from '../features/review/counts'
 
 type ReviewFileJson =
   paths['/api/prs/{n}/review-file']['get']['responses']['200']['content']['application/json']
@@ -55,6 +56,8 @@ function PrReviewPage() {
   // Where the cursor last was in the diff, for the trail entry this page leaves behind
   const cursor = useRef<CodePosition | undefined>(undefined)
   const { follow, cancel } = useFollow((position: CodePosition) => setSymbolTarget(position))
+  // The PR's head and its merge-base, once loaded: a place at the head compares with the merge-base (N21-8)
+  const shas = useRef<{ head?: string; mergeBase?: string }>({})
   // A jump from the diff keeps this page on the trail and in the browser history, so Back returns here (UI4-4)
   const toCode = useCallback(
     (location: TrailEntry) => {
@@ -65,8 +68,12 @@ function PrReviewPage() {
         path: here?.path ?? '',
         ...(here ? { line: here.line } : {}),
       })
-      trail.visit(location)
-      void navigate({ href: trailHref(location) })
+      const { head, mergeBase } = shas.current
+      const base =
+        location.base ?? (head && mergeBase && location.sha === head ? mergeBase : undefined)
+      const entry = base ? { ...location, base } : location
+      trail.visit(entry)
+      void navigate({ href: trailHref(entry) })
     },
     [navigate, prNumber],
   )
@@ -143,6 +150,7 @@ function PrReviewPage() {
 
   const head = pr.head ?? pr.heads[0]?.head
   const mergeBase = pr.heads.find((h) => h.head === head)?.mergeBase ?? pr.mergeBase
+  shas.current = { head, mergeBase }
 
   return (
     <div className="pr-review-page">
@@ -153,13 +161,11 @@ function PrReviewPage() {
         <div className="pr-meta">
           <span>Author: {pr.author}</span> · <span>State: {pr.state}</span> ·{' '}
           <span>Review state: {pr.reviewState}</span>
-          {pr.findingCounts &&
-            Object.entries(pr.findingCounts).map(([severity, count]) => (
-              <span key={severity} className="count-badge">
-                {' '}
-                · {severity}: {count}
-              </span>
-            ))}
+          {/* The app sends no counts yet (first look, 2026-12-10): counted from the findings shown below */}
+          <span className="count-badge">
+            {' '}
+            · {countsTitle(pr.findingCounts ?? openCounts(findings))}
+          </span>
         </div>
         {pr.body && <p className="pr-body">{pr.body}</p>}
       </header>

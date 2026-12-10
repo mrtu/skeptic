@@ -79,7 +79,7 @@ describe('reindex', () => {
     type: 'INDEX',
     head: COMMIT,
     status: 'FAILED',
-    error: 'INDEX_BUSY: another index runs: one index runs at a time',
+    error: 'INDEX_RUNNING: another index runs: one index runs at a time',
     attempt: 1,
     createdAt: '2026-12-07T09:00:00Z',
   }
@@ -105,6 +105,33 @@ describe('reindex', () => {
     expect(sent).toEqual([
       { body: { type: 'INDEX', head: COMMIT, params: { reindex: true } }, token: mock.state.token },
     ])
+  })
+
+  it('is offered on a cancelled or interrupted index job, which has no resume (FIX-22, NX-3)', () => {
+    for (const status of ['CANCELLED', 'INTERRUPTED'] as const) {
+      const view = renderActions({ ...INDEX, status, error: undefined })
+      expect(screen.getByRole('button', { name: 'Index again' })).toBeInTheDocument()
+      // Index jobs are not resumed by hand: the app answers 409
+      expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it.each([
+    [400, 'INDEX_NOT_PINNED', /not one a synced PR pinned/],
+    [409, 'INDEX_QUEUE_FULL', /queue is full.*try again once some have run/i],
+  ])('says why the app refused with %i %s, in its own words', async (status, code, text) => {
+    server.use(
+      http.post('/api/jobs', () =>
+        HttpResponse.json({ status, code, detail: '<b>untrusted</b>' }, { status }),
+      ),
+    )
+    renderActions(INDEX)
+    fireEvent.click(screen.getByRole('button', { name: 'Index again' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(text)
+    expect(document.querySelector('b')).toBeNull()
   })
 
   it('is offered only for an index job that failed', () => {

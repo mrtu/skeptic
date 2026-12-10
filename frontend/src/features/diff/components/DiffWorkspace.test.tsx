@@ -32,9 +32,9 @@ vi.mock('../../review/markdown', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../review/markdown')>()
   return {
     ...actual,
-    SafeMarkdown: ({ children }: { children: string }) => {
-      sanitised.push(children)
-      return <actual.SafeMarkdown>{children}</actual.SafeMarkdown>
+    SafeMarkdown: (props: Parameters<typeof actual.SafeMarkdown>[0]) => {
+      sanitised.push(props.children)
+      return <actual.SafeMarkdown {...props} />
     },
   }
 })
@@ -227,6 +227,32 @@ describe('code links', () => {
     // A deleted file is not at the head
     expect(within(card(13)).queryByRole('link', { name: 'View the file' })).toBeNull()
   })
+
+  it('opens the file through the page, so the trail keeps the PR, with the merge-base (N21-8)', async () => {
+    const navigateCode = vi.fn()
+    client = renderWithQueries(
+      <DiffWorkspace
+        pr={DIFF_MOCK_PR}
+        head={DIFF_MOCK_HEAD}
+        mergeBase={DIFF_MOCK_BASE}
+        onOpenFinding={vi.fn()}
+        code={{ navigateCode }}
+      />,
+    ).client
+    await screen.findByRole('navigation', { name: 'Changed files' })
+    const link = within(card(0)).getByRole('link', { name: 'View the file' })
+    // A plain click is the page's own navigation, not a page load
+    expect(fireEvent.click(link)).toBe(false)
+    expect(navigateCode).toHaveBeenCalledWith({
+      sha: DIFF_MOCK_HEAD,
+      path: pathOf(0),
+      base: DIFF_MOCK_BASE,
+    })
+    // A click with a modifier opens a tab, as a link does
+    navigateCode.mockClear()
+    expect(fireEvent.click(link, { metaKey: true })).toBe(true)
+    expect(navigateCode).not.toHaveBeenCalled()
+  })
 })
 
 describe('lazy mounting', () => {
@@ -340,6 +366,19 @@ describe('zones', () => {
     const threadZone = zone!.querySelector('.diff-zone-thread') as HTMLElement
     expect(within(threadZone).getByText('charlie')).toBeInTheDocument()
     expect(within(threadZone).getByText('it is')).toBeInTheDocument()
+  })
+
+  it("drops a GitHub comment's raw HTML rather than showing its markup (first look, 2026-12-10)", async () => {
+    setup()
+    await waitForDiff(1)
+    const thread = diffMockThreads[0]
+    const { zone } = rowWithText(card(1), addedLine(1, thread.line))
+    const threadZone = zone!.querySelector('.diff-zone-thread') as HTMLElement
+    expect(within(threadZone).getByText('review-bot')).toBeInTheDocument()
+    // The bot's Markdown is rendered, its comment and picture are gone, not shown as text and not as HTML
+    expect(within(threadZone).getByText('Potential issue:')).toBeInTheDocument()
+    expect(threadZone.textContent).not.toMatch(/<!--|<picture|<img|<source|auto-generated/)
+    expect(threadZone.querySelector('picture, source, img')).toBeNull()
   })
 
   it('folds a resolved thread', async () => {

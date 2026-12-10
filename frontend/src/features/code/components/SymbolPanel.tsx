@@ -12,7 +12,13 @@ import { NO_SYMBOL_TEXT } from '../providers'
 import { entryKindLabel, shortSymbol } from '../symbols'
 import type { CodePosition, CodeSymbol, EntryPath, EntryPaths } from '../types'
 import { CallHierarchy } from './CallHierarchy'
-import { CallSiteList, CodeErrorNotice, EmptyReasons, type Navigate } from './CallSiteList'
+import {
+  CallSiteList,
+  CodeErrorNotice,
+  CUT_REASON,
+  EmptyReasons,
+  type Navigate,
+} from './CallSiteList'
 import { IndexNotice, notReady } from './IndexNotice'
 
 export type PanelSection =
@@ -199,7 +205,9 @@ function OverridesList({
           ))}
         </ul>
       )}
-      {data.truncated && <p className="code-truncated">More overrides exist than are listed.</p>}
+      {data.truncated && (
+        <p className="code-truncated">More overrides may exist than are listed: {CUT_REASON}.</p>
+      )}
     </>
   )
 }
@@ -300,7 +308,12 @@ function EntryPathList({
         ) : (
           <>
             <p className="code-empty">No entry point reaches this symbol through the call graph.</p>
-            <EmptyReasons reasons={result.emptyReasons} />
+            {/* The app ends the reasons with the coverage notes shown above: each once (N21-3) */}
+            <EmptyReasons
+              reasons={result.emptyReasons?.filter(
+                (reason) => !(result.coverageNotes ?? []).includes(reason),
+              )}
+            />
           </>
         )
       ) : (
@@ -316,7 +329,7 @@ function EntryPathList({
       )}
       {result.truncated && (
         <p className="code-truncated">
-          More entry points may reach this symbol than are listed: the search stopped at a limit.
+          More entry points may reach this symbol than are listed: {CUT_REASON}.
         </p>
       )}
     </>
@@ -375,7 +388,7 @@ function ReferenceList({ target, onNavigate }: { target: CodePosition; onNavigat
         </ul>
       )}
       {data.truncated && (
-        <p className="code-truncated">More references may exist: the list reached its limit.</p>
+        <p className="code-truncated">More references may exist than are listed: {CUT_REASON}.</p>
       )}
     </>
   )

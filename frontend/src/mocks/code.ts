@@ -19,6 +19,14 @@ type EntryPoint = Schemas['EntryPoint']
 export const CODE_MOCK_SHA = 'c0de000000000000000000000000000000000001'
 /** The same files at a commit whose index is `NOT_INDEXED`. */
 export const CODE_MOCK_UNINDEXED_SHA = 'c0de000000000000000000000000000000000002'
+/**
+ * The same files at a commit whose index records every entry point kind, GraphQL and tests among them, as it will
+ * after IDX-2. `CODE_MOCK_SHA` is indexed as the app indexes until then: main methods only (wave M3b review, N21-3).
+ */
+export const CODE_MOCK_FULL_SHA = 'c0de000000000000000000000000000000000003'
+
+/** Whether the index at a commit records every entry point kind, not main methods only. */
+const recordsEveryKind = (sha: string) => sha === CODE_MOCK_FULL_SHA
 
 const P = 'io.netspring.polymon.experiments'
 const G = 'io.netspring.polymon.handlers.graphql'
@@ -523,21 +531,45 @@ const TRUNCATED_CALLERS = new Set<string>([SYMBOLS.daoSave])
 const CALL_KINDS = new Set<ReferenceKind>(['CALL', 'SUPER_CALL', 'CONSTRUCTOR_CALL', 'METHOD_REF'])
 
 /** Direct call sites into a symbol, with a call to an overridden method counted for its overrides too. */
-function directCallers(symbol: string): Omit<CallSite, 'depth'>[] {
+function directCallers(sha: string, symbol: string): Omit<CallSite, 'depth'>[] {
   const sites: Omit<CallSite, 'depth'>[] = []
   for (const ref of REFERENCES) {
     if (!CALL_KINDS.has(ref.kind)) continue
     if (ref.target === symbol) {
-      sites.push(site(ref, symbol))
+      sites.push(site(sha, ref, symbol))
     } else if (ref.kind !== 'SUPER_CALL' && OVERRIDES[ref.target]?.includes(symbol)) {
-      sites.push({ ...site(ref, symbol), confidence: 'DISPATCH', via: ref.target })
+      sites.push({ ...site(sha, ref, symbol), confidence: 'DISPATCH', via: ref.target })
     }
   }
   return sites
 }
 
-function site(ref: Reference, callee: string): Omit<CallSite, 'depth'> {
-  const entry = SYMBOL_BY_ID.get(ref.from)?.entryPoint
+/** The entry point the index recorded for a symbol at a commit: none but main methods before IDX-2. */
+function recordedEntry(sha: string, id: string): EntryPoint | undefined {
+  const entry = SYMBOL_BY_ID.get(id)?.entryPoint
+  return entry && (recordsEveryKind(sha) || entry.kind === 'MAIN') ? entry : undefined
+}
+
+/**
+ * The entry point a path search starts from: a recorded one, or a test method found by its annotation where the
+ * index records no tests, as the app counts them (APP4-2).
+ */
+function searchedEntry(sha: string, id: string): EntryPoint | undefined {
+  const recorded = recordedEntry(sha, id)
+  if (recorded) return recorded
+  const entry = SYMBOL_BY_ID.get(id)?.entryPoint
+  return entry?.kind === 'TEST' ? { ...entry, detail: { from: 'annotation' } } : undefined
+}
+
+/** A symbol as the index at a commit answers it: with the entry point it recorded only. */
+function symbolAtCommit(sha: string, symbol: CodeSymbol): CodeSymbol {
+  if (!symbol.entryPoint || recordedEntry(sha, symbol.id)) return symbol
+  const { entryPoint: _, ...rest } = symbol
+  return rest
+}
+
+function site(sha: string, ref: Reference, callee: string): Omit<CallSite, 'depth'> {
+  const entry = recordedEntry(sha, ref.from)
   return {
     caller: ref.from,
     callee,
@@ -550,14 +582,14 @@ function site(ref: Reference, callee: string): Omit<CallSite, 'depth'> {
 }
 
 /** Breadth first, stopping at entry points, as the app does. */
-function callersOf(symbol: string, depth: number): CallSite[] {
+function callersOf(sha: string, symbol: string, depth: number): CallSite[] {
   const out: CallSite[] = []
   const seen = new Set([symbol])
   let frontier = [symbol]
   for (let level = 1; level <= depth && frontier.length > 0; level++) {
     const next: string[] = []
     for (const target of frontier) {
-      for (const s of directCallers(target)) {
+      for (const s of directCallers(sha, target)) {
         out.push({ ...s, depth: level })
         if (!seen.has(s.caller) && !s.callerEntryPoint) {
           seen.add(s.caller)
@@ -570,7 +602,7 @@ function callersOf(symbol: string, depth: number): CallSite[] {
   return out
 }
 
-function entryPathsOf(symbol: string): Schemas['EntryPath'][] {
+function entryPathsOf(sha: string, symbol: string): Schemas['EntryPath'][] {
   // Reverse breadth first: one shortest path per entry point
   const paths: Schemas['EntryPath'][] = []
   const seen = new Set([symbol])
@@ -578,11 +610,12 @@ function entryPathsOf(symbol: string): Schemas['EntryPath'][] {
   for (let level = 1; level <= 8 && frontier.length > 0; level++) {
     const next: typeof frontier = []
     for (const node of frontier) {
-      for (const s of directCallers(node.symbol)) {
+      for (const s of directCallers(sha, node.symbol)) {
         if (seen.has(s.caller)) continue
         seen.add(s.caller)
         const steps = [{ ...s, depth: level }, ...node.steps]
-        if (s.callerEntryPoint) paths.push({ entryPoint: s.callerEntryPoint, steps })
+        const entry = searchedEntry(sha, s.caller)
+        if (entry) paths.push({ entryPoint: entry, steps })
         else next.push({ symbol: s.caller, steps })
       }
     }
@@ -591,7 +624,7 @@ function entryPathsOf(symbol: string): Schemas['EntryPath'][] {
   return paths
 }
 
-/** The entry point kinds the mock index recorded, sorted by name as the app sends them. */
+/** The entry point kinds the full mock index recorded, sorted by name as the app sends them. */
 const RECORDED_KINDS = [
   ...new Set(DECLARATIONS.flatMap((d) => (d.entryPoint ? [d.entryPoint.kind] : []))),
 ].sort()
@@ -604,8 +637,14 @@ export const EMPTY_REASONS = [
   'Callers outside the indexed Java sources: generated code, other languages and other repositories.',
 ]
 
+/** What the entry point search leaves out at a commit whose index records main methods only, as the app says it. */
+export const COVERAGE_NOTES = [
+  'Entry points: the index at this commit records only main methods, so GraphQL resolvers, REST handlers, servlet filters, migrations and background jobs are not entry points yet, and no path to them is found.',
+  "Tests: methods annotated @Test (or another JUnit test annotation) count as test entry points, as the agent's tests_for counts them. A test reached only through reflection or Spring wiring is not found.",
+]
+
 function indexOf(sha: string): IndexState {
-  return sha === CODE_MOCK_SHA
+  return sha === CODE_MOCK_SHA || sha === CODE_MOCK_FULL_SHA
     ? {
         commit: sha,
         state: 'READY',
@@ -617,12 +656,21 @@ function indexOf(sha: string): IndexState {
     : { commit: sha, state: 'NOT_INDEXED' }
 }
 
-const isMockSha = (sha: unknown) => sha === CODE_MOCK_SHA || sha === CODE_MOCK_UNINDEXED_SHA
+const isMockSha = (sha: unknown) =>
+  sha === CODE_MOCK_SHA || sha === CODE_MOCK_UNINDEXED_SHA || sha === CODE_MOCK_FULL_SHA
 const notFound = () => HttpResponse.json({ title: 'Not found', status: 404 }, { status: 404 })
 const badRequest = () => HttpResponse.json({ title: 'Bad request', status: 400 }, { status: 400 })
 
-/** The symbol declared or used at a 1-based position, as the index would find it. */
+/**
+ * The symbol declared or used at a 1-based position, as the index would find it. Name ranges end exclusive, and a
+ * caret just after a name, where a double-click leaves it, is on that name when nothing starts there, as the app
+ * answers since FIX-22 (wave M3b review, N20-4).
+ */
 export function symbolAt(path: string, line: number, column: number): CodeSymbol | undefined {
+  return symbolCovering(path, line, column) ?? symbolEndingAt(path, line, column)
+}
+
+function symbolCovering(path: string, line: number, column: number): CodeSymbol | undefined {
   for (const symbol of SYMBOL_BY_ID.values()) {
     const name = symbol.namePosition!
     if (
@@ -640,6 +688,17 @@ export function symbolAt(path: string, line: number, column: number): CodeSymbol
       r.line === line &&
       column >= r.column &&
       column < (r.endColumn ?? r.column),
+  )
+  return ref && SYMBOL_BY_ID.get(ref.target)
+}
+
+function symbolEndingAt(path: string, line: number, column: number): CodeSymbol | undefined {
+  for (const symbol of SYMBOL_BY_ID.values()) {
+    const name = symbol.namePosition!
+    if (symbol.path === path && name.line === line && column === name.endColumn) return symbol
+  }
+  const ref = REFERENCES.find(
+    (r) => r.path === path && r.line === line && column === (r.endColumn ?? r.column),
   )
   return ref && SYMBOL_BY_ID.get(ref.target)
 }
@@ -748,7 +807,7 @@ export const codeHandlers = [
       content: lines.join('\n') + '\n',
       // As the app sends it (UI4-1): the commit's index state, and the deprecated flag beside it
       index: indexOf(params.sha as string),
-      indexed: params.sha === CODE_MOCK_SHA,
+      indexed: indexOf(params.sha as string).state === 'READY',
     })
   }),
 
@@ -758,7 +817,8 @@ export const codeHandlers = [
     if (!at) return badRequest()
     const index = indexOf(params.sha as string)
     const symbol = index.state === 'READY' ? symbolAt(at.path, at.line, at.column) : undefined
-    return HttpResponse.json({ index, ...(symbol ? { symbol } : {}) })
+    const sha = params.sha as string
+    return HttpResponse.json({ index, ...(symbol ? { symbol: symbolAtCommit(sha, symbol) } : {}) })
   }),
 
   http.get('/api/code/:sha/hover', ({ params, request }) => {
@@ -767,12 +827,13 @@ export const codeHandlers = [
     if (!at) return badRequest()
     const index = indexOf(params.sha as string)
     const symbol = index.state === 'READY' ? symbolAt(at.path, at.line, at.column) : undefined
+    const sha = params.sha as string
     return HttpResponse.json({
       index,
       ...(symbol
         ? {
             hover: {
-              symbol,
+              symbol: symbolAtCommit(sha, symbol),
               signature: symbol.signature,
               ...(symbol.javadoc ? { javadoc: symbol.javadoc } : {}),
             },
@@ -810,7 +871,7 @@ export const codeHandlers = [
     }
     if (!known(symbol)) return notFound()
     const depth = Number(new URL(request.url).searchParams.get('depth') ?? 3)
-    const sites = callersOf(symbol, depth)
+    const sites = callersOf(params.sha as string, symbol, depth)
     return HttpResponse.json({
       index,
       symbol,
@@ -832,7 +893,7 @@ export const codeHandlers = [
     if (!known(symbol)) return notFound()
     const sites: CallSite[] = REFERENCES.filter(
       (r) => r.from === symbol && CALL_KINDS.has(r.kind),
-    ).map((r) => ({ ...site(r, r.target), depth: 1 }))
+    ).map((r) => ({ ...site(params.sha as string, r, r.target), depth: 1 }))
     return HttpResponse.json({
       index,
       symbol,
@@ -855,7 +916,7 @@ export const codeHandlers = [
       .filter(([, below]) => below.includes(symbol))
       .map(([above]) => above)
     const ids = [...up, ...(OVERRIDES[symbol] ?? [])]
-    const overrides = ids.map((id) => SYMBOL_BY_ID.get(id)!)
+    const overrides = ids.map((id) => symbolAtCommit(params.sha as string, SYMBOL_BY_ID.get(id)!))
     return HttpResponse.json({ index, symbol, overrides, truncated: false })
   }),
 
@@ -868,16 +929,21 @@ export const codeHandlers = [
       return HttpResponse.json({ index, symbol, paths: [], truncated: false })
     }
     if (!known(symbol)) return notFound()
-    const paths = entryPathsOf(symbol)
+    const sha = params.sha as string
+    const paths = entryPathsOf(sha, symbol)
+    // As the app sends them when the index is ready (FIX-20): the notes end the reasons too, as
+    // `CodeIntelController.entryPaths` adds them (N21-3)
+    const every = recordsEveryKind(sha)
+    const coverage = every ? [] : COVERAGE_NOTES
     return HttpResponse.json({
       index,
       symbol,
       paths,
       truncated: false,
-      ...(paths.length === 0 ? { emptyReasons: EMPTY_REASONS } : {}),
-      // As the app sends them when the index is ready (FIX-20). This index records test entry points itself
-      entryPointKinds: RECORDED_KINDS,
-      testsFrom: 'ENTRY_POINTS',
+      ...(paths.length === 0 ? { emptyReasons: [...EMPTY_REASONS, ...coverage] } : {}),
+      entryPointKinds: every ? RECORDED_KINDS : ['MAIN'],
+      testsFrom: every ? 'ENTRY_POINTS' : 'TEST_ANNOTATIONS',
+      ...(coverage.length > 0 ? { coverageNotes: coverage } : {}),
     })
   }),
 ]

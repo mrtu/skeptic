@@ -32,6 +32,15 @@ const fake = vi.hoisted(() => {
   const models = new Map<string, { uri: Uri; value: string; language: string }>()
   const state = {
     providers: [] as [string, string][],
+    /** The definition provider, which Monaco's own go to and peek definition call. */
+    definition: undefined as
+      | undefined
+      | {
+          provideDefinition(
+            model: unknown,
+            position: { lineNumber: number; column: number },
+          ): Promise<unknown[]>
+        },
     opener: undefined as
       | undefined
       | {
@@ -46,10 +55,24 @@ const fake = vi.hoisted(() => {
     chord: (first: number, second: number) => (first | (second << 16)) >>> 0,
   }
   const KeyCode = { KeyH: 38, KeyI: 39, KeyK: 41, F12: 70, Minus: 88 }
-  const register = (kind: string) => (language: string) => {
+  const register = (kind: string) => (language: string, provider: unknown) => {
     state.providers.push([kind, language])
+    if (kind === 'definition') state.definition = provider as typeof state.definition
     return { dispose() {} }
   }
+  /** Monaco's menu registry, which the module trims, and the keybinding rules it adds. */
+  const MenuId = { EditorContext: { id: 'EditorContext' }, EditorContextPeek: { id: 'Peek' } }
+  const menus = {
+    MenuId,
+    MenuRegistry: {
+      getMenuItems: (_id: unknown): { command?: { id: string }; submenu?: unknown }[] => [
+        { command: { id: 'editor.action.revealDefinition' } },
+        { submenu: MenuId.EditorContextPeek },
+        { command: { id: 'editor.action.clipboardCopyAction' } },
+      ],
+    },
+  }
+  const keybindingRules: { keybinding: number; command: string }[] = []
   const monaco = {
     Uri,
     KeyMod,
@@ -67,17 +90,22 @@ const fake = vi.hoisted(() => {
         models.set(uri.toString(), model)
         return model
       },
+      addKeybindingRules: (rules: { keybinding: number; command: string }[]) => {
+        keybindingRules.push(...rules)
+        return { dispose() {} }
+      },
       registerEditorOpener: (opener: typeof state.opener) => {
         state.opener = opener
         return { dispose() {} }
       },
     },
   }
-  return { Uri, models, state, monaco, KeyMod, KeyCode }
+  return { Uri, models, state, monaco, KeyMod, KeyCode, menus, keybindingRules }
 })
 
 vi.mock('monaco-editor/esm/vs/editor/editor.api.js', () => fake.monaco)
 vi.mock('../../../monaco/setup', () => ({}))
+vi.mock('monaco-editor/esm/vs/platform/actions/common/actions.js', () => fake.menus)
 
 const { attachCodeNavigation, ensureModel, installCodeProviders } = await import('./navigation')
 const { attachDiffNavigation } = await import('./diff')
@@ -98,6 +126,12 @@ interface Action {
 }
 
 let nextId = 0
+
+/** Provider calls the fake editors started, so one test's late requests never reach the next. */
+const outstanding: Promise<unknown>[] = []
+afterEach(async () => {
+  await Promise.all(outstanding.splice(0))
+})
 
 /** Records what the module adds to an editor, and lets the test move the cursor and fire events. */
 class FakeEditor {
@@ -127,8 +161,15 @@ class FakeEditor {
   getSelection() {
     return this.selection
   }
+  /** Monaco's own definition actions ask the definition provider, as the real editor does. */
+  provided: Promise<unknown[]>[] = []
   trigger(_source: string, id: string) {
     this.triggered.push(id)
+    if (id === 'editor.action.revealDefinition' || id === 'editor.action.peekDefinition') {
+      const provided = fake.state.definition!.provideDefinition(this.model, this.position)
+      this.provided.push(provided)
+      outstanding.push(provided.catch(() => []))
+    }
   }
   getContribution(id: string) {
     if (id !== 'editor.contrib.messageController') return null
@@ -204,6 +245,26 @@ describe('code navigation on a Monaco editor', () => {
     expect(fake.state.opener).toBeDefined()
   })
 
+  it("takes Monaco's own Go to Definition and Peek out of the menu, and their keys (N21-1)", () => {
+    installCodeProviders()
+    const ids = fake.menus.MenuRegistry.getMenuItems(fake.menus.MenuId.EditorContext).map(
+      (item) => item.command?.id ?? 'submenu',
+    )
+    expect(ids).toEqual(['editor.action.clipboardCopyAction'])
+    // Every key of Monaco's own navigation commands is removed, so F12, ⌥F12, ⇧F12 and ⌘F12 reach the editor's
+    // own actions and the menu shows their keys
+    const removed = fake.keybindingRules.map((rule) => rule.command)
+    expect(removed).toEqual(
+      expect.arrayContaining([
+        '-editor.action.revealDefinition',
+        '-editor.action.peekDefinition',
+        '-editor.action.goToReferences',
+        '-editor.action.goToImplementation',
+      ]),
+    )
+    expect(fake.keybindingRules.every((rule) => rule.keybinding === 0)).toBe(true)
+  })
+
   it('adds the §11.3 menu with its shortcuts', () => {
     const editor = new FakeEditor(codeModel(SERVICE_PATH))
     const { detach } = attach(editor)
@@ -223,6 +284,8 @@ describe('code navigation on a Monaco editor', () => {
       .filter((a) => a.contextMenuGroupId === 'navigation')
       .map((a) => a.label)
     expect(menu).toEqual([
+      'Go to definition',
+      'Peek definition',
       'Docs and signature',
       'Find callers',
       'Call hierarchy',
@@ -287,6 +350,34 @@ describe('code navigation on a Monaco editor', () => {
       'editor.action.peekDefinition',
     ])
     expect(editor.messages).toEqual([])
+  })
+
+  it('asks the app for the definition once per F12, not again for Monaco (wave M3b review)', async () => {
+    const ids = new Set<string>()
+    const asked: string[] = []
+    const count = ({ request, requestId }: { request: Request; requestId: string }) => {
+      // The event may come more than once for one request, from each interceptor that sees it
+      if (!new URL(request.url).pathname.endsWith('/definition') || ids.has(requestId)) return
+      ids.add(requestId)
+      asked.push(request.url)
+    }
+    server.events.on('request:start', count)
+    try {
+      const editor = new FakeEditor(codeModel(SERVICE_PATH))
+      attach(editor)
+      editor.position = at(SERVICE_PATH, 16, 'load')
+      await editor.run('skeptic.goToDefinition')
+      const [locations] = await Promise.all(editor.provided)
+      // Monaco got the place from the answer F12 already had
+      expect(locations).toHaveLength(1)
+      expect(asked).toHaveLength(1)
+      // The next F12 asks again: the index may have changed
+      await editor.run('skeptic.peekDefinition')
+      await Promise.all(editor.provided)
+      expect(asked).toHaveLength(2)
+    } finally {
+      server.events.removeListener('request:start', count)
+    }
   })
 
   it('says why F12 has no definition, instead of "No definition found"', async () => {

@@ -77,7 +77,8 @@ test('open a file, go to definition, find callers and go back on the trail', asy
   const declaration = editorLine(page, 'public Experiment findById(long orgId, long id)')
   await expect(declaration).toBeVisible()
 
-  // Find callers from the context menu: the panel lists them, with the entry point and test they are
+  // Find callers from the context menu: the panel lists them. The index records main methods only, as the app's
+  // does until IDX-2, so the resolver is no GraphQL entry point (N21-3)
   await clickWord(page, 'public Experiment findById(long orgId, long id)', 'findById', 'right')
   await page.getByRole('menuitem', { name: /Find callers/ }).click()
   const panel = page.getByRole('complementary', { name: 'Symbol' })
@@ -87,7 +88,7 @@ test('open a file, go to definition, find callers and go back on the trail', asy
   const callers = panel.locator('.code-panel-callers')
   await expect(callers.locator('.code-site')).toHaveCount(2)
   await expect(callers).toContainText('ExperimentResolver.experiment(long, long)')
-  await expect(callers).toContainText('GraphQL query experiment')
+  await expect(callers).not.toContainText('GraphQL query experiment')
   await expect(callers).toContainText('ExperimentServiceTest.findsById()')
 
   // Hostile Javadoc stays text
@@ -130,6 +131,41 @@ test('a commit that is not indexed says so plainly', async ({ page }) => {
   expect(await violations()).toEqual([])
 })
 
+test("the menu has the editor's own definition entries with their keys, not Monaco's (N21-1)", async ({
+  page,
+}) => {
+  const serverErrors = collectServerErrors(page)
+  await page.goto(`/code/${UNINDEXED}/${SERVICE}#L16`)
+  await expect(editorLine(page, 'dao.load(orgId, id)')).toBeVisible()
+  await clickWord(page, 'dao.load(orgId, id)', 'load', 'right')
+  const goTo = page.getByRole('menuitem', { name: /^Go to definition/ })
+  await expect(goTo).toBeVisible()
+  const labels = (await page.getByRole('menuitem').allTextContents()).map((t) => t.trim())
+  // Monaco's own entries are gone: its Go to Definition said "No definition found" with the key of overrides
+  for (const monacos of [
+    /^Go to Definition/,
+    /^Peek$/,
+    /^Go to References/,
+    /^Go to Implementations/,
+  ]) {
+    expect(labels.filter((label) => monacos.test(label))).toEqual([])
+  }
+  const key = (name: RegExp) =>
+    page.getByRole('menuitem', { name }).locator('.keybinding').textContent()
+  expect(await key(/^Go to definition/)).toMatch(/^F12$/)
+  expect(await key(/^Peek definition/)).toMatch(/^(⌥|Alt\+)F12$/)
+  expect(await key(/^Implementations and overrides/)).toMatch(/^(⌘|Ctrl\+)F12$/)
+  expect(await key(/^Find callers/)).toMatch(/^(⇧|Shift\+)F12$/)
+  // The entry says why there is no definition. Monaco's menu takes clicks 100 ms after it opens
+  await page.waitForTimeout(150)
+  await goTo.click()
+  await expect(page.locator('.monaco-editor-overlaymessage')).toContainText('is not indexed')
+  await expect(page.locator('.monaco-editor-overlaymessage')).not.toContainText(
+    'No definition found',
+  )
+  expect(serverErrors).toEqual([])
+})
+
 test('the file at the head offers compare with base from the PR page (UI4-5)', async ({ page }) => {
   const serverErrors = collectServerErrors(page)
   const pr = 18340
@@ -140,8 +176,13 @@ test('the file at the head offers compare with base from the PR page (UI4-5)', a
   await card.getByRole('link', { name: 'View the file' }).click()
   await expect(page).toHaveURL(new RegExp(`/code/${head}/${path}\\?base=`))
   await expect(page.locator('.code-path')).toHaveText(path)
+  // Through the router, not a page load: the trail keeps the PR page, and Back returns to it (N21-8)
+  const trail = page.getByRole('navigation', { name: 'Trail' })
+  await expect(trail.locator('li').first()).toContainText(`PR #${pr}`)
   await page.getByRole('button', { name: /^Compare with base/ }).click()
   await expect(page.locator('.code-compare')).toContainText('on the left')
   await expect(page.locator('.code-compare .monaco-diff-editor')).toBeVisible()
+  await trail.getByRole('button', { name: 'Back' }).click()
+  await expect(page).toHaveURL(new RegExp(`/prs/${pr}$`))
   expect(serverErrors).toEqual([])
 })

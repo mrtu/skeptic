@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import '../code.css'
-import { CodeError, useSourceFile } from '../api'
+import { IndexAgain } from '../../jobs/IndexAgain'
+import { BUSY_TEXT, CodeError, useSourceFile } from '../api'
 import { shortSha } from '../location'
 import type { CodeAction } from '../monaco/navigation'
 import { trail as appTrail, type Trail, type TrailEntry } from '../trail'
@@ -28,8 +29,21 @@ export interface CodeScreenProps {
   indexPollMs?: number
 }
 
-/** The file's own problems, said plainly, before any editor loads. */
-function FileProblem({ error }: { error: Error }) {
+/** A busy index is no answer about the file (FIX-20): it says so and offers to ask again. */
+function Busy({ retry }: { retry: () => void }) {
+  return (
+    <div className="code-busy" role="status">
+      <p>{BUSY_TEXT}</p>
+      <button type="button" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+/** The file's own problems, said plainly, when there is no file to show. */
+function FileProblem({ error, retry }: { error: Error; retry: () => void }) {
+  if (error instanceof CodeError && error.busy) return <Busy retry={retry} />
   if (error instanceof CodeError && error.status === 404) {
     return (
       <p className="code-error" role="alert">
@@ -46,9 +60,31 @@ function FileProblem({ error }: { error: Error }) {
     )
   }
   return (
-    <p className="code-error" role="alert">
-      {error.message}
-    </p>
+    <div className="code-error" role="alert">
+      <p>{error.message}</p>
+      <button type="button" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Asking for a file shown already failed, on a window focus or a poll (wave M3b review, NX-1): the file stays, with
+ * this over it. The content at a commit never changes, only its index state may be out of date.
+ */
+function RefreshProblem({ error, retry }: { error: Error; retry: () => void }) {
+  if (error instanceof CodeError && error.busy) return <Busy retry={retry} />
+  return (
+    <div className="code-stale" role="alert">
+      <p>
+        Could not check the file again, so what it says about the index may be out of date. The file
+        itself does not change at a commit.
+      </p>
+      <button type="button" onClick={retry}>
+        Try again
+      </button>
+    </div>
   )
 }
 
@@ -66,7 +102,9 @@ export function CodeScreen({
   store = appTrail,
   indexPollMs,
 }: CodeScreenProps) {
-  const file = useSourceFile(sha, path, indexPollMs)
+  // Set once "Index again" queued a job here: the file is asked for again until its commit is ready (NX-3)
+  const [reindexed, setReindexed] = useState<string>()
+  const file = useSourceFile(sha, path, indexPollMs, reindexed === sha)
   const [target, setTarget] = useState<CodePosition | undefined>(
     line && column ? { sha, path, line, column } : undefined,
   )
@@ -108,20 +146,33 @@ export function CodeScreen({
     [cancel],
   )
 
+  const retry = () => void file.refetch()
+  // From the file whenever there is one: a failed ask for it again never takes it off the screen (NX-1)
+  const { data } = file
   let main
-  if (file.isPending) {
-    main = <p className="code-loading">Loading the file...</p>
-  } else if (file.isError) {
-    main = <FileProblem error={file.error} />
-  } else if (file.data.binary) {
+  if (data === undefined) {
+    main = file.isError ? (
+      <FileProblem error={file.error} retry={retry} />
+    ) : (
+      <p className="code-loading">Loading the file...</p>
+    )
+  } else if (data.binary) {
     main = <p className="code-note">This is a binary file, so it is not shown.</p>
-  } else if (file.data.tooLarge || file.data.content === undefined) {
+  } else if (data.tooLarge || data.content === undefined) {
     main = <p className="code-note">This file is over 4 MiB, so it is not shown.</p>
   } else {
-    const content = file.data.content
+    const content = data.content
+    const index = data.index
     main = (
       <>
-        {file.data.index && <IndexNotice index={file.data.index} />}
+        {file.isError && <RefreshProblem error={file.error} retry={retry} />}
+        {index && <IndexNotice index={index} />}
+        {index?.state === 'FAILED' && (
+          // A failed, cancelled or interrupted index of the commit (FIX-22, wave M3b review NX-3)
+          <p className="code-index-again">
+            <IndexAgain head={sha} onQueued={() => setReindexed(sha)} />
+          </p>
+        )}
         <Suspense fallback={<p className="code-loading">Opening the editor...</p>}>
           {comparing && base ? (
             <CompareEditor base={base} sha={sha} path={path} content={content} />

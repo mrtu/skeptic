@@ -10,7 +10,10 @@ function run(fields: Omit<ReviewRun, 'source'>): ReviewRun {
   return { ...OPUS_RUN, ...fields }
 }
 
-/** One PR in each freshness state of `ReviewStatus` (UX §3.2), plus a review that is running. */
+/**
+ * One PR in each freshness state of `ReviewStatus` (UX §3.2), plus a review that is running. No `findingCounts`:
+ * the app's `PrsController.PrSummary` does not send them, so the queue counts the PR's findings itself.
+ */
 const mockPrs: PrSummary[] = [
   {
     number: 18287,
@@ -21,7 +24,6 @@ const mockPrs: PrSummary[] = [
     head: 'a3b79471234567890abcdef1234567890abcdef1',
     reviewedHead: 'a3b79471234567890abcdef1234567890abcdef1',
     reviewState: 'reviewed',
-    findingCounts: { BLOCKER: 0, WARNING: 2, SUGGESTION: 3, NIT: 1 },
     updatedAt: '2026-12-04T10:00:00Z',
     review: {
       freshness: 'current',
@@ -51,7 +53,6 @@ const mockPrs: PrSummary[] = [
     state: 'OPEN',
     head: 'b4c89571234567890abcdef1234567890abcdef2',
     reviewState: 'running',
-    findingCounts: {},
     updatedAt: '2026-12-04T11:00:00Z',
     review: {
       freshness: 'none',
@@ -78,7 +79,6 @@ const mockPrs: PrSummary[] = [
     head: 'c5d0a6f1234567890abcdef1234567890abcdef3',
     reviewedHead: 'c1d0a6f1234567890abcdef1234567890abcdef3',
     reviewState: 'behind',
-    findingCounts: { BLOCKER: 1, WARNING: 3, SUGGESTION: 2 },
     updatedAt: '2026-12-08T15:00:00Z',
     review: {
       freshness: 'stale',
@@ -116,7 +116,6 @@ const mockPrs: PrSummary[] = [
     head: 'd6e1b7a1234567890abcdef1234567890abcdef4',
     reviewedHead: 'd2e1b7a1234567890abcdef1234567890abcdef4',
     reviewState: 'behind',
-    findingCounts: { WARNING: 1 },
     updatedAt: '2026-12-09T09:00:00Z',
     review: {
       freshness: 'rebased',
@@ -153,7 +152,6 @@ const mockPrs: PrSummary[] = [
     head: 'e7f2c8b1234567890abcdef1234567890abcdef5',
     reviewedHead: 'e3f2c8b1234567890abcdef1234567890abcdef5',
     reviewState: 'behind',
-    findingCounts: { SUGGESTION: 1, NIT: 2 },
     updatedAt: '2026-12-09T12:00:00Z',
     review: {
       freshness: 'unknown',
@@ -179,7 +177,6 @@ const mockPrs: PrSummary[] = [
     state: 'OPEN',
     head: 'f803d9c1234567890abcdef1234567890abcdef6',
     reviewState: 'none',
-    findingCounts: {},
     updatedAt: '2026-12-03T08:00:00Z',
     review: { freshness: 'none', running: false, runs: 0, next: 'REVIEW' },
   },

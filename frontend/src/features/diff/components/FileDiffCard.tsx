@@ -4,6 +4,7 @@ import { placeZones, type FindingSummary, type ZoneTarget } from '../model/zones
 import type { ChangedFile, DiffMode } from '../types'
 import { useNearViewport } from '../useNearViewport'
 import { codeHref } from '../../code/location'
+import { useDiffActions } from './DiffActions'
 import { LightDiff } from './LightDiff'
 import { ZoneList } from './ZoneList'
 
@@ -66,6 +67,7 @@ export function FileDiffCard({
     shown.current = mounted
   })
   const diff = useFileDiff(pr, head, file.path, mounted && !file.binary)
+  const { navigateCode } = useDiffActions()
   const zones = useMemo(() => placeZones(diff.data?.hunks ?? [], targets), [diff.data, targets])
   const bodyId = `diff-body-${file.path}`
 
@@ -124,8 +126,22 @@ export function FileDiffCard({
           {focused ? 'Close editor' : 'Open in editor'}
         </button>
         {head && file.change !== 'DELETED' && (
-          // The file at the head on the code screen, which offers "Compare with base" (UI4-5)
-          <a className="file-diff-code" href={codeHref({ sha: head, path: file.path }, mergeBase)}>
+          // The file at the head on the code screen, which offers "Compare with base" (UI4-5). A plain click goes
+          // through the page, so the trail keeps the PR and Back returns to it (N21-8). A modified one opens a tab
+          <a
+            className="file-diff-code"
+            href={codeHref({ sha: head, path: file.path }, mergeBase)}
+            onClick={(event) => {
+              if (!navigateCode || event.button !== 0) return
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              navigateCode({
+                sha: head,
+                path: file.path,
+                ...(mergeBase ? { base: mergeBase } : {}),
+              })
+            }}
+          >
             View the file
           </a>
         )}

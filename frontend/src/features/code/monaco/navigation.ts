@@ -2,6 +2,7 @@
 import '../../../monaco/setup'
 // The API module, which the full editor that setup loads re-exports: one Monaco, and resolvable in tests
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
+import { MenuId, MenuRegistry } from 'monaco-editor/esm/vs/platform/actions/common/actions.js'
 import { languageOf } from '../../diff/model/placements'
 import { fetchFile } from '../api'
 import { codeUriParts, parseCodeUri } from '../location'
@@ -15,6 +16,7 @@ import {
   type ProviderDeps,
 } from '../providers'
 import type { CodeLocation, CodePosition } from '../types'
+import { hideMonacoNavigation, MONACO_NAVIGATION_COMMANDS } from './menu'
 
 /** The panel views the context menu opens (DESIGN §11.3). */
 export type CodeAction =
@@ -67,6 +69,12 @@ let installed = false
 export function installCodeProviders(): void {
   if (installed) return
   installed = true
+  // Monaco's own Go to Definition and Peek leave the menu and give up their keys: the editor's own actions have
+  // both, and say why there is no definition (N21-1)
+  hideMonacoNavigation(MenuRegistry, MenuId)
+  monaco.editor.addKeybindingRules(
+    [...MONACO_NAVIGATION_COMMANDS].map((command) => ({ keybinding: 0, command: `-${command}` })),
+  )
   monaco.languages.registerDefinitionProvider('java', createDefinitionProvider(deps))
   monaco.languages.registerHoverProvider('java', createHoverProvider())
   monaco.editor.registerEditorOpener({
@@ -105,7 +113,7 @@ function say(editor: monaco.editor.ICodeEditor, text: string, position: monaco.I
 /**
  * Adds code navigation to an editor: binds its model to the file at a commit when needed, and adds the §11.3
  * context menu with its shortcuts. Go to definition (F12, ⌘-click), peek definition (⌥F12) and hover (⌘K ⌘I)
- * come from the providers and Monaco's own actions. Implementations (⌘F12), callers and references open in the
+ * come from the providers and Monaco's own actions, run by the editor's own menu entries and keys. Implementations (⌘F12), callers and references open in the
  * symbol panel. Returns the function that undoes it.
  */
 export function attachCodeNavigation(
@@ -165,11 +173,20 @@ export function attachCodeNavigation(
    * Go to and peek definition through Monaco's own actions, once the app has said there is a definition. Where
    * there is none the editor says why (not indexed, busy, no symbol), not "No definition found" (UI4-2).
    */
-  const definition = (actionId: string, label: string, keybinding: number, then: string) =>
+  const definition = (
+    actionId: string,
+    label: string,
+    keybinding: number,
+    then: string,
+    order: number,
+  ) =>
     editor.addAction({
       id: `skeptic.${actionId}`,
       label,
       keybindings: [keybinding],
+      // In the menu in place of Monaco's own entries, which leave it (N21-1)
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: order,
       run: async (ed) => {
         const position = here()
         const cursor = ed.getPosition()
@@ -180,12 +197,19 @@ export function attachCodeNavigation(
       },
     })
   disposables.push(
-    definition('goToDefinition', 'Go to definition', KeyCode.F12, 'editor.action.revealDefinition'),
+    definition(
+      'goToDefinition',
+      'Go to definition',
+      KeyCode.F12,
+      'editor.action.revealDefinition',
+      1.4,
+    ),
     definition(
       'peekDefinition',
       'Peek definition',
       KeyMod.Alt | KeyCode.F12,
       'editor.action.peekDefinition',
+      1.5,
     ),
   )
 

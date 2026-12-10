@@ -82,6 +82,12 @@ export function indexProblem(
         level: 'none',
         text: `Indexing commit ${commit} failed, so code navigation has nothing to show here.`,
       }
+    case 'UNKNOWN':
+      // FIX-22: the file was served while every read connection of the index stayed busy
+      return {
+        level: 'none',
+        text: `The index was too busy to say whether commit ${commit} is indexed. Asking again shortly.`,
+      }
     case 'READY': {
       const notes: string[] = []
       if (index.resolutionRate !== undefined && index.resolutionRate < PARTIAL_BELOW) {

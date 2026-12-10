@@ -75,9 +75,9 @@ export function sameLocation(a: CodeLocation, b: CodeLocation): boolean {
   return a.sha === b.sha && a.path === b.path && (a.line ?? 1) === (b.line ?? 1)
 }
 
-/** The app path of a trail entry: its PR page, or the code screen. */
+/** The app path of a trail entry: its PR page, or the code screen with the base it compares with. */
 export function trailHref(location: CodeLocation): string {
-  return location.pr !== undefined ? `/prs/${location.pr}` : codeHref(location)
+  return location.pr !== undefined ? `/prs/${location.pr}` : codeHref(location, location.base)
 }
 
 export function shortSha(sha: string): string {
