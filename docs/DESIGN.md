@@ -339,6 +339,9 @@ CLOUD_ML_REGION=global
 | `ask` | AI | Short question about a line, symbol or finding | Phase 5, on demand |
 | `overlay-apply` | deterministic | Apply approved overlay proposals, push, commit | When the user approves |
 | `index` | deterministic | Index one commit | Nightly for master, and by `analyse` |
+| `carry_forward` | deterministic | Move a review to a new head that is a pure rebase: a `human pass` entry keeping every finding, anchors re-mapped, no AI (UX round) | On demand only, never after a sync by itself |
+
+A REVIEW posted without a head is pinned to the latest synced head when it starts, a CARRY_FORWARD when it is posted. `GET /api/jobs/{id}` gives whole-run counts (`runCounts`) and permission denials for AI jobs.
 
 ### 5.2 States
 
@@ -930,6 +933,8 @@ These are Monaco providers backed by the REST API. Monaco is bundled.
 
 Pruning keeps master (latest two), the overlay commit, and the heads and bases of open PRs.
 
+The UX round added, in the app database: `review_draft` (one per PR and head: version, event, body and comments with their origins, what they were generated from, findings V10 and V11), `rebase_verdict` (PR, from, to, result, from base, recorded at, workflows V011 and V012), `index_master_tip` (V010), `export_attempt.staged` and `new_ids` (V9), and `job_event.detail` (jobs V2, at most 2 KiB, step events of jobs ended over 30 days ago pruned). Finding counts for the queue are one grouped query.
+
 ---
 
 ## 13. API
@@ -948,6 +953,15 @@ GET   /api/prs/{n}/files | /diff?path= | /units | /findings | /hints
 POST  /api/prs/{n}/findings                   add (human)
 PATCH /api/findings/{key}                     severity, text, accept, void
 POST  /api/prs/{n}/export
+GET   /api/prs/{n}/reviews                    review history, jobs paired with log entries
+GET   /api/prs/{n}/since?from=                what changed since the last review
+GET   /api/prs/{n}/closed-edits?lapsed=
+GET   /api/prs/{n}/draft | PUT                the local GitHub review draft (never posted by Skeptic)
+POST  /api/prs/{n}/draft/regenerate
+POST  /api/jobs/{id}/dismiss
+GET   /api/jobs/{id}/trace?from=&to=          cleaned slices of the agent's stream: text, tool use, results only
+GET   /api/jobs/{id}/canary
+GET   /api/code/{sha}/tree?path=
 GET   /api/code/{sha}/file?path=
 GET   /api/code/{sha}/definition|hover|references?path=&line=&col=
 GET   /api/code/{sha}/callers|callees|overrides|entry-paths?symbol=&depth=
@@ -957,7 +971,7 @@ POST  /api/overlay/proposals/{id}/approve | /reject
 POST  /api/overlay/flow                       user-drawn path, becomes a proposal
 ```
 
-Mutating calls need a per-session header token as well as passing `LoopbackOnlyFilter`.
+Mutating calls need a per-session header token as well as passing `LoopbackOnlyFilter`. `PrSummary.review` (`ReviewStatus`: freshness, verdict, runs, the rebase verdict, `next`, `resumeJob`, `failsLint`, `fileUnreadable`) says where each PR's review stands. Trace slices hide credentials and paths outside the run, and cut a rebuilt line at 16 KiB.
 
 ---
 
