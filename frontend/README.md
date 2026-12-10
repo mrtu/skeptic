@@ -34,13 +34,89 @@ src/
     browser.ts    Browser worker setup
   monaco/         Monaco editor setup
     setup.ts      Configures loader and workers
+    theme.ts      skeptic-light and skeptic-dark, switched with the app
   routes/         File-based routes (TanStack Router)
-    __root.tsx    Root layout with header
+    __root.tsx    The app shell: header, navigation, global shortcuts
+  styles/         tokens.css, base.css, shell.css, legacy.css (see Styling)
+  ui/             Shared primitives (see Styling)
     index.tsx     Queue placeholder
     jobs.tsx      Jobs placeholder
     prs.$number.tsx  PR detail placeholder
     dev/monaco.tsx   Monaco test route
 ```
+
+## Styling
+
+Plain CSS on custom properties (UX §1-2). No CSS-in-JS, no framework. `main.tsx` imports `styles/tokens.css`,
+`styles/base.css`, `styles/shell.css`, `styles/legacy.css` and `ui/ui.css`, and each feature imports its own CSS file.
+
+**Rules**
+
+- **No raw colours.** Components use the semantic tokens below, never hex, `rgb()` or named colours.
+  `styles/no-raw-colours.test.ts` checks `src/ui`, `src/styles` and the diff and code CSS.
+- **No inline styles except computed geometry** (pane widths, virtual-list offsets), set as CSS variables or style
+  properties from script. Everything else is a class.
+- Spacing, type sizes, rows and radii come from the scales, nothing off-scale.
+- Colour carries meaning only: severity, freshness, verdict, additions and deletions, agent versus human.
+
+**Tokens** (`styles/tokens.css`, the colours also in `styles/tokens.ts` for Monaco, kept equal by a test)
+
+| Group                        | Tokens                                                                                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Surfaces                     | `--sk-bg`, `--sk-bg-subtle`, `--sk-bg-inset`, `--sk-bg-hover`, `--sk-overlay-bg`, `--sk-backdrop`, `--sk-shadow`                                                         |
+| Text                         | `--sk-fg`, `--sk-fg-muted`, `--sk-fg-on-emphasis` (on `--sk-accent-emphasis`)                                                                                            |
+| Borders                      | `--sk-border`, `--sk-border-muted`, `--sk-focus`                                                                                                                         |
+| Meaning, each with `-subtle` | `--sk-accent`, `--sk-success`, `--sk-attention`, `--sk-severe`, `--sk-danger`, `--sk-done` (the agent), plus `--sk-accent-emphasis`                                      |
+| Diff                         | `--sk-diff-add-bg`, `--sk-diff-add-num`, `--sk-diff-del-bg`, `--sk-diff-del-num`                                                                                         |
+| Tooltip                      | `--sk-tooltip-bg`, `--sk-tooltip-fg`                                                                                                                                     |
+| Fonts                        | `--sk-font-ui`, `--sk-font-mono` (system stacks, nothing downloaded)                                                                                                     |
+| Type                         | `--sk-text-meta` 12, `--sk-text-code` 12, `--sk-text-ui` 13, `--sk-text-prose` 14, `--sk-text-title` 16, `--sk-text-page` 20, `--sk-leading` 20, `--sk-leading-prose` 22 |
+| Spacing                      | `--sk-space-0` to `--sk-space-6`: 2, 4, 8, 12, 16, 24, 32                                                                                                                |
+| Rows                         | `--sk-row-tree` 24, `--sk-row` 32, `--sk-row-toolbar` 36, `--sk-row-header` 44, `--sk-control` 28, `--sk-control-sm` 24                                                  |
+| Radius                       | `--sk-radius` 6, `--sk-radius-chip` 4, `--sk-radius-pill` 999                                                                                                            |
+
+Severity: Blocker `danger`, Warning `attention`, Suggestion `accent`, Nit `fg-muted`. Text tokens meet WCAG AA on
+`--sk-bg` and `--sk-bg-subtle` in both themes (`styles/tokens.test.ts`).
+
+**Theme** (`ui/theme.ts`)
+
+- System (the default), Light or Dark, stored in `localStorage` under `skeptic.theme`. A storage that throws means
+  System on read and a choice kept for the page on write.
+- `renderApp` (`ui/bootstrap.tsx`) sets `<html data-theme="light|dark">` (the theme in effect) and
+  `data-theme-choice` before the first render. No inline script: until the module runs, the CSS follows
+  `prefers-color-scheme`. Under System the attribute follows system changes.
+- The header's menu and `⇧D` switch it. `onThemeChange` and `useTheme` let code follow it: Monaco does
+  (`monaco/theme.ts`, one global `setTheme`), and React Flow's `colorMode` should.
+- `styles/legacy.css` maps the light-only inline colours of screens not yet restyled to tokens. UX-7 and UX-8 delete
+  its rules as they restyle.
+
+**`src/ui` catalogue** (import from `src/ui`, never from Radix or Octicons directly)
+
+| Component                                                                    | Use                                                                                                                         |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `Icon`                                                                       | Octicons by name (`IconName`), `aria-hidden` unless `label` is given. Add new names in `Icon.tsx`                           |
+| `Tooltip`, `TooltipProvider`                                                 | Radix, text only, 400 ms on hover, at once on focus, Escape closes. The shell provides the provider                         |
+| `Button`, `IconButton`                                                       | `default`, `primary`, `danger`, `invisible`, sizes `md` 28 and `sm` 24. `IconButton` requires `label`, its name and tooltip |
+| `SplitButton`                                                                | A primary action and a Radix menu (`modal={false}`) of the others                                                           |
+| `Badge`, `FreshnessBadge`, `VerdictBadge`, `JobStatusBadge`, `SeverityBadge` | States of UX §1.4. A `tooltip` makes a badge focusable                                                                      |
+| `CountChips`                                                                 | `B1 W3 S2` chips, zero counts hidden, `total` for tight cells                                                               |
+| `SkepticMark`, `HumanMark`, `EditedMark`, `OriginMark`, `authorshipOf`       | Who wrote an item (UX §1.5)                                                                                                 |
+| `Sha`                                                                        | 7 characters, full SHA in the tooltip, linked when `githubUrl` is given                                                     |
+| `ExternalLink`, `commitUrl`, `pullUrl`, `useGithubUrl`                       | `https` only, new tab, `noopener noreferrer`, URL in the tooltip                                                            |
+| `RelativeTime`                                                               | "2h ago" with the absolute time in its tooltip                                                                              |
+| `Dialog`                                                                     | The native `<dialog>` with `showModal()`                                                                                    |
+| `Tabs`                                                                       | WAI-ARIA tabs, controlled or not                                                                                            |
+| `Kbd`                                                                        | Keys as pressed, `g q` or `shift+d`                                                                                         |
+| `EmptyState`                                                                 | Says why it is empty and what to do                                                                                         |
+| `PrJump`, `ThemeMenu`, `ShortcutHelp`                                        | The header's PR input, theme menu and `?` dialog                                                                            |
+
+**Shortcuts** (`ui/shortcuts.ts`)
+
+`useShortcut(keys, handler, { scope, description })` registers while mounted. Keys are steps separated by spaces
+(`g q`), each a key with modifiers (`shift+d`, `meta+enter`, `?`, `/`, `escape`). A key may be taken once per scope
+and never over a global one, so a conflict throws and the screen's test catches it. Keys typed in inputs, text
+areas, editable content, Monaco, CodeMirror and open menus are ignored, Escape excepted, and none run while a modal
+dialog is open. `?` lists every registered shortcut. Global: `?`, `g q`, `g j`, `/`, `⇧D`.
 
 ## Adding Features
 
@@ -61,4 +137,5 @@ The API client in `src/api/client.ts` automatically adds the `X-Skeptic: 1` head
 
 ## CSP Compliance
 
-The build produces no inline scripts or styles. The app works under a strict `default-src 'self'` Content Security Policy.
+The build produces no inline scripts or styles. The app works under the policy in `../contracts/csp.txt`.
+`e2e/csp.test.ts` and `e2e/theme.spec.ts` (every screen in both themes) expect zero violations.

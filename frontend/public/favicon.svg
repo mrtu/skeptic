@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke-linecap="round">
+  <!-- The Skeptic mark (src/ui/SkepticMark.tsx): a magnifier whose lens holds a raised-eyebrow arc and an eye -->
+  <style>
+    .m { stroke: #8250df; }
+    .f { fill: #8250df; }
+    @media (prefers-color-scheme: dark) {
+      .m { stroke: #ab7df8; }
+      .f { fill: #ab7df8; }
+    }
+  </style>
+  <circle class="m" cx="6.75" cy="6.75" r="5" stroke-width="1.5" />
+  <path class="m" d="M10.4 10.4 14.5 14.5" stroke-width="2" />
+  <path class="m" d="M3.9 6.1C5.1 4.2 7.3 3.8 9.4 5" stroke-width="1.25" />
+  <circle class="f" cx="6.9" cy="7.9" r="1.1" />
+</svg>

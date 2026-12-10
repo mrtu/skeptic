@@ -1,5 +1,5 @@
 .diff-workspace {
-  font-family: system-ui, sans-serif;
+  font-family: var(--sk-font-ui);
   display: grid;
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
   gap: 1rem;
@@ -26,7 +26,7 @@
 
 .file-tree summary {
   cursor: pointer;
-  color: #57606a;
+  color: var(--sk-fg-muted);
   white-space: nowrap;
 }
 
@@ -44,11 +44,11 @@
 }
 
 .file-tree-file[aria-current='true'] {
-  background: #ddf4ff;
+  background: var(--sk-accent-subtle);
 }
 
 .file-tree-file.viewed .file-tree-name {
-  color: #6e7781;
+  color: var(--sk-fg-muted);
 }
 
 .file-tree-name {
@@ -59,46 +59,50 @@
 }
 
 .change-letter {
-  font-family: ui-monospace, monospace;
+  font-family: var(--sk-font-mono);
   font-weight: 600;
   width: 1ch;
 }
 
 .change-added {
-  color: #1a7f37;
+  color: var(--sk-success);
 }
 
 .change-deleted {
-  color: #cf222e;
+  color: var(--sk-danger);
 }
 
 .change-modified {
-  color: #9a6700;
+  color: var(--sk-attention);
 }
 
 .change-renamed,
 .change-copied {
-  color: #0969da;
+  color: var(--sk-accent);
 }
 
 .finding-count {
-  border-radius: 8px;
+  border-radius: var(--sk-radius-pill);
   padding: 0 6px;
   font-size: 12px;
-  color: #fff;
-  background: #6e7781;
+  font-weight: 600;
+  color: var(--sk-fg-muted);
+  background: var(--sk-bg-inset);
 }
 
 .finding-count.severity-blocker {
-  background: #cf222e;
+  color: var(--sk-danger);
+  background: var(--sk-danger-subtle);
 }
 
 .finding-count.severity-warning {
-  background: #bc4c00;
+  color: var(--sk-attention);
+  background: var(--sk-attention-subtle);
 }
 
 .finding-count.severity-suggestion {
-  background: #0969da;
+  color: var(--sk-accent);
+  background: var(--sk-accent-subtle);
 }
 
 .diff-toolbar {
@@ -113,14 +117,14 @@
 }
 
 .file-diff {
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--sk-border);
   border-radius: 6px;
   margin-bottom: 1rem;
   scroll-margin-top: 0.5rem;
 }
 
 .file-diff.focused {
-  border-color: #0969da;
+  border-color: var(--sk-accent);
 }
 
 .file-diff-header {
@@ -128,45 +132,47 @@
   gap: 0.6rem;
   align-items: center;
   padding: 6px 10px;
-  background: #f6f8fa;
-  border-bottom: 1px solid #d0d7de;
+  background: var(--sk-bg-subtle);
+  border-bottom: 1px solid var(--sk-border);
   font-size: 13px;
 }
 
 .file-diff-path {
-  font-family: ui-monospace, monospace;
+  font-family: var(--sk-font-mono);
   flex: 1;
   overflow-wrap: anywhere;
 }
 
 .file-diff-base-path {
-  color: #6e7781;
+  color: var(--sk-fg-muted);
 }
 
 .additions {
-  color: #1a7f37;
+  color: var(--sk-success);
 }
 
 .deletions {
-  color: #cf222e;
+  color: var(--sk-danger);
 }
 
 .light-diff {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-family: ui-monospace, monospace;
+  font-family: var(--sk-font-mono);
   font-size: 12px;
   line-height: 20px;
 }
 
 .light-diff td {
+  height: auto;
   padding: 0 6px;
+  border-bottom: 0;
   vertical-align: top;
 }
 
 .light-diff .ln {
-  color: #6e7781;
+  color: var(--sk-fg-muted);
   text-align: right;
   user-select: none;
 }
@@ -190,22 +196,33 @@
 
 .light-diff-line.added,
 .light-diff .added {
-  background: #e6ffec;
+  background: var(--sk-diff-add-bg);
 }
 
 .light-diff-line.removed,
 .light-diff .removed {
-  background: #ffebe9;
+  background: var(--sk-diff-del-bg);
+}
+
+/* Line numbers of changed lines a shade stronger, as on GitHub */
+.light-diff-line.added .ln,
+.light-diff .ln.added {
+  background: var(--sk-diff-add-num);
+}
+
+.light-diff-line.removed .ln,
+.light-diff .ln.removed {
+  background: var(--sk-diff-del-num);
 }
 
 .light-diff .empty {
-  background: #f6f8fa;
+  background: var(--sk-bg-subtle);
 }
 
 .light-diff-hunk td,
 .light-diff-collapsed td {
-  background: #ddf4ff;
-  color: #57606a;
+  background: var(--sk-accent-subtle);
+  color: var(--sk-fg-muted);
 }
 
 .light-diff-gap {
@@ -216,14 +233,14 @@
 .light-diff-collapsed button {
   border: 0;
   background: none;
-  color: #0969da;
+  color: var(--sk-accent);
   font: inherit;
   cursor: pointer;
 }
 
 .light-diff-zone td {
   padding: 4px 8px;
-  font-family: system-ui, sans-serif;
+  font-family: var(--sk-font-ui);
   font-size: 13px;
   line-height: 1.4;
 }
@@ -237,35 +254,35 @@
 }
 
 .diff-zone {
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--sk-border);
   border-left-width: 4px;
   border-radius: 4px;
   padding: 4px 8px;
-  background: #fff;
+  background: var(--sk-bg);
 }
 
 .diff-zone-finding.diff-zone-blocker {
-  border-left-color: #cf222e;
+  border-left-color: var(--sk-danger);
 }
 
 .diff-zone-finding.diff-zone-warning {
-  border-left-color: #bc4c00;
+  border-left-color: var(--sk-severe);
 }
 
 .diff-zone-finding.diff-zone-suggestion {
-  border-left-color: #0969da;
+  border-left-color: var(--sk-accent);
 }
 
 .diff-zone-finding.selected {
-  background: #fff8c5;
+  background: var(--sk-attention-subtle);
 }
 
 .diff-zone-hint {
-  border-left-color: #8250df;
+  border-left-color: var(--sk-done);
 }
 
 .diff-zone-thread {
-  border-left-color: #57606a;
+  border-left-color: var(--sk-fg-muted);
 }
 
 .diff-zone-thread.resolved {
@@ -285,7 +302,7 @@
   padding: 0;
   font: inherit;
   font-weight: 600;
-  color: #0969da;
+  color: var(--sk-accent);
   cursor: pointer;
   text-align: left;
 }
@@ -294,20 +311,20 @@
 .diff-zone-status,
 .diff-zone-kind,
 .diff-zone-author {
-  color: #57606a;
+  color: var(--sk-fg-muted);
   font-size: 12px;
 }
 
 .diff-zone-tag {
   font-size: 11px;
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--sk-border);
   border-radius: 8px;
   padding: 0 5px;
 }
 
 .diff-zone-tag.drifted {
-  border-color: #bc4c00;
-  color: #bc4c00;
+  border-color: var(--sk-severe);
+  color: var(--sk-severe);
 }
 
 .diff-zone-comments {
@@ -317,7 +334,7 @@
 }
 
 .diff-zone-host {
-  font-family: system-ui, sans-serif;
+  font-family: var(--sk-font-ui);
   font-size: 13px;
   line-height: 1.4;
   padding: 4px 8px;
@@ -326,23 +343,23 @@
 
 .file-diff-unplaced {
   padding: 6px 10px;
-  border-bottom: 1px solid #d0d7de;
+  border-bottom: 1px solid var(--sk-border);
 }
 
 .diff-note {
-  color: #57606a;
+  color: var(--sk-fg-muted);
   padding: 6px 10px;
   margin: 0;
 }
 
 .diff-error {
-  color: #cf222e;
+  color: var(--sk-danger);
   padding: 6px 10px;
   margin: 0;
 }
 
 .focused-diff-note {
-  color: #57606a;
+  color: var(--sk-fg-muted);
   font-size: 12px;
   margin: 4px 10px;
 }

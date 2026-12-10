@@ -1,0 +1,195 @@
+/*
+ * Design tokens (UX §1.2, §1.3). Components use these semantic names only, never raw colours.
+ * Light is the default. Dark applies under prefers-color-scheme: dark unless the user chose Light, and an explicit
+ * choice on <html data-theme> wins (src/ui/theme.ts). The colours equal src/styles/tokens.ts, which Monaco's themes
+ * read (tokens.test.ts keeps them equal).
+ */
+
+:root {
+  /* Fonts: system stacks only, nothing downloaded */
+  --sk-font-ui:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+  --sk-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Type: 12 meta and code, 13 UI, 14 prose, 16 section titles, 20 page title */
+  --sk-text-meta: 12px;
+  --sk-text-code: 12px;
+  --sk-text-ui: 13px;
+  --sk-text-prose: 14px;
+  --sk-text-title: 16px;
+  --sk-text-page: 20px;
+  --sk-leading: 20px;
+  --sk-leading-prose: 22px;
+  --sk-weight-semibold: 600;
+
+  /* Spacing: nothing off this scale */
+  --sk-space-0: 2px;
+  --sk-space-1: 4px;
+  --sk-space-2: 8px;
+  --sk-space-3: 12px;
+  --sk-space-4: 16px;
+  --sk-space-5: 24px;
+  --sk-space-6: 32px;
+
+  /* Rows and controls */
+  --sk-row-tree: 24px;
+  --sk-row: 32px;
+  --sk-row-toolbar: 36px;
+  --sk-row-header: 44px;
+  --sk-control: 28px;
+  --sk-control-sm: 24px;
+
+  /* Radius and borders */
+  --sk-radius: 6px;
+  --sk-radius-chip: 4px;
+  --sk-radius-pill: 999px;
+  --sk-border-width: 1px;
+  --sk-focus-width: 2px;
+
+  /* Motion */
+  --sk-duration: 120ms;
+
+  color-scheme: light;
+  --sk-bg: #ffffff;
+  --sk-bg-subtle: #f6f8fa;
+  --sk-bg-inset: #eff2f5;
+  --sk-bg-hover: #eff2f5;
+  --sk-fg: #1f2328;
+  --sk-fg-muted: #59636e;
+  --sk-fg-on-emphasis: #ffffff;
+  --sk-border: #d1d9e0;
+  --sk-border-muted: #d8dee4;
+  --sk-accent: #0969da;
+  --sk-accent-subtle: #ddf4ff;
+  --sk-accent-emphasis: #0969da;
+  --sk-success: #1a7f37;
+  --sk-success-subtle: #dafbe1;
+  --sk-attention: #9a6700;
+  --sk-attention-subtle: #fff8c5;
+  --sk-severe: #bc4c00;
+  --sk-severe-subtle: #fff1e5;
+  --sk-danger: #d1242f;
+  --sk-danger-subtle: #ffebe9;
+  --sk-done: #8250df;
+  --sk-done-subtle: #fbefff;
+  --sk-diff-add-bg: #dafbe1;
+  --sk-diff-add-num: #aceebb;
+  --sk-diff-del-bg: #ffebe9;
+  --sk-diff-del-num: #ffcecb;
+  --sk-focus: #0969da;
+  --sk-overlay-bg: #ffffff;
+  --sk-tooltip-bg: #25292e;
+  --sk-tooltip-fg: #ffffff;
+  --sk-backdrop: #1f232866;
+  --sk-shadow: #1f232826;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --sk-bg: #0d1117;
+    --sk-bg-subtle: #151b23;
+    --sk-bg-inset: #010409;
+    --sk-bg-hover: #262c36;
+    --sk-fg: #f0f6fc;
+    --sk-fg-muted: #9198a1;
+    --sk-fg-on-emphasis: #ffffff;
+    --sk-border: #3d444d;
+    --sk-border-muted: #2a313c;
+    --sk-accent: #4493f8;
+    --sk-accent-subtle: #388bfd26;
+    --sk-accent-emphasis: #1f6feb;
+    --sk-success: #3fb950;
+    --sk-success-subtle: #2ea04326;
+    --sk-attention: #d29922;
+    --sk-attention-subtle: #bb800926;
+    --sk-severe: #db6d28;
+    --sk-severe-subtle: #db6d281a;
+    --sk-danger: #f85149;
+    --sk-danger-subtle: #f851491a;
+    --sk-done: #ab7df8;
+    --sk-done-subtle: #ab7df81a;
+    --sk-diff-add-bg: #2ea04326;
+    --sk-diff-add-num: #3fb9504d;
+    --sk-diff-del-bg: #f851491a;
+    --sk-diff-del-num: #f851494d;
+    --sk-focus: #1f6feb;
+    --sk-overlay-bg: #151b23;
+    --sk-tooltip-bg: #3d444d;
+    --sk-tooltip-fg: #f0f6fc;
+    --sk-backdrop: #010409b3;
+    --sk-shadow: #01040999;
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --sk-bg: #ffffff;
+  --sk-bg-subtle: #f6f8fa;
+  --sk-bg-inset: #eff2f5;
+  --sk-bg-hover: #eff2f5;
+  --sk-fg: #1f2328;
+  --sk-fg-muted: #59636e;
+  --sk-fg-on-emphasis: #ffffff;
+  --sk-border: #d1d9e0;
+  --sk-border-muted: #d8dee4;
+  --sk-accent: #0969da;
+  --sk-accent-subtle: #ddf4ff;
+  --sk-accent-emphasis: #0969da;
+  --sk-success: #1a7f37;
+  --sk-success-subtle: #dafbe1;
+  --sk-attention: #9a6700;
+  --sk-attention-subtle: #fff8c5;
+  --sk-severe: #bc4c00;
+  --sk-severe-subtle: #fff1e5;
+  --sk-danger: #d1242f;
+  --sk-danger-subtle: #ffebe9;
+  --sk-done: #8250df;
+  --sk-done-subtle: #fbefff;
+  --sk-diff-add-bg: #dafbe1;
+  --sk-diff-add-num: #aceebb;
+  --sk-diff-del-bg: #ffebe9;
+  --sk-diff-del-num: #ffcecb;
+  --sk-focus: #0969da;
+  --sk-overlay-bg: #ffffff;
+  --sk-tooltip-bg: #25292e;
+  --sk-tooltip-fg: #ffffff;
+  --sk-backdrop: #1f232866;
+  --sk-shadow: #1f232826;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --sk-bg: #0d1117;
+  --sk-bg-subtle: #151b23;
+  --sk-bg-inset: #010409;
+  --sk-bg-hover: #262c36;
+  --sk-fg: #f0f6fc;
+  --sk-fg-muted: #9198a1;
+  --sk-fg-on-emphasis: #ffffff;
+  --sk-border: #3d444d;
+  --sk-border-muted: #2a313c;
+  --sk-accent: #4493f8;
+  --sk-accent-subtle: #388bfd26;
+  --sk-accent-emphasis: #1f6feb;
+  --sk-success: #3fb950;
+  --sk-success-subtle: #2ea04326;
+  --sk-attention: #d29922;
+  --sk-attention-subtle: #bb800926;
+  --sk-severe: #db6d28;
+  --sk-severe-subtle: #db6d281a;
+  --sk-danger: #f85149;
+  --sk-danger-subtle: #f851491a;
+  --sk-done: #ab7df8;
+  --sk-done-subtle: #ab7df81a;
+  --sk-diff-add-bg: #2ea04326;
+  --sk-diff-add-num: #3fb9504d;
+  --sk-diff-del-bg: #f851491a;
+  --sk-diff-del-num: #f851494d;
+  --sk-focus: #1f6feb;
+  --sk-overlay-bg: #151b23;
+  --sk-tooltip-bg: #3d444d;
+  --sk-tooltip-fg: #f0f6fc;
+  --sk-backdrop: #010409b3;
+  --sk-shadow: #01040999;
+}
