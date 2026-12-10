@@ -18,6 +18,7 @@ GET /api/prs
 GET /api/prs/{n}
 GET /api/prs/{n}/closed-edits
 GET /api/prs/{n}/diff
+GET /api/prs/{n}/draft
 GET /api/prs/{n}/files
 GET /api/prs/{n}/findings
 GET /api/prs/{n}/hints
@@ -33,7 +34,9 @@ POST /api/jobs/{id}/cancel
 POST /api/jobs/{id}/dismiss
 POST /api/jobs/{id}/resume
 POST /api/preflight
+POST /api/prs/{n}/draft/regenerate
 POST /api/prs/{n}/export
 POST /api/prs/{n}/findings
 POST /api/session
+PUT /api/prs/{n}/draft
 PUT /api/prs/{n}/viewed

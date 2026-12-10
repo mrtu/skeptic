@@ -1,0 +1,18 @@
+event: APPROVE
+version: 0
+outdated: false
+generated: true
+=== body (AGENT)
+## Summary
+
+This file has a Warning-level finding placed in the Blockers section.
+
+## Verdict
+
+**Approve.**
+=== comment 101-W1 (AGENT) src/main/java/io/example/core/Calculator.java HEAD 9 tied
+**101-W1 - Warning in blocker section**
+
+This is a W finding but placed in Blockers section.
+
+**Failure:** A synthetic failure line so only the rule under test fires.

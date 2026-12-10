@@ -6,8 +6,11 @@ import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.draft.PromotedReviews;
+import dev.joao.skeptic.findings.draft.ReviewDrafts;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
@@ -16,6 +19,7 @@ import dev.joao.skeptic.findings.internal.AnchorRows;
 import dev.joao.skeptic.findings.internal.FindingMergerImpl;
 import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
+import dev.joao.skeptic.findings.internal.draft.SqliteReviewDrafts;
 import dev.joao.skeptic.findings.internal.edits.SqlitePendingEdits;
 import dev.joao.skeptic.findings.internal.export.ExporterImpl;
 import dev.joao.skeptic.findings.internal.export.HumanPassProbe;
@@ -136,6 +140,32 @@ public final class FindingsModule {
      */
     public static List<Optional<AnchorStatus>> anchorStatuses(DataSource dataSource, FindingKey finding) {
         return AnchorRows.statuses(JdbcClient.create(dataSource), finding);
+    }
+
+    /**
+     * The GitHub review drafts the user prepares and posts by hand (UX-5, UX §5): generated from the review file
+     * {@code reviews} finds, at the heads {@code snapshots} synced, with comments checked against {@code git} and
+     * {@code diffs} and carried to a newer head with {@code anchors}. Nothing it does reaches GitHub (N2).
+     */
+    public static ReviewDrafts reviewDrafts(
+            DataSource dataSource,
+            PrSnapshots snapshots,
+            FindingQuery findings,
+            PromotedReviews reviews,
+            AnchorService anchors,
+            GitObjects git,
+            DiffSource diffs,
+            Clock clock) {
+        return new SqliteReviewDrafts(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                snapshots,
+                findings,
+                reviews,
+                anchors,
+                git,
+                diffs,
+                clock);
     }
 
     /** Writes a staged review file over its target only if the target still has the expected bytes (step 6). */
