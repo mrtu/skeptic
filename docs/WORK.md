@@ -64,7 +64,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-4 | M3 |  | done | a469207 |  |
 | IDX-2 | M4 |  | todo |  |  |
 | GRF-2 | M4 |  | todo |  |  |
-| ANA-1 | M4 |  | todo |  |  |
+| ANA-1 | M4 |  | in-progress |  |  |
 | ANA-2 | M4 |  | todo |  |  |
 | ANA-3 | M4 |  | todo |  |  |
 | OVL-1 | M4 |  | todo |  |  |
@@ -131,3 +131,14 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Follow-up (WF-1): the skill's JSON has no PR body and only a snippet per thread, so `PrContext.body` is empty and thread ids are positional.
 - `permissions.blockReadsOutsideWorkingDirectories` does not exist (S4). DESIGN §7.3 and §7.4 amended: scoped file-tool allows, targeted denies, no `--bare`.
 - Decided (user, 2026-12-09): the severity-line format the export writes (a `Severity` line in the finding plus a log row) is accepted.
+- M4 briefs (2026-12-10), gaps found while drafting them, with the choice made in the briefs:
+  - Fact tier 2 (remapped prior findings) has no owner: ANA-0 assigned it to FIN-2, which did not deliver it. Tiers 3 and 4 are in ANA-2. Open.
+  - The MCP `plan`, `unit` and `overlay` tools, `/api/prs/{n}/units` and `Symbol.overlay` had no M4 package: assigned to WF-5 (tools) and APP-7 (API). WF-5 may need splitting.
+  - The `OverlayQuery` and `ProposalSink` contract suites IMPLEMENTATION promises do not exist: OVL-1 and OVL-2 add them.
+  - `fixtures/overlay` does not match the real per-module layout, and minispring's `expected.json` entry kinds differ from `EntryPointKind` and DESIGN, with no `.graphqls` and no builder held in a variable (S6's main risk): IDX-2 fixes the fixture.
+  - GraphQL wrappers as cross-cutting entry points have no `EntryPointKind`: a `detail.wrapper` convention shared by IDX-2 and GRF-2. `CallSites.crossCutting` is filled by GRF-2.
+  - Validating flows needs the index at the overlay commit, which WF-4's pruner does not keep: WF-6 extends the keep-set. `Proposal.validation` has no pending state.
+  - `NewFlow.module` has no `moduleOf` source for the UI, and DESIGN's "push later" and triage buttons have no endpoints: push later through `POST /api/jobs` with `pushOnly`, triage left out.
+  - `ReviewUnit` has no findings list: UI-8 matches findings to units by anchor.
+  - ANA-3 has 17 signals, not size S. Its interface is `SignalDetector`, since `core.plan.Signal` exists.
+  - Coordinator before the UI briefs: register empty `mocks/flow.ts`, `overlay.ts`, `plan.ts`, and give `ReviewUnit.bundle` a schema mirroring the MCP `unit` output plus change kinds per symbol.
