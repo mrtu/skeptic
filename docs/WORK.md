@@ -98,7 +98,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-27 | UX | yes | done | df3cad7 | UXa leftovers: carry of a review with no ids (after the R022 skill change), verdicts by pair in status, per-list completeness in /since and the addendum, review-log-entry events for exact history, by-name join marker, InMemoryGit ^{commit}, one trace cleaner |
 | FIX-28 | UX | yes | in-progress |  | Fable UXb frontend: pre-post check on the parser's structure (U10-1 high), invisible characters and mentions, queue selection by PR, whole-run counts, Meta review choices, far-file jumps, page keyed by PR, CSP collectors |
 | FIX-29 | UX | yes | in-progress |  | Fable UXb app and workflows: unclosed fences (F25-1), drafts after edits (F25-2), run counts and denials in JobDetail, grouped finding counts, lastRun, carry date, bounded commit records, status never offering a refused action |
-| FIX-30 | M4 |  | in-progress |  | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
+| FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | done | 87d9934 |  |
 | UX-3 | UX | yes | done | fa1f755 |  |
