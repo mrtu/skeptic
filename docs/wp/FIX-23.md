@@ -23,6 +23,11 @@ status: todo
 - **N21-8:** "View the file" navigates through the router with a trail entry, and F12 from the diff carries the merge-base as `base`.
 - **NX-3 (UI):** "Index again" on cancelled index jobs and on the code screen's failed state.
 - **N20-4 (UI):** send the start of the word at the caret.
+- **From the first look at the installed app (2026-12-10, real data):**
+  - The queue's Findings column shows "-" for PRs that have findings (18315 has 7). Find where the count should come from (API field or a missing join) and show it, with a test on the app's real shape.
+  - GitHub thread bodies show raw markup (a bot's `<!-- ... --><picture><img ...>` appears as text). Render them through `SafeMarkdown` as DESIGN §11.4 allows (no raw HTML, no remote images, comments dropped), never as HTML.
+  - The sidebar's findings list runs status and id together ("OPEN 18315-W1FILE"): separate them.
+  - If a fix needs an app API change, report it rather than editing `modules/app`.
 - **Smaller:** F12 asks `/definition` once. A busy call hierarchy level has Try again. Labels updated for FIX-22's renamed job code.
 
 **Acceptance:** each item has a test that fails without the fix. Vitest and Playwright green. `bin/check` green.
