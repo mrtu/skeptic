@@ -19,7 +19,7 @@ owns:
   - "frontend/README.md"
   - "frontend/e2e/theme*.spec.ts"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** the visual foundation every later UX package builds on (UX §1.2-1.7, §2.2-2.3, P2, P3, P6, P11): design tokens for light and dark, a theme switch, global base styles, the compact app shell, an icon set, an accessible tooltip, badges, the Skeptic mark, an external link component, and the keyboard shortcut registry. Existing screens switch to the tokens, so dark mode works everywhere from this package on.

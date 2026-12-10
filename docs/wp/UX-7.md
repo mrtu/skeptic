@@ -14,6 +14,8 @@ owns:
   - "frontend/src/mocks/prs.ts"
   - "frontend/e2e/queue*.spec.ts"
   - "frontend/e2e/jobs*.spec.ts"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/api/prs/PrsController.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/api/prs/PrsApiTest.java"
 sec: true
 status: todo
 ---
@@ -25,6 +27,7 @@ status: todo
 **Consumes (do not edit):** `src/ui`, `src/styles`, the contract and generated types, `features/review/markdown`, `features/flags`, `features/edits` session-token helpers.
 
 **Deliver:**
+- **From FIX-23:** `PrsController.PrSummary` sends `findingCounts` (open and regressed per severity, as the contract has it), so the queue stops making one findings request per PR. An API test on the real shape.
 - **Queue:** the table of UX §1.1 with freshness filter tabs and counts, Status, Verdict, Findings chips, Last run (age, cost, runs, tooltip with model, effort and job), and a `SplitButton` whose primary action follows `review.next` (Review, Re-review, Carry forward, Sync, View). Rows 32 px, `j`/`k`/`Enter`/`r` shortcuts. The PR input navigates through the router.
 - **Review history** (P1): a popover from Last run listing `/api/prs/{n}/reviews` (kind, date, head as `Sha`, model, effort, cost, verdict, the context as plain text, Skeptic or file log).
 - **`StartReviewDialog`** (exported): model and effort pickers (defaults from the last run), "Context for this review" with a 2,000-character counter, the head it will review, the estimated cost range, submit through `POST /api/jobs` with `params.context`. A 400 shows the problem's text.

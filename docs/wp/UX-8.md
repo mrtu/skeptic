@@ -22,6 +22,8 @@ owns:
   - "frontend/e2e/code*.spec.ts"
   - "frontend/e2e/workspace*.spec.ts"
   - "frontend/e2e/csp.test.ts"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/api/code/CodeIntelController.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/api/code/CodeIntelApiTest.java"
 sec: true
 status: todo
 ---
@@ -33,6 +35,7 @@ status: todo
 **Consumes (do not edit):** `src/ui`, `src/styles`, `src/monaco`, the contract and generated types, `features/flags`, `features/jobs` (UX-7 runs in parallel and owns it).
 
 **Deliver:**
+- **From FIX-23:** `CodeIntelController.entryPaths` stops repeating the coverage notes at the end of `emptyReasons` (they are in `coverageNotes`). The PR body renders through `SafeMarkdown html="drop"`, not plain text.
 - **Workspace state** (`features/workspace`): `file`, `line`, `finding` and `tab` in the route's search params (TanStack Router validated search), so back, forward and links work. Pane widths per browser in `localStorage` (wrapped).
 - **Layout:** the header line of UX §1.1 (title, author, base and head branches, head `Sha`, freshness and verdict badges, findings chips, cost, an actions slot that UX-9 and UX-10 fill), and three panes with drag handles in the given ranges, `[` and `]` to collapse.
 - **Lazy tree** (P5): `/api/code/{sha}/tree` at the head, a folder loaded on expand and its children dropped from the cache when collapsed for a minute. Folders on the path to a changed file open by default, changed files with change dot, findings count and viewed state, deleted files shown at their old place. "Changed only" toggle. Keyboard navigation (arrows, Enter) per the WAI-ARIA tree pattern. A file the PR does not change opens read-only in the centre pane (`/api/code/{sha}/file`) with a "not changed in this PR" bar and Back to diff.
