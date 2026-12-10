@@ -85,6 +85,19 @@ public final class FindingMergerImpl implements FindingMerger {
     /** A stored submission and the commits its anchors were checked at, absent on rows from before V3. */
     private record Stored(FindingSubmission submission, Optional<CommitSha> head, Optional<CommitSha> mergeBase) {}
 
+    /** The draft has a pending edit and {@code job} never submitted it (as {@code SqliteFindings} decides it). */
+    private boolean isTheUsersOnly(FindingKey draft, JobId job) {
+        return Boolean.TRUE.equals(jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM pending_edit WHERE finding_key = ? AND state = 'PENDING')
+                            AND NOT EXISTS (SELECT 1 FROM finding_submission WHERE finding_key = ? AND job_id = ?)
+                        """)
+                .param(draft.value())
+                .param(draft.value())
+                .param(job.value())
+                .query(Boolean.class)
+                .single());
+    }
+
     @Override
     public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job) {
         Map<FindingFileId, List<Placed>> placed = anchorFileOnly(pr, file, job);
@@ -133,6 +146,23 @@ public final class FindingMergerImpl implements FindingMerger {
             for (Finding f : file.findings()) {
                 fileFindings.put(f.id(), f);
                 f.where().ifPresent(w -> wheres.put(f.id(), w));
+            }
+
+            // A live draft the user edited, which this job never submitted, is the user's: a file finding of the same
+            // id never takes it over, or its pending edits would be exported onto a finding the user never saw. It
+            // gives up the file id, as the submission sink makes it do (wave UXa review F22-1, wave M3b review N19-1)
+            for (FindingFileId id : fileFindings.keySet()) {
+                FindingKey existing = existingKeys.get(id);
+                if (existing != null
+                        && liveDrafts.contains(existing)
+                        && !byId.containsKey(id)
+                        && isTheUsersOnly(existing, job)) {
+                    jdbc.sql("UPDATE finding SET file_id = NULL WHERE key = ?")
+                            .param(existing.value())
+                            .update();
+                    existingKeys.remove(id);
+                    liveDrafts.remove(existing);
+                }
             }
 
             Map<FindingFileId, FindingSubmission> submittedFindings = new LinkedHashMap<>();

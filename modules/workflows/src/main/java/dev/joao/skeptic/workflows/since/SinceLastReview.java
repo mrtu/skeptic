@@ -25,8 +25,9 @@ import java.util.Optional;
  * @param rebase the verdict sync recorded for {@code to} against {@code from}, if any
  * @param commits the commits of {@code to} that are in neither {@code from} nor {@code toBase}, oldest first, at most
  *     {@link #COMMIT_LIMIT}: the newest ones when there are more
- * @param truncated true when commits or files were cut at their limits, or could not all be read
+ * @param commitsListed whether {@code commits} is every commit, the newest at the limit, or nothing git could read
  * @param files the files changed between {@code from} and {@code to}, by path, at most {@link #FILE_LIMIT}
+ * @param filesListed whether {@code files} is every file, the first at the limit, or nothing git could read
  * @param findings each finding of the previous review (one with a file id), by file id, with its anchor state at
  *     {@code to}
  */
@@ -37,8 +38,9 @@ public record SinceLastReview(
         CommitSha toBase,
         Optional<RebaseRecord> rebase,
         List<Commit> commits,
-        boolean truncated,
+        Listed commitsListed,
         List<ChangedFile> files,
+        Listed filesListed,
         List<PriorFinding> findings) {
 
     /** The most commits listed. */
@@ -58,6 +60,30 @@ public record SinceLastReview(
             throw new IllegalArgumentException(
                     "over the limits: " + commits.size() + " commits, " + files.size() + " files");
         }
+        if ((commitsListed == Listed.UNREAD && !commits.isEmpty())
+                || (filesListed == Listed.UNREAD && !files.isEmpty())) {
+            throw new IllegalArgumentException("a list git could not read is empty");
+        }
+    }
+
+    /** How much of a list was read (UX2-3): "cut at the limit" and "git could not read it" are different facts. */
+    public enum Listed {
+        /** Every item. */
+        COMPLETE,
+        /** The items up to the limit, and there are more. */
+        CUT,
+        /** Nothing: git could not read the list (an unknown commit, a timeout, output over the cap). */
+        UNREAD
+    }
+
+    /** True when commits or files were cut at their limits, or could not be read (contract {@code truncated}). */
+    public boolean truncated() {
+        return commitsListed != Listed.COMPLETE || filesListed != Listed.COMPLETE;
+    }
+
+    /** True when git could not read the commits or the files. */
+    public boolean unread() {
+        return commitsListed == Listed.UNREAD || filesListed == Listed.UNREAD;
     }
 
     /**
@@ -105,9 +131,16 @@ public record SinceLastReview(
         NO_ANCHOR
     }
 
-    /** The same facts as the addendum's "Since the last review" section takes them. */
-    public RunSpec.Since toRunSpec() {
-        return new RunSpec.Since(
+    /**
+     * The same facts as the addendum's "Since the last review" section takes them. Empty when git could not read the
+     * commits or the files (UX2-3): the section would say "None." or "there are more" for a list nobody read, so the
+     * agent is given no section rather than a wrong one, and reads {@code previous.md} and the tools instead.
+     */
+    public Optional<RunSpec.Since> toRunSpec() {
+        if (unread()) {
+            return Optional.empty();
+        }
+        return Optional.of(new RunSpec.Since(
                 from,
                 fromBase,
                 to,
@@ -119,7 +152,7 @@ public record SinceLastReview(
                 files.stream()
                         .map(f -> new RunSpec.File(f.path(), f.change(), f.additions(), f.deletions()))
                         .toList(),
-                truncated,
+                truncated(),
                 findings.stream()
                         .map(f -> new RunSpec.Finding(
                                 f.fileId(),
@@ -127,6 +160,6 @@ public record SinceLastReview(
                                 f.title(),
                                 f.status(),
                                 f.anchorState().name()))
-                        .toList());
+                        .toList()));
     }
 }

@@ -37,10 +37,27 @@ public final class ProgressListener implements RunListener {
 
     /** With the price table of the cost estimate. */
     public ProgressListener(JobEvents events, JobId job, Consumer<String> onSession, TracePrices prices) {
+        this(events, job, onSession, prices, TraceSteps.Seed.NONE, 0);
+    }
+
+    /**
+     * For a later {@code claude} call of a job (UX4-2): its usage and result add to the job's earlier totals instead
+     * of starting from zero.
+     *
+     * @param seed the job's totals before this call
+     * @param priorSessionCostUsd what the session this call resumes had cost before it
+     */
+    public ProgressListener(
+            JobEvents events,
+            JobId job,
+            Consumer<String> onSession,
+            TracePrices prices,
+            TraceSteps.Seed seed,
+            double priorSessionCostUsd) {
         this.events = events;
         this.job = job;
         this.onSession = onSession;
-        this.steps = new TraceSteps(prices);
+        this.steps = new TraceSteps(prices, seed, priorSessionCostUsd);
         this.rate = new StepRate(pending -> events.emit(
                         job,
                         pending.step().type(),
@@ -55,8 +72,16 @@ public final class ProgressListener implements RunListener {
         events.emit(job, "claude-started", "claude started, pid " + pid);
     }
 
+    /**
+     * The call ended, however: a usage step still waiting for room goes out (UX4-6). The runner's reader thread has
+     * finished by then, and the methods are synchronised in case it has not.
+     */
+    public synchronized void finish() {
+        rate.finish();
+    }
+
     @Override
-    public void onEvent(StreamEvent event, IndexEntry entry) {
+    public synchronized void onEvent(StreamEvent event, IndexEntry entry) {
         if (event instanceof SystemInitEvent init && !init.sessionId().isBlank()) {
             onSession.accept(init.sessionId());
         }

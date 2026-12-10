@@ -89,6 +89,21 @@ class IndexChildJvmTest {
         assertThat(IndexSettings.LOG_BYTES).isLessThanOrEqualTo(16L * 1024 * 1024);
     }
 
+    /** Wave UXa review, F22-8: the child's log is capped, so a chatty child can't fill the disk. */
+    @Test
+    void aChildThatPrintsMoreThanTheLogKeepsIsCutAtTheCap() throws Exception {
+        h = new IndexHarness(temp);
+        IndexSettings settings = h.child(TestIndexMains.Chatty.class, "64m", LONG);
+        JobId job = h.job(h.sha("head").hex());
+
+        assertThatThrownBy(() -> h.handler(settings).handle(job, "{}", new IndexJobContext()))
+                .isInstanceOf(JobOutcomeException.class);
+
+        Path kept = settings.logDir().resolve(job.value() + ".log");
+        assertThat(kept).exists();
+        assertThat(Files.size(kept)).isEqualTo(IndexSettings.LOG_BYTES);
+    }
+
     @Test
     void aFailedRunFailsTheJobAndKeepsTheEarlierReadyFacts() throws Exception {
         h = new IndexHarness(temp);

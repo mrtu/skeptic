@@ -92,6 +92,16 @@ public final class TraceSteps {
     private double turnCost;
     private boolean turnPriced = true;
 
+    /** Thinking tokens {@code system/thinking_tokens} reported for this turn, and for the next one. */
+    private long turnThinking;
+
+    private long nextTurnThinking;
+
+    /** Characters of this turn's thinking, and of its text and tool calls. */
+    private long turnThinkingChars;
+
+    private long turnChars;
+
     private Optional<TraceStep> lastUsage = Optional.empty();
 
     /** Open {@code tool_use}s by id, until their result. */
@@ -100,8 +110,41 @@ public final class TraceSteps {
     private final Set<String> denied = new HashSet<>();
 
     public TraceSteps(TracePrices prices) {
-        this.prices = prices;
+        this(prices, Seed.NONE, 0);
     }
+
+    /**
+     * The steps of a later {@code claude} call of a job (UX4-2).
+     *
+     * @param seed the job's totals before this call, which every usage and the result of this call add to
+     * @param priorSessionCostUsd what the session this call resumes had cost before it: {@code claude} reports a
+     *     resumed session's cost cumulatively, so this call's own cost is the reported cost minus it
+     */
+    public TraceSteps(TracePrices prices, Seed seed, double priorSessionCostUsd) {
+        this.prices = prices;
+        this.seed = seed;
+        this.priorSessionCostUsd = Math.max(0, priorSessionCostUsd);
+    }
+
+    /**
+     * A job's totals before a call: cost, tokens in and out, and turns, as the job records them.
+     *
+     * @param costUsd the cost of the job's earlier calls
+     */
+    public record Seed(double costUsd, long tokensIn, long tokensOut, int turns) {
+        /** A job's first call. */
+        public static final Seed NONE = new Seed(0, 0, 0, 0);
+
+        public Seed {
+            costUsd = Double.isFinite(costUsd) ? Math.max(0, costUsd) : 0;
+            tokensIn = Math.max(0, tokensIn);
+            tokensOut = Math.max(0, tokensOut);
+            turns = Math.max(0, turns);
+        }
+    }
+
+    private final Seed seed;
+    private final double priorSessionCostUsd;
 
     /** A step and the job event that carries it. */
     public record Emitted(String type, String summary, TraceStep step) {}
@@ -120,6 +163,8 @@ public final class TraceSteps {
             case UnknownEvent unknown -> {
                 if (unknown.subtype().equals(Optional.of("permission_denied"))) {
                     denied.add(id(unknown.rawJson().path("tool_use_id").asString("")));
+                } else if (unknown.subtype().equals(Optional.of("thinking_tokens"))) {
+                    thinking(unknown.rawJson());
                 }
                 yield List.of();
             }
@@ -127,9 +172,27 @@ public final class TraceSteps {
         };
     }
 
-    /** Agent turns so far. */
+    /** Agent turns of this call so far. */
     public int turns() {
         return turn;
+    }
+
+    /** The turn as the job counts it: the earlier calls' turns, then this call's. */
+    private int shownTurn() {
+        return seed.turns() + turn;
+    }
+
+    /**
+     * {@code system/thinking_tokens}: how many thinking tokens the model produced since the last such event. They
+     * come before the assistant event of their turn, so after a {@code user} event they count for the next turn.
+     */
+    private void thinking(JsonNode event) {
+        long delta = Math.max(0, event.path("estimated_tokens_delta").asLong(0));
+        if (turn == 0 || userSinceAssistant) {
+            nextTurnThinking += delta;
+        } else {
+            turnThinking += delta;
+        }
     }
 
     private List<Emitted> assistant(AssistantMessageEvent event) {
@@ -139,18 +202,34 @@ public final class TraceSteps {
         }
         List<Emitted> steps = new ArrayList<>();
         for (AssistantMessageEvent.ContentBlock block : event.content()) {
+            count(block);
             if (block instanceof ToolUseBlock tool) {
                 steps.add(toolUse(tool));
             } else if (block instanceof TextBlock text) {
-                TraceText.clean(text.text(), TEXT_MAX)
+                shown(text.text(), TEXT_MAX)
                         .ifPresent(t -> steps.add(new Emitted(
                                 "text",
                                 "assistant text",
-                                TraceStep.of(turn, Kind.TEXT).withTarget(Optional.of(t), Optional.empty()))));
+                                TraceStep.of(shownTurn(), Kind.TEXT).withTarget(Optional.of(t), Optional.empty()))));
             }
         }
         usage(event.rawJson().path("message")).ifPresent(steps::add);
         return steps;
+    }
+
+    /** The characters a content block streamed, towards the estimate of its output tokens (UX4-1). */
+    private void count(AssistantMessageEvent.ContentBlock block) {
+        switch (block) {
+            case TextBlock text -> turnChars += text.text().length();
+            case ToolUseBlock tool ->
+                turnChars += tool.input().toString().length() + tool.name().length();
+            case AssistantMessageEvent.OtherBlock other -> {
+                if (other.type().equals("thinking")) {
+                    turnThinkingChars +=
+                            other.rawJson().path("thinking").asString("").length();
+                }
+            }
+        }
     }
 
     private void startTurn(String message) {
@@ -162,6 +241,10 @@ public final class TraceSteps {
         turnOut = 0;
         turnCost = 0;
         turnPriced = true;
+        turnThinking = nextTurnThinking;
+        nextTurnThinking = 0;
+        turnThinkingChars = 0;
+        turnChars = 0;
         turn++;
         turnMessage = message;
         userSinceAssistant = false;
@@ -175,7 +258,11 @@ public final class TraceSteps {
         long input = tokens(usage, "input_tokens");
         long cacheWrite = tokens(usage, "cache_creation_input_tokens");
         long cacheRead = tokens(usage, "cache_read_input_tokens");
-        long output = tokens(usage, "output_tokens");
+        // A streamed message's output_tokens is the count when its block began, a few tokens, so the estimate also
+        // counts the thinking the stream reported and the characters of the blocks, at about four a token (UX4-1)
+        long reported = tokens(usage, "output_tokens");
+        long estimated = Math.max(turnThinking, ceilQuarter(turnThinkingChars)) + ceilQuarter(turnChars);
+        long output = Math.max(reported, estimated);
         turnIn = input + cacheWrite + cacheRead;
         turnOut = output;
         String model = message.path("model").asString("");
@@ -183,13 +270,13 @@ public final class TraceSteps {
         turnPriced = price.isPresent();
         turnCost = price.map(p -> TracePrices.cost(p, input, output, cacheWrite, cacheRead))
                 .orElse(0.0);
-        long tokensIn = doneIn + turnIn;
-        long tokensOut = doneOut + turnOut;
+        long tokensIn = seed.tokensIn() + doneIn + turnIn;
+        long tokensOut = seed.tokensOut() + doneOut + turnOut;
         // Rounded to a billionth of a dollar, so that float noise doesn't show
         OptionalDouble cost = priced && turnPriced
-                ? OptionalDouble.of(Math.round((doneCost + turnCost) * 1e9) / 1e9)
+                ? OptionalDouble.of(Math.round((seed.costUsd() + doneCost + turnCost) * 1e9) / 1e9)
                 : OptionalDouble.empty();
-        TraceStep step = TraceStep.of(turn, Kind.USAGE).withUsage(tokensIn, tokensOut, cost, true);
+        TraceStep step = TraceStep.of(shownTurn(), Kind.USAGE).withUsage(tokensIn, tokensOut, cost, true);
         if (lastUsage.isPresent() && lastUsage.get().equals(step)) {
             // The same message's usage again, on its next content block
             return Optional.empty();
@@ -198,6 +285,10 @@ public final class TraceSteps {
         String summary = "tokens in " + tokensIn + ", out " + tokensOut
                 + (cost.isPresent() ? String.format(Locale.ROOT, ", est. $%.4f", cost.getAsDouble()) : "");
         return Optional.of(new Emitted("usage", summary, step));
+    }
+
+    private static long ceilQuarter(long chars) {
+        return (chars + 3) / 4;
     }
 
     private static long tokens(JsonNode usage, String field) {
@@ -214,8 +305,9 @@ public final class TraceSteps {
         switch (block.name()) {
             case "Read", "Edit", "Write" -> target = path(text(input, "file_path"));
             case "Grep", "Glob" -> target = pattern(input);
-            case "Bash" -> target = TraceText.firstLine(text(input, "command"), BASH_MAX);
-            case "Skill" -> target = TraceText.clean(text(input, "skill"), TARGET_MAX);
+            case "Bash" ->
+                target = TraceText.firstLine(paths.redact(TraceText.strip(text(input, "command"))), BASH_MAX);
+            case "Skill" -> target = shown(text(input, "skill"), TARGET_MAX);
             case SKEPTIC_TOOL + "submit_finding" -> {
                 kind = Kind.SUBMISSION;
                 findingId = findingId(text(input, "id"));
@@ -237,11 +329,19 @@ public final class TraceSteps {
                 // Other MCP tools and any other tool: the name only
             }
         }
-        TraceStep step = TraceStep.of(turn, kind).withTool(id, name).withTarget(target, findingId);
+        TraceStep step = TraceStep.of(shownTurn(), kind).withTool(id, name).withTarget(target, findingId);
         if (!id.isEmpty()) {
             open.put(id, step);
         }
         return new Emitted(kind == Kind.SUBMISSION ? "submission" : "tool-use", name, step);
+    }
+
+    /**
+     * Free text from the agent as shown: cleaned, with the run's directories, the home directory and common
+     * credentials redacted (UX4-4), and cut.
+     */
+    private Optional<String> shown(String raw, int max) {
+        return TraceText.clean(paths.redact(TraceText.strip(raw)), max);
     }
 
     private Optional<String> path(String raw) {
@@ -250,7 +350,7 @@ public final class TraceSteps {
 
     /** {@code <pattern>} or {@code <pattern> in <path>}, the pattern cut first so that the path shows. */
     private Optional<String> pattern(JsonNode input) {
-        Optional<String> pattern = TraceText.clean(text(input, "pattern"), PATTERN_MAX);
+        Optional<String> pattern = shown(text(input, "pattern"), PATTERN_MAX);
         Optional<String> path = path(text(input, "path"));
         String joined = pattern.orElse("") + path.map(p -> " in " + p).orElse("");
         return TraceText.clean(joined.strip(), TARGET_MAX);
@@ -265,7 +365,7 @@ public final class TraceSteps {
             // A result whose tool_use was not seen (or had no id) still shows its outcome
             TraceStep used = id.isEmpty() ? null : open.remove(id);
             TraceStep step =
-                    (used != null ? used : TraceStep.of(turn, Kind.TOOL).withToolUseId(id)).withOutcome(outcome);
+                    (used != null ? used : TraceStep.of(shownTurn(), Kind.TOOL).withToolUseId(id)).withOutcome(outcome);
             String summary = step.tool().orElse("tool") + " " + outcome.name().toLowerCase(Locale.ROOT);
             steps.add(new Emitted("tool-result", summary, step));
         }
@@ -287,13 +387,22 @@ public final class TraceSteps {
             in = (long) usage.inputTokens() + usage.cacheCreationInputTokens() + usage.cacheReadInputTokens();
             out = usage.outputTokens();
         }
-        double cost = Math.max(0, result.totalCostUsd());
-        int turns = Math.max(0, result.numTurns());
+        // The job's earlier calls, then this call's own cost: what it reports, less what the session it resumed had
+        // cost before (UX4-2). A cost that is not a number is not shown
+        double reported = result.totalCostUsd();
+        OptionalDouble cost = Double.isFinite(reported)
+                ? OptionalDouble.of(seed.costUsd() + Math.max(0, reported - priorSessionCostUsd))
+                : OptionalDouble.empty();
+        int turns = seed.turns() + Math.max(0, result.numTurns());
         TraceStep step = TraceStep.of(turns, Kind.RESULT)
                 .withTarget(TraceText.clean(result.subtype(), LABEL_MAX), Optional.empty())
-                .withUsage(Math.max(0, in), Math.max(0, out), OptionalDouble.of(cost), false);
-        String summary =
-                String.format(Locale.ROOT, "%s, %d turns, $%.4f", step.target().orElse("result"), turns, cost);
+                .withUsage(seed.tokensIn() + Math.max(0, in), seed.tokensOut() + Math.max(0, out), cost, false);
+        String summary = String.format(
+                Locale.ROOT,
+                "%s, %d turns%s",
+                step.target().orElse("result"),
+                turns,
+                cost.isPresent() ? String.format(Locale.ROOT, ", $%.4f", cost.getAsDouble()) : "");
         return new Emitted("result", summary, step);
     }
 

@@ -20,11 +20,13 @@ import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import dev.joao.skeptic.workflows.internal.since.Interdiff;
 import dev.joao.skeptic.workflows.since.SinceLastReview.AnchorState;
+import dev.joao.skeptic.workflows.since.SinceLastReview.Listed;
 import dev.joao.skeptic.workflows.since.SinceLastReview.PriorFinding;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,11 +47,12 @@ import java.util.regex.Pattern;
  *       {@value SinceLastReview#FILE_LIMIT},
  *   <li>each finding of the previous review with its primary anchor re-mapped to the new heads ({@link
  *       AnchorService#remapAll}): mapped is {@code UNCHANGED}, moved is {@code MOVED}, and lost is {@code
- *       CODE_CHANGED} when the file is still there at the target commit, else {@code LOST}.
+ *       CODE_CHANGED} when the file is still there at the target commit and git could map it (its own commit has the
+ *       file and the two commits diff), else {@code LOST}.
  * </ul>
  *
- * <p>It reads git and the stores only, and never throws for a git failure: what could not be read is left out and
- * {@code truncated} set.
+ * <p>It reads git and the stores only, and never throws for a git failure: a list git could not read is empty and
+ * marked {@link SinceLastReview.Listed#UNREAD}, never passed off as "none" or "cut".
  */
 public final class SinceLastReviews {
 
@@ -122,14 +125,13 @@ public final class SinceLastReviews {
     /** What changed between {@code previous} and {@code to}, whose merge-base is {@code toBase}. */
     public SinceLastReview between(PrNumber pr, Previous previous, CommitSha to, CommitSha toBase) {
         CommitSha from = previous.head();
-        Optional<RebaseRecord> rebase =
-                ports.verdicts().forHead(pr, to).filter(r -> r.from().equals(from));
+        Optional<RebaseRecord> rebase = ports.verdicts().forPair(pr, from, to);
 
         Optional<CommitLog.Listing> listing =
                 ports.commits().between(to, List.of(from, toBase), SinceLastReview.COMMIT_LIMIT);
         List<SinceLastReview.Commit> commits =
                 listing.map(l -> l.commits().reversed()).orElse(List.of());
-        boolean commitsComplete = listing.isPresent() && !listing.get().more();
+        Listed commitsListed = listing.isEmpty() ? Listed.UNREAD : listing.get().more() ? Listed.CUT : Listed.COMPLETE;
 
         Interdiff.Files files = interdiff.between(from, previous.base(), to, toBase, SinceLastReview.FILE_LIMIT);
 
@@ -140,8 +142,9 @@ public final class SinceLastReviews {
                 toBase,
                 rebase,
                 commits,
-                !commitsComplete || !files.complete(),
+                commitsListed,
                 files.files(),
+                files.listed(),
                 findings(pr, new Heads(to, toBase)));
     }
 
@@ -163,11 +166,12 @@ public final class SinceLastReviews {
             remapped = Map.of();
         }
         List<PriorFinding> out = new ArrayList<>();
+        Map<String, Boolean> diffable = new HashMap<>();
         for (FindingView f : prior) {
             List<Anchor> anchors = primaries.getOrDefault(f.key(), List.of());
             AnchorState state = anchors.isEmpty()
                     ? AnchorState.NO_ANCHOR
-                    : state(anchors.getFirst(), remapped.getOrDefault(f.key(), List.of()), to);
+                    : state(anchors.getFirst(), remapped.getOrDefault(f.key(), List.of()), to, diffable);
             out.add(new PriorFinding(f.key(), f.fileId(), f.severity(), f.title(), f.status(), state));
         }
         return out;
@@ -181,25 +185,59 @@ public final class SinceLastReviews {
                 .or(() -> finding.anchors().stream().findFirst());
     }
 
-    private AnchorState state(Anchor anchor, List<RemappedAnchor> remapped, Heads to) {
+    private AnchorState state(Anchor anchor, List<RemappedAnchor> remapped, Heads to, Map<String, Boolean> diffable) {
         if (remapped.isEmpty()) {
             return AnchorState.LOST;
         }
         return switch (remapped.getFirst().status()) {
             case MAPPED -> AnchorState.UNCHANGED;
             case MOVED -> AnchorState.MOVED;
-            case LOST -> stillThere(anchor, to) ? AnchorState.CODE_CHANGED : AnchorState.LOST;
+            case LOST ->
+                stillThere(anchor, to) && mappingRan(anchor, to, diffable)
+                        ? AnchorState.CODE_CHANGED
+                        : AnchorState.LOST;
         };
+    }
+
+    private static CommitSha target(Anchor anchor, Heads to) {
+        return anchor.side() == Side.BASE ? to.mergeBase() : to.head();
     }
 
     /** Whether the anchored file is still at the commit its side maps to. */
     private boolean stillThere(Anchor anchor, Heads to) {
-        CommitSha target = anchor.side() == Side.BASE ? to.mergeBase() : to.head();
+        return present(target(anchor, to), anchor);
+    }
+
+    private boolean present(CommitSha commit, Anchor anchor) {
         try {
-            return ports.git().blobSize(target, anchor.path()).isPresent();
+            return ports.git().blobSize(commit, anchor.path()).isPresent();
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /**
+     * Whether a lost anchor was lost because its lines changed, rather than because git could not map them (UX2-4).
+     * The remap answers {@code LOST} for both: an unknown commit, a diff that timed out or is over the cap. So the
+     * anchored file must be at the anchor's own commit and git must diff that commit against the target, once per
+     * pair.
+     */
+    private boolean mappingRan(Anchor anchor, Heads to, Map<String, Boolean> diffable) {
+        CommitSha target = target(anchor, to);
+        if (anchor.commit().equals(target)) {
+            return true;
+        }
+        if (!present(anchor.commit(), anchor)) {
+            return false;
+        }
+        return diffable.computeIfAbsent(anchor.commit().hex() + ".." + target.hex(), unused -> {
+            try {
+                ports.diffs().diff(anchor.commit(), target);
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        });
     }
 
     private static Optional<CommitSha> sha(String cell) {

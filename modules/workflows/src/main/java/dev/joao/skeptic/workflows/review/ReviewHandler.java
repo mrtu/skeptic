@@ -50,6 +50,8 @@ import dev.joao.skeptic.workflows.internal.review.ProgressListener;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles;
 import dev.joao.skeptic.workflows.internal.review.ReviewFiles.ExistingReview;
 import dev.joao.skeptic.workflows.internal.review.ReviewRunRepository;
+import dev.joao.skeptic.workflows.internal.trace.TracePrices;
+import dev.joao.skeptic.workflows.internal.trace.TraceSteps;
 import dev.joao.skeptic.workflows.since.SinceLastReview;
 import dev.joao.skeptic.workflows.since.SinceLastReviews;
 import java.io.IOException;
@@ -712,13 +714,25 @@ public final class ReviewHandler implements JobHandler {
                                     + changes.commits().size() + " commit(s), "
                                     + changes.files().size()
                                     + " file(s), " + changes.findings().size() + " prior finding(s)"
-                                    + (changes.truncated() ? ", cut at the limits" : ""));
-            return Optional.of(changes.toRunSpec());
+                                    + listed("commits", changes.commitsListed())
+                                    + listed("files", changes.filesListed())
+                                    + (changes.unread()
+                                            ? ". Not given to the agent: a list git could not read would read as none"
+                                            : ""));
+            return changes.toRunSpec();
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.WARNING, "Could not read what changed since the last review of " + job, e);
             ports.events().emit(job, "since-last-review", "could not be read: " + e.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static String listed(String what, SinceLastReview.Listed listed) {
+        return switch (listed) {
+            case COMPLETE -> "";
+            case CUT -> ", " + what + " cut at the limit";
+            case UNREAD -> ", " + what + " not read: git could not list them";
+        };
     }
 
     private ReviewOutcome resume(JobId job, JobContext context, ReviewRuns.ReviewRun prior)
@@ -1141,10 +1155,24 @@ public final class ReviewHandler implements JobHandler {
             throws InterruptedException {
         int seq = runs.nextCallSeq(job);
         Instant started = ports.clock().instant();
-        RunHandle handle = ports.runner().start(request, new ProgressListener(ports.events(), job, session -> {
-            runs.recordSession(job, session);
-            context.setSessionId(session);
-        }));
+        // The live trace of a later call adds to the job's earlier calls rather than starting from zero (UX4-2)
+        List<ReviewRuns.Call> earlier = runs.calls(job);
+        TraceSteps.Seed seed = new TraceSteps.Seed(
+                earlier.stream().mapToDouble(ReviewRuns.Call::costUsd).sum(),
+                earlier.stream().mapToLong(ReviewRuns.Call::tokensIn).sum(),
+                earlier.stream().mapToLong(ReviewRuns.Call::tokensOut).sum(),
+                earlier.stream().mapToInt(ReviewRuns.Call::turns).sum());
+        ProgressListener listener = new ProgressListener(
+                ports.events(),
+                job,
+                session -> {
+                    runs.recordSession(job, session);
+                    context.setSessionId(session);
+                },
+                TracePrices.bundled(),
+                seed,
+                request.priorSessionCostUsd());
+        RunHandle handle = ports.runner().start(request, listener);
         RunOutcome outcome;
         try {
             outcome = awaitOrCancel(handle, context);
@@ -1153,10 +1181,13 @@ public final class ReviewHandler implements JobHandler {
             handle.cancel();
             Optional<RunOutcome> ended = handle.await(STOP_WAIT);
             if (ended.isPresent()) {
+                listener.finish();
                 record(job, context, seq, kind, ended.get(), started);
             }
             throw e;
         }
+        // A usage step still waiting for room is stored, also for a cancelled call or one the cost cap stopped (UX4-6)
+        listener.finish();
         record(job, context, seq, kind, outcome, started);
         return outcome;
     }

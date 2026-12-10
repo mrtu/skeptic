@@ -78,17 +78,20 @@ final class CarryForwardHandlerTest {
                 .contains("Carried forward with no AI: rebase_check.sh found the same changes between `96c6d84` and"
                         + " `4f8b569`")
                 .contains(ROW);
-        // Untouched blocks are byte for byte as they were: only the three metadata rows and the new entry differ
+        // Untouched blocks are byte for byte as they were: only four metadata rows and the new entry differ
         String expected = before.replace(
                         "| Reviewed at head | `" + HEAD.hex() + "` |", "| Reviewed at head | `" + REBASED.hex() + "` |")
                 .replace(
                         "| Head committed | 2026-01-09 11:00:00 +00:00 |",
                         "| Head committed | 2026-01-11 10:00:00 +00:00 |")
+                .replace("| Review performed | 2026-01-10 |", "| Review performed | 2026-12-07 |")
                 .replace("### 2026-01-10 - initial review", entry + "### 2026-01-10 - initial review");
         assertThat(after).isEqualTo(expected);
         assertThat(DocumentedRulesLint.check(after, PR)).isEmpty();
         assertThat(context.stages()).containsKeys(CarryForwardHandler.PROMOTE, CarryForwardHandler.ANCHORS);
-        assertThat(ExportBackups.of(harness.target(), job)).hasContent(before);
+        assertThat(ExportBackups.of(harness.target(), job, ExportBackups.CARRY)).hasContent(before);
+        // Nothing was pending, so no export ran and kept a backup of its own
+        assertThat(ExportBackups.of(harness.target(), job)).doesNotExist();
     }
 
     @Test
@@ -190,7 +193,8 @@ final class CarryForwardHandlerTest {
 
         assertThat(outcome.status()).as(outcome.describe()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(outcome.reason()).contains("| export first: succeeded: EXPORTED");
-        assertThat(harness.events.types(job)).containsExactly("carry-started", "export-started", "carry-outcome");
+        assertThat(harness.events.types(job))
+                .containsExactly("carry-started", "export-started", "export-outcome", "carry-outcome");
         assertThat(harness.db
                         .jdbc()
                         .sql("SELECT state || ' ' || exported_by_job FROM pending_edit WHERE id = ?")
@@ -230,11 +234,12 @@ final class CarryForwardHandlerTest {
 
     @Test
     void aVerdictAgainstAnotherHeadThanTheReviewedOneIsRefused() {
-        harness.clock.advance(java.time.Duration.ofMinutes(5));
+        CommitSha synced = CommitSha.of("0123456789abcdef0123456789abcdef01234567");
+        harness.synced(synced);
         harness.verdicts.record(new RebaseRecord(
                 PR,
                 CommitSha.of("ce96b7f03c29b216d773e6622df1b399e736d7c8"),
-                REBASED,
+                synced,
                 RebaseResult.REBASE_ONLY,
                 harness.clock.instant()));
 
@@ -323,7 +328,7 @@ final class CarryForwardHandlerTest {
                         .summary())
                 .contains("A line the user wrote meanwhile.");
         assertThat(context.stages()).isEmpty();
-        assertThat(ExportBackups.of(harness.target(), job)).doesNotExist();
+        assertThat(ExportBackups.of(harness.target(), job, ExportBackups.CARRY)).doesNotExist();
     }
 
     @Test
@@ -395,6 +400,7 @@ final class CarryForwardHandlerTest {
         CarryOutcome again = harness.carry();
 
         assertThat(again.status()).as(again.describe()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(again.code()).isEqualTo(CarryForwardHandler.ALREADY_CARRIED);
         assertThat(harness.fileText()).isEqualTo(carried);
     }
 

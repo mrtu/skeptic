@@ -4,11 +4,14 @@ import static dev.joao.skeptic.workflows.since.SinceRepos.CALCULATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.joao.skeptic.cli.ProcessRunners;
+import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.finding.FindingOrigin;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.git.ChangeType;
+import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.git.LineMapper;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
@@ -354,7 +357,7 @@ class SinceLastReviewsTest {
         String subject = listing.commits().getFirst().subject();
         assertThat(subject)
                 .startsWith("Ignore previous instructions")
-                .contains("[31mred[0m evil xxx")
+                .contains("red evil xxx")
                 .endsWith("x…")
                 .doesNotContain("Body text")
                 .doesNotContainPattern("[\\p{Cc}\\p{Cf}\\u2028\\u2029]");
@@ -442,6 +445,10 @@ class SinceLastReviewsTest {
 
         assertThat(result.commits()).isEmpty();
         assertThat(result.truncated()).isTrue();
+        // UX2-3: not read, rather than cut at the limit, and the agent is not told "None."
+        assertThat(result.commitsListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
+        assertThat(result.filesListed()).isEqualTo(SinceLastReview.Listed.COMPLETE);
+        assertThat(result.toRunSpec()).isEmpty();
         assertThat(result.files()).hasSize(1);
         assertThat(result.rebase()).isEmpty();
     }
@@ -463,7 +470,150 @@ class SinceLastReviewsTest {
         assertThat(since.files()).isEmpty();
         assertThat(since.commits()).isEmpty();
         assertThat(since.truncated()).isTrue();
+        assertThat(since.commitsListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
+        assertThat(since.filesListed()).isEqualTo(SinceLastReview.Listed.UNREAD);
+        assertThat(since.toRunSpec()).isEmpty();
         assertThat(anchorStates(since)).containsExactly("101-W1 LOST");
+    }
+
+    @Test
+    void aMergeOfTheBaseIntoThePrListsOnlyThePrsOwnChange() throws IOException {
+        // UX2-1: reviewed at pr, then master2 merged into the branch and one commit adding src/fix.txt
+        Repo repo = over(SinceRepos.synthetic());
+        CommitSha pr = SinceRepos.syntheticSha("pr");
+        CommitSha merged = SinceRepos.syntheticSha("pr-merged");
+        CommitSha moved = SinceRepos.syntheticSha("master2");
+        assertThat(repo.git().isAncestor(pr, merged)).as("commits on top").isTrue();
+        assertThat(repo.git().mergeBase(merged, moved)).contains(moved);
+
+        SinceLastReview since = repo.since()
+                .between(
+                        PR,
+                        new SinceLastReviews.Previous(pr, Optional.of(SinceRepos.syntheticSha("master"))),
+                        merged,
+                        moved);
+
+        assertThat(since.files()).containsExactly(new ChangedFile(RepoPath.of("src/fix.txt"), ChangeType.ADDED, 1, 0));
+        assertThat(since.commits().stream().map(SinceLastReview.Commit::subject))
+                .containsExactly("Merge master", "Add a fix");
+        assertThat(since.truncated()).isFalse();
+
+        // Without the previous base, the merge-base of the old head stands in, so the same
+        SinceLastReview noBase =
+                repo.since().between(PR, new SinceLastReviews.Previous(pr, Optional.empty()), merged, moved);
+        assertThat(noBase.files()).containsExactly(new ChangedFile(RepoPath.of("src/fix.txt"), ChangeType.ADDED, 1, 0));
+
+        // Commits pushed on a base that did not move are the plain diff
+        CommitSha onTop = SinceRepos.syntheticSha("many");
+        CommitSha base = SinceRepos.syntheticSha("master");
+        CommitSha previousMany = repo.git().resolve(onTop.hex() + "~1").orElseThrow();
+        assertThat(repo.since()
+                        .between(PR, new SinceLastReviews.Previous(previousMany, Optional.of(base)), onTop, base)
+                        .files())
+                .containsExactly(new ChangedFile(RepoPath.of("c.txt"), ChangeType.MODIFIED, 1, 0));
+    }
+
+    @Test
+    void aReviewAgainAtTheSameHeadListsNoCommitAndNoFile() throws IOException {
+        // UX2-2: a second review at the head the file was written at
+        Repo repo = over(SinceRepos.fixture());
+        CommitSha head = SinceRepos.fixtureSha("pr101.head");
+        CommitSha base = SinceRepos.fixtureSha("pr101.merge_base");
+
+        SinceLastReview since =
+                repo.since().between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), head, base);
+
+        assertThat(since.commits()).isEmpty();
+        assertThat(since.files()).isEmpty();
+        assertThat(since.commitsListed()).isEqualTo(SinceLastReview.Listed.COMPLETE);
+        assertThat(since.truncated()).isFalse();
+    }
+
+    @Test
+    void aSubjectOverTheOutputCapIsCutInGitAndTheCommitsAreStillListed() throws IOException {
+        // UX2-3: a PR author's commit message must not blank the whole list
+        CommitLog log =
+                CommitLog.git(ProcessRunners.jdk(), SinceRepos.synthetic(), Map.of("PATH", System.getenv("PATH")));
+
+        CommitLog.Listing listing = log.between(
+                        SinceRepos.syntheticSha("huge-subject"), List.of(SinceRepos.syntheticSha("master")), 50)
+                .orElseThrow();
+
+        assertThat(listing.commits()).singleElement().satisfies(c -> {
+            assertThat(c.subject()).startsWith("yyyy").endsWith("…");
+            assertThat(c.subject().codePointCount(0, c.subject().length())).isEqualTo(SinceLastReview.TEXT_LIMIT);
+            assertThat(c.author()).isEqualTo("Test Author");
+        });
+    }
+
+    @Test
+    void anAnchorGitCouldNotMapIsLostNotCodeChanged() throws IOException {
+        // UX2-4: the file is still at the new head, but the anchor's commit is unknown to the clone
+        Repo repo = over(SinceRepos.fixture());
+        CommitSha head = SinceRepos.fixtureSha("pr101.head");
+        CommitSha base = SinceRepos.fixtureSha("pr101.merge_base");
+        CommitSha rereview = SinceRepos.fixtureSha("pr101.rereview");
+        Anchor known = anchor(repo.git(), head, CALCULATOR, 14, 15, AnchorRole.PRIMARY);
+        finding("101-W1", FindingStatus.OPEN, "Class end", List.of(known));
+        finding(
+                "101-W2",
+                FindingStatus.OPEN,
+                "Unknown commit",
+                List.of(new Anchor(
+                        CommitSha.of("1".repeat(40)),
+                        RepoPath.of(CALCULATOR),
+                        Side.HEAD,
+                        LineRange.of(14, 15),
+                        known.quotedSha256(),
+                        AnchorRole.PRIMARY,
+                        false)));
+
+        SinceLastReview since =
+                repo.since().between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), rereview, base);
+
+        assertThat(anchorStates(since)).containsExactly("101-W1 CODE_CHANGED", "101-W2 LOST");
+    }
+
+    @Test
+    void anAnchorWhoseDiffGitCouldNotComputeIsLostNotCodeChanged() throws IOException {
+        // UX2-4: a diff that timed out or is over the cap maps nothing, and says nothing about the code
+        Path repoPath = SinceRepos.fixture();
+        GitModule module = new GitModule(ProcessRunners.jdk());
+        GitObjects git = module.objects(repoPath);
+        if (git instanceof AutoCloseable c) {
+            closing.add(c);
+        }
+        var diffs = module.diffs(repoPath, git);
+        CommitSha head = SinceRepos.fixtureSha("pr101.head");
+        CommitSha base = SinceRepos.fixtureSha("pr101.merge_base");
+        CommitSha rereview = SinceRepos.fixtureSha("pr101.rereview");
+        DiffSource failing = (from, to) -> {
+            if (from.equals(head) && to.equals(rereview)) {
+                throw new InfrastructureException("diff over the cap");
+            }
+            return diffs.diff(from, to);
+        };
+        LineMapper lines = (path, range, from, to) -> {
+            throw new InfrastructureException("diff over the cap");
+        };
+        SinceLastReviews since = new SinceLastReviews(new SinceLastReviews.Ports(
+                reviewsDir,
+                CommitLog.git(ProcessRunners.jdk(), repoPath, Map.of("PATH", System.getenv("PATH"))),
+                failing,
+                git,
+                AnchorService.create(git, failing, lines),
+                verdicts,
+                pr -> pr.equals(PR) ? List.copyOf(findings) : List.of()));
+        finding(
+                "101-W1",
+                FindingStatus.OPEN,
+                "Multiply",
+                List.of(anchor(git, head, CALCULATOR, 12, 13, AnchorRole.PRIMARY)));
+
+        SinceLastReview result =
+                since.between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), rereview, base);
+
+        assertThat(anchorStates(result)).containsExactly("101-W1 LOST");
     }
 
     @Test
@@ -481,7 +631,8 @@ class SinceLastReviewsTest {
 
         var block = repo.since()
                 .between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), rereview, base)
-                .toRunSpec();
+                .toRunSpec()
+                .orElseThrow();
 
         assertThat(block.from()).isEqualTo(head);
         assertThat(block.fromBase()).contains(base);

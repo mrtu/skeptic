@@ -29,7 +29,8 @@ public final class FindingEditor {
     private static final Pattern SEVERITY_LINE = Pattern.compile("(?m)^[ \\t]*[-*][ \\t]+\\*\\*Severity:\\*\\*.*$");
     private static final Pattern FIRST_WORD = Pattern.compile("^\\s*([A-Za-z]+)");
     private static final Pattern LINE = Pattern.compile("(?<=\n)");
-    private static final Pattern STATUS_NOTE = Pattern.compile("\\s*\\(.*$");
+    // review_lint.py's disposition_word: a qualifier starts at "(", "[", ";", an en or em dash, or a spaced hyphen
+    private static final Pattern STATUS_NOTE = Pattern.compile("[(\\[;–—]|\\s-\\s");
     private static final Pattern FENCE = Pattern.compile("[ \\t]{0,3}(?:```|~~~)");
     private static final Pattern FIELD_LINE = Pattern.compile("[ \\t]*[-*][ \\t]+\\*\\*[^*\\n]+\\*\\*");
     // An indented line continues the list item above it
@@ -241,11 +242,24 @@ public final class FindingEditor {
         return EditResult.applied(Blocks.reparse(text, FindingBlock.class));
     }
 
-    /** The finding's status as a disposition, ignoring a note such as {@code Open (reduced)}. */
+    /**
+     * The finding's status as a disposition, read as {@code review_lint.py}'s {@code disposition_word} reads it: the
+     * text before the first {@code (}, {@code [}, {@code ;}, en or em dash or spaced hyphen, without a trailing full
+     * stop or comma. So {@code Open (reduced)}, {@code Open - partially addressed} and {@code Open; narrowed} are all
+     * Open, and a pass that keeps the finding Open leaves the line as the reviewer wrote it (UX1-2).
+     */
     static Optional<Disposition> currentStatus(FindingBlock block) {
-        return Optional.ofNullable(block.fields().get("Status"))
-                .map(s -> STATUS_NOTE.matcher(s.replace("*", "")).replaceAll("").strip())
-                .flatMap(Disposition::fromLabel);
+        return Optional.ofNullable(block.fields().get("Status")).flatMap(FindingEditor::statusWord);
+    }
+
+    /** The disposition word of a {@code Status} value, as {@link #currentStatus} reads it. */
+    static Optional<Disposition> statusWord(String status) {
+        String flat = status.replace("*", "").replace("`", "");
+        String word = STATUS_NOTE.split(flat, 2)[0].strip();
+        while (word.endsWith(".") || word.endsWith(",")) {
+            word = word.substring(0, word.length() - 1);
+        }
+        return Disposition.fromLabel(word.strip());
     }
 
     /** The severity a finding has now: its {@code Severity} line if a pass changed it, else its id letter. */

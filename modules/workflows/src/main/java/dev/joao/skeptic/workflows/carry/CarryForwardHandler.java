@@ -97,6 +97,15 @@ public final class CarryForwardHandler implements JobHandler {
     /** Recorded once the findings were merged from the carried file. Its payload is the outcome's reason. */
     public static final String ANCHORS = "anchors";
 
+    /** The code of a carry that wrote the file. */
+    public static final String CARRIED_FORWARD = "CARRIED_FORWARD";
+
+    /**
+     * The code of a job that found the file already carried to the head (by another job, or by itself before a
+     * restart) and only re-mapped the anchors: no second carry shows in the history (wave UXa review, UX1-6).
+     */
+    public static final String ALREADY_CARRIED = "ALREADY_CARRIED";
+
     /** How long the job waits for the linter probe (as the review's export does). */
     static final Duration PROBE_WAIT = Duration.ofSeconds(90);
 
@@ -107,7 +116,6 @@ public final class CarryForwardHandler implements JobHandler {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern SHA40 = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern PROMOTED = Pattern.compile("([0-9a-f]{40}) ([0-9a-f]{40})");
-    private static final Pattern CARRIED_FROM = Pattern.compile("`([0-9a-f]{7})` → `");
 
     /**
      * What the handler reads and writes through.
@@ -263,20 +271,32 @@ public final class CarryForwardHandler implements JobHandler {
                     "HEAD_MOVED", "the job was for head " + pinned.get() + ", the latest synced head is " + head.hex());
         }
         if (head.equals(reviewed.get())) {
-            if (CarriedFile.isCarriedTo(asRead.get().buildView(), head)) {
-                // A carry that promoted and stopped before it recorded the promotion: only the anchors are left
-                return remap(job, pr, target, head, context);
+            if (CarriedFile.isCarriedTo(asRead.get(), head)) {
+                // Carried already: by a carry that promoted and stopped before it recorded the promotion, or by
+                // another job. Only the anchors are left, and the code says nothing new was carried (UX1-6)
+                return remap(job, pr, target, head, ALREADY_CARRIED, context);
             }
             return CarryOutcome.failed(
                     "ALREADY_CURRENT", "the review is already at the latest synced head " + short7(head));
         }
 
-        Optional<RebaseRecord> verdict = ports.verdicts().forHead(pr, head);
-        if (verdict.isEmpty() || !verdict.get().from().equals(reviewed.get())) {
+        // The verdict for this pair, not the newest for the head against whatever (UXC-1)
+        Optional<RebaseRecord> verdict = ports.verdicts().forPair(pr, reviewed.get(), head);
+        if (verdict.isEmpty()) {
             return CarryOutcome.failed(
                     "NO_VERDICT",
                     "no rebase_check.sh verdict for " + short7(head) + " against the reviewed head "
                             + short7(reviewed.get()) + ". Sync the PR first");
+        }
+        // The check compared from a base: it must be the file's, not one a caller chose (UX1-7)
+        Optional<CommitSha> fileBase = metadata.flatMap(Metadata::baseSha).flatMap(CarryForwardHandler::sha);
+        if (verdict.get().fromBase().isPresent() && !verdict.get().fromBase().equals(fileBase)) {
+            return CarryOutcome.failed(
+                    "NO_VERDICT",
+                    "the rebase_check.sh verdict for " + short7(head) + " was checked against base "
+                            + short7(verdict.get().fromBase().get()) + ", and the review file's Base SHA is "
+                            + fileBase.map(CarryForwardHandler::short7).orElse("not a full SHA")
+                            + ". Sync the PR again");
         }
         if (verdict.get().result() != RebaseResult.REBASE_ONLY) {
             return CarryOutcome.failed(
@@ -324,7 +344,12 @@ public final class CarryForwardHandler implements JobHandler {
                                     + ", rebase_check.sh found the same changes");
 
             // Export first, as the review job does (DESIGN §7.8 step 2), under the same writer lock
-            ExportOutcome exported = PrExport.outcome(export.run(pr, job), pr, reviewsDir);
+            PrExport.Attempt attempt = export.run(pr, job);
+            ExportOutcome exported = PrExport.outcome(attempt, pr, reviewsDir);
+            if (attempt instanceof PrExport.Attempt.Ran) {
+                // Whatever the carry does next, what the export did is said (UX1-4)
+                ports.events().emit(job, "export-outcome", exported.describe());
+            }
             if (exported.status() != JobStatus.SUCCEEDED) {
                 return new CarryOutcome(
                         exported.status(),
@@ -332,68 +357,93 @@ public final class CarryForwardHandler implements JobHandler {
                         "the export of the pending edits before the carry forward did not end well, nothing was"
                                 + " carried: " + exported.reason());
             }
-
-            // Read again: the export may have written the file
-            Optional<ReviewFiles.ExistingReview> again = ReviewFiles.existing(reviewsDir, pr);
-            if (again.isEmpty() || !again.get().name().equals(existing.get().name())) {
-                return CarryOutcome.needsAttention(
-                        "REVIEW_FILE_CHANGED", target + " went or was renamed during the carry forward");
-            }
-            byte[] before = again.get().bytes();
-            Optional<ReviewFile> file = parse(before);
-            if (file.isEmpty()
-                    || !file.get()
-                            .buildView()
-                            .metadata()
-                            .flatMap(m -> sha(m.reviewedAtHead()))
-                            .equals(reviewed)) {
-                return CarryOutcome.needsAttention(
-                        "REVIEW_FILE_CHANGED",
-                        target + " no longer says it was reviewed at "
-                                + reviewed.get().hex());
-            }
-            CarriedFile.Built built = CarriedFile.carry(file.get(), to, LocalDate.now(ports.clock()));
-            if (built instanceof CarriedFile.Built.Refused refused) {
-                return CarryOutcome.failed("EDIT_REFUSED", String.join("; ", refused.reasons()));
-            }
-            CarriedFile.Built.Carried carried = (CarriedFile.Built.Carried) built;
-            byte[] staged = ReviewFileWriter.create().write(carried.file());
-
-            Files.write(previous, before);
-            Path stagedPath = Files.write(dir.resolve("staged.md"), staged);
-            LintResult result = ports.lint().lint(stagedPath, pr, skillVersion, Optional.of(previous));
-            switch (result.outcome()) {
-                case FAILED -> {
-                    return CarryOutcome.needsAttention(
-                            "LINT_FAILED",
-                            "the carried file failed the linter, nothing was written: " + violations(result));
-                }
-                case LINTER_ERROR -> {
-                    return CarryOutcome.failed("LINTER_ERROR", "the linter could not run: " + result.rawOutput());
-                }
-                case PASSED -> {}
-            }
-            if (context.isCancelled()) {
-                return new CarryOutcome(JobStatus.CANCELLED, "CANCELLED", "cancelled before the promotion");
-            }
-
-            ExportBackups.write(target, job, before);
-            Promoter.PromotionResult promoted = ports.promoter().promote(staged, target, Optional.of(before));
-            if (promoted instanceof Promoter.PromotionResult.Conflict(String diff)) {
-                ExportBackups.remove(target, job);
-                ports.events().emit(job, "carry-conflict", cut(diff));
-                return CarryOutcome.needsAttention(
-                        "CONFLICT",
-                        target + " changed on disk during the carry forward, so nothing was written. The"
-                                + " carry-conflict event has the three-way diff. Carry forward again");
-            }
-            context.completeStage(PROMOTE, Optional.of(reviewed.get().hex() + " " + head.hex()));
-            String export = exported.code().equals("NOTHING_PENDING") ? "" : " | export first: " + exported.describe();
-            return remapped(
-                    job, pr, carried.file().buildView(), short7(reviewed.get()), head, carried.rows(), export, context);
+            CarryOutcome carried =
+                    carryExported(job, pr, context, target, existing.get().name(), to, skillVersion, dir);
+            // Whatever the carry did next, the outcome says what the export before it did (UX1-4)
+            return attempt instanceof PrExport.Attempt.Ran
+                    ? carried.withNote(" | export first: " + exported.describe())
+                    : carried;
         } finally {
             deleteTree(dir);
         }
+    }
+
+    /** The carry once the pending edits were exported: read again, build, lint, promote and re-map. */
+    private CarryOutcome carryExported(
+            JobId job,
+            PrNumber pr,
+            JobContext context,
+            Path target,
+            String name,
+            CarriedFile.Target to,
+            LocalDate skillVersion,
+            Path dir)
+            throws IOException {
+        // Read again: the export may have written the file
+        Optional<ReviewFiles.ExistingReview> again = ReviewFiles.existing(reviewsDir, pr);
+        if (again.isEmpty() || !again.get().name().equals(name)) {
+            return CarryOutcome.needsAttention(
+                    "REVIEW_FILE_CHANGED", target + " went or was renamed during the carry forward");
+        }
+        byte[] before = again.get().bytes();
+        Optional<ReviewFile> file = parse(before);
+        if (file.isEmpty()
+                || !file.get()
+                        .buildView()
+                        .metadata()
+                        .flatMap(m -> sha(m.reviewedAtHead()))
+                        .equals(Optional.of(to.from()))) {
+            return CarryOutcome.needsAttention(
+                    "REVIEW_FILE_CHANGED",
+                    target + " no longer says it was reviewed at " + to.from().hex());
+        }
+        CarriedFile.Built built = CarriedFile.carry(file.get(), to, LocalDate.now(ports.clock()));
+        if (built instanceof CarriedFile.Built.Refused refused) {
+            return CarryOutcome.failed("EDIT_REFUSED", String.join("; ", refused.reasons()));
+        }
+        CarriedFile.Built.Carried carried = (CarriedFile.Built.Carried) built;
+        byte[] staged = ReviewFileWriter.create().write(carried.file());
+
+        Path previous = Files.write(dir.resolve("previous.md"), before);
+        Path stagedPath = Files.write(dir.resolve("staged.md"), staged);
+        LintResult result = ports.lint().lint(stagedPath, pr, skillVersion, Optional.of(previous));
+        switch (result.outcome()) {
+            case FAILED -> {
+                return CarryOutcome.needsAttention(
+                        "LINT_FAILED",
+                        "the carried file failed the linter, nothing was written: " + violations(result));
+            }
+            case LINTER_ERROR -> {
+                return CarryOutcome.failed("LINTER_ERROR", "the linter could not run: " + result.rawOutput());
+            }
+            case PASSED -> {}
+        }
+        if (context.isCancelled()) {
+            return new CarryOutcome(JobStatus.CANCELLED, "CANCELLED", "cancelled before the promotion");
+        }
+
+        // The carry's own backup, beside the one the export in this job kept of the file before it (UX1-3)
+        ExportBackups.write(target, job, ExportBackups.CARRY, before);
+        Promoter.PromotionResult promoted = ports.promoter().promote(staged, target, Optional.of(before));
+        if (promoted instanceof Promoter.PromotionResult.Conflict(String diff)) {
+            ExportBackups.remove(target, job, ExportBackups.CARRY);
+            ports.events().emit(job, "carry-conflict", cut(diff));
+            return CarryOutcome.needsAttention(
+                    "CONFLICT",
+                    target + " changed on disk during the carry forward, so nothing was written. The"
+                            + " carry-conflict event has the three-way diff. Carry forward again");
+        }
+        context.completeStage(
+                PROMOTE, Optional.of(to.from().hex() + " " + to.to().hex()));
+        return remapped(
+                job,
+                pr,
+                carried.file().buildView(),
+                short7(to.from()),
+                to.to(),
+                carried.rows(),
+                CARRIED_FORWARD,
+                context);
     }
 
     /** After a restart past the promotion: the anchors are re-mapped from the file on disk. */
@@ -410,24 +460,23 @@ public final class CarryForwardHandler implements JobHandler {
                     "REVIEW_FILE_CHANGED",
                     "the carried review file of PR " + pr.value() + " is gone, its anchors were not re-mapped");
         }
-        return remap(job, pr, reviewsDir.resolve(existing.get().name()), to, context);
+        return remap(job, pr, reviewsDir.resolve(existing.get().name()), to, CARRIED_FORWARD, context);
     }
 
     /** The anchors re-mapped from a carried file already promoted to {@code to}. */
-    private CarryOutcome remap(JobId job, PrNumber pr, Path target, CommitSha to, JobContext context)
+    private CarryOutcome remap(JobId job, PrNumber pr, Path target, CommitSha to, String code, JobContext context)
             throws IOException {
         Optional<ReviewFile> file = parse(Files.readAllBytes(target));
-        if (file.isEmpty() || !CarriedFile.isCarriedTo(file.get().buildView(), to)) {
+        if (file.isEmpty() || !CarriedFile.isCarriedTo(file.get(), to)) {
             return CarryOutcome.needsAttention(
                     "REVIEW_FILE_CHANGED",
                     target + " changed after the carry forward promoted it, its anchors were not re-mapped");
         }
         ReviewFileView view = file.get().buildView();
         int rows = view.logEntries().getFirst().dispositions().size();
-        // Only the rationale names the head it came from, in its short form
-        Matcher from = CARRIED_FROM.matcher(
-                view.logEntries().getFirst().dispositions().getFirst().rationale());
-        return remapped(job, pr, view, from.find() ? from.group(1) : "an earlier head", to, rows, "", context);
+        // Only the entry's opening names the head it came from, in its short form
+        String from = CarriedFile.carriedFrom(file.get()).orElse("an earlier head");
+        return remapped(job, pr, view, from, to, rows, code, context);
     }
 
     /** Merges the carried file, which re-maps every finding's anchors to the new head, and records the stage. */
@@ -438,7 +487,7 @@ public final class CarryForwardHandler implements JobHandler {
             String from,
             CommitSha to,
             int rows,
-            String export,
+            String code,
             JobContext context) {
         List<FindingMerger.MergedFinding> merged;
         try {
@@ -454,12 +503,16 @@ public final class CarryForwardHandler implements JobHandler {
                 .flatMap(f -> ports.anchorStatuses().apply(f.key()).stream())
                 .flatMap(Optional::stream)
                 .collect(Collectors.groupingBy(s -> s, Collectors.counting()));
-        String reason = "PR " + pr.value() + " carried forward from " + from + " to " + short7(to) + ", "
-                + rows + " log row(s) kept, " + merged.size() + " finding(s) re-mapped: "
+        String counts = merged.size() + " finding(s) re-mapped: "
                 + statuses.getOrDefault(AnchorStatus.MOVED, 0L) + " anchor(s) moved, "
-                + statuses.getOrDefault(AnchorStatus.LOST, 0L) + " lost. No code was reviewed, no AI ran" + export;
+                + statuses.getOrDefault(AnchorStatus.LOST, 0L) + " lost. No code was reviewed, no AI ran";
+        String reason = code.equals(ALREADY_CARRIED)
+                ? "PR " + pr.value() + " was already carried forward to " + short7(to) + " from " + from
+                        + ", nothing was written, " + counts
+                : "PR " + pr.value() + " carried forward from " + from + " to " + short7(to) + ", " + rows
+                        + " log row(s) kept, " + counts;
         context.completeStage(ANCHORS, Optional.of(reason));
-        return CarryOutcome.succeeded("CARRIED_FORWARD", reason);
+        return CarryOutcome.succeeded(code, reason);
     }
 
     /** Why the params are not empty or {@code {}}, if they aren't: a carry forward takes none. */

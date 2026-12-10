@@ -6,6 +6,7 @@ import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.reviewfile.DispositionRow;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.LogEntry;
+import dev.joao.skeptic.reviewfile.LogEntryBlock;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFile;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
@@ -24,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -109,25 +111,32 @@ public final class CarriedFile {
             }
             rows.add(LogRow.of(id, kept.get(), rationale));
         }
-        if (!problems.isEmpty() || verdict.isEmpty() || skill.isEmpty()) {
-            return new Built.Refused(problems);
-        }
-
         // Entries are newest first (R021): a pass is never dated before the newest one
         LocalDate date = view.logEntries().stream()
                 .map(LogEntry::date)
                 .filter(d -> d.isAfter(today))
                 .findFirst()
                 .orElse(today);
+        // The pass is performed on its own date, which is never before the new head was committed (R004 of the real
+        // linter: the review cannot predate the code it reviewed)
+        if (metadata.get().reviewPerformed().isPresent()) {
+            edited = apply(
+                    ReviewFileEditor.setMetadataRow(edited, "Review performed", date.toString()), edited, problems);
+        }
+        if (!problems.isEmpty() || verdict.isEmpty() || skill.isEmpty()) {
+            return new Built.Refused(problems);
+        }
         NewLogEntry entry = new NewLogEntry(
                 date,
                 LogEntryKind.HUMAN_PASS,
                 target.to(),
                 skill.get(),
                 verdict.get(),
-                "Carried forward with no AI: rebase_check.sh found the same changes between `"
+                OPENING_START + " `"
                         + short7(target.from()) + "` and `" + short7(target.to())
-                        + "`, so every finding keeps its disposition. No code was reviewed in this pass.",
+                        + (rows.isEmpty()
+                                ? "`, and the review raised no finding id to carry. No code was reviewed in this pass."
+                                : "`, so every finding keeps its disposition. No code was reviewed in this pass."),
                 rows);
         EditResult<ReviewFile> logged = ReviewFileEditor.appendLogEntry(edited, entry);
         if (logged instanceof EditResult.Applied<ReviewFile>(ReviewFile done)) {
@@ -138,18 +147,44 @@ public final class CarriedFile {
 
     /**
      * Whether the newest log entry is the {@code human pass} a carry forward to {@code head} writes: a file promoted by
-     * a carry that stopped before it recorded the promotion.
+     * a carry that stopped before it recorded the promotion, or carried by another job. Every row has the carried
+     * rationale, and an entry with no row (a review that raised no id, UX1-1) has the carried opening.
      */
-    public static boolean isCarriedTo(ReviewFileView view, CommitSha head) {
+    public static boolean isCarriedTo(ReviewFile file, CommitSha head) {
+        ReviewFileView view = file.buildView();
         if (view.logEntries().isEmpty()) {
             return false;
         }
         LogEntry newest = view.logEntries().getFirst();
-        return newest.kind().strip().equals(LogEntryKind.HUMAN_PASS.label())
-                && head.hex().startsWith(newest.sha().replace("`", "").strip())
-                && !newest.dispositions().isEmpty()
-                && newest.dispositions().stream().allMatch(r -> r.rationale().startsWith(RATIONALE_START));
+        if (!newest.kind().strip().equals(LogEntryKind.HUMAN_PASS.label())
+                || !head.hex().startsWith(newest.sha().replace("`", "").strip())) {
+            return false;
+        }
+        if (newest.dispositions().isEmpty()) {
+            return newestEntryText(file).map(t -> t.contains(OPENING_START)).orElse(false);
+        }
+        return newest.dispositions().stream().allMatch(r -> r.rationale().startsWith(RATIONALE_START));
     }
+
+    /** The seven-character head a carried newest entry was carried from, as its opening names it. */
+    public static Optional<String> carriedFrom(ReviewFile file) {
+        return newestEntryText(file)
+                .map(CARRIED_FROM::matcher)
+                .filter(Matcher::find)
+                .map(m -> m.group(1));
+    }
+
+    private static Optional<String> newestEntryText(ReviewFile file) {
+        return file.blocks().stream()
+                .filter(LogEntryBlock.class::isInstance)
+                .map(b -> ((LogEntryBlock) b).rawText())
+                .findFirst();
+    }
+
+    /** The opening of every carried entry starts with it. */
+    static final String OPENING_START = "Carried forward with no AI: rebase_check.sh found the same changes between";
+
+    private static final Pattern CARRIED_FROM = Pattern.compile("between `([0-9a-f]{7})` and `");
 
     /** The seven-character form of a commit that UX §3.3 and the brief name in the rationale. */
     public static String short7(CommitSha sha) {
@@ -171,7 +206,10 @@ public final class CarriedFile {
     /** A finding in the Findings section: Open or Regressed, qualifiers dropped as the lint does. */
     static Disposition inFindings(Finding finding) {
         String word = finding.status()
-                .map(s -> DISPOSITION_WORD.split(s.replace("*", "").replace("`", ""), 2)[0].strip())
+                .map(s -> DISPOSITION_WORD
+                        .split(s.replace("*", "").replace("`", ""), 2)[0]
+                        .strip()
+                        .replaceAll("[.,]+$", ""))
                 .orElse("Open");
         return Disposition.fromLabel(word).filter(Disposition::keepsFindingOpen).orElse(Disposition.OPEN);
     }

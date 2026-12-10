@@ -54,7 +54,13 @@ final class SyncRebaseVerdictTest {
         handler(fixture, reviews, verdicts, new MutableClock(NOW)).handle(JOB, params(), new TestJobContext());
 
         assertThat(verdicts.all())
-                .containsExactly(new RebaseRecord(SyncFixture.pr(101), reviewed, pinned, expected, NOW));
+                .containsExactly(new RebaseRecord(
+                        SyncFixture.pr(101),
+                        reviewed,
+                        pinned,
+                        expected,
+                        NOW,
+                        Optional.of(fixture.sha("pr101.merge_base"))));
     }
 
     @Test
@@ -126,7 +132,8 @@ final class SyncRebaseVerdictTest {
                             reviewed,
                             pinned,
                             RebaseResult.REBASE_ONLY,
-                            NOW.plus(Duration.ofMinutes(5))));
+                            NOW.plus(Duration.ofMinutes(5)),
+                            Optional.of(fixture.sha("pr101.merge_base"))));
         }
     }
 

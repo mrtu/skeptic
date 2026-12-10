@@ -25,14 +25,50 @@ public final class ExportBackups {
 
     private ExportBackups() {}
 
+    /**
+     * The step of a carry forward's own backup. A carry exports the pending edits first in the same job, and that
+     * export keeps its backup under the plain name, so the carry's must not take it (wave UXa review, UX1-3).
+     */
+    public static final String CARRY = "carry";
+
+    private static final java.util.regex.Pattern STEP = java.util.regex.Pattern.compile("[a-z]{1,16}");
+
     /** The backup an export by {@code job} keeps of {@code reviewFile}. */
     public static Path of(Path reviewFile, JobId job) {
         return directory(reviewFile).resolve(stem(reviewFile) + "." + job.value() + ".md");
     }
 
+    /**
+     * The backup the {@code step} of {@code job} keeps of {@code reviewFile}, beside the export's own: {@code <review
+     * file stem>.<job id>.<step>.md}.
+     */
+    public static Path of(Path reviewFile, JobId job, String step) {
+        if (!STEP.matcher(step).matches()) {
+            throw new IllegalArgumentException("a backup step is a short lower-case word: " + step);
+        }
+        return directory(reviewFile).resolve(stem(reviewFile) + "." + job.value() + "." + step + ".md");
+    }
+
     /** Writes the backup, then removes the oldest of that file's backups past {@value #KEPT}. */
     public static Path write(Path reviewFile, JobId job, byte[] bytes) {
-        Path backup = of(reviewFile, job);
+        return write(reviewFile, of(reviewFile, job), bytes);
+    }
+
+    /** Writes the backup of a {@code step} of {@code job}, then prunes as {@link #write(Path, JobId, byte[])}. */
+    public static Path write(Path reviewFile, JobId job, String step, byte[] bytes) {
+        return write(reviewFile, of(reviewFile, job, step), bytes);
+    }
+
+    /** Removes the backup of a {@code step} of {@code job} that wrote nothing, never the export's own. */
+    public static void remove(Path reviewFile, JobId job, String step) {
+        try {
+            Files.deleteIfExists(of(reviewFile, job, step));
+        } catch (IOException e) {
+            // A backup left behind is harmless, and the next exports prune it
+        }
+    }
+
+    private static Path write(Path reviewFile, Path backup, byte[] bytes) {
         try {
             Path dir = directory(reviewFile);
             if (Files.isSymbolicLink(dir)) {

@@ -149,16 +149,92 @@ class AppendLogEntryTest {
     }
 
     @Test
-    void anEntryWithNoRowsIsRefused() {
-        ReviewFile file = parse("# PR #202 Review - x\n\n## Findings\n\n## Not verified\n\nAll.\n");
+    void anEntryWithNoRowsIsRefusedWhileTheFileHasAnId() {
+        ReviewFile file = load(PR_201);
+
+        EditResult<ReviewFile> result =
+                ReviewFileEditor.appendLogEntry(file, entry(LogEntryKind.HUMAN_PASS, List.of()));
+
+        assertThat(result.reasons()).containsExactly("R022: no row for 201-N1, 201-S1, 201-W1, 201-W2");
+    }
+
+    @Test
+    void aFileWithNoIdTakesAnEntryWithNoTable() {
+        // UX1-1: R022 asks for a row per id, and a review that raised nothing has none to give
+        String source = """
+                # PR #202 Review - x
+
+                ## Findings
+
+                No findings.
+
+                ## Review log
+
+                ### 2026-02-04 - initial review @ `1111111111` (skill 2026-09-09) - Approve
+
+                Nothing to raise.
+
+                ## Not verified
+
+                All.
+                """;
+        ReviewFile file = parse(source);
         NewLogEntry entry = new NewLogEntry(
-                PASS_DATE, LogEntryKind.INITIAL_REVIEW, NEW_HEAD, SKILL, Verdict.APPROVE, "First pass.", List.of());
+                PASS_DATE,
+                LogEntryKind.HUMAN_PASS,
+                NEW_HEAD,
+                SKILL,
+                Verdict.APPROVE,
+                "Carried forward, nothing to carry.",
+                List.of());
 
-        EditResult<ReviewFile> result = ReviewFileEditor.appendLogEntry(file, entry);
+        ReviewFile edited = ReviewFileEditor.appendLogEntry(file, entry).orElseThrow();
 
-        assertThat(result.reasons())
-                .containsExactly(
-                        "R022: the entry has no rows, and the lint needs a disposition table in the newest entry");
+        assertThat(text(edited))
+                .isEqualTo(source.replace(
+                        "## Review log\n\n",
+                        "## Review log\n\n### 2026-02-10 - human pass @ `abcdef0123` (skill 2026-09-09) - Approve\n\n"
+                                + "Carried forward, nothing to carry.\n\n"));
+        assertThat(edited.buildView().logEntries().getFirst().kind()).isEqualTo("human pass");
+        assertThat(edited.buildView().logEntries().getFirst().dispositions()).isEmpty();
+        assertStable(edited);
+    }
+
+    @Test
+    void anOpenRowLeavesAStatusWithAQualifierOutOfParenthesesAsItWas() {
+        // UX1-2: the lint reads the first word of "Open - partially addressed" and so must the editor
+        for (String status : List.of(
+                "Open - partially addressed, see the thread",
+                "Open; reduced to the import path",
+                "Open – the bound was moved",
+                "Open — kept",
+                "Open [narrowed]",
+                "Open (reduced)",
+                "Open.")) {
+            String source = source(PR_201).replaceFirst("\\*\\*Status:\\*\\* Open", "**Status:** " + status);
+            ReviewFile file = parse(source);
+
+            ReviewFile edited = ReviewFileEditor.appendLogEntry(file, entry(LogEntryKind.HUMAN_PASS, rows(file)))
+                    .orElseThrow();
+
+            assertThat(text(edited)).as(status).contains("**Status:** " + status + "\n");
+            assertThat(removed(file, edited)).as(status).isEmpty();
+        }
+    }
+
+    @Test
+    void aRegressedRowStillRewritesAnOpenStatusWithAQualifier() {
+        String source = source(PR_201).replaceFirst("\\*\\*Status:\\*\\* Open", "**Status:** Open - partly");
+        ReviewFile file = parse(source);
+
+        ReviewFile edited = ReviewFileEditor.appendLogEntry(
+                        file,
+                        entry(
+                                LogEntryKind.HUMAN_PASS,
+                                rows(file, LogRow.of(id("201-W1"), Disposition.REGRESSED, "Back again"))))
+                .orElseThrow();
+
+        assertThat(text(edited)).contains("**Status:** Regressed\n").doesNotContain("Open - partly");
     }
 
     @Test

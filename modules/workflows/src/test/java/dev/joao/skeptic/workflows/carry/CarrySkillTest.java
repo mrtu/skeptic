@@ -1,0 +1,103 @@
+package dev.joao.skeptic.workflows.carry;
+
+import static dev.joao.skeptic.workflows.carry.CarryHarness.PR;
+import static dev.joao.skeptic.workflows.carry.CarryHarness.REBASED;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.joao.skeptic.core.job.JobStatus;
+import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.findings.edits.EditOutcome;
+import dev.joao.skeptic.reviewfile.lint.LintResult;
+import dev.joao.skeptic.reviewfile.lint.ReviewLint;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.Optional;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The carry forward judged by the user's real {@code review_lint.py} (wave UXa review, UX1-5): until now only the
+ * test double {@link DocumentedRulesLint} had judged a carried file. Tagged {@code skill}: a missing skill fails
+ * rather than skips.
+ */
+@Tag("skill")
+class CarrySkillTest {
+    private static final LocalDate SKILL_VERSION = LocalDate.of(2026, 9, 9);
+
+    @TempDir
+    Path temp;
+
+    private static ReviewLint realLint(CarryHarness h) {
+        Path skill = Optional.ofNullable(System.getenv("SKEPTIC_SKILL_DIR"))
+                .map(Path::of)
+                .orElse(Path.of(System.getProperty("user.home"), ".claude-optz/skills/code-review"));
+        assertThat(skill.resolve("scripts/review_lint.py")).isRegularFile();
+        return new ReviewLint(skill, h.processes);
+    }
+
+    @Test
+    void aCarriedFileLintsCleanAgainstTheFileItReplaced() throws IOException {
+        try (CarryHarness h = new CarryHarness(temp)) {
+            ReviewLint lint = realLint(h);
+            h.lint = lint::lint;
+            Path before = Files.copy(h.target(), temp.resolve("before.md"));
+
+            CarryOutcome outcome = h.carry();
+
+            assertThat(outcome.status()).as(outcome.describe()).isEqualTo(JobStatus.SUCCEEDED);
+            assertThat(h.fileText()).contains("| Reviewed at head | `" + REBASED.hex() + "` |");
+            LintResult again = lint.lint(h.target(), PR, SKILL_VERSION, Optional.of(before));
+            assertThat(again.violations()).as(again.rawOutput()).isEmpty();
+        }
+    }
+
+    @Test
+    void aCarryThatExportsFirstLintsCleanToo() throws IOException {
+        try (CarryHarness h = new CarryHarness(temp)) {
+            ReviewLint lint = realLint(h);
+            h.lint = lint::lint;
+            Path before = Files.copy(h.target(), temp.resolve("before.md"));
+            assertThat(h.edits.changeSeverity(h.key("101-W1"), Severity.BLOCKER, "joao"))
+                    .isInstanceOf(EditOutcome.Recorded.class);
+
+            CarryOutcome outcome = h.carry();
+
+            assertThat(outcome.status()).as(outcome.describe()).isEqualTo(JobStatus.SUCCEEDED);
+            assertThat(outcome.reason()).contains("export first: succeeded: EXPORTED");
+            LintResult again = lint.lint(h.target(), PR, SKILL_VERSION, Optional.of(before));
+            assertThat(again.violations()).as(again.rawOutput()).isEmpty();
+        }
+    }
+
+    @Test
+    void aReviewThatRaisedNoIdFailsTheRealLintAsItIsSoItIsNotCarried() throws IOException {
+        // UX1-1: the real linter wants a disposition row in the newest entry whatever the file holds (R022), so a
+        // file that never raised an id fails it as it is, and the carry refuses it before writing anything. The
+        // documented rules (a row per id) accept it: CarryForwardFixesTest carries it under them
+        try (CarryHarness h = new CarryHarness(temp)) {
+            h.lint = realLint(h)::lint;
+            String text = h.fileText();
+            String noFindings = text.substring(0, text.indexOf("## Findings"))
+                    + "## Findings\nNo findings.\n\n"
+                    + text.substring(text.indexOf("## Not verified"))
+                            .replace("""
+                                    Reviewed build script addition. Raised 101-W1 for missing error handling.
+
+                                    | ID | Disposition | Rationale |
+                                    |---|---|---|
+                                    | 101-W1 | Open | Raised: `scripts/build.sh:3` missing `set -e` |
+                                    """, "Reviewed build script addition. Nothing to raise.\n");
+            Files.writeString(h.target(), noFindings);
+
+            CarryOutcome outcome = h.carry();
+
+            assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
+            assertThat(outcome.code()).isEqualTo("FILE_FAILS_LINT");
+            assertThat(outcome.reason()).contains("R022");
+            assertThat(h.fileText()).isEqualTo(noFindings);
+        }
+    }
+}

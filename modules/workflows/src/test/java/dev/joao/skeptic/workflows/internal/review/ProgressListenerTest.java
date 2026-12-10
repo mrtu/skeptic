@@ -92,7 +92,7 @@ class ProgressListenerTest {
         assertThat(all.get(7).detail().orElseThrow())
                 .containsEntry("kind", "USAGE")
                 .containsEntry("tokensIn", 30L)
-                .containsEntry("tokensOut", 15L)
+                .containsEntry("tokensOut", 31L)
                 .containsEntry("estimated", true);
         assertThat(all.get(8).detail().orElseThrow())
                 .containsEntry("kind", "RESULT")
@@ -165,6 +165,49 @@ class ProgressListenerTest {
         List<JobEvent> all = events.events();
         assertThat(all.getLast().type()).isEqualTo("result");
         assertThat(all.getLast().detail().orElseThrow()).containsEntry("turn", 500L);
+    }
+
+    @Test
+    void theUsageWaitingWhenTheCallEndsIsStored() {
+        // UX4-6: a call cancelled or stopped by the cost cap sends no later step to carry it out
+        List<String> burst = new ArrayList<>();
+        burst.add(Streams.init(RUN, "claude-haiku-5-5"));
+        for (int i = 1; i <= 25; i++) {
+            burst.add(Streams.assistant(
+                    "m" + i,
+                    List.of(Map.of("type", "thinking", "thinking", "x")),
+                    Map.of("input_tokens", 1, "output_tokens", 1)));
+        }
+        feed(burst.toArray(String[]::new));
+        assertThat(ofType("usage")).hasSize(StepRate.MAX_PER_SECOND);
+
+        listener.finish();
+
+        assertThat(ofType("usage")).hasSize(StepRate.MAX_PER_SECOND + 1);
+        assertThat(ofType("usage").getLast().detail().orElseThrow()).containsEntry("tokensIn", 25L);
+    }
+
+    @Test
+    void aLaterCallsUsageAddsToTheJobsEarlierTotals() {
+        // UX4-2
+        ProgressListener later = new ProgressListener(
+                events,
+                JOB,
+                sessions::add,
+                dev.joao.skeptic.workflows.internal.trace.TracePrices.bundled(),
+                new dev.joao.skeptic.workflows.internal.trace.TraceSteps.Seed(12.0, 1_000, 100, 4),
+                12.0);
+        for (StreamEvent event :
+                Streams.parse(List.of(Streams.text("m1", "Fixing the lint."), Streams.result(1, 12.5)))) {
+            later.onEvent(event, new IndexEntry(0, 1, "x", Optional.empty()));
+        }
+
+        assertThat(ofType("usage").getFirst().detail().orElseThrow()).containsEntry("turn", 5L);
+        assertThat((Double) ofType("usage").getFirst().detail().orElseThrow().get("costUsd"))
+                .isGreaterThan(12.0);
+        assertThat(ofType("result").getFirst().detail().orElseThrow())
+                .containsEntry("costUsd", 12.5)
+                .containsEntry("turn", 5L);
     }
 
     @Test

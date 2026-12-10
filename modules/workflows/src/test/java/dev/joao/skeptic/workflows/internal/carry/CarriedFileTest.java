@@ -59,12 +59,15 @@ final class CarriedFileTest {
         assertThat(metadata.reviewedAtHead()).contains(TO.hex());
         assertThat(metadata.baseSha()).hasValueSatisfying(b -> assertThat(b).contains(BASE.hex()));
         assertThat(metadata.headCommitted()).contains(OffsetDateTime.parse("2026-01-11T12:30:00+01:00"));
+        // R004 of the real linter: never performed before the head it covers was committed
+        assertThat(metadata.reviewPerformed()).contains(LocalDate.parse("2026-12-10"));
         String text =
                 new String(ReviewFileWriter.create().write(carried(built)), java.nio.charset.StandardCharsets.UTF_8);
         assertThat(text).contains("| Head committed | 2026-01-11 12:30:00 +01:00 |");
-        assertThat(CarriedFile.isCarriedTo(view, TO)).isTrue();
-        assertThat(CarriedFile.isCarriedTo(view, FROM)).isFalse();
-        assertThat(CarriedFile.isCarriedTo(file.buildView(), FROM)).isFalse();
+        assertThat(CarriedFile.isCarriedTo(carried(built), TO)).isTrue();
+        assertThat(CarriedFile.isCarriedTo(carried(built), FROM)).isFalse();
+        assertThat(CarriedFile.isCarriedTo(file, FROM)).isFalse();
+        assertThat(CarriedFile.carriedFrom(carried(built))).contains("96c6d84");
     }
 
     @Test

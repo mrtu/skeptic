@@ -1,3 +1,4 @@
-{"type":"usage","summary":"tokens in 6244, out 5, est. $0.0005","detail":{"turn":1,"kind":"USAGE","tokensIn":6244,"tokensOut":5,"costUsd":5.2006E-4,"estimated":true}}
+{"type":"usage","summary":"tokens in 6244, out 252, est. $0.0006","detail":{"turn":1,"kind":"USAGE","tokensIn":6244,"tokensOut":252,"costUsd":6.4356E-4,"estimated":true}}
 {"type":"text","summary":"assistant text","detail":{"turn":1,"kind":"TEXT","target":"[redacted model text]"}}
+{"type":"usage","summary":"tokens in 6244, out 258, est. $0.0006","detail":{"turn":1,"kind":"USAGE","tokensIn":6244,"tokensOut":258,"costUsd":6.4656E-4,"estimated":true}}
 {"type":"result","summary":"error_max_budget_usd, 1 turns, $0.0016","detail":{"turn":1,"kind":"RESULT","target":"error_max_budget_usd","tokensIn":6244,"tokensOut":2188,"costUsd":0.0016115599999999997,"estimated":false}}

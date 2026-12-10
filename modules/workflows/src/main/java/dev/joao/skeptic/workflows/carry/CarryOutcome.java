@@ -29,6 +29,17 @@ public record CarryOutcome(JobStatus status, String code, String reason) {
         return new CarryOutcome(JobStatus.FAILED, code, reason);
     }
 
+    /**
+     * The same ending with {@code note} after the reason. A reason at the limit is cut to make room, so the note is
+     * never the part lost.
+     */
+    public CarryOutcome withNote(String note) {
+        String kept = reason.length() + note.length() <= REASON_LIMIT
+                ? reason
+                : cut(reason, Math.max(1, REASON_LIMIT - note.length() - 40));
+        return new CarryOutcome(status, code, kept + note);
+    }
+
     /** For example {@code NOT_REBASE_ONLY: ...}: the job's error. */
     public String reasonText() {
         return code + ": " + reason;

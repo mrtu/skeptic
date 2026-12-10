@@ -17,8 +17,19 @@ public interface RebaseVerdicts {
 
     /**
      * The most recently recorded verdict whose {@code to} is the given head of the PR, whichever head it was checked
-     * against. Callers compare its {@code from} with the head they care about (the reviewed head) and ignore it when
-     * the two differ.
+     * against. A caller that cares about one previous head asks {@link #forPair} instead: a newer verdict against
+     * another head would hide the one it wants here (wave UXa review, UXC-1).
      */
     Optional<RebaseRecord> forHead(PrNumber pr, CommitSha head);
+
+    /**
+     * The verdict recorded for {@code to} checked against {@code from}, whatever was recorded for {@code to} against
+     * other heads since (UXC-1).
+     *
+     * <p>The default reads {@link #forHead} and keeps it only when its {@code from} matches, which fails safe (no
+     * verdict) when a newer verdict for another head exists. Every store overrides it with a lookup by pair.
+     */
+    default Optional<RebaseRecord> forPair(PrNumber pr, CommitSha from, CommitSha to) {
+        return forHead(pr, to).filter(r -> r.from().equals(from));
+    }
 }

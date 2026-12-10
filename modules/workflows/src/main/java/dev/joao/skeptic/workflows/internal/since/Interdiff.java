@@ -8,6 +8,7 @@ import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.workflows.since.SinceLastReview.ChangedFile;
+import dev.joao.skeptic.workflows.since.SinceLastReview.Listed;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -22,8 +23,10 @@ import java.util.TreeSet;
  * The files changed between a previous head and a newer one, by path.
  *
  * <ul>
- *   <li>When the previous head is an ancestor of the new one (commits pushed on top), the diff between them.
- *   <li>Otherwise (a rebase or a force-push), an interdiff: the PR's change at the previous head (from its base) is
+ *   <li>When the previous head is an ancestor of the new one and the base did not move (commits pushed on top), the
+ *       diff between them.
+ *   <li>Otherwise (a rebase, a force-push, or the base branch merged into the PR, UX2-1), an interdiff, so the base
+ *       branch's own changes are never listed as the PR's: the PR's change at the previous head (from its base) is
  *       compared with its change at the new head (from its merge-base), file by file. A file whose change is the same
  *       is not listed, so a pure rebase lists nothing however far the base moved. A listed file counts the lines its
  *       change gained as additions and the lines it lost as deletions.
@@ -35,9 +38,9 @@ public final class Interdiff {
      * What was read.
      *
      * @param files sorted by path, at most the limit
-     * @param complete false when the files were cut at the limit or git could not diff the heads
+     * @param listed whether they are all, cut at the limit, or nothing because git could not diff the heads
      */
-    public record Files(List<ChangedFile> files, boolean complete) {
+    public record Files(List<ChangedFile> files, Listed listed) {
         public Files {
             files = List.copyOf(files);
         }
@@ -62,7 +65,7 @@ public final class Interdiff {
     public Files between(CommitSha from, Optional<CommitSha> fromBase, CommitSha to, CommitSha toBase, int limit) {
         List<ChangedFile> files;
         try {
-            files = git.isAncestor(from, to)
+            files = fromBase.isPresent() && fromBase.get().equals(toBase) && git.isAncestor(from, to)
                     ? diffs.diff(from, to).files().stream()
                             .map(Interdiff::counted)
                             .toList()
@@ -73,11 +76,13 @@ public final class Interdiff {
                             to);
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.WARNING, "Could not diff " + from.hex() + " and " + to.hex(), e);
-            return new Files(List.of(), false);
+            return new Files(List.of(), Listed.UNREAD);
         }
         List<ChangedFile> sorted =
                 files.stream().sorted(Comparator.comparing(ChangedFile::path)).toList();
-        return sorted.size() > limit ? new Files(sorted.subList(0, limit), false) : new Files(sorted, true);
+        return sorted.size() > limit
+                ? new Files(sorted.subList(0, limit), Listed.CUT)
+                : new Files(sorted, Listed.COMPLETE);
     }
 
     private static ChangedFile counted(FileDiff file) {

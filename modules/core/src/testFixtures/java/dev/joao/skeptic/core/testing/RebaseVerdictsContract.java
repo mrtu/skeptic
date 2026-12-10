@@ -62,6 +62,52 @@ public abstract class RebaseVerdictsContract {
     }
 
     @Test
+    void aPairAnswersItsOwnVerdictBehindANewerOneAgainstAnotherHead() {
+        // UXC-1: REBASE_ONLY for (A -> C), then a sync with another old head records (B -> C)
+        RebaseVerdicts store = create();
+        RebaseRecord wanted = verdict(PR, 'a', 'c', RebaseResult.REBASE_ONLY, "2026-12-10T10:00:00Z");
+        store.record(wanted);
+        store.record(verdict(PR, 'b', 'c', RebaseResult.SUBSTANTIVE, "2026-12-10T11:00:00Z"));
+
+        assertThat(store.forPair(PR, sha('a'), sha('c'))).contains(wanted);
+        assertThat(store.forPair(PR, sha('b'), sha('c')).map(RebaseRecord::result))
+                .contains(RebaseResult.SUBSTANTIVE);
+        assertThat(store.forPair(PR, sha('d'), sha('c'))).isEmpty();
+        assertThat(store.forPair(PR, sha('c'), sha('a'))).isEmpty();
+        assertThat(store.forPair(PrNumber.of(102), sha('a'), sha('c'))).isEmpty();
+    }
+
+    @Test
+    void theBaseTheCheckComparedFromRoundTrips() {
+        // UX1-7
+        RebaseVerdicts store = create();
+        RebaseRecord withBase = new RebaseRecord(
+                PR,
+                sha('a'),
+                sha('b'),
+                RebaseResult.REBASE_ONLY,
+                Instant.parse("2026-12-10T10:00:00Z"),
+                java.util.Optional.of(sha('e')));
+        store.record(withBase);
+        RebaseRecord without = verdict(PR, 'c', 'd', RebaseResult.SUBSTANTIVE, "2026-12-10T10:00:00Z");
+        store.record(without);
+
+        assertThat(store.forPair(PR, sha('a'), sha('b'))).contains(withBase);
+        assertThat(store.forHead(PR, sha('b')).flatMap(RebaseRecord::fromBase)).contains(sha('e'));
+        assertThat(store.forPair(PR, sha('c'), sha('d'))).contains(without);
+        assertThat(without.fromBase()).isEmpty();
+    }
+
+    @Test
+    void aPairRecordedAgainAnswersTheNewerVerdict() {
+        RebaseVerdicts store = create();
+        store.record(verdict(PR, 'a', 'b', RebaseResult.UNREACHABLE, "2026-12-10T10:00:00Z"));
+        RebaseRecord again = verdict(PR, 'a', 'b', RebaseResult.REBASE_ONLY, "2026-12-10T11:00:00Z");
+        store.record(again);
+        assertThat(store.forPair(PR, sha('a'), sha('b'))).contains(again);
+    }
+
+    @Test
     void theNewestVerdictForAHeadWins() {
         RebaseVerdicts store = create();
         RebaseRecord newer = verdict(PR, 'c', 'd', RebaseResult.REBASE_ONLY, "2026-12-10T12:00:00Z");

@@ -239,9 +239,15 @@ public final class SyncHandler implements JobHandler {
                                         + " unreachable, recorded as is");
                     }
                     // Every answer is stored, UNREACHABLE included. A resumed recording stage stores the same pair
-                    // again, which replaces the verdict (UX §3.1)
-                    verdicts.record(
-                            new RebaseRecord(pr, previous.get().head(), head, rebaseResult(check), clock.instant()));
+                    // again, which replaces the verdict (UX §3.1). The base it compared from is kept, so a carry
+                    // forward can refuse a verdict checked against another base than the file's (UX1-7)
+                    verdicts.record(new RebaseRecord(
+                            pr,
+                            previous.get().head(),
+                            head,
+                            rebaseResult(check),
+                            clock.instant(),
+                            Optional.of(previous.get().baseSha())));
                 }
 
                 // pr_context.sh --json --linear, Skeptic's own snapshot

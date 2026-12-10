@@ -27,8 +27,8 @@ public final class SqliteRebaseVerdicts implements RebaseVerdicts {
         // REPLACE deletes the old row and inserts a new one, so the replacement is also the latest write
         jdbc.sql("""
                         INSERT OR REPLACE INTO rebase_verdict
-                            (pr, from_sha, to_sha, result, recorded_at, recorded_at_nanos)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                            (pr, from_sha, to_sha, result, recorded_at, recorded_at_nanos, from_base)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """)
                 .param(record.pr().value())
                 .param(record.from().hex())
@@ -36,26 +36,47 @@ public final class SqliteRebaseVerdicts implements RebaseVerdicts {
                 .param(record.result().name())
                 .param(record.recordedAt().toString())
                 .param(nanos(record.recordedAt()))
+                .param(record.fromBase().map(CommitSha::hex).orElse(null))
                 .update();
     }
 
     @Override
     public Optional<RebaseRecord> forHead(PrNumber pr, CommitSha head) {
         return jdbc.sql("""
-                        SELECT from_sha, to_sha, result, recorded_at FROM rebase_verdict
+                        SELECT from_sha, to_sha, result, recorded_at, from_base FROM rebase_verdict
                         WHERE pr = ? AND to_sha = ?
                         ORDER BY recorded_at_nanos DESC, id DESC
                         LIMIT 1
                         """)
                 .param(pr.value())
                 .param(head.hex())
-                .query((rs, row) -> new RebaseRecord(
-                        pr,
-                        CommitSha.of(rs.getString("from_sha")),
-                        CommitSha.of(rs.getString("to_sha")),
-                        RebaseResult.valueOf(rs.getString("result")),
-                        Instant.parse(rs.getString("recorded_at"))))
+                .query((rs, row) -> read(pr, rs))
                 .optional();
+    }
+
+    @Override
+    public Optional<RebaseRecord> forPair(PrNumber pr, CommitSha from, CommitSha to) {
+        return jdbc.sql("""
+                        SELECT from_sha, to_sha, result, recorded_at, from_base FROM rebase_verdict
+                        WHERE pr = ? AND from_sha = ? AND to_sha = ?
+                        ORDER BY recorded_at_nanos DESC, id DESC
+                        LIMIT 1
+                        """)
+                .param(pr.value())
+                .param(from.hex())
+                .param(to.hex())
+                .query((rs, row) -> read(pr, rs))
+                .optional();
+    }
+
+    private static RebaseRecord read(PrNumber pr, java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new RebaseRecord(
+                pr,
+                CommitSha.of(rs.getString("from_sha")),
+                CommitSha.of(rs.getString("to_sha")),
+                RebaseResult.valueOf(rs.getString("result")),
+                Instant.parse(rs.getString("recorded_at")),
+                Optional.ofNullable(rs.getString("from_base")).map(CommitSha::of));
     }
 
     private static long nanos(Instant at) {

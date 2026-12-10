@@ -32,6 +32,13 @@ public final class InMemoryRebaseVerdicts implements RebaseVerdicts {
         return Optional.ofNullable(found);
     }
 
+    @Override
+    public synchronized Optional<RebaseRecord> forPair(PrNumber pr, CommitSha from, CommitSha to) {
+        return records.stream()
+                .filter(r -> r.pr().equals(pr) && r.from().equals(from) && r.to().equals(to))
+                .findFirst();
+    }
+
     /** Every verdict held, in recording order. */
     public synchronized List<RebaseRecord> all() {
         return List.copyOf(records);

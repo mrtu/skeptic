@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.process.ProcessResult;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.core.process.ProcessSpec;
 import dev.joao.skeptic.workflows.internal.sync.ScriptEnvironment;
+import dev.joao.skeptic.workflows.internal.text.UntrustedText;
 import dev.joao.skeptic.workflows.since.CommitLog;
 import dev.joao.skeptic.workflows.since.SinceLastReview;
 import java.nio.file.Path;
@@ -24,6 +25,16 @@ public final class GitCommitLog implements CommitLog {
 
     /** The most bytes read from git: 51 lines of a few kilobytes each, with room for long subjects. */
     static final long MAX_OUTPUT = 4L * 1024 * 1024;
+
+    /**
+     * The widest author and subject git prints, in columns, cut by git itself (UX2-3): a first paragraph of megabytes,
+     * which the PR's author controls, must not push the log over {@link #MAX_OUTPUT} and blank the list. Wider than
+     * {@link SinceLastReview#TEXT_LIMIT}, so the cut that shows is ours. Shorter values are padded with spaces, which
+     * the cleaning strips.
+     */
+    static final int GIT_COLUMNS = 1_000;
+
+    private static final String BOUNDED = "%<(" + GIT_COLUMNS + ",trunc)";
 
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     private static final System.Logger log = System.getLogger(GitCommitLog.class.getName());
@@ -49,9 +60,11 @@ public final class GitCommitLog implements CommitLog {
                 "--no-color",
                 "--no-show-signature",
                 "--max-count=" + (limit + 1),
-                "--format=%H%x00%an%x00%ct%x00%s",
+                "--format=%H%x00" + BOUNDED + "%an%x00%ct%x00" + BOUNDED + "%s",
                 to.hex()));
-        excluded.stream().filter(e -> !e.equals(to)).forEach(e -> command.add("^" + e.hex()));
+        // An excluded commit equal to to stays: "to ^to" is no commit, which is what a review at the same head has
+        // seen since (UX2-2)
+        excluded.forEach(e -> command.add("^" + e.hex()));
         command.add("--");
         ProcessResult result = runner.run(ProcessSpec.of(command)
                 .in(clone)

@@ -45,9 +45,8 @@ public final class LogEntryAppender {
         checkOpening(entry.opening(), problems);
         checkOrder(blocks, entry, problems);
 
-        if (entry.rows().isEmpty()) {
-            problems.add("R022: the entry has no rows, and the lint needs a disposition table in the newest entry");
-        }
+        // R022 asks for a row per id. A file that never raised an id has no row to give, so its entry has no table
+        // (UX1-1): the linter, at the promotion, is the judge of whether it accepts that
 
         String before = Blocks.text(file);
         NavigableSet<String> known = Blocks.ids(before);
@@ -240,9 +239,11 @@ public final class LogEntryAppender {
                 .append(entry.verdict().label())
                 .append("\n\n")
                 .append(entry.opening().strip())
-                .append("\n\n")
-                .append("| ID | Disposition | Rationale |\n")
-                .append("|---|---|---|\n");
+                .append("\n\n");
+        if (entry.rows().isEmpty()) {
+            return Blocks.reparse(text.toString(), LogEntryBlock.class);
+        }
+        text.append("| ID | Disposition | Rationale |\n").append("|---|---|---|\n");
         for (LogRow row : entry.rows()) {
             String rationale = row.rationale().strip();
             Optional<Severity> from = Optional.ofNullable(previousSeverity.get(row.id()));

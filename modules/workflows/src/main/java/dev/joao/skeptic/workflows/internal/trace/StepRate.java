@@ -13,7 +13,8 @@ import java.util.function.Function;
  * goes out at once while fewer than {@value #MAX_PER_SECOND} events went out in the last second, else it waits and
  * the next usage step replaces it. A waiting step goes out beside the next other step once there is room, and a
  * {@code RESULT} drops it, since it carries the final usage. Other steps (tools, submissions, outcomes, text) are
- * never dropped or delayed: they come at the model's pace, a few a second, and count towards the rate.
+ * never dropped or delayed: they come at the model's pace, a few a second, and count towards the rate. When the call
+ * ends, {@link #finish()} sends a step still waiting.
  *
  * <p>Time is each sent event's own {@code at}, from the event store's clock: "now" is the latest one. The rate is
  * then never exceeded (time read late only overcounts), and a waiting usage step goes out with the next event that
@@ -53,6 +54,18 @@ public final class StepRate {
         flush();
         sendNow(step);
         flush();
+    }
+
+    /**
+     * The call ended: a usage step still waiting goes out now, whatever the rate, so the last usage of a call that
+     * was cancelled or stopped by the cost cap is stored (wave UXa review, UX4-6). One event more, once per call.
+     */
+    public void finish() {
+        if (waiting.isPresent()) {
+            Pending step = waiting.get();
+            waiting = Optional.empty();
+            sendNow(step);
+        }
     }
 
     /** The usage step waiting for room, if any. */

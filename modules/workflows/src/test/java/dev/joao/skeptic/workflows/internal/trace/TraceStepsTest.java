@@ -316,11 +316,12 @@ class TraceStepsTest {
         assertThat(usage).hasSize(3);
         assertThat(usage).extracting(TraceStep::turn).containsExactly(1, 1, 2);
         assertThat(usage).extracting(s -> s.tokensIn().getAsLong()).containsExactly(1_000_000L, 1_000_000L, 3_000_000L);
-        assertThat(usage).extracting(s -> s.tokensOut().getAsLong()).containsExactly(10L, 1_000_000L, 1_000_000L);
-        // Haiku 5.5: 0.10 in, 0.50 out, 0.125 cache write, 0.01 cache read per million
+        assertThat(usage).extracting(s -> s.tokensOut().getAsLong()).containsExactly(10L, 1_000_000L, 1_000_001L);
+        // Haiku 5.5: 0.10 in, 0.50 out, 0.125 cache write, 0.01 cache read per million. The second turn's text "d"
+        // counts as one output token, since its message reported none (UX4-1)
         assertThat(usage.get(0).costUsd().getAsDouble()).isCloseTo(0.100005, within());
         assertThat(usage.get(1).costUsd().getAsDouble()).isCloseTo(0.60, within());
-        assertThat(usage.get(2).costUsd().getAsDouble()).isCloseTo(0.60 + 0.125 + 0.01, within());
+        assertThat(usage.get(2).costUsd().getAsDouble()).isCloseTo(0.60 + 0.125 + 0.01 + 0.0000005, within());
         assertThat(usage).allSatisfy(s -> assertThat(s.estimated()).contains(true));
         assertThat(steps.turns()).isEqualTo(2);
     }

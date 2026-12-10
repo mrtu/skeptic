@@ -70,6 +70,18 @@ public final class TestIndexMains {
         }
     }
 
+    /** Prints a mebibyte more than the log keeps, then exits 1 with no report. */
+    public static final class Chatty {
+        public static void main(String[] args) {
+            byte[] line = ("x".repeat(1023) + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            for (long written = 0; written < IndexSettings.LOG_BYTES + 1024 * 1024; written += line.length) {
+                System.out.write(line, 0, line.length);
+            }
+            System.out.flush();
+            System.exit(1);
+        }
+    }
+
     /** Begins a run, then runs out of heap. */
     public static final class OutOfMemory {
         public static void main(String[] args) {
