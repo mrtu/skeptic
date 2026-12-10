@@ -19,8 +19,9 @@ owns:
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/ReviewWiring.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/ReviewWiring*.java"
   - "fixtures/workflows/since/**"
+  - "modules/app/src/test/resources/api/*.txt"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** a re-review that knows what changed since the last review and what the user wants looked at (UX §3.4-3.5, R2-R4): a "Since the last review" section and a "Context from the user" section in the addendum, and `GET /api/prs/{n}/since` serving the same facts to the UI. User text and PR text reach the agent here, so it is security-sensitive.
