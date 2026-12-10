@@ -90,6 +90,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-19 | M3 | yes | done | 539bfe6 | Fable M3 findings, jobs and workflows: drafts with pending edits kept on dismiss (F16-1), start-up settle of a crashed job, lapse when the id is nowhere, recovery corners, probe wait, index jobs never hold a worker (WF4-1), master tips kept, bounded keep-set |
 | FIX-20 | M3 | yes | done | 626fefd | Fable M3 code side: index read pool and timeouts (APP4-1), entry paths and tests before IDX-2 (APP4-2), file index state, known symbols, positions, navigation flag, snapshot per handler, limits in SQL, index.log, nightly on Clock, process pipes on platform threads (X-2) |
 | FIX-21 | M3 | yes | done | 75e009c | Fable M3 frontend and app API: not-indexed notice from the real API, Monaco peeks say cut or not ready, trail and panel fixes, compare with base, meta refetch, dismiss the named job, closed edits paged and dated, viewed marks |
+| FIX-22 | M3 | yes | in-progress |  | Fable M3b backend: kept drafts not reused by another job (N19-1), index readers and /file never 503 (NX-1), undo and recovery corners, master tips READY, deadlines, compile_errors on the snapshot, caret at a name end, navigation default, cancelled index not failed, prune serialised, INDEX jobs pinned and capped, contract fixes |
+| FIX-23 | M3 | yes | todo |  | Fable M3b frontend: code screen keeps its file on a failed refetch (NX-1), menu entries, query invalidation, notes once, meta back-off, router links, index again on cancelled |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
