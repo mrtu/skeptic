@@ -14,7 +14,7 @@ owns:
   - "frontend/src/features/review/markdown/**"
   - "frontend/e2e/bundle.spec.ts"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** re-reviews on the PR page (UX §1.4, §3, §4, R1-R4, P4): the freshness bar, the "Since the last review" panel next to what the previous review said, re-review and carry forward from the PR page, and the Agent tab that shows the running or last review live. Commit subjects, finding text and trace text are untrusted, so it is security-sensitive.
@@ -24,6 +24,7 @@ status: todo
 **Consumes (do not edit):** `src/ui`, `features/jobs`, `features/workspace`, `features/diff`, `features/review`, the contract and generated types.
 
 **Deliver:**
+- **From FIX-24 and FIX-25 (use them):** `ReviewStatus.next` with `resumeJob` and `failsLint` (`VIEW` means resume or dismiss the stopped review, or fix the lint, so say which and offer it), the carry outcome `ALREADY_CARRIED` and the `export-outcome` event inside carry jobs, live `tokensOut` and cost that grow across repair and resume and a `turn` that continues the job's count, trace targets that may read `[redacted]`, `(run)` or `~`, and step details from `GET /api/jobs/{id}/trace` (each line's `text` is rebuilt JSON in the shape `traceSlice.ts` parses). FIX-27 runs in parallel and may add per-list completeness to `/since`: show "not read" where the API says so once it lands.
 - **From the wave UXa review (frontend lows):** F23-1 to F23-4 and UX6-1 to UX6-10 in `docs/reviews/waveUXa-review-fable.md` (UX6-1, the first Escape closes a Dialog, first), and update `e2e/bundle.spec.ts`'s selector for the new tree (UX-8 report). These touch `frontend/src/ui/**`, `features/code/**`, `features/review/markdown/**` and `e2e/bundle.spec.ts`, which this package now owns.
 - **Freshness bar** under the header when the review is not current: "3 new commits since the review at `a1b2c3d`" (stale), "Rebased onto master, same changes" (rebased), "Can't tell what changed: sync again" (unknown), with the matching primary action and "What changed". Hidden when current.
 - **Header actions:** Re-review (opens `StartReviewDialog`, `r`), Carry forward when `next` says so, View when running.

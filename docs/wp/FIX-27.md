@@ -18,7 +18,7 @@ owns:
   - "modules/app/src/test/resources/api/*.txt"
   - "fixtures/workflows/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the leftovers of the wave UXa fix round (FIX-24, FIX-25, FIX-26 reports), and the carry forward of a review with no finding ids now that the user's skill allows it.
