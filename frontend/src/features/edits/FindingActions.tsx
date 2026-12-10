@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Button } from '../../ui'
 import { SEVERITIES, type Finding, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import { changed, fieldsOf, payload, problems, type FieldName, type SkillFields } from './fields'
@@ -7,6 +8,7 @@ import { canAccept, canVoid, describePendingEdit } from './pending'
 import { REASON_MAX } from './limits'
 import { LapsedEdits } from './PendingEditsBar'
 import { SkillFieldInputs } from './SkillFieldInputs'
+import './edits.css'
 
 interface FindingActionsProps {
   pr: number
@@ -42,9 +44,9 @@ export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
 
       <div className="finding-actions-row">
         {canAccept(finding) && mode !== 'accept' && (
-          <button type="button" disabled={busy} onClick={() => setMode('accept')}>
+          <Button size="sm" disabled={busy} onClick={() => setMode('accept')}>
             Accept
-          </button>
+          </Button>
         )}
 
         <label>
@@ -66,14 +68,14 @@ export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
         </label>
 
         {canVoid(finding) && mode !== 'void' && (
-          <button type="button" disabled={busy} onClick={() => setMode('void')}>
+          <Button size="sm" disabled={busy} onClick={() => setMode('void')}>
             Void
-          </button>
+          </Button>
         )}
         {mode !== 'edit' && (
-          <button type="button" disabled={busy} onClick={() => setMode('edit')}>
+          <Button size="sm" disabled={busy} onClick={() => setMode('edit')}>
             Edit
-          </button>
+          </Button>
         )}
       </div>
 
@@ -152,12 +154,12 @@ function VoidForm(props: {
           onChange={(e) => setReason(e.target.value)}
         />
       </label>
-      <button type="submit" disabled={!valid || props.busy}>
+      <Button type="submit" size="sm" variant="primary" disabled={!valid || props.busy}>
         Confirm void
-      </button>
-      <button type="button" onClick={props.onCancel}>
+      </Button>
+      <Button size="sm" onClick={props.onCancel}>
         Cancel
-      </button>
+      </Button>
     </form>
   )
 }
@@ -202,12 +204,12 @@ function FieldsForm(props: {
           ))}
         </ul>
       )}
-      <button type="submit" disabled={disabled}>
+      <Button type="submit" size="sm" variant="primary" disabled={disabled}>
         {props.submit}
-      </button>
-      <button type="button" onClick={props.onCancel}>
+      </Button>
+      <Button size="sm" onClick={props.onCancel}>
         Cancel
-      </button>
+      </Button>
     </form>
   )
 }

@@ -11,6 +11,8 @@ import {
   codeHandlers,
   codeMockFile,
 } from '../../../mocks/code'
+import { metaHandlers } from '../../../mocks/meta'
+import { treeHandlers } from '../../../mocks/tree'
 import { renderWithQueries } from '../../diff/testing'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
@@ -32,7 +34,7 @@ vi.mock('./CompareEditor', () => ({
   default: ({ base }: { base: string }) => <div data-testid="compare" data-base={base} />,
 }))
 
-const server = setupServer(...codeHandlers)
+const server = setupServer(...codeHandlers, ...treeHandlers, ...metaHandlers)
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 beforeEach(() => {
   editor.props = undefined

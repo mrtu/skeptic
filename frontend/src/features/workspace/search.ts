@@ -1,0 +1,41 @@
+/**
+ * The PR workspace's state in the URL search (UX §1.1, P9): the file shown, a line in it, the finding selected and
+ * the right pane's tab. Back and forward walk it, and a link to it opens the same place.
+ */
+
+export const RIGHT_TABS = ['findings', 'review', 'agent', 'symbol'] as const
+export type RightTab = (typeof RIGHT_TABS)[number]
+
+export interface WorkspaceSearch {
+  /** A repository path: a changed file is shown in the diff, any other file read-only in the centre pane. */
+  file?: string
+  line?: number
+  /** A finding's key. */
+  finding?: string
+  tab?: RightTab
+}
+
+const MAX_PATH = 4096
+const KEY = /^[0-9A-Za-z_-]{1,64}$/
+
+/** A repository-relative path, or undefined for anything that could leave the repository. */
+export function safeRepoPath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '' || value.length > MAX_PATH) return undefined
+  if (value.startsWith('/') || value.includes('\0')) return undefined
+  if (value.split('/').some((part) => part === '..' || part === '')) return undefined
+  return value
+}
+
+/** TanStack Router's `validateSearch`: anything malformed is dropped, never an error page. */
+export function validateWorkspaceSearch(search: Record<string, unknown>): WorkspaceSearch {
+  const out: WorkspaceSearch = {}
+  const file = safeRepoPath(search.file)
+  if (file) out.file = file
+  const line = typeof search.line === 'string' ? Number(search.line) : search.line
+  if (file && typeof line === 'number' && Number.isSafeInteger(line) && line >= 1) out.line = line
+  if (typeof search.finding === 'string' && KEY.test(search.finding)) out.finding = search.finding
+  if (typeof search.tab === 'string' && (RIGHT_TABS as readonly string[]).includes(search.tab)) {
+    out.tab = search.tab as RightTab
+  }
+  return out
+}

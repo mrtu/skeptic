@@ -1,4 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Button, Icon, Sha, Tooltip, useGithubUrl } from '../../../ui'
+import { revealBidi } from '../../review/markdown'
+import { Panes } from '../../workspace/components/Panes'
+import { usePaneLayout } from '../../workspace/layout'
+import { RepoTree } from '../../workspace/tree/RepoTree'
 import '../code.css'
 import { IndexAgain } from '../../jobs/IndexAgain'
 import { BUSY_TEXT, CodeError, useSourceFile } from '../api'
@@ -34,9 +39,9 @@ function Busy({ retry }: { retry: () => void }) {
   return (
     <div className="code-busy" role="status">
       <p>{BUSY_TEXT}</p>
-      <button type="button" onClick={retry}>
+      <Button size="sm" onClick={retry}>
         Try again
-      </button>
+      </Button>
     </div>
   )
 }
@@ -62,9 +67,9 @@ function FileProblem({ error, retry }: { error: Error; retry: () => void }) {
   return (
     <div className="code-error" role="alert">
       <p>{error.message}</p>
-      <button type="button" onClick={retry}>
+      <Button size="sm" onClick={retry}>
         Try again
-      </button>
+      </Button>
     </div>
   )
 }
@@ -81,9 +86,9 @@ function RefreshProblem({ error, retry }: { error: Error; retry: () => void }) {
         Could not check the file again, so what it says about the index may be out of date. The file
         itself does not change at a commit.
       </p>
-      <button type="button" onClick={retry}>
+      <Button size="sm" onClick={retry}>
         Try again
-      </button>
+      </Button>
     </div>
   )
 }
@@ -113,6 +118,8 @@ export function CodeScreen({
   // One more for every navigation, so the editor reveals the place even when the URL stays the same (UI4-3)
   const [reveal, setReveal] = useState(0)
   const { follow, cancel } = useFollow(setTarget)
+  const [layout, setLayout] = usePaneLayout('code')
+  const githubUrl = useGithubUrl()
 
   // Every place shown is on the trail. Arriving where the trail already is adds nothing
   useEffect(() => {
@@ -206,23 +213,51 @@ export function CodeScreen({
   return (
     <div className="code-screen">
       <header className="code-header">
-        <h1 className="code-path" title={path}>
-          {path}
-        </h1>
-        <span className="code-sha" title={sha}>
-          at {shortSha(sha)}
+        <Icon name="file" size={16} className="code-header-icon" />
+        <Tooltip content={revealBidi(path)}>
+          <h1 className="code-path">{revealBidi(path)}</h1>
+        </Tooltip>
+        <span className="code-sha">
+          at <Sha sha={sha} githubUrl={githubUrl} />
         </span>
+        <span className="code-header-spacer" />
         {base && (
-          <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}>
+          <Button
+            size="sm"
+            icon={comparing ? 'arrow-left' : 'code'}
+            aria-pressed={comparing}
+            onClick={() => setComparing(!comparing)}
+          >
             {comparing ? 'Back to the file' : `Compare with base ${shortSha(base)}`}
-          </button>
+          </Button>
         )}
       </header>
-      <div className="code-layout">
-        <TrailBar store={store} onGo={goToTrailEntry} />
-        <div className="code-main">{main}</div>
-        <SymbolPanel target={target} focus={focus} onNavigate={go} />
-      </div>
+      <TrailBar store={store} onGo={goToTrailEntry} />
+      <Panes
+        layout={layout}
+        onLayout={setLayout}
+        leftLabel="Files"
+        left={
+          <div className="files-pane">
+            <div className="pane-toolbar">
+              <h2 className="pane-title">Files</h2>
+            </div>
+            <div className="repo-tree-scroll">
+              <RepoTree
+                sha={sha}
+                selectedPath={path}
+                label="Files"
+                onOpen={(row) => {
+                  if (row.path !== path) go({ sha, path: row.path })
+                }}
+              />
+            </div>
+          </div>
+        }
+        centre={<div className="code-main">{main}</div>}
+        rightLabel="Code details"
+        right={<SymbolPanel target={target} focus={focus} onNavigate={go} />}
+      />
     </div>
   )
 }

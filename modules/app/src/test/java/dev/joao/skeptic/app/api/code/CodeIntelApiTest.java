@@ -642,8 +642,13 @@ class CodeIntelApiTest {
         assertThat(strings(found.get("coverageNotes")))
                 .anySatisfy(n -> assertThat(n).startsWith("Entry points: the index at this commit records only main"))
                 .anySatisfy(n -> assertThat(n).startsWith("Tests: methods annotated @Test"));
-        assertThat(strings(none.get("emptyReasons")))
+        // Said once, in coverageNotes: the reasons for an empty answer do not repeat the notes (FIX-23)
+        assertThat(strings(none.get("coverageNotes")))
                 .anySatisfy(n -> assertThat(n).startsWith("Entry points: the index at this commit records only main"));
+        assertThat(strings(none.get("emptyReasons")))
+                .isNotEmpty()
+                .noneSatisfy(n -> assertThat(n).startsWith("Entry points: the index at this commit records only main"))
+                .noneSatisfy(n -> assertThat(n).startsWith("Tests: methods annotated @Test"));
     }
 
     @Test

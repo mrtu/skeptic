@@ -1,7 +1,9 @@
 import { Fragment, useMemo, useState } from 'react'
+import { Button } from '../../../ui'
 import { splitRows, unifiedRows, type Row, type SplitRow } from '../model/rows'
 import type { PlacedZones, ZoneItem } from '../model/zones'
 import type { DiffLine, DiffMode, Hunk } from '../types'
+import type { FlashTarget } from './DiffActions'
 import { ZoneList } from './ZoneList'
 
 interface LightDiffProps {
@@ -10,6 +12,22 @@ interface LightDiffProps {
   mode: DiffMode
   /** Past this many added and removed lines the diff waits for "Load diff". */
   lineLimit?: number
+  /** Lines flashed after a jump to a finding or hint (P9). */
+  flash?: FlashTarget
+}
+
+/** Whether a line is among the flashed ones, on the flashed side. */
+function flashes(line: DiffLine, flash: FlashTarget | undefined): boolean {
+  if (!flash) return false
+  const at =
+    flash.side === 'BASE'
+      ? line.kind === 'ADDED'
+        ? undefined
+        : line.baseLine
+      : line.kind === 'REMOVED'
+        ? undefined
+        : line.headLine
+  return at !== undefined && at >= flash.start && at <= flash.end
 }
 
 /** The changed lines past which a diff is not rendered until asked, as the contract's `tooLarge`. */
@@ -39,16 +57,16 @@ export function LightDiff({ lineLimit = LARGE_DIFF_LINES, ...props }: LightDiffP
         <p className="diff-note">
           {changed} changed lines. Rendering them all can slow the page down.
         </p>
-        <button type="button" onClick={() => setLoad(true)}>
+        <Button size="sm" onClick={() => setLoad(true)}>
           Load diff
-        </button>
+        </Button>
       </div>
     )
   }
   return <DiffTable {...props} />
 }
 
-function DiffTable({ hunks, zones, mode }: Omit<LightDiffProps, 'lineLimit'>) {
+function DiffTable({ hunks, zones, mode, flash }: Omit<LightDiffProps, 'lineLimit'>) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const occupied = useMemo(() => new Set(zones.bySlot.keys()), [zones])
   const rows = useMemo(() => unifiedRows(hunks, occupied, expanded), [hunks, occupied, expanded])
@@ -79,10 +97,10 @@ function DiffTable({ hunks, zones, mode }: Omit<LightDiffProps, 'lineLimit'>) {
       <tbody>
         {mode === 'unified'
           ? rows.map((row) => (
-              <UnifiedRow key={row.key} row={row} zones={zones} onExpand={expand} />
+              <UnifiedRow key={row.key} row={row} zones={zones} onExpand={expand} flash={flash} />
             ))
           : splitRows(rows).map((row) => (
-              <SplitDiffRow key={row.key} row={row} zones={zones} onExpand={expand} />
+              <SplitDiffRow key={row.key} row={row} zones={zones} onExpand={expand} flash={flash} />
             ))}
       </tbody>
     </table>
@@ -145,10 +163,12 @@ function UnifiedRow({
   row,
   zones,
   onExpand,
+  flash,
 }: {
   row: Row
   zones: PlacedZones
   onExpand: (key: string) => void
+  flash?: FlashTarget
 }) {
   if (row.type !== 'line')
     return <SharedRow row={row} columns={UNIFIED_COLUMNS} onExpand={onExpand} />
@@ -156,7 +176,10 @@ function UnifiedRow({
   const kind = line.kind.toLowerCase()
   return (
     <Fragment>
-      <tr className={`light-diff-line ${kind}`}>
+      <tr
+        className={`light-diff-line ${kind}${flashes(line, flash) ? ' flash' : ''}`}
+        key={flashes(line, flash) ? `flash-${flash?.nonce}` : 'line'}
+      >
         <td className="ln">{line.kind === 'ADDED' ? '' : line.baseLine}</td>
         <td className="ln">{line.kind === 'REMOVED' ? '' : line.headLine}</td>
         <td className="marker">{MARKERS[line.kind]}</td>
@@ -171,17 +194,21 @@ function SplitDiffRow({
   row,
   zones,
   onExpand,
+  flash,
 }: {
   row: SplitRow
   zones: PlacedZones
   onExpand: (key: string) => void
+  flash?: FlashTarget
 }) {
   if (row.type !== 'pair')
     return <SharedRow row={row} columns={SPLIT_COLUMNS} onExpand={onExpand} />
   const { left, right } = row
   return (
     <Fragment>
-      <tr className="light-diff-line">
+      <tr
+        className={`light-diff-line${(left && flashes(left, flash)) || (right && flashes(right, flash)) ? ' flash' : ''}`}
+      >
         <SplitCells line={left} side="left" />
         <SplitCells line={right} side="right" />
       </tr>

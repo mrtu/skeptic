@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
  * It turns true within `margin` of the viewport and false only beyond `keepMargin`, so a file that mounting
  * its neighbours pushes a little way off does not flip back and forth. `onLeave` runs just before it turns
  * false, while the content is still mounted, so the caller can measure it. Without IntersectionObserver
- * everything counts as near.
+ * everything counts as near. The margins count from the nearest scroll container marked `data-scroll-root` (the
+ * workspace's diff pane), or from the viewport when there is none.
  */
 export function useNearViewport(
   ref: RefObject<Element | null>,
@@ -22,13 +23,14 @@ export function useNearViewport(
   useEffect(() => {
     const element = ref.current
     if (!element || typeof IntersectionObserver === 'undefined') return
+    const root = element.closest('[data-scroll-root]')
     const latest = (entries: IntersectionObserverEntry[]) =>
       entries.filter((e) => e.target === element).at(-1)
     const enter = new IntersectionObserver(
       (entries) => {
         if (latest(entries)?.isIntersecting) setNear(true)
       },
-      { rootMargin: margin },
+      { root, rootMargin: margin },
     )
     const exit = new IntersectionObserver(
       (entries) => {
@@ -37,7 +39,7 @@ export function useNearViewport(
         leave.current?.()
         setNear(false)
       },
-      { rootMargin: keepMargin },
+      { root, rootMargin: keepMargin },
     )
     enter.observe(element)
     exit.observe(element)

@@ -308,12 +308,8 @@ function EntryPathList({
         ) : (
           <>
             <p className="code-empty">No entry point reaches this symbol through the call graph.</p>
-            {/* The app ends the reasons with the coverage notes shown above: each once (N21-3) */}
-            <EmptyReasons
-              reasons={result.emptyReasons?.filter(
-                (reason) => !(result.coverageNotes ?? []).includes(reason),
-              )}
-            />
+            {/* The coverage notes are shown above, and the app no longer repeats them here (FIX-23) */}
+            <EmptyReasons reasons={result.emptyReasons} />
           </>
         )
       ) : (

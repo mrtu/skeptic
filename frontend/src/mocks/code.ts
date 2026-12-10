@@ -931,8 +931,8 @@ export const codeHandlers = [
     if (!known(symbol)) return notFound()
     const sha = params.sha as string
     const paths = entryPathsOf(sha, symbol)
-    // As the app sends them when the index is ready (FIX-20): the notes end the reasons too, as
-    // `CodeIntelController.entryPaths` adds them (N21-3)
+    // As the app sends them when the index is ready (FIX-20): the coverage notes once, in `coverageNotes`, never
+    // repeated at the end of the reasons (`CodeIntelController.entryPaths`, FIX-23)
     const every = recordsEveryKind(sha)
     const coverage = every ? [] : COVERAGE_NOTES
     return HttpResponse.json({
@@ -940,7 +940,7 @@ export const codeHandlers = [
       symbol,
       paths,
       truncated: false,
-      ...(paths.length === 0 ? { emptyReasons: [...EMPTY_REASONS, ...coverage] } : {}),
+      ...(paths.length === 0 ? { emptyReasons: EMPTY_REASONS } : {}),
       entryPointKinds: every ? RECORDED_KINDS : ['MAIN'],
       testsFrom: every ? 'ENTRY_POINTS' : 'TEST_ANNOTATIONS',
       ...(coverage.length > 0 ? { coverageNotes: coverage } : {}),
@@ -951,3 +951,6 @@ export const codeHandlers = [
 export function codeMockFile(path: string): string[] {
   return FILES[path]
 }
+
+/** Every file of the mock repository, for the tree mocks (`mocks/tree.ts`). */
+export const CODE_MOCK_PATHS: readonly string[] = Object.keys(FILES)

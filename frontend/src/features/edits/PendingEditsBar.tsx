@@ -1,3 +1,4 @@
+import { Button } from '../../ui'
 import type { ClosedEdit, Finding, Job } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import {
@@ -9,6 +10,7 @@ import {
   type Refusal,
 } from './hooks'
 import { describePendingEdit, findingsWithPending, pendingCount } from './pending'
+import './edits.css'
 
 interface PendingEditsBarProps {
   pr: number
@@ -97,8 +99,11 @@ export function LapsedEdits({
     return finding ? (finding.fileId ?? finding.title) : undefined
   }
   return (
-    <div className="lapsed-edits">
-      <strong>Lapsed: the review file had closed the finding</strong>
+    <details className="lapsed-edits">
+      <summary>
+        <strong>Lapsed: the review file had closed the finding</strong>{' '}
+        <span className="sk-counter">{lapsed.length}</span>
+      </summary>
       <ul aria-label={label}>
         {lapsed.map((e) => (
           <li key={e.id}>
@@ -112,7 +117,7 @@ export function LapsedEdits({
           </li>
         ))}
       </ul>
-    </div>
+    </details>
   )
 }
 
@@ -159,80 +164,89 @@ export function PendingEditsBar({ pr, findings, readOnly, blocked, pollMs }: Pen
           : `${plural(count, 'pending edit', 'pending edits')} on ${plural(touched, 'finding', 'findings')}`}
       </span>
 
-      <button type="button" disabled={disabled} onClick={exportNow}>
+      <Button
+        size="sm"
+        variant={count > 0 ? 'primary' : 'default'}
+        disabled={disabled}
+        onClick={exportNow}
+      >
         Export
-      </button>
+      </Button>
 
-      {blocked !== undefined && (
-        <div role="status" className="edits-blocked">
-          {blocked}
-        </div>
-      )}
+      {/* Everything else the bar says, on a line of its own under the header: empty when there is nothing */}
+      <div className="pending-edits-notes">
+        {blocked !== undefined && (
+          <div role="status" className="edits-blocked">
+            {blocked}
+          </div>
+        )}
 
-      {lintFailure && (
-        <div role="status" className="read-only-notice">
-          <strong>Read-only review file.</strong> It fails the linter, so export is disabled until a
-          review job or you fix it. Your edits stay pending and reach the agent at the next review.
-          {lintFailure.reason && <div className="read-only-reason">{lintFailure.reason}</div>}
-          <Reasons label="Lint errors" errors={lintFailure.errors} />
-        </div>
-      )}
+        {lintFailure && (
+          <div role="status" className="read-only-notice">
+            <strong>Read-only review file.</strong> It fails the linter, so export is disabled until
+            a review job or you fix it. Your edits stay pending and reach the agent at the next
+            review.
+            {lintFailure.reason && <div className="read-only-reason">{lintFailure.reason}</div>}
+            <Reasons label="Lint errors" errors={lintFailure.errors} />
+          </div>
+        )}
 
-      {otherRefusal && (
-        <div
-          role="status"
-          className={`export-refusal export-refusal-${otherRefusal.code ?? 'other'}`}
-        >
-          <strong>{refusalLine(otherRefusal)}</strong>
-          {otherRefusal.reason && (
-            <div className="export-refusal-reason">{otherRefusal.reason}</div>
-          )}
-          <Reasons label="Reasons" errors={otherRefusal.errors} />
-          {otherRefusal.code === 'REVIEW_RESUMABLE' && (
-            <button
-              type="button"
-              disabled={dismiss.isPending}
-              onClick={() =>
-                dismiss.mutate(otherRefusal.job, {
-                  // The refusal is answered: the next export is checked afresh
-                  onSuccess: () => mutation.reset(),
-                })
-              }
-            >
-              Dismiss the stopped review
-            </button>
-          )}
-        </div>
-      )}
+        {otherRefusal && (
+          <div
+            role="status"
+            className={`export-refusal export-refusal-${otherRefusal.code ?? 'other'}`}
+          >
+            <strong>{refusalLine(otherRefusal)}</strong>
+            {otherRefusal.reason && (
+              <div className="export-refusal-reason">{otherRefusal.reason}</div>
+            )}
+            <Reasons label="Reasons" errors={otherRefusal.errors} />
+            {otherRefusal.code === 'REVIEW_RESUMABLE' && (
+              <Button
+                size="sm"
+                disabled={dismiss.isPending}
+                onClick={() =>
+                  dismiss.mutate(otherRefusal.job, {
+                    // The refusal is answered: the next export is checked afresh
+                    onSuccess: () => mutation.reset(),
+                  })
+                }
+              >
+                Dismiss the stopped review
+              </Button>
+            )}
+          </div>
+        )}
 
-      {dismiss.data && (
-        <div role="status" className="review-dismissed">
-          <span>
-            Review {dismiss.data.id} dismissed: it can no longer be resumed, so the edits can be
-            exported.
-          </span>{' '}
-          <a href={`/jobs/${encodeURIComponent(dismiss.data.id)}`}>Open the job</a>
-        </div>
-      )}
-      <ErrorMessage error={dismiss.error} />
+        {dismiss.data && (
+          <div role="status" className="review-dismissed">
+            <span>
+              Review {dismiss.data.id} dismissed: it can no longer be resumed, so the edits can be
+              exported.
+            </span>{' '}
+            <a href={`/jobs/${encodeURIComponent(dismiss.data.id)}`}>Open the job</a>
+          </div>
+        )}
+        <ErrorMessage error={dismiss.error} />
 
-      <LapsedEdits edits={lapsed.data ?? []} findings={findings} />
+        <LapsedEdits edits={lapsed.data ?? []} findings={findings} />
 
-      {job && (
-        <div role="status" className={`export-job export-job-${job.status.toLowerCase()}`}>
-          <span>{jobLine(job)}</span>{' '}
-          <a href={`/jobs/${encodeURIComponent(job.id)}`}>job {job.id}</a>
-          {job.error && <div className="export-job-error">{job.error}</div>}
-          {/* What the export wrote, and which edits lapsed because the file had closed their finding */}
-          {exportEnded(job) && job.outcome && (
-            <div className="export-job-outcome">{job.outcome}</div>
-          )}
-        </div>
-      )}
+        {job && (
+          <div role="status" className={`export-job export-job-${job.status.toLowerCase()}`}>
+            <span>{jobLine(job)}</span>{' '}
+            <a href={`/jobs/${encodeURIComponent(job.id)}`}>job {job.id}</a>
+            {job.error && <div className="export-job-error">{job.error}</div>}
+            {/* What the export wrote, and which edits lapsed because the file had closed their finding */}
+            {exportEnded(job) && job.outcome && (
+              <div className="export-job-outcome">{job.outcome}</div>
+            )}
+          </div>
+        )}
 
-      {/* A refusal is shown above, by its code */}
-      {!refusal && <ErrorMessage error={mutation.error} />}
-      <ErrorMessage error={jobError} />
+        {/* A refusal is shown above, by its code */}
+        {!refusal && <ErrorMessage error={mutation.error} />}
+        <ErrorMessage error={jobError} />
+      </div>
     </section>
   )
 }

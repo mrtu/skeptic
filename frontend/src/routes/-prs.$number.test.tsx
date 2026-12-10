@@ -27,9 +27,15 @@ const workspace = vi.hoisted(() => ({
 }))
 
 vi.mock('../features/diff', () => ({
-  DiffWorkspace: ({ code, sidebar }: { code: typeof workspace.code; sidebar: ReactNode }) => {
+  DiffWorkspace: ({
+    code,
+    toolbarStart,
+  }: {
+    code: typeof workspace.code
+    toolbarStart: ReactNode
+  }) => {
     workspace.code = code
-    return <div data-testid="workspace">{sidebar}</div>
+    return <div data-testid="workspace">{toolbarStart}</div>
   },
 }))
 
@@ -93,17 +99,19 @@ describe('the PR route', () => {
   it('counts the open findings in the header, as the app sends no counts (first look, 2026-12-10)', async () => {
     mountPrPage()
     await ready()
+    const header = screen.getByRole('banner')
     expect(
-      await screen.findByText('6 open findings: 1 blocker, 2 warnings, 2 suggestions, 1 nit', {
-        exact: false,
+      await within(header).findByRole('img', {
+        name: '1 blocker, 2 warnings, 2 suggestions, 1 nit',
       }),
     ).toBeInTheDocument()
   })
 
-  it('has the trail and the symbol panel in the sidebar', async () => {
+  it('has the trail and the symbol panel in the Symbol tab', async () => {
     mountPrPage()
     await ready()
-    expect(screen.getByRole('navigation', { name: 'Trail' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Symbol' }))
+    expect(await screen.findByRole('navigation', { name: 'Trail' })).toBeTruthy()
     expect(screen.getByRole('complementary', { name: 'Symbol' })).toBeTruthy()
   })
 
@@ -152,7 +160,8 @@ describe('the PR route', () => {
     trail.back()
     const { router, history } = mountPrPage()
     await ready()
-    const bar = screen.getByRole('navigation', { name: 'Trail' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Symbol' }))
+    const bar = await screen.findByRole('navigation', { name: 'Trail' })
     fireEvent.click(within(bar).getByRole('button', { name: /C\.java:12/ }))
     await screen.findByTestId('code-screen')
     expect(router.state.location.pathname).toBe(`/code/${DIFF_MOCK_HEAD}/a/C.java`)
@@ -163,6 +172,7 @@ describe('the PR route', () => {
   it('follows the cursor into the symbol panel only once it rests (UI4-4)', async () => {
     mountPrPage()
     const code = await ready()
+    fireEvent.click(screen.getByRole('tab', { name: 'Symbol' }))
     act(() => code.followCursor!(position(16, 'dao')))
     act(() => code.followCursor!(position(15, 'findById')))
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -178,6 +188,8 @@ describe('the PR route', () => {
     mountPrPage()
     const code = await ready()
     act(() => code.showSymbol!('callers', position(15, 'findById')))
+    // A menu action shows the Symbol tab
+    expect(await screen.findByRole('tab', { name: 'Symbol', selected: true })).toBeTruthy()
     const panel = screen.getByRole('complementary', { name: 'Symbol' })
     await within(panel).findByText('ExperimentService.findById(long, long)')
     const callers = within(panel).getByText('Callers', { selector: 'summary' }).closest('details')!

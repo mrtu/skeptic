@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Badge, Button, buttonClass, Icon, IconButton, Tooltip, type BadgeTone } from '../../../ui'
+import { revealBidi } from '../../review/markdown'
 import { useFileDiff } from '../api'
 import { placeZones, type FindingSummary, type ZoneTarget } from '../model/zones'
 import type { ChangedFile, DiffMode } from '../types'
@@ -19,6 +21,21 @@ export const CHANGE_LABELS: Record<ChangedFile['change'], string> = {
   COPIED: 'copied',
 }
 
+const CHANGE_TONES: Record<ChangedFile['change'], BadgeTone> = {
+  ADDED: 'success',
+  MODIFIED: 'attention',
+  DELETED: 'danger',
+  RENAMED: 'accent',
+  COPIED: 'accent',
+}
+
+const SEVERITY_TONES: Record<FindingSummary['worst'], BadgeTone> = {
+  BLOCKER: 'danger',
+  WARNING: 'attention',
+  SUGGESTION: 'accent',
+  NIT: 'neutral',
+}
+
 interface FileDiffCardProps {
   pr: number
   head?: string
@@ -30,6 +47,8 @@ interface FileDiffCardProps {
   focused: boolean
   onFocus: (path: string | undefined) => void
   onViewed: (path: string, viewed: boolean) => void
+  /** Changes when the workspace jumps here: the file opens, even when it was viewed and collapsed. */
+  openNonce?: number
 }
 
 /** Line height used to reserve space for a file that has not been mounted yet. */
@@ -46,6 +65,7 @@ export function FileDiffCard({
   focused,
   onFocus,
   onViewed,
+  openNonce,
 }: FileDiffCardProps) {
   const ref = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -59,6 +79,12 @@ export function FileDiffCard({
   // Viewed files start collapsed, like GitHub. An explicit toggle wins while the head stays the same: a new
   // head may change the file, so it follows its viewed mark again (U3-5).
   const [openOverride, setOpenOverride] = useState<{ head?: string; open: boolean }>()
+  // A jump to this file opens it (P9)
+  useEffect(() => {
+    if (openNonce !== undefined) setOpenOverride({ head, open: true })
+    // Only a new jump: the head is read as it is then
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openNonce])
   const explicit = openOverride?.head === head ? openOverride?.open : undefined
   const open = focused || (explicit ?? !file.viewed)
   // The focused file keeps its editor wherever it scrolls. Any other body unmounts once far away (U3-1).
@@ -72,12 +98,14 @@ export function FileDiffCard({
   const bodyId = `diff-body-${file.path}`
 
   const findingCount = findings?.count ?? file.findingCount ?? 0
+  const path = revealBidi(file.path)
 
   return (
     <section
       ref={ref}
       className={`file-diff${focused ? ' focused' : ''}${file.viewed ? ' viewed' : ''}`}
       data-path={file.path}
+      data-binary={file.binary ? 'true' : undefined}
       aria-label={file.path}
     >
       <header
@@ -85,74 +113,79 @@ export function FileDiffCard({
         tabIndex={0}
         onKeyDown={(event) => headerKeys(event, file.path, focused, onFocus)}
       >
-        <button
-          type="button"
+        <IconButton
+          size="sm"
           className="file-diff-toggle"
+          icon={open ? 'chevron-down' : 'chevron-right'}
           aria-expanded={open}
           aria-controls={bodyId}
-          aria-label={open ? 'Collapse file' : 'Expand file'}
+          label={open ? 'Collapse file' : 'Expand file'}
           onClick={() => setOpenOverride({ head, open: !open })}
           disabled={focused}
-        >
-          {open ? '▾' : '▸'}
-        </button>
-        <span className={`change-kind change-${file.change.toLowerCase()}`}>
+        />
+        <Badge tone={CHANGE_TONES[file.change]} className="change-kind">
           {CHANGE_LABELS[file.change]}
-        </span>
+        </Badge>
         <span className="file-diff-path">
           {file.basePath && file.basePath !== file.path && (
-            <span className="file-diff-base-path">{file.basePath} → </span>
+            <span className="file-diff-base-path">{revealBidi(file.basePath)} → </span>
           )}
-          {file.path}
+          {path}
         </span>
         <span className="file-diff-stats">
           <span className="additions">+{file.additions}</span>{' '}
           <span className="deletions">-{file.deletions}</span>
         </span>
         {findingCount > 0 && (
-          <span
-            className={`finding-count severity-${(findings?.worst ?? 'NIT').toLowerCase()}`}
-            title="Findings"
+          <Badge
+            tone={SEVERITY_TONES[findings?.worst ?? 'NIT']}
+            className="finding-count"
+            tooltip={`${findingCount} ${findingCount === 1 ? 'finding' : 'findings'} in this file`}
           >
             {findingCount} {findingCount === 1 ? 'finding' : 'findings'}
-          </span>
+          </Badge>
         )}
-        <button
-          type="button"
-          className="file-diff-focus"
-          onClick={() => onFocus(focused ? undefined : file.path)}
-          disabled={file.binary}
-        >
-          {focused ? 'Close editor' : 'Open in editor'}
-        </button>
-        {head && file.change !== 'DELETED' && (
-          // The file at the head on the code screen, which offers "Compare with base" (UI4-5). A plain click goes
-          // through the page, so the trail keeps the PR and Back returns to it (N21-8). A modified one opens a tab
-          <a
-            className="file-diff-code"
-            href={codeHref({ sha: head, path: file.path }, mergeBase)}
-            onClick={(event) => {
-              if (!navigateCode || event.button !== 0) return
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-              event.preventDefault()
-              navigateCode({
-                sha: head,
-                path: file.path,
-                ...(mergeBase ? { base: mergeBase } : {}),
-              })
-            }}
-          >
-            View the file
-          </a>
-        )}
-        <label className="file-diff-viewed">
-          <input
-            type="checkbox"
-            checked={file.viewed}
-            onChange={(event) => onViewed(file.path, event.target.checked)}
-          />{' '}
-          Viewed
-        </label>
+        <span className="file-diff-actions">
+          <IconButton
+            size="sm"
+            className="file-diff-focus"
+            icon={focused ? 'x' : 'code'}
+            label={focused ? 'Close editor' : 'Open in editor'}
+            onClick={() => onFocus(focused ? undefined : file.path)}
+            disabled={file.binary}
+          />
+          {head && file.change !== 'DELETED' && (
+            // The file at the head on the code screen, which offers "Compare with base" (UI4-5). A plain click goes
+            // through the page, so the trail keeps the PR and Back returns to it (N21-8). A modified one opens a tab
+            <Tooltip content="View the file">
+              <a
+                className={buttonClass('invisible', 'sm', 'sk-icon-button file-diff-code')}
+                aria-label="View the file"
+                href={codeHref({ sha: head, path: file.path }, mergeBase)}
+                onClick={(event) => {
+                  if (!navigateCode || event.button !== 0) return
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                  event.preventDefault()
+                  navigateCode({
+                    sha: head,
+                    path: file.path,
+                    ...(mergeBase ? { base: mergeBase } : {}),
+                  })
+                }}
+              >
+                <Icon name="file" size={12} />
+              </a>
+            </Tooltip>
+          )}
+          <label className="file-diff-viewed">
+            <input
+              type="checkbox"
+              checked={file.viewed}
+              onChange={(event) => onViewed(file.path, event.target.checked)}
+            />{' '}
+            Viewed
+          </label>
+        </span>
       </header>
       <div
         ref={bodyRef}
@@ -204,6 +237,8 @@ function FileBody({
   mode: DiffMode
   focused: boolean
 }) {
+  const { flash } = useDiffActions()
+  const flashHere = flash?.path === file.path ? flash : undefined
   if (file.binary) return <p className="diff-note">Binary file not shown</p>
   if (diff.isError) return <p className="diff-error">Could not load the diff</p>
   if (!diff.data) return <p className="diff-note">Loading diff...</p>
@@ -224,6 +259,7 @@ function FileBody({
             diff={diff.data}
             zones={zones}
             mode={mode}
+            flash={flashHere}
           />
         </Suspense>
       ) : diff.data.tooLarge ? (
@@ -232,14 +268,14 @@ function FileBody({
           <p className="diff-note">
             The app does not send diffs this large. The editor reads the whole file.
           </p>
-          <button type="button" onClick={onFocus}>
+          <Button size="sm" onClick={onFocus}>
             Show in the editor
-          </button>
+          </Button>
         </div>
       ) : diff.data.hunks.length === 0 ? (
         <p className="diff-note">No changed lines</p>
       ) : (
-        <LightDiff hunks={diff.data.hunks} zones={zones} mode={mode} />
+        <LightDiff hunks={diff.data.hunks} zones={zones} mode={mode} flash={flashHere} />
       )}
     </>
   )

@@ -3,7 +3,6 @@ import { http, HttpResponse } from 'msw'
 import { sessionHandlers } from '../../../mocks/session'
 import { setupServer } from 'msw/node'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DIFF_MOCK_BASE,
@@ -23,7 +22,8 @@ import {
 import { diffKeys } from '../api'
 import { FakeIntersectionObserver, renderWithQueries } from '../testing'
 import type { FocusedDiffProps } from './FocusedDiff'
-import { DiffWorkspace } from './DiffWorkspace'
+import { DiffWorkspace, type DiffWorkspaceProps } from './DiffWorkspace'
+import { buildTree, filesInTreeOrder } from '../model/tree'
 
 // Every string handed to the sanitiser, to check that untrusted Markdown goes nowhere else
 const sanitised = vi.hoisted(() => [] as string[])
@@ -81,27 +81,27 @@ const pathOf = (index: number) => diffMockFile(index).changed.path
 // A later head of the mock PR: the mocks answer the same files for any head
 const NEW_HEAD = 'c0ffee0000000000000000000000000000018341'
 
-function setup(sidebar?: ReactNode) {
+function setup(props: Partial<DiffWorkspaceProps> = {}) {
   const onOpenFinding = vi.fn()
   const result = renderWithQueries(
     <DiffWorkspace
       pr={DIFF_MOCK_PR}
       head={DIFF_MOCK_HEAD}
       onOpenFinding={onOpenFinding}
-      sidebar={sidebar}
+      {...props}
     />,
   )
   client = result.client
   return { onOpenFinding, ...result }
 }
 
-function card(index: number): HTMLElement {
-  return screen.getByRole('region', { name: pathOf(index) })
+/** Waits for the stacked files. */
+async function cards() {
+  return screen.findAllByRole('region')
 }
 
-function treeItem(index: number): HTMLElement {
-  const tree = screen.getByRole('navigation', { name: 'Changed files' })
-  return within(tree).getByTitle(pathOf(index))
+function card(index: number): HTMLElement {
+  return screen.getByRole('region', { name: pathOf(index) })
 }
 
 function diffRequests(): string[] {
@@ -136,44 +136,35 @@ async function waitForDiff(index: number) {
   await waitFor(() => expect(card(index).querySelector('table.light-diff')).not.toBeNull())
 }
 
-describe('file tree', () => {
-  it('lists all 40 files with change kind, finding count and viewed state', async () => {
+describe('the stack', () => {
+  it('stacks every file in the tree order, with change kind, findings and viewed totals', async () => {
     setup()
-    const tree = await screen.findByRole('navigation', { name: 'Changed files' })
-    expect(within(tree).getAllByRole('button')).toHaveLength(DIFF_MOCK_FILE_COUNT)
-
-    // File 0 has a blocker and a suggestion
-    const first = treeItem(0)
-    expect(within(first).getByLabelText('modified')).toHaveTextContent('M')
-    expect(within(first).getByLabelText('2 findings')).toHaveClass('severity-blocker')
-    expect(within(first).queryByLabelText('viewed')).toBeNull()
-
-    expect(within(treeItem(7)).getByLabelText('added')).toHaveTextContent('A')
-    expect(within(treeItem(13)).getByLabelText('deleted')).toHaveTextContent('D')
-    expect(within(treeItem(21)).getByLabelText('renamed')).toHaveTextContent('R')
-    expect(within(treeItem(4)).getByLabelText('viewed')).toBeInTheDocument()
-    expect(within(treeItem(39)).getByLabelText('1 finding')).toHaveClass('severity-nit')
-    expect(screen.getByText('4 of 40 files viewed')).toBeInTheDocument()
-  })
-
-  it('stacks the files in tree order', async () => {
-    setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
-    const treeOrder = [
-      ...screen.getByRole('navigation', { name: 'Changed files' }).querySelectorAll('[data-path]'),
-    ].map((el) => el.getAttribute('data-path'))
+    await cards()
     const stackOrder = [...document.querySelectorAll('section.file-diff')].map((el) =>
       el.getAttribute('data-path'),
     )
-    expect(stackOrder).toEqual(treeOrder)
+    const files = Array.from({ length: DIFF_MOCK_FILE_COUNT }, (_, i) => diffMockFile(i).changed)
+    expect(stackOrder).toEqual(filesInTreeOrder(buildTree(files)).map((f) => f.path))
     expect(new Set(stackOrder).size).toBe(DIFF_MOCK_FILE_COUNT)
+
+    // File 0 has a blocker and a suggestion
+    const header = card(0).querySelector('header')!
+    expect(within(header).getByText('modified')).toBeInTheDocument()
+    expect(within(header).getByText('2 findings').closest('.sk-badge')).toHaveClass(
+      'sk-tone-danger',
+    )
+    expect(within(card(7)).getByText('added')).toBeInTheDocument()
+    expect(within(card(13)).getByText('deleted')).toBeInTheDocument()
+    expect(within(card(21)).getByText('renamed')).toBeInTheDocument()
+    expect(screen.getByText('4 of 40 files viewed')).toBeInTheDocument()
   })
 
   it('falls back to the file list count before the findings load', async () => {
     server.use(http.get('/api/prs/:n/findings', () => new HttpResponse(null, { status: 500 })))
     setup()
     await screen.findByText(/Could not load the findings/)
-    expect(within(treeItem(0)).getByLabelText('2 findings')).toHaveClass('severity-nit')
+    const count = within(card(0)).getByText('2 findings')
+    expect(count.closest('.sk-badge')).toHaveClass('sk-tone-neutral')
   })
 
   it('shows an error when the files cannot be loaded', async () => {
@@ -218,7 +209,7 @@ describe('code links', () => {
         onOpenFinding={vi.fn()}
       />,
     ).client
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     const path = pathOf(0)
     const link = within(card(0)).getByRole('link', { name: 'View the file' })
     expect(link.getAttribute('href')).toBe(
@@ -239,7 +230,7 @@ describe('code links', () => {
         code={{ navigateCode }}
       />,
     ).client
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     const link = within(card(0)).getByRole('link', { name: 'View the file' })
     // A plain click is the page's own navigation, not a page load
     expect(fireEvent.click(link)).toBe(false)
@@ -259,7 +250,7 @@ describe('lazy mounting', () => {
   it('fetches and renders a file only once it comes near the viewport', async () => {
     FakeIntersectionObserver.revealOnObserve = false
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     expect(diffRequests()).toEqual([])
     expect(document.querySelector('table.light-diff')).toBeNull()
 
@@ -272,7 +263,7 @@ describe('lazy mounting', () => {
   it('reserves space for a file that is not mounted yet', async () => {
     FakeIntersectionObserver.revealOnObserve = false
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     const body = card(0).querySelector<HTMLElement>('.file-diff-body')!
     expect(body.style.minHeight).not.toBe('')
   })
@@ -311,7 +302,7 @@ describe('lazy mounting', () => {
       }),
     )
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     expect(await within(card(1)).findByText('Large diff not rendered')).toBeInTheDocument()
     expect(card(1).querySelector('table.light-diff')).toBeNull()
     expect(within(card(1)).queryByText('No changed lines')).toBeNull()
@@ -337,7 +328,11 @@ describe('zones', () => {
     expect(zone).not.toBeNull()
     const finding = within(zone!).getByRole('button', { name: blocker.title })
     expect(finding.closest('.diff-zone')).toHaveClass('diff-zone-blocker')
-    expect(within(zone!).getByText('BLOCKER')).toBeInTheDocument()
+    expect(within(zone!).getByText('Blocker')).toBeInTheDocument()
+    // The agent wrote it: the Skeptic mark (UX §1.5)
+    expect(
+      within(zone!).getAllByRole('img', { name: 'Written by the agent' }).length,
+    ).toBeGreaterThan(0)
     expect(within(zone!).getByText(blocker.fileId!)).toBeInTheDocument()
   })
 
@@ -345,7 +340,7 @@ describe('zones', () => {
     const { onOpenFinding } = setup()
     await waitForDiff(0)
     fireEvent.click(within(card(0)).getByRole('button', { name: diffMockFindings[0].title }))
-    expect(onOpenFinding).toHaveBeenCalledWith(diffMockFindings[0].key)
+    expect(onOpenFinding).toHaveBeenCalledWith(diffMockFindings[0].key, 'diff')
   })
 
   it('shows a hint under its line after the findings there', async () => {
@@ -464,8 +459,9 @@ describe('viewed state', () => {
 
     fireEvent.click(checkbox)
 
-    await waitFor(() => expect(within(treeItem(0)).queryByLabelText('viewed')).not.toBeNull())
-    expect(within(card(0)).getByRole('checkbox', { name: 'Viewed' })).toBeChecked()
+    await waitFor(() =>
+      expect(within(card(0)).getByRole('checkbox', { name: 'Viewed' })).toBeChecked(),
+    )
     expect(card(0).querySelector('.file-diff-body')).toHaveAttribute('hidden')
     expect(screen.getByText('5 of 40 files viewed')).toBeInTheDocument()
 
@@ -496,7 +492,7 @@ describe('viewed state', () => {
 
   it('clears a viewed mark and opens the file again', async () => {
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     const checkbox = within(card(4)).getByRole('checkbox', { name: 'Viewed' })
     expect(checkbox).toBeChecked()
     expect(card(4).querySelector('.file-diff-body')).toHaveAttribute('hidden')
@@ -507,7 +503,6 @@ describe('viewed state', () => {
       expect(within(card(4)).getByRole('checkbox', { name: 'Viewed' })).not.toBeChecked(),
     )
     await waitForDiff(4)
-    expect(within(treeItem(4)).queryByLabelText('viewed')).toBeNull()
   })
 
   it('reverts the mark when saving fails', async () => {
@@ -556,19 +551,18 @@ describe('viewed state', () => {
 })
 
 describe('focused file', () => {
-  it('opens the file picked in the tree in the editor, one file at a time', async () => {
+  it('opens one file at a time in the editor', async () => {
     setup()
     await waitForDiff(0)
-    fireEvent.click(treeItem(12))
+    fireEvent.click(within(card(12)).getByRole('button', { name: 'Open in editor' }))
 
     const editor = await within(card(12)).findByTestId('focused-diff')
     expect(editor).toHaveAttribute('data-path', pathOf(12))
     expect(editor).toHaveTextContent('1 zone lines')
     expect(card(12)).toHaveClass('focused')
-    expect(treeItem(12)).toHaveAttribute('aria-current', 'true')
     expect(card(12).querySelector('table.light-diff')).toBeNull()
 
-    fireEvent.click(treeItem(0))
+    fireEvent.click(within(card(0)).getByRole('button', { name: 'Open in editor' }))
     await within(card(0)).findByTestId('focused-diff')
     expect(screen.getAllByTestId('focused-diff')).toHaveLength(1)
     expect(card(12).querySelector('table.light-diff')).not.toBeNull()
@@ -595,8 +589,8 @@ describe('focused file', () => {
 
   it('opens a viewed file when it is focused', async () => {
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
-    fireEvent.click(treeItem(4))
+    await cards()
+    fireEvent.click(within(card(4)).getByRole('button', { name: 'Open in editor' }))
     expect(await within(card(4)).findByTestId('focused-diff')).toBeInTheDocument()
   })
 
@@ -621,14 +615,111 @@ describe('focused file', () => {
 
   it('does not open the editor for a binary file', async () => {
     setup()
-    await screen.findByRole('navigation', { name: 'Changed files' })
+    await cards()
     expect(within(card(29)).getByRole('button', { name: 'Open in editor' })).toBeDisabled()
   })
 })
 
-describe('sidebar', () => {
-  it('renders extra sidebar content under the tree', async () => {
-    setup(<p>Extra panel</p>)
-    expect(await screen.findByText('Extra panel')).toBeInTheDocument()
+describe('pane sync (P9)', () => {
+  it('reports the topmost file shown as the active one when the diff scrolls', async () => {
+    const onActiveChange = vi.fn()
+    setup({ onActiveChange })
+    await cards()
+    // Every card reports itself on observe: the first one stacked is at the top
+    await waitFor(() => expect(onActiveChange).toHaveBeenLastCalledWith(stackedPath(0)))
+    onActiveChange.mockClear()
+
+    // Scrolled: only a later file is in the band at the top
+    FakeIntersectionObserver.hide()
+    FakeIntersectionObserver.reveal((el) => el.getAttribute('data-path') === pathOf(12))
+    await waitFor(() => expect(onActiveChange).toHaveBeenLastCalledWith(pathOf(12)))
+  })
+
+  it('jumps to a file: scrolls its card to the top, opens it and focuses its header', async () => {
+    const scrolled: string[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this.dataset.path ?? this.className)
+    })
+    const { rerender } = setup()
+    await cards()
+    // File 4 is viewed, so collapsed
+    expect(card(4).querySelector('.file-diff-body')).toHaveAttribute('hidden')
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          reveal={{ path: pathOf(4), nonce: 1 }}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(scrolled).toContain(pathOf(4)))
+    expect(card(4).querySelector('.file-diff-body')).not.toHaveAttribute('hidden')
+    expect(document.activeElement).toBe(card(4).querySelector('.file-diff-header'))
+    vi.restoreAllMocks()
+  })
+
+  it('jumps to a finding: lands on its zone, opens its details and flashes its lines', async () => {
+    const scrolled: Element[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this)
+    })
+    const blocker = diffMockFindings[0]
+    const anchor = blocker.anchors[0]
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: anchor.path,
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
+            nonce: 2,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    const zone = card(0).querySelector<HTMLElement>(`[data-zone="finding:${blocker.key}:0"]`)!
+    await waitFor(() => expect(scrolled).toContain(zone))
+    expect(zone.querySelector('details')).toHaveAttribute('open')
+    await waitFor(() =>
+      expect(rowWithText(card(0), addedLine(0, anchor.lines.end)).row).toHaveClass('flash'),
+    )
+    vi.restoreAllMocks()
+  })
+
+  it('says when a jump cannot land, for a file not in the diff', async () => {
+    const onRevealMissed = vi.fn()
+    setup({ onRevealMissed, reveal: { path: 'not/in/this/Diff.java', nonce: 3 } })
+    await cards()
+    await waitFor(() =>
+      expect(onRevealMissed).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'not/in/this/Diff.java' }),
+      ),
+    )
+  })
+
+  it('selects a finding in the right pane when its zone takes focus', async () => {
+    const { onOpenFinding } = setup()
+    await waitForDiff(0)
+    const title = within(card(0)).getByRole('button', { name: diffMockFindings[0].title })
+    fireEvent.focus(title)
+    expect(onOpenFinding).toHaveBeenCalledWith(diffMockFindings[0].key, 'diff')
   })
 })
+
+/** The path of the file stacked at a position. */
+function stackedPath(position: number): string {
+  const files = Array.from({ length: DIFF_MOCK_FILE_COUNT }, (_, i) => diffMockFile(i).changed)
+  return filesInTreeOrder(buildTree(files))[position].path
+}

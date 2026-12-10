@@ -1,0 +1,158 @@
+/* Human edits (DESIGN §7.8): the pending-edits bar, the finding's actions and the forms. Tokens only. */
+
+.pending-edits-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+.pending-count {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  white-space: nowrap;
+}
+
+.pending-edits-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  font-size: var(--sk-text-meta);
+  white-space: normal;
+}
+
+.pending-edits-notes:empty {
+  display: none;
+}
+
+.pending-edits-notes [role='status'],
+.pending-edits-notes [role='alert'] {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.read-only-notice,
+.export-refusal,
+.edits-blocked {
+  border-left: 3px solid var(--sk-attention);
+}
+
+.export-job-failed,
+.edits-error {
+  border-left: 3px solid var(--sk-danger);
+}
+
+.export-job-succeeded {
+  border-left: 3px solid var(--sk-success);
+}
+
+.edits-error {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  color: var(--sk-danger);
+}
+
+.lapsed-edits > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+}
+
+.lapsed-edits ul,
+.pending-edits ul {
+  margin: var(--sk-space-1) 0 0;
+  padding-left: var(--sk-space-4);
+}
+
+.lapsed-reason,
+.lapsed-when {
+  color: var(--sk-fg-muted);
+}
+
+/* The selected finding's actions */
+.finding-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin-top: var(--sk-space-3);
+  padding-top: var(--sk-space-2);
+  border-top: var(--sk-border-width) solid var(--sk-border-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.finding-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+.finding-actions-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+}
+
+.finding-actions-row select {
+  height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-1);
+}
+
+.pending-edits {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-left: 3px solid var(--sk-accent);
+  border-radius: var(--sk-radius);
+  background: var(--sk-accent-subtle);
+}
+
+/* Forms: void, edit, accept, add */
+.void-form,
+.fields-form,
+.add-finding-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.void-form label,
+.add-finding-form > label,
+.skill-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.add-finding-form > label:has(input[type='checkbox']) {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.skill-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.void-form textarea {
+  min-height: 64px;
+}
+
+.add-finding-where {
+  font-size: var(--sk-text-meta);
+  overflow-wrap: anywhere;
+}
+
+.fields-missing {
+  margin: 0;
+  padding-left: var(--sk-space-4);
+  color: var(--sk-attention);
+  font-size: var(--sk-text-meta);
+}

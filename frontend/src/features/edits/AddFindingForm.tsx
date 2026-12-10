@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react'
+import { Button } from '../../ui'
 import { SEVERITIES, type Finding, type NewFinding, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import { EMPTY_FIELDS, payload, problems, whereOf, type SkillFields } from './fields'
 import { useAddFinding } from './hooks'
 import { SkillFieldInputs } from './SkillFieldInputs'
+import './edits.css'
 
 /** Where the new finding goes: a selection in the diff. */
 export type Selection = NewFinding['anchor']
@@ -70,13 +72,18 @@ export function AddFindingForm({ pr, selection, onAdded, onCancel }: AddFindingF
         />
       </label>
       <SkillFieldInputs value={fields} onChange={setFields} failureOptional={severity === 'NIT'} />
-      <button type="submit" disabled={missing.length > 0 || badRange || add.isPending}>
+      <Button
+        type="submit"
+        size="sm"
+        variant="primary"
+        disabled={missing.length > 0 || badRange || add.isPending}
+      >
         Add finding
-      </button>
+      </Button>
       {onCancel && (
-        <button type="button" onClick={onCancel}>
+        <Button size="sm" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       )}
       <ErrorMessage error={add.error} />
     </form>

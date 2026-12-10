@@ -491,8 +491,8 @@ describe('SymbolPanel', () => {
           symbol: new URL(request.url).searchParams.get('symbol'),
           paths: [],
           truncated: false,
-          // As the app sends them: with no path, the reasons end with the coverage notes (N21-3)
-          emptyReasons: [...EMPTY_REASONS, ...notes],
+          // As the app sends them since FIX-23: the coverage notes once, not repeated in the reasons
+          emptyReasons: EMPTY_REASONS,
           entryPointKinds: ['MAIN'],
           testsFrom: 'TEST_ANNOTATIONS',
           coverageNotes: notes,
@@ -505,7 +505,7 @@ describe('SymbolPanel', () => {
       return section('Entry points')
     })
     expect(within(paths).getByText('Entry point kinds the index recorded: Main')).toBeTruthy()
-    // Each note once, though the app sends it in both lists
+    // Each note once
     for (const note of notes) expect(within(paths).getAllByText(note)).toHaveLength(1)
     expect(within(paths).getByText(EMPTY_REASONS[0])).toBeTruthy()
     const tests = section('Tests')

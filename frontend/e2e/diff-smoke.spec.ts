@@ -36,9 +36,9 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   expect(response?.headers()['content-security-policy']).toContain("script-src 'self'")
   await expect(page.locator('.pr-header h1')).toContainText(`PR #${PR}`)
 
-  // Loads: the tree lists every file and the first file's light diff renders
-  const tree = page.getByRole('navigation', { name: 'Changed files' })
-  await expect(tree.getByRole('button')).toHaveCount(FILES)
+  // Loads: the tree places every changed file in the repository and the first file's light diff renders
+  const tree = page.getByRole('tree', { name: 'Files' })
+  await expect(tree.locator('.tree-changed')).toHaveCount(FILES)
   await expect(page.locator('section.file-diff')).toHaveCount(FILES)
   // The very first file is marked viewed, so it starts collapsed
   const first = page.locator('section.file-diff').first()
@@ -53,17 +53,23 @@ test('the workspace diff loads, scrolls, focuses a file and shows finding zones'
   await last.scrollIntoViewIfNeeded()
   await expect(last.locator('table.light-diff')).toBeVisible()
 
-  // A finding zone sits in the light diff, and opens the finding panel
+  // A finding zone sits in the light diff, and selects the finding in the right pane
   const blockerFile = page.locator(`section.file-diff[data-path="${BLOCKER_PATH}"]`)
-  await blockerFile.scrollIntoViewIfNeeded()
   const blocker = blockerFile.locator('.light-diff-zone .diff-zone-blocker')
-  await expect(blocker).toContainText('Missing org scope on experiment lookup')
-  await blocker.getByRole('button', { name: 'Missing org scope on experiment lookup' }).click()
-  await expect(page.locator('.finding-panel h2')).toHaveText(
+  // A jump across the stack mounts the files around the landing place, which settle their heights a moment later
+  await expect(async () => {
+    await blockerFile.scrollIntoViewIfNeeded()
+    await expect(blocker).toContainText('Missing org scope on experiment lookup')
+    await blocker
+      .getByRole('button', { name: 'Missing org scope on experiment lookup' })
+      .click({ timeout: 2000 })
+  }).toPass({ timeout: 15_000 })
+  await expect(page.locator('.finding-row.selected')).toContainText(
     'Missing org scope on experiment lookup',
   )
+  await expect(page.locator('.finding-panel')).toBeVisible()
 
-  // Focus: picking a file in the tree opens it in Monaco with the finding as a view zone
+  // Focus: picking a file in the tree jumps to it and opens it in Monaco, with the finding as a view zone
   await tree.getByTitle(FOCUS_PATH).click()
   const focused = page.locator(`section.file-diff[data-path="${FOCUS_PATH}"]`)
   await expect(focused).toHaveClass(/focused/)

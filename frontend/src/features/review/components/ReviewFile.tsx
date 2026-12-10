@@ -7,21 +7,40 @@ interface ReviewFileProps {
     reviewedAt?: string
     verdict?: string
   }
+  /** The file's path on disk, from the app. */
+  path?: string
 }
 
-export function ReviewFile({ raw, metadata }: ReviewFileProps) {
+/** The review file as the agent wrote it, through the sanitiser. Its metadata is untrusted text. */
+export function ReviewFile({ raw, metadata, path }: ReviewFileProps) {
   return (
     <div className="review-file">
-      <div className="review-header">
-        <h2>Review</h2>
-        {metadata && (
-          <div className="review-metadata">
-            {metadata.pr && <span>PR #{metadata.pr}</span>}
-            {metadata.reviewedAt && <span>Reviewed at {metadata.reviewedAt}</span>}
-            {metadata.verdict && <span className="verdict">{metadata.verdict}</span>}
-          </div>
-        )}
-      </div>
+      {(metadata || path) && (
+        <dl className="review-metadata">
+          {path && (
+            <>
+              <dt>File</dt>
+              <dd>
+                <code>{path}</code>
+              </dd>
+            </>
+          )}
+          {metadata?.reviewedAt && (
+            <>
+              <dt>Reviewed at</dt>
+              <dd>
+                <code>{metadata.reviewedAt}</code>
+              </dd>
+            </>
+          )}
+          {metadata?.verdict && (
+            <>
+              <dt>Verdict</dt>
+              <dd className="verdict">{metadata.verdict}</dd>
+            </>
+          )}
+        </dl>
+      )}
       <div className="review-content">
         <SafeMarkdown>{raw}</SafeMarkdown>
       </div>

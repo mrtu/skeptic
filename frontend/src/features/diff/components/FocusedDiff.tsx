@@ -5,10 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSourceTexts } from '../api'
 import { editorZones, languageOf, type EditorZone } from '../model/placements'
+import { baseToHeadLine } from '../model/text'
 import type { PlacedZones } from '../model/zones'
 import type { DiffMode, FileDiff } from '../types'
 import { ZoneList } from './ZoneList'
-import { useDiffActions } from './DiffActions'
+import { FLASH_MS, useDiffActions, type FlashTarget } from './DiffActions'
 import { codeHref } from '../../code/location'
 
 // The code feature's navigation module, loaded with this lazy chunk: Monaco never joins the entry bundle
@@ -21,6 +22,8 @@ export interface FocusedDiffProps {
   diff: FileDiff
   zones: PlacedZones
   mode: DiffMode
+  /** Lines to reveal and flash after a jump to a finding or hint (P9). */
+  flash?: FlashTarget
 }
 
 interface Host {
@@ -33,7 +36,15 @@ interface Host {
  * whose DOM nodes React fills through portals, so they use the same components, and the same
  * sanitiser, as the light diff.
  */
-export default function FocusedDiff({ pr, head, mergeBase, diff, zones, mode }: FocusedDiffProps) {
+export default function FocusedDiff({
+  pr,
+  head,
+  mergeBase,
+  diff,
+  zones,
+  mode,
+  flash,
+}: FocusedDiffProps) {
   const source = useSourceTexts(pr, head, diff, mergeBase)
   const [editor, setEditor] = useState<MonacoDiffEditor>()
   const [hosts, setHosts] = useState<Host[]>([])
@@ -134,6 +145,33 @@ export default function FocusedDiff({ pr, head, mergeBase, diff, zones, mode }: 
     }
   }, [editor, placements])
 
+  // A jump here reveals the lines in the side they are on and flashes them
+  useEffect(() => {
+    if (!editor || !flash) return
+    const side =
+      flash.side === 'BASE' && mode === 'split'
+        ? editor.getOriginalEditor()
+        : editor.getModifiedEditor()
+    const start =
+      flash.side === 'BASE' && mode !== 'split'
+        ? baseToHeadLine(diff.hunks, flash.start)
+        : flash.start
+    const end =
+      flash.side === 'BASE' && mode !== 'split' ? baseToHeadLine(diff.hunks, flash.end) : flash.end
+    side.revealLineInCenter(start)
+    const decorations = side.createDecorationsCollection([
+      {
+        range: { startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: 1 },
+        options: { isWholeLine: true, className: 'diff-flash-line' },
+      },
+    ])
+    const timer = setTimeout(() => decorations.clear(), FLASH_MS)
+    return () => {
+      clearTimeout(timer)
+      decorations.clear()
+    }
+  }, [editor, flash, mode, diff.hunks])
+
   if (source.isPending) return <div className="focused-diff-loading">Opening the editor...</div>
   if (source.isError) return <div className="diff-error">Could not open the editor</div>
 
@@ -145,7 +183,7 @@ export default function FocusedDiff({ pr, head, mergeBase, diff, zones, mode }: 
         </p>
       )}
       <DiffEditor
-        height="70vh"
+        height="60vh"
         language={languageOf(diff.path)}
         original={source.data.original}
         modified={source.data.modified}

@@ -29,7 +29,6 @@ import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -243,13 +242,10 @@ public class CodeIntelController {
             }
             PathResult found = in.searchPaths(commit, id, searched);
             requireKnown(commit, id, !found.paths().isEmpty() || known(f, commit, id));
+            // The coverage notes go in coverageNotes only: the reasons for an empty answer do not repeat them (FIX-23)
             List<String> coverage = EmptyReasons.coverage(found);
-            Optional<List<String>> reasons = Optional.empty();
-            if (found.paths().isEmpty()) {
-                List<String> all = new ArrayList<>(EmptyReasons.of(status));
-                all.addAll(coverage);
-                reasons = Optional.of(List.copyOf(all));
-            }
+            Optional<List<String>> reasons =
+                    found.paths().isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty();
             return new EntryPathsJson(
                     index,
                     id.value(),

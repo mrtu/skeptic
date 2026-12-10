@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Button } from '../../../ui'
 import {
   ProblemError,
   usePrFiles,
@@ -10,9 +11,15 @@ import {
 import { buildTree, filesInTreeOrder } from '../model/tree'
 import { findingSummaryByPath, targetsForPath, type ZoneTarget } from '../model/zones'
 import type { DiffMode } from '../types'
-import { DiffActionsContext, type DiffActions } from './DiffActions'
+import {
+  DiffActionsContext,
+  FLASH_MS,
+  type DiffActions,
+  type FlashTarget,
+  type RevealRequest,
+  type SelectionSource,
+} from './DiffActions'
 import { FileDiffCard } from './FileDiffCard'
-import { FileTree } from './FileTree'
 import '../diff.css'
 
 export interface DiffWorkspaceProps {
@@ -21,18 +28,41 @@ export interface DiffWorkspaceProps {
   head?: string
   mergeBase?: string
   selectedFindingKey?: string
-  onOpenFinding: (key: string) => void
-  /** Shown in the sidebar under the file tree. */
-  sidebar?: ReactNode
+  onOpenFinding: (key: string, from?: SelectionSource) => void
   /** Code navigation from the focused file (UI-4): the code screen, the symbol panel and the add-finding form. */
   code?: Pick<DiffActions, 'navigateCode' | 'showSymbol' | 'followCursor' | 'addFinding'>
+  /** Scrolling selects the topmost file shown (P9): called when it changes. */
+  onActiveChange?: (path: string) => void
+  /** Where to go: a file, and a zone in it. A new nonce goes again. */
+  reveal?: RevealRequest
+  /** Tells the page a zone could not be shown, for a finding whose anchor this diff does not show. */
+  onRevealMissed?: (request: RevealRequest) => void
+  /** Controls at the start of the toolbar, such as the pane toggles. */
+  toolbarStart?: ReactNode
 }
 
 const NO_TARGETS: readonly ZoneTarget[] = []
+/** How long a jump waits for a file to mount and its zone to appear. */
+const ZONE_WAIT_MS = 4000
+
+/** The diff's file card for a path. Paths are untrusted, so they are compared, never put in a selector. */
+export function cardOf(root: ParentNode | null, path: string): HTMLElement | undefined {
+  if (!root) return undefined
+  return [...root.querySelectorAll<HTMLElement>('section.file-diff')].find(
+    (card) => card.dataset.path === path,
+  )
+}
+
+function zoneIn(card: HTMLElement, zone: string): HTMLElement | undefined {
+  return [...card.querySelectorAll<HTMLElement>('[data-zone]')].find(
+    (el) => el.dataset.zone === zone,
+  )
+}
 
 /**
- * The PR workspace diff (DESIGN §11.2): a file tree beside every changed file stacked like GitHub,
- * with findings, hints and review threads under their lines.
+ * The PR's stacked diff (DESIGN §11.2, the centre pane of UX §1.1): every changed file stacked like GitHub, in the
+ * tree's order, with findings, hints and review threads under their lines. It is its own scroll container: the file
+ * at its top is reported as the active one, and a reveal request scrolls to a file or a zone and flashes the lines.
  */
 export function DiffWorkspace({
   pr,
@@ -40,8 +70,11 @@ export function DiffWorkspace({
   mergeBase,
   selectedFindingKey,
   onOpenFinding,
-  sidebar,
   code,
+  onActiveChange,
+  reveal,
+  onRevealMissed,
+  toolbarStart,
 }: DiffWorkspaceProps) {
   const files = usePrFiles(pr, head)
   const findings = usePrFindings(pr)
@@ -50,9 +83,11 @@ export function DiffWorkspace({
   const setViewed = useSetViewed(pr, head)
   const [mode, setMode] = useState<DiffMode>('unified')
   const [focusedPath, setFocusedPath] = useState<string>()
+  const [flash, setFlash] = useState<FlashTarget>()
+  const [opened, setOpened] = useState<{ path: string; nonce: number }>()
+  const root = useRef<HTMLDivElement>(null)
 
-  const tree = useMemo(() => buildTree(files.data ?? []), [files.data])
-  const ordered = useMemo(() => filesInTreeOrder(tree), [tree])
+  const ordered = useMemo(() => filesInTreeOrder(buildTree(files.data ?? [])), [files.data])
   const summaries = useMemo(() => findingSummaryByPath(findings.data ?? []), [findings.data])
   const targets = useMemo(() => {
     const byPath = new Map<string, readonly ZoneTarget[]>()
@@ -66,8 +101,8 @@ export function DiffWorkspace({
   }, [ordered, findings.data, hints.data, threads.data])
 
   const actions = useMemo<DiffActions>(
-    () => ({ selectedFindingKey, openFinding: onOpenFinding, ...code }),
-    [selectedFindingKey, onOpenFinding, code],
+    () => ({ selectedFindingKey, openFinding: onOpenFinding, flash, ...code }),
+    [selectedFindingKey, onOpenFinding, flash, code],
   )
 
   const markViewed = setViewed.mutate
@@ -76,13 +111,83 @@ export function DiffWorkspace({
     [markViewed],
   )
 
-  const selectFile = (path: string) => {
-    setFocusedPath(path)
-    const card = [...document.querySelectorAll<HTMLElement>('.file-diff')].find(
-      (element) => element.dataset.path === path,
+  // Scrolling selects the topmost file shown (P9): an observer on the cards, in a band under the toolbar
+  const activeChange = useRef(onActiveChange)
+  useEffect(() => {
+    activeChange.current = onActiveChange
+  })
+  const orderKey = ordered.map((f) => f.path).join('\n')
+  useEffect(() => {
+    const container = root.current
+    if (!container || typeof IntersectionObserver === 'undefined') return
+    const paths = orderKey === '' ? [] : orderKey.split('\n')
+    const shown = new Set<string>()
+    let last: string | undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const path = (entry.target as HTMLElement).dataset.path
+          if (path === undefined) continue
+          if (entry.isIntersecting) shown.add(path)
+          else shown.delete(path)
+        }
+        const top = paths.find((path) => shown.has(path))
+        if (top !== undefined && top !== last) {
+          last = top
+          activeChange.current?.(top)
+        }
+      },
+      { root: container, rootMargin: '-48px 0px -70% 0px' },
     )
-    card?.scrollIntoView?.({ block: 'start' })
-  }
+    container.querySelectorAll('section.file-diff').forEach((card) => observer.observe(card))
+    return () => observer.disconnect()
+  }, [orderKey])
+
+  // A reveal: open the file, scroll to it, then to the zone once the file has mounted, and flash its lines
+  const missed = useRef(onRevealMissed)
+  useEffect(() => {
+    missed.current = onRevealMissed
+  })
+  const nonce = reveal?.nonce
+  const loaded = files.data !== undefined
+  useEffect(() => {
+    if (!reveal || !loaded) return
+    const card = cardOf(root.current, reveal.path)
+    if (!card) {
+      missed.current?.(reveal)
+      return
+    }
+    setOpened({ path: reveal.path, nonce: reveal.nonce })
+    if (reveal.focus && card.dataset.binary !== 'true') setFocusedPath(reveal.path)
+    card.scrollIntoView?.({ block: 'start' })
+    if (!reveal.zone) {
+      card.querySelector<HTMLElement>('.file-diff-header')?.focus({ preventScroll: true })
+      return
+    }
+    const zone = reveal.zone
+    const started = Date.now()
+    let flashTimer: ReturnType<typeof setTimeout> | undefined
+    const poll = setInterval(() => {
+      const found = zoneIn(card, zone)
+      if (!found && Date.now() - started < ZONE_WAIT_MS) return
+      clearInterval(poll)
+      if (!found) {
+        missed.current?.(reveal)
+        return
+      }
+      found.scrollIntoView?.({ block: 'center' })
+      if (reveal.lines) {
+        setFlash({ path: reveal.path, ...reveal.lines, nonce: reveal.nonce })
+        flashTimer = setTimeout(() => setFlash(undefined), FLASH_MS)
+      }
+    }, 50)
+    return () => {
+      clearInterval(poll)
+      if (flashTimer) clearTimeout(flashTimer)
+    }
+    // Once per request: a new nonce is a new jump
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nonce, loaded])
 
   if (files.isPending) return <div className="diff-note">Loading files...</div>
   if (files.isError) {
@@ -107,6 +212,8 @@ export function DiffWorkspace({
   }
 
   const viewedCount = ordered.filter((file) => file.viewed).length
+  const additions = ordered.reduce((sum, file) => sum + file.additions, 0)
+  const deletions = ordered.reduce((sum, file) => sum + file.deletions, 0)
   const unavailable = [
     findings.isError && 'findings',
     hints.isError && 'hints',
@@ -115,49 +222,51 @@ export function DiffWorkspace({
 
   return (
     <DiffActionsContext.Provider value={actions}>
-      <div className="diff-workspace">
-        <aside className="diff-sidebar">
-          <FileTree
-            nodes={tree}
-            findings={summaries}
-            focusedPath={focusedPath}
-            onSelect={selectFile}
-          />
-          {sidebar}
-        </aside>
-        <div className="diff-stack">
-          <div className="diff-toolbar">
-            <span className="diff-progress">
-              {viewedCount} of {ordered.length} files viewed
-            </span>
-            <div className="diff-mode" role="group" aria-label="Diff layout">
-              <button
-                type="button"
-                aria-pressed={mode === 'unified'}
-                onClick={() => setMode('unified')}
-              >
-                Unified
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === 'split'}
-                onClick={() => setMode('split')}
-              >
-                Split
-              </button>
-            </div>
+      <div className="diff-workspace" ref={root} data-scroll-root>
+        <div className="diff-toolbar">
+          {toolbarStart}
+          <span className="diff-progress">
+            {viewedCount} of {ordered.length} files viewed
+          </span>
+          <span
+            className="diff-totals"
+            aria-label={`${additions} additions, ${deletions} deletions`}
+          >
+            <span className="additions">+{additions}</span>{' '}
+            <span className="deletions">−{deletions}</span>
+          </span>
+          <span className="diff-toolbar-spacer" />
+          <div className="diff-mode" role="group" aria-label="Diff layout">
+            <Button
+              size="sm"
+              variant="invisible"
+              aria-pressed={mode === 'unified'}
+              onClick={() => setMode('unified')}
+            >
+              Unified
+            </Button>
+            <Button
+              size="sm"
+              variant="invisible"
+              aria-pressed={mode === 'split'}
+              onClick={() => setMode('split')}
+            >
+              Split
+            </Button>
           </div>
-          {unavailable.length > 0 && (
-            <p className="diff-error" role="status">
-              Could not load the {unavailable.join(' and ')}. The diff is shown without them.
-            </p>
-          )}
-          {setViewed.isError && (
-            <p className="diff-error" role="status">
-              Could not save the viewed state
-            </p>
-          )}
-          {ordered.length === 0 && <p className="diff-note">No changed files</p>}
+        </div>
+        {unavailable.length > 0 && (
+          <p className="diff-error" role="status">
+            Could not load the {unavailable.join(' and ')}. The diff is shown without them.
+          </p>
+        )}
+        {setViewed.isError && (
+          <p className="diff-error" role="status">
+            Could not save the viewed state
+          </p>
+        )}
+        {ordered.length === 0 && <p className="diff-note">No changed files</p>}
+        <div className="diff-stack">
           {ordered.map((file) => (
             <FileDiffCard
               key={file.path}
@@ -171,6 +280,7 @@ export function DiffWorkspace({
               focused={focusedPath === file.path}
               onFocus={setFocusedPath}
               onViewed={onViewed}
+              openNonce={opened?.path === file.path ? opened.nonce : undefined}
             />
           ))}
         </div>

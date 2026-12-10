@@ -67,7 +67,7 @@ export default function CodeEditor({
   return (
     <div className="code-editor" data-path={path}>
       <Editor
-        height="75vh"
+        height="100%"
         path={codeUri(sha, path).toString()}
         language={languageOf(path)}
         value={content}

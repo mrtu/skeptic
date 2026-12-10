@@ -1,6 +1,7 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Components } from 'react-markdown'
+import { revealBidi } from './text'
 
 interface SafeMarkdownProps {
   children: string
@@ -55,6 +56,7 @@ export function safeImageSrc(raw: string | undefined): string | undefined {
  * - Links: http, https and mailto only. The shown URL is the parsed href, so it always matches the target.
  * - Images: same-origin or raster data URIs only. Anything else becomes a link, never a request.
  * - rel="noopener noreferrer" on every link.
+ * - Bidi control characters are shown as visible markers, never applied (`revealBidi`).
  */
 export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
   const components: Components = {
@@ -106,7 +108,7 @@ export function SafeMarkdown({ children, html = 'escape' }: SafeMarkdownProps) {
         urlTransform={urlTransform}
         skipHtml={html === 'drop'}
       >
-        {children}
+        {revealBidi(children)}
       </ReactMarkdown>
     </div>
   )
