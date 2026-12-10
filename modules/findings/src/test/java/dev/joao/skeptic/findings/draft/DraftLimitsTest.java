@@ -93,6 +93,28 @@ class DraftLimitsTest {
         assertThat(refused("", over)).anyMatch(e -> e.contains("201 comments"));
     }
 
+    /**
+     * Wave UXb review, the UX-5 smaller item left: a regenerate that could not add the review's new comments to a draft
+     * already holding 200 dropped them without a word. It names each comment it left out.
+     */
+    @Test
+    void aRegenerateSaysWhichNewCommentsTwoHundredLeftOut() {
+        List<DraftInput.Comment> max = IntStream.range(0, ReviewDrafts.COMMENTS_MAX)
+                .mapToObj(i -> comment("c" + i, CALC, Side.HEAD, 1 + i % 30, 1 + i % 30, "text " + i))
+                .toList();
+        assertThat(save("", max)).isInstanceOf(SaveResult.Saved.class);
+        f.promote("NO-ISSUE_pr_101_review.md");
+        f.initialFindings();
+
+        Regeneration result = f.drafts.regenerate(DraftFixture.PR, f.get().version());
+
+        assertThat(result).isInstanceOfSatisfying(Regeneration.Regenerated.class, done -> {
+            assertThat(done.draft().comments()).hasSize(ReviewDrafts.COMMENTS_MAX);
+            assertThat(done.dropped()).contains("101-W1", "101-W2");
+            assertThat(done.changed()).doesNotContain("101-W1");
+        });
+    }
+
     @Test
     void aFileThePrDidNotChangeIsRefused() {
         assertThat(refused("", List.of(on(GUIDE, Side.HEAD, 1, 1))))

@@ -122,13 +122,29 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
             if (readable && untouched(current)) {
                 boolean reviewMoved = !bytes.map(DraftLines::sha256)
                         .equals(current.generatedFrom().map(GeneratedFrom::sha256));
-                if (reviewMoved || !current.head().equals(latest.head())) {
-                    StoredDraft fresh = fresh(pr, heads(latest), bytes, current.version() + 1);
+                // A decision made or withdrawn since changes what the draft gives (wave UXb review, F25-2)
+                List<PendingEdit> edits = pending.apply(pr);
+                boolean editsMoved = !current.generatedEdits().equals(Optional.of(editsDigest(edits)));
+                if (reviewMoved || editsMoved || !current.head().equals(latest.head())) {
+                    StoredDraft fresh = fresh(pr, heads(latest), bytes, edits, current.version() + 1);
                     current = write(fresh, current.version()) ? fresh : read(pr).orElseThrow();
                 }
             }
             return served(current, latest);
         });
+    }
+
+    /**
+     * A digest of the pending edits a draft is generated with: each edit's id, finding and payload, in the order made,
+     * so a text edit replaced by a later one changes it too.
+     */
+    static String editsDigest(List<PendingEdit> edits) {
+        StringBuilder text = new StringBuilder();
+        for (PendingEdit edit : edits) {
+            text.append(edit.id()).append('\n').append(edit.finding()).append('\n');
+            text.append(edit.payload()).append('\0');
+        }
+        return DraftLines.sha256(text.toString());
     }
 
     /**
@@ -252,7 +268,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 bodyOrigin(current, body),
                 placed,
                 generated,
-                current.generatedFrom());
+                current.generatedFrom(),
+                current.generatedEdits());
         if (!write(next, current.version())) {
             return new SaveResult.Conflict(served(read(pr).orElseThrow(), latest));
         }
@@ -306,8 +323,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (bytes.isEmpty() || file.isEmpty()) {
             return new Regeneration.NoReview();
         }
-        StoredDraft.Generated fresh =
-                generator.generate(file.get(), findings.findings(pr), current.heads(), pending.apply(pr));
+        List<PendingEdit> edits = pending.apply(pr);
+        StoredDraft.Generated fresh = generator.generate(file.get(), findings.findings(pr), current.heads(), edits);
         List<String> changed = new ArrayList<>();
         List<String> kept = new ArrayList<>();
 
@@ -367,13 +384,18 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 changed.add(placed.id());
             }
         }
+        List<String> dropped = new ArrayList<>();
         for (StoredDraft.Comment comment : fresh.comments()) {
             // A comment generated before and missing now is one the user deleted: it stays deleted
-            if (!present.contains(comment.id())
-                    && !generatedBefore.contains(comment.id())
-                    && comments.size() < COMMENTS_MAX) {
+            if (present.contains(comment.id()) || generatedBefore.contains(comment.id())) {
+                continue;
+            }
+            if (comments.size() < COMMENTS_MAX) {
                 comments.add(new StoredDraft.Placed(comment, DraftOrigin.AGENT, false));
                 changed.add(comment.id());
+            } else {
+                // GitHub takes no more for one review: said, not dropped without a word (wave UXb review)
+                dropped.add(comment.id());
             }
         }
         StoredDraft next = new StoredDraft(
@@ -385,11 +407,12 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 bodyOrigin,
                 comments,
                 Optional.of(fresh),
-                Optional.of(new GeneratedFrom(DraftLines.sha256(bytes.get()), clock.instant())));
+                Optional.of(new GeneratedFrom(DraftLines.sha256(bytes.get()), clock.instant())),
+                Optional.of(editsDigest(edits)));
         if (!write(next, current.version())) {
             return new Regeneration.Conflict(served(read(pr).orElseThrow(), latest));
         }
-        return new Regeneration.Regenerated(served(next, latest), changed, kept);
+        return new Regeneration.Regenerated(served(next, latest), changed, kept, dropped);
     }
 
     private boolean findingOf(PrNumber pr, FindingKey key) {
@@ -431,12 +454,12 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         if (stored.isPresent()) {
             return stored.get();
         }
-        insertFirst(fresh(pr, heads(latest), reviews.read(pr), 0));
+        insertFirst(fresh(pr, heads(latest), reviews.read(pr), pending.apply(pr), 0));
         return read(pr).orElseThrow();
     }
 
     /** A draft as generated: from the PR's review file when it parses, else empty and the user's. */
-    private StoredDraft fresh(PrNumber pr, Heads heads, Optional<byte[]> bytes, long version) {
+    private StoredDraft fresh(PrNumber pr, Heads heads, Optional<byte[]> bytes, List<PendingEdit> edits, long version) {
         Optional<ReviewFile> file = bytes.flatMap(SqliteReviewDrafts::parse);
         if (bytes.isEmpty() || file.isEmpty()) {
             return new StoredDraft(
@@ -448,10 +471,10 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                     DraftOrigin.HUMAN,
                     List.of(),
                     Optional.empty(),
-                    Optional.empty());
+                    Optional.empty(),
+                    Optional.of(editsDigest(edits)));
         }
-        StoredDraft.Generated generated =
-                generator.generate(file.get(), findings.findings(pr), heads, pending.apply(pr));
+        StoredDraft.Generated generated = generator.generate(file.get(), findings.findings(pr), heads, edits);
         return new StoredDraft(
                 pr,
                 heads,
@@ -463,7 +486,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                         .map(c -> new StoredDraft.Placed(c, DraftOrigin.AGENT, false))
                         .toList(),
                 Optional.of(generated),
-                Optional.of(new GeneratedFrom(DraftLines.sha256(bytes.get()), clock.instant())));
+                Optional.of(new GeneratedFrom(DraftLines.sha256(bytes.get()), clock.instant())),
+                Optional.of(editsDigest(edits)));
     }
 
     /**
@@ -529,8 +553,9 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
     }
 
     /**
-     * Whether the PR's review file is not the one the draft was generated from. A file that can't be read now says
-     * nothing: the read of the draft does not fail for it.
+     * Whether the PR's review file is not the one the draft was generated from, or a pending decision was made or
+     * withdrawn since (wave UXb review, F25-2). A file that can't be read now says nothing: the read of the draft does
+     * not fail for it.
      */
     private boolean reviewChanged(StoredDraft draft) {
         Optional<byte[]> bytes;
@@ -539,8 +564,14 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         } catch (RuntimeException unreadable) {
             return false;
         }
-        return bytes.isPresent()
-                && !bytes.map(DraftLines::sha256).equals(draft.generatedFrom().map(GeneratedFrom::sha256));
+        if (bytes.isEmpty()) {
+            return false;
+        }
+        boolean fileMoved =
+                !bytes.map(DraftLines::sha256).equals(draft.generatedFrom().map(GeneratedFrom::sha256));
+        boolean editsMoved = draft.generatedEdits().isPresent()
+                && !draft.generatedEdits().equals(Optional.of(editsDigest(pending.apply(draft.pr()))));
+        return fileMoved || editsMoved;
     }
 
     private static Anchor anchor(Heads heads, StoredDraft.Comment comment) {
@@ -579,6 +610,7 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                     String generated = rs.getString("generated_json");
                     String sha = rs.getString("generated_sha256");
                     String at = rs.getString("generated_at");
+                    String edits = rs.getString("generated_edits_sha256");
                     return new StoredDraft(
                             pr,
                             new Heads(CommitSha.of(rs.getString("head")), CommitSha.of(rs.getString("merge_base"))),
@@ -590,7 +622,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                             Optional.ofNullable(generated).map(DraftJson::generated),
                             sha == null || at == null
                                     ? Optional.empty()
-                                    : Optional.of(new GeneratedFrom(sha, Instant.parse(at))));
+                                    : Optional.of(new GeneratedFrom(sha, Instant.parse(at))),
+                            Optional.ofNullable(edits));
                 })
                 .optional();
     }
@@ -600,8 +633,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
         bind(jdbc.sql("""
                                 INSERT INTO review_draft (pr_number, head, merge_base, version, event, body,
                                     body_origin, comments_json, generated_json, generated_sha256, generated_at,
-                                    updated_at)
-                                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                                    updated_at, generated_edits_sha256)
+                                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                                 WHERE NOT EXISTS (SELECT 1 FROM review_draft WHERE pr_number = ?)
                                 """), draft).param(draft.pr().value()).update();
     }
@@ -619,15 +652,15 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
             bind(jdbc.sql("""
                                     INSERT OR REPLACE INTO review_draft (pr_number, head, merge_base, version, event,
                                         body, body_origin, comments_json, generated_json, generated_sha256,
-                                        generated_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        generated_at, updated_at, generated_edits_sha256)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                     """), draft).update();
             return true;
         });
         return Boolean.TRUE.equals(written);
     }
 
-    /** Binds the twelve columns of a row, in the order of the inserts. */
+    /** Binds the thirteen columns of a row, in the order of the inserts. */
     private JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec, StoredDraft draft) {
         return spec.param(draft.pr().value())
                 .param(draft.head().hex())
@@ -640,7 +673,8 @@ public final class SqliteReviewDrafts implements ReviewDrafts {
                 .param(draft.generated().map(DraftJson::generated).orElse(null))
                 .param(draft.generatedFrom().map(GeneratedFrom::sha256).orElse(null))
                 .param(draft.generatedFrom().map(g -> g.at().toString()).orElse(null))
-                .param(clock.instant().toString());
+                .param(clock.instant().toString())
+                .param(draft.generatedEdits().orElse(null));
     }
 
     /** The review file parsed, when it parses at all. A file the linter fails still gives a draft. */

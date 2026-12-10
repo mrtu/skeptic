@@ -59,6 +59,7 @@ final class ReviewStatusFixtures {
                 "|---|---|",
                 "| PR | [#" + pr + "](https://github.com/example/repo/pull/" + pr + ") |",
                 "| Reviewed at head | `" + head.hex() + "` |",
+                "| Base SHA | `" + "e".repeat(40) + "` |",
                 "| Review performed | 2026-12-01 |",
                 "| Skill version | 2026-09-09 |",
                 "| Verdict | " + verdict + " |",

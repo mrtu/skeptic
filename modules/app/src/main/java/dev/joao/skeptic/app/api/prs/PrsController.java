@@ -4,14 +4,14 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.ReviewHistory.ReviewRunJson;
 import dev.joao.skeptic.app.api.prs.ReviewStatuses.ReviewStatusJson;
-import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.FindingStatus;
-import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.findings.FindingCounts;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobQueue;
@@ -58,7 +58,7 @@ public class PrsController {
     private final ObjectProvider<ReviewRuns> reviewRuns;
     private final PrHeads heads;
     private final ReviewStatuses statuses;
-    private final ObjectProvider<FindingQuery> findings;
+    private final ObjectProvider<FindingCounts> findings;
 
     /** Findings still to act on, the ones {@code findingCounts} counts: open, or fixed once and back. */
     static final Set<FindingStatus> OPEN = EnumSet.of(FindingStatus.OPEN, FindingStatus.REGRESSED);
@@ -70,7 +70,7 @@ public class PrsController {
             ObjectProvider<ReviewRuns> reviewRuns,
             PrHeads heads,
             ReviewStatuses statuses,
-            ObjectProvider<FindingQuery> findings) {
+            ObjectProvider<FindingCounts> findings) {
         this.snapshots = snapshots;
         this.queue = queue;
         this.reviewRuns = reviewRuns;
@@ -89,8 +89,8 @@ public class PrsController {
         this(snapshots, queue, reviewRuns, heads, statuses, noFindings());
     }
 
-    private static ObjectProvider<FindingQuery> noFindings() {
-        return new StaticListableBeanFactory().getBeanProvider(FindingQuery.class);
+    private static ObjectProvider<FindingCounts> noFindings() {
+        return new StaticListableBeanFactory().getBeanProvider(FindingCounts.class);
     }
 
     /** A controller that finds no review files and no rebase verdicts. */
@@ -160,9 +160,10 @@ public class PrsController {
         Map<Integer, List<Job>> jobs =
                 all.stream().collect(Collectors.groupingBy(j -> j.prNumber().getAsInt()));
         ReviewStatuses.Request request = statuses.forRequest(all);
+        Map<PrNumber, Map<Severity, Integer>> counts = openCounts();
         return snapshots.list().stream()
                 .flatMap(pr -> snapshots.latest(pr).stream())
-                .map(latest -> summary(latest, jobs.getOrDefault(latest.pr().value(), List.of()), request))
+                .map(latest -> summary(latest, jobs.getOrDefault(latest.pr().value(), List.of()), request, counts))
                 .sorted(Comparator.comparing(PrSummary::updatedAt)
                         .reversed()
                         .thenComparing(PrSummary::number, Comparator.reverseOrder()))
@@ -174,7 +175,7 @@ public class PrsController {
         PrNumber pr = PrHeads.number(n).orElseThrow(() -> ApiProblems.notFound("No PR " + n));
         PrSnapshot latest = snapshots.latest(pr).orElseThrow(() -> ApiProblems.notFound("PR " + n + " is not synced"));
         List<Job> jobs = queue.list(JobFilter.forPr(pr.value()));
-        PrSummary summary = summary(latest, jobs, statuses.forRequest(jobs));
+        PrSummary summary = summary(latest, jobs, statuses.forRequest(jobs), openCounts());
         return new PrDetail(
                 summary.number(),
                 summary.title(),
@@ -252,7 +253,11 @@ public class PrsController {
     }
 
     /** The PR's summary from its latest snapshot and every job it has. */
-    private PrSummary summary(PrSnapshot latest, List<Job> jobs, ReviewStatuses.Request request) {
+    private PrSummary summary(
+            PrSnapshot latest,
+            List<Job> jobs,
+            ReviewStatuses.Request request,
+            Map<PrNumber, Map<Severity, Integer>> counts) {
         Optional<Job> lastJob =
                 jobs.stream().max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
         ReviewStatusJson review = request.status(latest, jobs);
@@ -268,24 +273,25 @@ public class PrsController {
                 latest.head().hex(),
                 review.reviewedHead(),
                 reviewState(lastJob),
-                findingCounts(latest.pr()),
+                findingCounts(counts, latest.pr()),
                 updatedAt,
                 review);
     }
 
-    /** The PR's open and regressed findings per severity, by the severity's name, none when there is no store. */
-    Map<String, Integer> findingCounts(PrNumber pr) {
-        FindingQuery query = findings.getIfAvailable();
-        if (query == null) {
-            return Map.of();
-        }
-        Map<String, Integer> counts = new TreeMap<>();
-        for (FindingView finding : query.findings(pr)) {
-            if (OPEN.contains(finding.status())) {
-                counts.merge(finding.severity().name(), 1, Integer::sum);
-            }
-        }
-        return counts;
+    /**
+     * Every PR's open and regressed findings per severity, in one grouped query for the request (wave UXb review,
+     * U7-6), none when there is no store.
+     */
+    Map<PrNumber, Map<Severity, Integer>> openCounts() {
+        FindingCounts counts = findings.getIfAvailable();
+        return counts == null ? Map.of() : counts.byPrAndSeverity(OPEN);
+    }
+
+    /** The PR's open and regressed findings per severity, by the severity's name. */
+    static Map<String, Integer> findingCounts(Map<PrNumber, Map<Severity, Integer>> counts, PrNumber pr) {
+        Map<String, Integer> named = new TreeMap<>();
+        counts.getOrDefault(pr, Map.of()).forEach((severity, n) -> named.put(severity.name(), n));
+        return named;
     }
 
     private static Instant lastActivity(Job job) {

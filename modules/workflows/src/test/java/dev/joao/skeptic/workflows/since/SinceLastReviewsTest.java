@@ -533,6 +533,31 @@ class SinceLastReviewsTest {
         assertThat(since.truncated()).isFalse();
     }
 
+    /**
+     * Wave UXb review, F24-2: git cuts a subject by columns, and a subject of combining marks has none, so one commit
+     * took the whole log over its cap and the list read UNREAD. Each record is bounded in bytes: the log is read again
+     * commit by commit, each cut, and every commit is listed.
+     */
+    @Test
+    void aSubjectOfZeroWidthCharactersIsCutInBytesAndTheCommitsAreStillListed() throws IOException {
+        CommitLog log =
+                CommitLog.git(ProcessRunners.jdk(), SinceRepos.synthetic(), Map.of("PATH", System.getenv("PATH")));
+
+        CommitLog.Listing listing = log.between(
+                        SinceRepos.syntheticSha("zero-width-subject"), List.of(SinceRepos.syntheticSha("master")), 50)
+                .orElseThrow();
+
+        assertThat(listing.more()).isFalse();
+        assertThat(listing.commits()).hasSize(2);
+        assertThat(listing.commits().get(0).subject()).isEqualTo("After it");
+        assertThat(listing.commits().get(1)).satisfies(c -> {
+            assertThat(c.subject()).startsWith("z");
+            assertThat(c.subject().getBytes(StandardCharsets.UTF_8).length).isLessThan(8 * SinceLastReview.TEXT_LIMIT);
+            assertThat(c.author()).isEqualTo("Test Author");
+            assertThat(c.sha()).isEqualTo(SinceRepos.syntheticSha("zero-width-subject~1"));
+        });
+    }
+
     @Test
     void aSubjectOverTheOutputCapIsCutInGitAndTheCommitsAreStillListed() throws IOException {
         // UX2-3: a PR author's commit message must not blank the whole list
@@ -606,6 +631,46 @@ class SinceLastReviewsTest {
                 failing,
                 git,
                 AnchorService.create(git, failing, lines),
+                verdicts,
+                pr -> pr.equals(PR) ? List.copyOf(findings) : List.of()));
+        finding(
+                "101-W1",
+                FindingStatus.OPEN,
+                "Multiply",
+                List.of(anchor(git, head, CALCULATOR, 12, 13, AnchorRole.PRIMARY)));
+
+        SinceLastReview result =
+                since.between(PR, new SinceLastReviews.Previous(head, Optional.of(base)), rereview, base);
+
+        assertThat(anchorStates(result)).containsExactly("101-W1 LOST");
+    }
+
+    /**
+     * Wave UXb review, F24-3: the report probed a diff of its own to tell a changed line from one git could not map,
+     * not the diff the mapper ran. The mapper's diff over its cap beside a small diff the probe could read gave
+     * CODE_CHANGED. The anchor service says why it lost the anchor, and the report takes that.
+     */
+    @Test
+    void anAnchorTheMapperCouldNotMapIsLostWhateverAnotherDiffSays() throws IOException {
+        Path repoPath = SinceRepos.fixture();
+        GitModule module = new GitModule(ProcessRunners.jdk());
+        GitObjects git = module.objects(repoPath);
+        if (git instanceof AutoCloseable c) {
+            closing.add(c);
+        }
+        var diffs = module.diffs(repoPath, git);
+        CommitSha head = SinceRepos.fixtureSha("pr101.head");
+        CommitSha base = SinceRepos.fixtureSha("pr101.merge_base");
+        CommitSha rereview = SinceRepos.fixtureSha("pr101.rereview");
+        LineMapper overTheCap = (path, range, from, to) -> {
+            throw new InfrastructureException("the mapper's direct diff is over the cap");
+        };
+        SinceLastReviews since = new SinceLastReviews(new SinceLastReviews.Ports(
+                reviewsDir,
+                CommitLog.git(ProcessRunners.jdk(), repoPath, Map.of("PATH", System.getenv("PATH"))),
+                diffs,
+                git,
+                AnchorService.create(git, diffs, overTheCap),
                 verdicts,
                 pr -> pr.equals(PR) ? List.copyOf(findings) : List.of()));
         finding(

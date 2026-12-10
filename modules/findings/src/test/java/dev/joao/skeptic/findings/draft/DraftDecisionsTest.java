@@ -42,6 +42,48 @@ class DraftDecisionsTest {
         assertThat(byId(draft, "101-W2")).isPresent();
     }
 
+    /**
+     * Wave UXb review, F25-2: "untouched" compared only the file's bytes and the head, so a decision made after the
+     * draft's first read never reached it, and a draft the user changed did not say regenerating would change it.
+     */
+    @Test
+    void aDecisionMadeAfterTheFirstReadReachesAnUntouchedDraft() {
+        f.promote("NO-ISSUE_pr_101_review.md");
+        f.initialFindings();
+        ReviewDraft first = f.get();
+        assertThat(byId(first, "101-W1")).isPresent();
+
+        f.pendingEdit("101-W1", new EditPayload.VoidFinding("a false positive"));
+        ReviewDraft after = f.get();
+
+        assertThat(byId(after, "101-W1")).isEmpty();
+        assertThat(after.version()).isGreaterThan(first.version());
+        assertThat(after.reviewChanged()).isFalse();
+        assertThat(f.get()).as("generated once for the decision").isEqualTo(after);
+    }
+
+    @Test
+    void aDecisionMadeAfterTheUserChangedTheDraftSaysTheReviewChanged() {
+        f.promote("NO-ISSUE_pr_101_review.md");
+        f.initialFindings();
+        ReviewDraft generated = f.get();
+        ReviewDraft touched = f.saved(new DraftInput(
+                generated.pr(),
+                generated.head(),
+                generated.version(),
+                generated.event(),
+                generated.body() + "\n\nThanks!",
+                generated.comments().stream().map(DraftFixture::input).toList()));
+        assertThat(touched.reviewChanged()).isFalse();
+
+        f.pendingEdit("101-W1", new EditPayload.VoidFinding("a false positive"));
+        ReviewDraft kept = f.get();
+
+        assertThat(kept.version()).isEqualTo(touched.version());
+        assertThat(byId(kept, "101-W1")).as("the user's draft is kept").isPresent();
+        assertThat(kept.reviewChanged()).isTrue();
+    }
+
     @Test
     void aPendingSeverityOrTextEditIsAppliedToTheDraft() {
         f.promote("NO-ISSUE_pr_101_review.md");

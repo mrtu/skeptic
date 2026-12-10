@@ -400,6 +400,180 @@ class JobsControllerTest {
                 .containsExactly("01J00000000000000000000005", "01J00000000000000000000004");
     }
 
+    private void step(String type, java.util.Map<String, Object> detail) {
+        fake.events.emit(ID, type, type, java.util.Optional.of(detail), java.util.OptionalLong.empty());
+    }
+
+    /**
+     * Wave UXb review, U7-2: a finished run's header counted only the latest 50 events of the detail, so a review of
+     * 240 tool calls read "Tool calls 16". The detail counts the whole run, by the live trace's rules.
+     */
+    @Test
+    void aFinishedReviewsDetailCountsTheWholeRun() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.SUCCEEDED));
+        fake.events.emit(ID, "stage-started", "review", java.util.OptionalLong.empty());
+        for (int i = 1; i <= 120; i++) {
+            java.util.Map<String, Object> use = new java.util.LinkedHashMap<>();
+            use.put("turn", (long) i);
+            use.put("kind", "TOOL");
+            use.put("toolUseId", "tu_" + i);
+            use.put("tool", "Read");
+            use.put("target", "src/F" + (i % 100) + ".java");
+            step("tool-use", use);
+            java.util.Map<String, Object> result = new java.util.LinkedHashMap<>(use);
+            result.put("outcome", "OK");
+            step("tool-result", result);
+        }
+        for (String tool :
+                List.of("submit_finding", "submit_finding", "submit_finding", "submit_hint", "submit_disposition")) {
+            step(
+                    "submission",
+                    java.util.Map.of(
+                            "turn",
+                            121L,
+                            "kind",
+                            "SUBMISSION",
+                            "toolUseId",
+                            "s_" + tool + fake.stored.size(),
+                            "tool",
+                            "mcp__skeptic__" + tool));
+        }
+        step(
+                "usage",
+                java.util.Map.of(
+                        "turn",
+                        121L,
+                        "kind",
+                        "USAGE",
+                        "tokensIn",
+                        900_000L,
+                        "tokensOut",
+                        40_000L,
+                        "costUsd",
+                        2.1,
+                        "estimated",
+                        true));
+        step("result", java.util.Map.of("turn", 122L, "kind", "RESULT", "costUsd", 2.5));
+        step("usage", java.util.Map.of("turn", 122L, "kind", "USAGE", "costUsd", 9.0, "estimated", true));
+
+        JobsController.JobDetail detail = controller.get(ID.value());
+
+        assertThat(detail.recentEvents()).hasSize(JobsController.RECENT_EVENTS);
+        RunCounts counts = detail.runCounts().orElseThrow();
+        assertThat(counts.toolCalls()).isEqualTo(125);
+        assertThat(counts.filesRead()).isEqualTo(100);
+        assertThat(counts.submissions()).isEqualTo(new RunCounts.Submissions(3, 1, 1));
+        assertThat(counts.turns()).isEqualTo(122);
+        assertThat(counts.tokensIn()).hasValue(900_000L);
+        assertThat(counts.tokensOut()).hasValue(40_000L);
+        assertThat(counts.costUsd())
+                .as("the result's cost, not a later estimate")
+                .hasValue(2.5);
+        assertThat(counts.estimated()).isFalse();
+        assertThat(counts.finished()).isTrue();
+        assertThat(counts.complete()).isTrue();
+        assertThat(counts.throughSequence()).isEqualTo(fake.stored.size());
+        OpenApiContract.get()
+                .assertValid(
+                        "GET",
+                        "/api/jobs/{id}",
+                        200,
+                        "application/json",
+                        tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(detail));
+    }
+
+    /** A job that is not the agent's has no run counts, and only a review has denials. */
+    @Test
+    void anotherJobHasNoRunCountsOrDenials() {
+        fake.put(FakeJobs.job(ID.value(), JobType.EXPORT, 7, JobStatus.SUCCEEDED));
+
+        JobsController.JobDetail detail = controller.get(ID.value());
+
+        assertThat(detail.runCounts()).isEmpty();
+        assertThat(detail.permissionDenials()).isEmpty();
+    }
+
+    /**
+     * Wave UXb review, U7-5: the detail sent no {@code permissionDenials}, so the job page always said 0. A review's
+     * denials are sent, each input cleaned, cut and its credentials and home directory hidden.
+     */
+    @Test
+    void aReviewsDetailSendsItsPermissionDenials() {
+        fake.put(FakeJobs.job(ID.value(), JobType.REVIEW, 7, JobStatus.SUCCEEDED));
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean(
+                "runs",
+                new DenyingRuns(List.of(
+                        new dev.joao.skeptic.workflows.review.ReviewRuns.Denial(
+                                1,
+                                "Bash",
+                                "tu_1",
+                                "{\"command\":\"curl -H 'Authorization: Bearer tok-1' https://x.example ‮ /Users/me/x"
+                                        + "y".repeat(5_000) + "\"}",
+                                dev.joao.skeptic.ai.runner.RunOutcome.Denial.Category.NETWORK,
+                                true),
+                        new dev.joao.skeptic.workflows.review.ReviewRuns.Denial(
+                                2,
+                                "Edit",
+                                "tu_2",
+                                "{\"file_path\":\"a.java\"}",
+                                dev.joao.skeptic.ai.runner.RunOutcome.Denial.Category.WRITE,
+                                false))));
+        JobsController reading = new JobsController(
+                fake.queue,
+                fake.events,
+                JobHandlers.of(List.of()),
+                new InMemoryPrSnapshots(),
+                new dev.joao.skeptic.app.api.prs.PrHeads(new InMemoryPrSnapshots()),
+                new dev.joao.skeptic.core.testing.InMemoryCodeFacts(),
+                beans.getBeanProvider(dev.joao.skeptic.workflows.review.ReviewRuns.class),
+                java.util.Optional.of("/Users/me"));
+
+        List<JobsController.DenialJson> denials =
+                reading.get(ID.value()).permissionDenials().orElseThrow();
+
+        assertThat(denials).hasSize(2);
+        assertThat(denials.get(0).tool()).isEqualTo("Bash");
+        assertThat(denials.get(0).flagged()).isTrue();
+        assertThat(denials.get(0).input())
+                .contains("Authorization: [redacted]", "~/x")
+                .doesNotContain("tok-1", "/Users/me", "‮");
+        assertThat(denials.get(0).input().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .hasSizeLessThanOrEqualTo(JobsController.DenialJson.INPUT_BYTES);
+        assertThat(denials.get(1))
+                .isEqualTo(new JobsController.DenialJson("Edit", "{\"file_path\":\"a.java\"}", false));
+    }
+
+    /** Review runs that record only denials. */
+    private record DenyingRuns(List<dev.joao.skeptic.workflows.review.ReviewRuns.Denial> denied)
+            implements dev.joao.skeptic.workflows.review.ReviewRuns {
+        @Override
+        public java.util.Optional<ReviewRun> find(JobId job) {
+            return java.util.Optional.empty();
+        }
+
+        @Override
+        public List<Call> calls(JobId job) {
+            return List.of();
+        }
+
+        @Override
+        public List<Denial> denials(JobId job) {
+            return denied;
+        }
+
+        @Override
+        public List<CanaryHit> canaryHits(JobId job) {
+            return List.of();
+        }
+
+        @Override
+        public List<dev.joao.skeptic.core.finding.FindingSubmission> submissions(JobId job) {
+            return List.of();
+        }
+    }
+
     /** An event stream whose whole-history read fails, so only the limited read can serve the detail. */
     private record FailingAfter(FakeJobs.Events delegate) implements dev.joao.skeptic.jobs.JobEventStream {
         @Override

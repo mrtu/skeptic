@@ -19,6 +19,9 @@ import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.StageResult;
+import dev.joao.skeptic.workflows.review.ReviewRuns;
+import dev.joao.skeptic.workflows.text.Credentials;
+import dev.joao.skeptic.workflows.text.UntrustedText;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -31,6 +34,9 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -60,6 +66,8 @@ public class JobsController {
     private final PrSnapshots snapshots;
     private final PrHeads heads;
     private final CodeFacts code;
+    private final ObjectProvider<ReviewRuns> runs;
+    private final Optional<String> home;
 
     /**
      * The most {@code INDEX} jobs queued at once from this API (wave M3b review, N21-4): each runs an export and a
@@ -67,6 +75,27 @@ public class JobsController {
      */
     static final int MAX_QUEUED_INDEX = 20;
 
+    @Autowired
+    public JobsController(
+            JobQueue queue,
+            JobEventStream events,
+            JobHandlers handlers,
+            PrSnapshots snapshots,
+            PrHeads heads,
+            CodeFacts code,
+            ObjectProvider<ReviewRuns> runs) {
+        this(
+                queue,
+                events,
+                handlers,
+                snapshots,
+                heads,
+                code,
+                runs,
+                Optional.ofNullable(System.getProperty("user.home")).filter(h -> h.length() > 1));
+    }
+
+    /** With no review runs: a review's detail sends no denials. */
     public JobsController(
             JobQueue queue,
             JobEventStream events,
@@ -74,12 +103,34 @@ public class JobsController {
             PrSnapshots snapshots,
             PrHeads heads,
             CodeFacts code) {
+        this(
+                queue,
+                events,
+                handlers,
+                snapshots,
+                heads,
+                code,
+                new StaticListableBeanFactory().getBeanProvider(ReviewRuns.class),
+                Optional.empty());
+    }
+
+    JobsController(
+            JobQueue queue,
+            JobEventStream events,
+            JobHandlers handlers,
+            PrSnapshots snapshots,
+            PrHeads heads,
+            CodeFacts code,
+            ObjectProvider<ReviewRuns> runs,
+            Optional<String> home) {
         this.queue = queue;
         this.events = events;
         this.handlers = handlers;
         this.snapshots = snapshots;
         this.heads = heads;
         this.code = code;
+        this.runs = runs;
+        this.home = home;
     }
 
     /** Jobs, newest first. */
@@ -190,11 +241,34 @@ public class JobsController {
                 .map(JobJson.Event::of)
                 .toList();
         return JobDetail.of(
-                job,
-                params(job.params()),
-                stages(job, handlers.stages(job.type()), queue.stages(job.id())),
-                recent,
-                outcome(job, recent));
+                        job,
+                        params(job.params()),
+                        stages(job, handlers.stages(job.type()), queue.stages(job.id())),
+                        recent,
+                        outcome(job, recent))
+                .with(runCounts(job), denials(job));
+    }
+
+    /**
+     * An agent's run counted over all its step events, read by type, so a finished run's header is whole (wave UXb
+     * review, U7-2). Other jobs have none.
+     */
+    Optional<RunCounts> runCounts(Job job) {
+        if (!job.type().isAi()) {
+            return Optional.empty();
+        }
+        return Optional.of(RunCounts.of(events.ofTypes(job.id(), RunCounts.STEP_TYPES, RunCounts.MAX_EVENTS)));
+    }
+
+    /** A review's permission denials, every call's (wave UXb review, U7-5). Other jobs send none. */
+    Optional<List<DenialJson>> denials(Job job) {
+        ReviewRuns reviewRuns = runs.getIfAvailable();
+        if (job.type() != JobType.REVIEW || reviewRuns == null) {
+            return Optional.empty();
+        }
+        return Optional.of(reviewRuns.denials(job.id()).stream()
+                .map(d -> DenialJson.of(d, home))
+                .toList());
     }
 
     /**
@@ -361,6 +435,26 @@ public class JobsController {
         }
     }
 
+    /** The contract's {@code JobDetail.permissionDenials} item: the tool, its input cleaned and cut, flagged or not. */
+    public record DenialJson(String tool, String input, boolean flagged) {
+        /** The most a denied call's input shows, in UTF-8 bytes. */
+        static final int INPUT_BYTES = 1_024;
+
+        static DenialJson of(ReviewRuns.Denial denial, Optional<String> home) {
+            String input = Credentials.hide(
+                    denial.toolInputJson().length() > 4 * INPUT_BYTES
+                            ? denial.toolInputJson().substring(0, 4 * INPUT_BYTES)
+                            : denial.toolInputJson());
+            if (home.isPresent()) {
+                input = input.replace(home.get(), "~");
+            }
+            return new DenialJson(
+                    UntrustedText.cleanUtf8(denial.toolName(), TraceSlices.NAME_BYTES),
+                    UntrustedText.cleanUtf8(input, INPUT_BYTES),
+                    denial.flagged());
+        }
+    }
+
     /** The contract's {@code JobDetail}: the {@code Job} fields and the run details. */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record JobDetail(
@@ -386,7 +480,9 @@ public class JobsController {
             OptionalInt turns,
             List<Stage> stages,
             List<JobJson.Event> recentEvents,
-            Optional<String> outcome) {
+            Optional<String> outcome,
+            Optional<RunCounts> runCounts,
+            Optional<List<DenialJson>> permissionDenials) {
 
         static JobDetail of(
                 Job job,
@@ -418,7 +514,39 @@ public class JobsController {
                     summary.turns(),
                     stages,
                     recentEvents,
-                    outcome);
+                    outcome,
+                    Optional.empty(),
+                    Optional.empty());
+        }
+
+        /** This detail with the run's counts and its permission denials. */
+        JobDetail with(Optional<RunCounts> counts, Optional<List<DenialJson>> denials) {
+            return new JobDetail(
+                    id,
+                    type,
+                    pr,
+                    head,
+                    status,
+                    priority,
+                    attempt,
+                    createdAt,
+                    startedAt,
+                    finishedAt,
+                    error,
+                    costUsd,
+                    params,
+                    sessionId,
+                    model,
+                    effort,
+                    cliVersion,
+                    skillSha256,
+                    tokens,
+                    turns,
+                    stages,
+                    recentEvents,
+                    outcome,
+                    counts,
+                    denials);
         }
 
         /**

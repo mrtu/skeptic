@@ -39,7 +39,9 @@ Builds the run directory structure for offline AI review jobs (AI-2).
 - **Structure:** per DESIGN §7.2: `control/` (settings, mcp.json, shims, replay data), `config/` (skill copy), `work/` (writable: review files, tmp), `repo/` (per-job clone).
 - **Settings:** schema-validated JSON with sandbox rules, permissions and feature flags.
 - **Skill copy:** byte-for-byte copy with SHA-256 hash recorded. Symlinks cause the build to fail (security).
-- **Addendum:** system prompt extension with facts summary, MCP tool list, project CLAUDE.md from merge-base, and writing style.
+- **Addendum:** system prompt extension with facts summary, MCP tool list, project CLAUDE.md from merge-base, and writing style. Two sections more when the run spec carries them:
+  - **`## Since the last review`** (FIX-24, FIX-27, `RunSpec.since`): the previous and the new head and base, the rebase check's verdict, then three lists, each in one fenced block of at most 1,600 characters with the count of the rest: the commits since the previous head (oldest first), the files changed (change, `+added -deleted`, path) and the prior findings with their primary anchor's state (`UNCHANGED`, `CODE_CHANGED`, `MOVED`, `LOST`, `NO_ANCHOR`). Every quoted item is cleaned and cut at 200 characters, and the section says the subjects, authors, paths and titles are data. A list cut at 50 commits or 200 files says so. A list git could not read says "Not read" in Skeptic's fixed words, never "None." (UX2-3).
+  - **`## Context from the user for this review`** (UX §3.5, `RunSpec.context`): the REVIEW job's `params.context`, at most 2,000 characters, after UX §3.5's framing word for word, in a fence longer than any backtick run in it.
 - **Public API:** `RunDirectories.builder(settingsSchema, mcpTools, writingStyle)` returns a `RunDirectoryBuilder`.
 
 ### `runner` (AI-4)

@@ -80,6 +80,20 @@ class PrsApiTest {
         Findings testFindings() {
             return new Findings();
         }
+
+        /** The counts of {@link Findings}, grouped as the store's one query groups them. */
+        @Bean
+        @Primary
+        dev.joao.skeptic.findings.FindingCounts testFindingCounts(Findings findings) {
+            return statuses -> {
+                Map<PrNumber, Map<Severity, Integer>> counts = new java.util.HashMap<>();
+                findings.byPr.forEach((pr, list) -> list.stream()
+                        .filter(f -> statuses.contains(f.status()))
+                        .forEach(f -> counts.computeIfAbsent(pr, p -> new java.util.EnumMap<>(Severity.class))
+                                .merge(f.severity(), 1, Integer::sum)));
+                return counts;
+            };
+        }
     }
 
     /** Findings per PR as a test sets them, the store {@code findingCounts} reads. */

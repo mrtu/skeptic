@@ -18,6 +18,8 @@ import java.util.Optional;
  *
  * @param generated what the agent's parts were generated as: the text an origin is worked out against, and what a
  *     regenerate replaces. A generated comment missing from {@code comments} is one the user deleted
+ * @param generatedEdits a digest of the pending human-pass edits the agent's parts were generated with, absent in a
+ *     row written before it was kept (wave UXb review, F25-2)
  */
 record StoredDraft(
         PrNumber pr,
@@ -28,7 +30,8 @@ record StoredDraft(
         DraftOrigin bodyOrigin,
         List<Placed> comments,
         Optional<Generated> generated,
-        Optional<GeneratedFrom> generatedFrom) {
+        Optional<GeneratedFrom> generatedFrom,
+        Optional<String> generatedEdits) {
     StoredDraft {
         comments = List.copyOf(comments);
     }
@@ -39,7 +42,8 @@ record StoredDraft(
 
     /** This draft with other generated parts. */
     StoredDraft withGenerated(Optional<Generated> other) {
-        return new StoredDraft(pr, heads, version, event, body, bodyOrigin, comments, other, generatedFrom);
+        return new StoredDraft(
+                pr, heads, version, event, body, bodyOrigin, comments, other, generatedFrom, generatedEdits);
     }
 
     /**

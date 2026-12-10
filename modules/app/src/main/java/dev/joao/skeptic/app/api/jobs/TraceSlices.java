@@ -1,5 +1,6 @@
 package dev.joao.skeptic.app.api.jobs;
 
+import dev.joao.skeptic.workflows.text.Credentials;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -46,6 +47,18 @@ final class TraceSlices {
 
     /** The most a text, a tool result or a tool's input shows, in UTF-8 bytes (UX §4: 4 KB). */
     static final int STEP_BYTES = 4_096;
+
+    /**
+     * The most characters of one string looked at before it is cleaned and cut to {@link #STEP_BYTES}: the cleaner
+     * looks at four characters a byte, and a path or a secret near the cut is still found whole.
+     */
+    static final int HIDE_CHARS = 4 * STEP_BYTES + 1_024;
+
+    /**
+     * The most one rebuilt line answers, in UTF-8 bytes, however many blocks it has: the blocks after are left out and
+     * counted (wave UXb review, a slice bounded by what it answers).
+     */
+    static final int LINE_BYTES = 4 * STEP_BYTES;
 
     /** A tool's name or a block id: short and plain. */
     static final int NAME_BYTES = 120;
@@ -228,30 +241,28 @@ final class TraceSlices {
             return "";
         }
         ArrayNode kept = NODES.arrayNode();
+        int bytes = 0;
+        int left = 0;
         for (JsonNode block : content) {
-            String kind = str(block.path("type"));
-            switch (type + "/" + kind) {
-                case "assistant/text" ->
-                    kept.add(NODES.objectNode().put("type", "text").put("text", text(block.path("text"))));
-                case "assistant/tool_use" ->
-                    kept.add(NODES.objectNode()
-                            .put("type", "tool_use")
-                            .put("id", name(block.path("id")))
-                            .put("name", name(block.path("name")))
-                            .set("input", input(block.path("input"))));
-                case "user/tool_result" ->
-                    kept.add(NODES.objectNode()
-                            .put("type", "tool_result")
-                            .put("tool_use_id", name(block.path("tool_use_id")))
-                            .put(
-                                    "is_error",
-                                    block.path("is_error").isBoolean()
-                                            && block.path("is_error").booleanValue())
-                            .put("content", text(result(block.path("content")))));
-                default -> {
-                    // Thinking, images, a user's own text, anything else: never shown
+            String shape = type + "/" + str(block.path("type"));
+            if (!SHOWN.contains(shape)) {
+                // Thinking, images, a user's own text, anything else: never shown
+                continue;
+            }
+            if (left == 0) {
+                ObjectNode shown = block(shape, block);
+                int size = JSON.writeValueAsString(shown).getBytes(StandardCharsets.UTF_8).length;
+                if (bytes + size <= LINE_BYTES) {
+                    kept.add(shown);
+                    bytes += size;
+                    continue;
                 }
             }
+            // Past the line's bound: this block and every shown one after are counted, not rebuilt
+            left++;
+        }
+        if (left > 0) {
+            kept.add(NODES.objectNode().put("type", "text").put("text", "… " + left + " more blocks not shown"));
         }
         if (kept.isEmpty()) {
             return "";
@@ -259,6 +270,31 @@ final class TraceSlices {
         ObjectNode out = NODES.objectNode().put("type", type);
         out.putObject("message").set("content", kept);
         return JSON.writeValueAsString(out);
+    }
+
+    /** The blocks a step shows, as {@code <event type>/<block type>}. */
+    private static final Set<String> SHOWN = Set.of("assistant/text", "assistant/tool_use", "user/tool_result");
+
+    /** One block of a {@link #SHOWN} shape, rebuilt with its strings cleaned and cut. */
+    private ObjectNode block(String shape, JsonNode block) {
+        return switch (shape) {
+            case "assistant/text" -> NODES.objectNode().put("type", "text").put("text", text(block.path("text")));
+            case "assistant/tool_use" ->
+                NODES.objectNode()
+                        .put("type", "tool_use")
+                        .put("id", name(block.path("id")))
+                        .put("name", name(block.path("name")))
+                        .set("input", input(block.path("input")));
+            default ->
+                NODES.objectNode()
+                        .put("type", "tool_result")
+                        .put("tool_use_id", name(block.path("tool_use_id")))
+                        .put(
+                                "is_error",
+                                block.path("is_error").isBoolean()
+                                        && block.path("is_error").booleanValue())
+                        .put("content", text(result(block.path("content"))));
+        };
     }
 
     private static String str(JsonNode node) {
@@ -336,6 +372,10 @@ final class TraceSlices {
      * else {@code (outside the run)}. Lexical only, links are not followed.
      */
     String path(String raw) {
+        if (raw.strip().startsWith("~")) {
+            // The shell reads it as the home directory, so it is never a path in the run, as the steps say (F25-6)
+            return OUTSIDE;
+        }
         Path parsed;
         try {
             parsed = Path.of(raw.strip());
@@ -356,9 +396,15 @@ final class TraceSlices {
         return OUTSIDE;
     }
 
-    /** The run's directories and the home directory replaced wherever they appear in a string. */
+    /**
+     * Credentials hidden as the live trace's steps hide them (wave UXb review, F25-6), then the run's directories and
+     * the home directory replaced wherever they appear in a string. Only the start of a long string is looked at: what
+     * is shown is cut to {@link #STEP_BYTES} after.
+     */
     String hide(String text) {
-        String out = text.replace(repo + "/", "").replace(repo.toString(), ".");
+        String head = text.length() > HIDE_CHARS ? text.substring(0, HIDE_CHARS) : text;
+        String out = Credentials.hide(head);
+        out = out.replace(repo + "/", "").replace(repo.toString(), ".");
         out = out.replace(work + "/", WORK_PREFIX).replace(work.toString(), WORK_PREFIX.strip());
         out = out.replace(run.toString(), "(run)");
         if (home.isPresent()) {

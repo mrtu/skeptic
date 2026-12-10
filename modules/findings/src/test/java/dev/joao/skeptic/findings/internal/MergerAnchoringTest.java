@@ -245,6 +245,69 @@ class MergerAnchoringTest {
         assertThat(anchors()).containsExactly(new Row(h1.hex(), 5, 5, true, "PRIMARY", Optional.of("LOST")));
     }
 
+    /** A file reviewed at {@code head} with {@code count} warnings, 401-W{n} at line {@code n} of {@code src/A.java}. */
+    private String many(CommitSha head, int count, boolean rereview) {
+        StringBuilder findings = new StringBuilder();
+        StringBuilder raised = new StringBuilder();
+        StringBuilder kept = new StringBuilder();
+        for (int n = 1; n <= count; n++) {
+            findings.append("##### 401-W")
+                    .append(n)
+                    .append(" - Something ")
+                    .append(n)
+                    .append("\n- **Where:** `")
+                    .append(A)
+                    .append(':')
+                    .append(n)
+                    .append("`\n- **Raised:** 2026-03-01 · **Status:** Open\n- **What:** w\n- **Failure:** f\n")
+                    .append("- **Rule:** r\n\n");
+            raised.append("| 401-W").append(n).append(" | Open | Raised |\n");
+            kept.append("| 401-W").append(n).append(" | Open | Still there |\n");
+        }
+        String newer = rereview
+                ? "### 2026-03-05 - re-review @ `" + head.hex().substring(0, 10)
+                        + "` (skill 2026-09-09) - Request Changes\n\nSecond pass.\n\n"
+                        + "| ID | Disposition | Rationale |\n|---|---|---|\n" + kept + "\n"
+                : "";
+        return "# PR #401 Review - Anchors\n\n| Review metadata | |\n|---|---|\n| PR | #401 |\n"
+                + "| Reviewed at head | `" + head.hex() + "` |\n| Base SHA | `" + m0.hex() + "` |\n"
+                + "| Skill version | 2026-09-09 |\n| Verdict | Request Changes |\n\n## Findings\n\n"
+                + "#### Warnings (should fix)\n\n" + findings + "## Review log\n\n" + newer
+                + "### 2026-03-01 - initial review @ `" + h1.hex().substring(0, 10)
+                + "` (skill 2026-09-09) - Request Changes\n\nFirst pass.\n\n"
+                + "| ID | Disposition | Rationale |\n|---|---|---|\n" + raised + "\n## Not verified\n\nNothing.\n";
+    }
+
+    /**
+     * Wave UXb review, F24-4: the merger carried each finding's anchors in a call of its own, so a diff git could not
+     * compute ran again for every finding under the PR lock. One call carries them all, and git is asked once.
+     */
+    @Test
+    void aDiffGitCannotComputeIsTriedOnceForAllTheCarriedFindings() {
+        merge(merger(), many(h1, 4, false));
+        assertThat(statuses()).hasSize(4);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        LineMapper timingOut = (path, lines, from, to) -> {
+            calls.incrementAndGet();
+            throw new InfrastructureException("git diff timed out");
+        };
+
+        merge(merger(AnchorService.create(git, git, timingOut)), many(h2, 4, true));
+
+        assertThat(calls).hasValue(1);
+        assertThat(statuses())
+                .hasSize(4)
+                .allSatisfy(status -> assertThat(status).isEqualTo("LOST"));
+    }
+
+    /** Every anchor's status, of every finding. */
+    private List<String> statuses() {
+        return db.jdbc()
+                .sql("SELECT COALESCE(status, '') FROM finding_anchor ORDER BY finding_key, position")
+                .query(String.class)
+                .list();
+    }
+
     @Test
     void theCurrentSeverityIsTheOneTheNewestSeverityChangeRowGives() {
         List<MergedFinding> merged = merge(

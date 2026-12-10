@@ -111,14 +111,18 @@ public final class CarriedFile {
             }
             rows.add(LogRow.of(id, kept.get(), rationale));
         }
+        // The pass is never dated before the new head was committed, in the head's own zone as the linter reads
+        // "Head committed" (R004: the review cannot predate the code it reviewed). A head committed after midnight
+        // east of UTC is a day ahead of today in UTC (wave UXb review, F24-1)
+        LocalDate committed = target.headCommitted().toLocalDate();
+        LocalDate earliest = committed.isAfter(today) ? committed : today;
         // Entries are newest first (R021): a pass is never dated before the newest one
         LocalDate date = view.logEntries().stream()
                 .map(LogEntry::date)
-                .filter(d -> d.isAfter(today))
+                .filter(d -> d.isAfter(earliest))
                 .findFirst()
-                .orElse(today);
-        // The pass is performed on its own date, which is never before the new head was committed (R004 of the real
-        // linter: the review cannot predate the code it reviewed)
+                .orElse(earliest);
+        // The pass is performed on its own date, so "Review performed" is never before "Head committed" either
         if (metadata.get().reviewPerformed().isPresent()) {
             edited = apply(
                     ReviewFileEditor.setMetadataRow(edited, "Review performed", date.toString()), edited, problems);

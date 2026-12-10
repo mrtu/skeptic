@@ -70,6 +70,31 @@ final class CarriedFileTest {
         assertThat(CarriedFile.carriedFrom(carried(built))).contains("96c6d84");
     }
 
+    /**
+     * Wave UXb review, F24-1: a head committed {@code 2026-12-08 01:00 +09:00}, carried at 16:30 UTC on the 7th, was
+     * dated the 7th, before the head's own date, and the real linter failed it (R004) until UTC midnight. The pass is
+     * dated the later of today and the head's date in its own zone, as the linter reads it.
+     */
+    @Test
+    void thePassIsNeverDatedBeforeTheHeadsOwnCommitDate() throws IOException {
+        ReviewFile file = parse("NO-ISSUE_pr_101_rereview.md");
+        CarriedFile.Target ahead =
+                new CarriedFile.Target(FROM, TO, BASE, OffsetDateTime.parse("2026-12-08T01:00:00+09:00"));
+
+        ReviewFile carried = carried(CarriedFile.carry(file, ahead, LocalDate.parse("2026-12-07")));
+
+        assertThat(carried.buildView().logEntries().getFirst().date()).isEqualTo(LocalDate.parse("2026-12-08"));
+        assertThat(carried.buildView().metadata().orElseThrow().reviewPerformed())
+                .contains(LocalDate.parse("2026-12-08"));
+        assertThat(carried(CarriedFile.carry(file, ahead, LocalDate.parse("2026-12-09")))
+                        .buildView()
+                        .logEntries()
+                        .getFirst()
+                        .date())
+                .as("today, when it is the later")
+                .isEqualTo(LocalDate.parse("2026-12-09"));
+    }
+
     @Test
     void theEntryIsNeverDatedBeforeTheNewestOne() throws IOException {
         ReviewFile file = parse("NO-ISSUE_pr_101_rereview.md");

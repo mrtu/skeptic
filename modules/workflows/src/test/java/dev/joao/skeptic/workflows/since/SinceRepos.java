@@ -162,6 +162,10 @@ final class SinceRepos {
         commit(s, "hostile", 102, 1, time, HOSTILE_SUBJECT, Map.of("h.txt", "h\n"));
         // a commit whose subject alone is over the log's output cap (UX2-3)
         commit(s, "huge-subject", 103, 1, time, "y".repeat(HUGE_SUBJECT), Map.of("y.txt", "y\n"));
+        // a commit whose subject is 5 MiB of a combining mark, which takes no column, so git's cut by columns leaves
+        // it whole (wave UXb review, F24-2), and an ordinary one after it
+        commit(s, "zero-width-subject", 106, 1, time, "z" + "́".repeat(HUGE_SUBJECT / 2), Map.of("z.txt", "z\n"));
+        commit(s, "zero-width-subject", 107, 106, time, "After it", Map.of("z2.txt", "z\n"));
         // the PR merges the newer master in ("Update branch"), then adds one file (UX2-1)
         commit(s, "pr-merged", 104, 3, 2, time, "Merge master", Map.of("other.txt", "other, changed\n"));
         commit(s, "pr-merged", 105, 104, time, "Add a fix", Map.of("src/fix.txt", "fix\n"));

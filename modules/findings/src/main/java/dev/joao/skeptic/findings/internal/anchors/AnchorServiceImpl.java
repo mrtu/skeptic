@@ -19,6 +19,7 @@ import dev.joao.skeptic.findings.anchors.Heads;
 import dev.joao.skeptic.findings.anchors.LocationResult;
 import dev.joao.skeptic.findings.anchors.LocationResult.Placed;
 import dev.joao.skeptic.findings.anchors.LocationResult.Placement;
+import dev.joao.skeptic.findings.anchors.LostBecause;
 import dev.joao.skeptic.findings.anchors.PathResolution;
 import dev.joao.skeptic.findings.anchors.RemappedAnchor;
 import dev.joao.skeptic.findings.anchors.WhereAnchors;
@@ -204,21 +205,36 @@ public final class AnchorServiceImpl implements AnchorService {
         if (anchor.commit().equals(target)) {
             mapped = Optional.of(new LineMapper.MappedRange(anchor.path(), anchor.lines()));
         } else {
+            // The mapper answers "no lines" for a commit the clone does not have: that is git unable to map, not a
+            // change (wave UXb review, F24-3)
+            if (reads.lines(anchor.commit(), anchor.path()).isEmpty()) {
+                return RemappedAnchor.lost(anchor, LostBecause.UNMAPPABLE);
+            }
+            String pair = anchor.commit().hex() + ".." + target.hex();
+            if (reads.unmappable(pair)) {
+                // Git failed on this pair already in this call: not again for every anchor (F24-4)
+                return RemappedAnchor.lost(anchor, LostBecause.UNMAPPABLE);
+            }
             try {
                 mapped = mapper.map(anchor.path(), anchor.lines(), anchor.commit(), target);
             } catch (IllegalArgumentException | InfrastructureException unmappable) {
-                // An unknown commit, or a diff that timed out or is over the cap: only this anchor is lost
-                mapped = Optional.empty();
+                // An unknown commit, or a diff that timed out or is over the cap: the anchors of this pair are lost
+                reads.unmappable.add(pair);
+                return RemappedAnchor.lost(anchor, LostBecause.UNMAPPABLE);
             }
         }
         if (mapped.isEmpty()) {
-            return lost(anchor);
+            return RemappedAnchor.lost(anchor, LostBecause.NOT_FOUND);
         }
         RepoPath path = mapped.get().path();
         LineRange range = mapped.get().lines();
-        Optional<String> quoted = reads.lines(target, path).flatMap(ls -> quote(ls, range));
+        Optional<List<String>> atTarget = reads.lines(target, path);
+        if (atTarget.isEmpty() && reads.failed(target, path)) {
+            return RemappedAnchor.lost(anchor, LostBecause.UNMAPPABLE);
+        }
+        Optional<String> quoted = atTarget.flatMap(ls -> quote(ls, range));
         if (quoted.isEmpty() || !sha256(quoted.get()).equals(anchor.quotedSha256())) {
-            return lost(anchor);
+            return RemappedAnchor.lost(anchor, LostBecause.NOT_FOUND);
         }
         boolean same = path.equals(anchor.path()) && range.equals(anchor.lines());
         boolean derived = anchor.derived() || !anchor.commit().equals(target);
@@ -227,10 +243,6 @@ public final class AnchorServiceImpl implements AnchorService {
                 anchor,
                 same ? AnchorStatus.MAPPED : AnchorStatus.MOVED,
                 Optional.of(new DerivedAnchor(after, quoted.get())));
-    }
-
-    private static RemappedAnchor lost(Anchor anchor) {
-        return new RemappedAnchor(anchor, AnchorStatus.LOST, Optional.empty());
     }
 
     @Override
@@ -249,6 +261,13 @@ public final class AnchorServiceImpl implements AnchorService {
     private final class Reads {
         private final Map<String, Optional<List<String>>> files = new HashMap<>();
         private final Set<String> failed = new HashSet<>();
+
+        /** Commit pairs ({@code from..to}) the mapper failed on in this call. */
+        private final Set<String> unmappable = new HashSet<>();
+
+        boolean unmappable(String pair) {
+            return unmappable.contains(pair);
+        }
 
         Optional<List<String>> lines(CommitSha commit, RepoPath path) {
             String key = key(commit, path);

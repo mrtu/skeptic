@@ -8,7 +8,7 @@ Finding store, merge of file and submissions, anchors, promotion, pending edits 
 
 ## Factory
 
-`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids, anchorService)` (the two-argument form leaves file-only anchors alone, the app should move off it), `promoter()`, `pendingEdits(dataSource, git, ids, clock)`, `exporter(dataSource, pendingEdits, lint, clock)` (`lint` is `ReviewLint::lint`, one exporter per app), `linterProbe(lint, skillDir, clock, executor)` (W-1, F13-4, one per app, and the older `linterProbe(lint, script)`) and `anchorStatuses(dataSource, key)`.
+`FindingsModule.SCHEMA` (order 30), `store(dataSource, git, diffs, ids)` (the SQLite store as a `SubmissionSink` and a `FindingQuery`), `merger(dataSource, ids, anchorService)` (the two-argument form leaves file-only anchors alone, the app should move off it), `promoter()`, `pendingEdits(dataSource, git, ids, clock)`, `exporter(dataSource, pendingEdits, lint, clock)` (`lint` is `ReviewLint::lint`, one exporter per app), `linterProbe(lint, skillDir, clock, executor)` (W-1, F13-4, one per app, and the older `linterProbe(lint, script)`), `anchorStatuses(dataSource, key)`, `reviewDrafts(...)` (the draft store, below) and `findingCounts(dataSource)` (U7-6: open findings per PR and severity in one `GROUP BY`, for the queue).
 
 ## Submissions (FIX-9)
 
@@ -95,5 +95,18 @@ For FIX-14's gate on edits and export. The app should share one `FindingsModule.
 
 - **Findings only in the file** are anchored before the transaction at the heads the metadata names (`Reviewed at head`, `Base SHA`): from their `Where` (derived anchors), or, when the `Where` is the one the last merge stored (`finding.merged_where`, V5, N2-2), by carrying the stored anchors with `remapAll`. A carried anchor that is lost is kept at its old commit with `finding_anchor.status = LOST`, read with `FindingsModule.anchorStatuses` (for OpenAPI `Anchor.drifted`).
 - **No guesses:** a `Where` longer than 2,000 characters or one that overflows the grammar gives no anchors (N2-1), as does a log entry head that is not in the clone (N2-3). An `InfrastructureException` from git loses that finding's anchors rather than failing the merge (N2-4).
+- **One carry per merge (wave UXb review, F24-4):** the findings whose anchors are carried go through one `remapAll`, and the service maps a pair of commits git failed on (a diff that timed out or is over its cap) once per call, so eight findings cost one 30-second timeout under the PR lock, not eight.
+- **Why lost (F24-3):** a lost `RemappedAnchor` says `lostBecause`: `NOT_FOUND` when the mapping ran and the lines are gone or their text differs, `UNMAPPABLE` when git could not map or read them (the anchor's commit or file not in the clone, a failed diff or blob read). "Since the last review" reads `CODE_CHANGED` from `NOT_FOUND` only.
 - **Current severity (R3-1, N12-3):** the view's severity, which reads the `Severity` line and the log rows together (`modules/reviewfile/README.md`). The export logs a change from that severity too.
 - **Origin:** a `HUMAN` finding stays `HUMAN` through later merges.
+
+## Review drafts (UX-5, FIX-25, FIX-29)
+
+API in `dev.joao.skeptic.findings.draft`, start at `ReviewDrafts` (its comment has the life of a draft). Factory: `FindingsModule.reviewDrafts(dataSource, snapshots, findings, reviews, anchors, git, diffs, pending, clock)`. Table `review_draft` (V10, V11), one row per PR and head, the PR's current draft the row with the highest version. Nothing here is ever sent to GitHub (N2).
+
+- **Generated** from the promoted review file, the store's findings and the PR's pending human-pass edits (UX5-4): Summary and Verdict as the body, the event from the verdict (with no metadata row, the Verdict section's first bold word), a line comment per open or regressed blocker and warning at its primary anchor carried to the draft's head, the rest in the body. At most 200 comments, GitHub's limit, the rest under "Other findings" in the body.
+- **Untouched** (every part the agent's, nothing posted, no generated comment deleted, the event as generated) is generated again on a read when the file's bytes, the head or the pending edits are not the ones it was generated from (UX5-2, F25-2). The edits are kept as a digest of each edit's id, finding and payload (`generated_edits_sha256`, V11). A row from before V11 has none and is generated again once.
+- **Touched** is kept, and `reviewChanged` says the file or the pending edits moved since, so the client offers a regenerate.
+- **Regenerate** rebuilds the agent's parts, keeps every edited and human part, keeps a deleted generated comment deleted, and lists what changed (`changed`), what the user's edit kept out (`kept`) and the new comments 200 left out (`dropped`).
+- **Save** takes the whole draft at the version read, checks each comment against the PR's diff at its head (a file the PR changed, a line in the file, the side the change has), and may move the draft to the latest head, carrying each comment sent back at its old lines (UX5-1). Git is read before the write's transaction, which only checks the version and writes.
+- **Git failures:** a diff git can't give (over 16 MiB, a timeout) is an `InfrastructureException`, the app's `DIFF_UNAVAILABLE` 503.

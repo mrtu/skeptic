@@ -52,6 +52,46 @@ class ReviewStatusReadsTest {
         }
     };
 
+    /**
+     * Wave UXb review, U7-6: the list loaded every finding of every PR, with its anchors and flow, to count them. It
+     * reads one grouped count for all of them.
+     */
+    @Test
+    void fiftyPrsAreOneCountOfTheFindings() {
+        for (int i = 1; i <= PRS; i++) {
+            snapshots.save(snapshot(5000 + i, sha('1')));
+        }
+        AtomicInteger countReads = new AtomicInteger();
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("counts", (dev.joao.skeptic.findings.FindingCounts) statuses -> {
+            countReads.incrementAndGet();
+            assertThat(statuses).isEqualTo(PrsController.OPEN);
+            return Map.of(
+                    PrNumber.of(5001),
+                    Map.of(
+                            dev.joao.skeptic.core.model.Severity.WARNING,
+                            2,
+                            dev.joao.skeptic.core.model.Severity.NIT,
+                            1));
+        });
+        PrsController controller = new PrsController(
+                snapshots,
+                queue,
+                beans.getBeanProvider(ReviewRuns.class),
+                new PrHeads(snapshots),
+                new ReviewStatuses(pr -> Optional.empty(), Optional::empty),
+                beans.getBeanProvider(dev.joao.skeptic.findings.FindingCounts.class));
+
+        List<PrsController.PrSummary> list = controller.list("all");
+
+        assertThat(countReads).as("one count for every PR").hasValue(1);
+        Map<Integer, PrsController.PrSummary> byNumber = new HashMap<>();
+        list.forEach(s -> byNumber.put(s.number(), s));
+        assertThat(byNumber.get(5001).findingCounts()).isEqualTo(Map.of("WARNING", 2, "NIT", 1));
+        assertThat(byNumber.get(5002).findingCounts()).isEmpty();
+        assertThat(controller.get("5001").findingCounts()).isEqualTo(Map.of("WARNING", 2, "NIT", 1));
+    }
+
     @Test
     void fiftyPrsAreOneReadOfTheJobs() {
         for (int i = 1; i <= PRS; i++) {

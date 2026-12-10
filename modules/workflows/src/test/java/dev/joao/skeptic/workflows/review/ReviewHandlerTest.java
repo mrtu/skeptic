@@ -244,6 +244,55 @@ class ReviewHandlerTest {
                         "101-W1 FILE Shell script lacks error handling (1 anchors)");
     }
 
+    /** The job's events whose detail is a step of {@code kind}, in order. */
+    private List<java.util.Map<String, Object>> steps(JobId job, String kind) {
+        return h.events.events().stream()
+                .filter(e -> e.job().equals(job))
+                .flatMap(e -> e.detail().stream())
+                .filter(d -> kind.equals(d.get("kind")))
+                .toList();
+    }
+
+    /**
+     * Wave UXb review, F24-5: the live trace of a later call adds to the job's earlier calls (UX4-2), and no test
+     * pinned it. The repair's result step counts the first call's tokens and turns.
+     */
+    @Test
+    void aLaterCallsTraceStartsFromTheJobsEarlierCalls() throws Exception {
+        h.scenario("lint-bad");
+        h.resumeScenario("repair");
+        JobId job = h.job();
+
+        h.handler().review(job, new ReviewContext());
+
+        List<ReviewRuns.Call> calls = h.runs.calls(job);
+        assertThat(calls).hasSize(2);
+        long tokensIn = calls.stream().mapToLong(ReviewRuns.Call::tokensIn).sum();
+        assertThat(calls.getFirst().tokensIn()).isPositive();
+        java.util.Map<String, Object> last = steps(job, "RESULT").getLast();
+        assertThat(last.get("tokensIn"))
+                .as("the repair's result, seeded with the review's")
+                .isEqualTo(tokensIn);
+        assertThat((Long) last.get("turn"))
+                .isGreaterThanOrEqualTo(calls.getFirst().turns());
+    }
+
+    /**
+     * Wave UXb review, F24-5: a usage step waiting for room when a call ends without a result is stored (UX4-6), and
+     * no test pinned it. Forty usage steps at once, then the call fails: the last one is stored.
+     */
+    @Test
+    void theLastUsageOfACallThatEndsWithoutAResultIsStored() throws Exception {
+        h.scenario("usage-burst");
+        JobId job = h.job();
+
+        h.handler().review(job, new ReviewContext());
+
+        List<java.util.Map<String, Object>> usage = steps(job, "USAGE");
+        assertThat(usage).isNotEmpty();
+        assertThat(usage.getLast().get("tokensIn")).isEqualTo(40L);
+    }
+
     @Test
     void lintFailureIsRepairedByOneResumeThenSucceeds() throws Exception {
         h.scenario("lint-bad");

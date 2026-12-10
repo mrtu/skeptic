@@ -17,6 +17,7 @@ import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.FindingCounts;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.store.ModuleSchema;
 import java.util.List;
@@ -55,6 +56,12 @@ public class FindingsWiring {
     @Bean
     FindingQuery findingQuery(Stores stores) {
         return stores.query();
+    }
+
+    /** The store's finding counts, one grouped query, for the queue (wave UXb review, U7-6). */
+    @Bean
+    FindingCounts findingCounts(DataSource dataSource, MigratedSchema migrated) {
+        return FindingsModule.findingCounts(dataSource);
     }
 
     /** The two views of the one store, so both beans share it. */

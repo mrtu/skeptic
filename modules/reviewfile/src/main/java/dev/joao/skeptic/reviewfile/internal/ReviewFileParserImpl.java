@@ -35,26 +35,64 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
     /** Sections whose body keeps its own sub-headings: their text is prose, never findings or log entries. */
     private static final Pattern PROSE_SECTION = Pattern.compile("(?i)#{1,6}\\s*(summary|verdict)\\s*");
 
-    /** Tracks whether the lines read so far leave an open code fence, and which one. */
-    private static final class Fence {
-        private String open = "";
+    /**
+     * A heading that ends a fence left open: a finding heading, or a level 1 or 2 heading naming a section the linter
+     * reads (wave UXb review, F25-1). The linter matches headings on every line, fenced or not.
+     */
+    private static final Pattern FENCE_BOUNDARY = Pattern.compile(
+            "^(?:#####(?!#)\\s*\\S+\\s*[-–—].*|#{1,2}\\s+[*_`\\s]*(?i:summary|findings|review log|not verified|verdict)\\b.*)$");
 
-        /** Reads one line, true when it is inside a fence or opens or closes one. */
-        boolean read(String line) {
-            Matcher m = FENCE.matcher(line);
-            if (open.isEmpty()) {
-                if (m.matches()) {
-                    open = m.group(1);
-                    return true;
+    /**
+     * For each line, whether it is a fence or inside a fenced block, and so text, never a heading or a table. A fence is
+     * honoured only when it closes before the next {@link #FENCE_BOUNDARY}: one left open, or closed only after a
+     * finding or a section, is a line of text, so it never swallows the rest of a file the linter passes (wave UXb
+     * review, F25-1).
+     */
+    static boolean[] fenced(String[] lines, int lineCount) {
+        boolean[] fenced = new boolean[lineCount];
+        // An opener found unclosed before the boundary at index unclosedUntil: a later opener with the same character
+        // and at least its length cannot close there either, so the scan is not repeated (linear in the lines)
+        char unclosedChar = 0;
+        int unclosedLength = Integer.MAX_VALUE;
+        int unclosedUntil = -1;
+        int i = 0;
+        while (i < lineCount) {
+            Matcher m = FENCE.matcher(lines[i]);
+            if (!m.matches()) {
+                i++;
+                continue;
+            }
+            String open = m.group(1);
+            char c = open.charAt(0);
+            if (i < unclosedUntil && c == unclosedChar && open.length() >= unclosedLength) {
+                i++;
+                continue;
+            }
+            int close = -1;
+            int j = i + 1;
+            for (; j < lineCount; j++) {
+                if (FENCE_BOUNDARY.matcher(lines[j]).matches()) {
+                    break;
                 }
-                return false;
+                String closer = lines[j].strip();
+                if (closer.length() >= open.length() && closer.chars().allMatch(ch -> ch == c)) {
+                    close = j;
+                    break;
+                }
             }
-            String closer = line.strip();
-            if (m.matches() && closer.chars().allMatch(c -> c == open.charAt(0)) && closer.length() >= open.length()) {
-                open = "";
+            if (close < 0) {
+                unclosedChar = c;
+                unclosedLength = open.length();
+                unclosedUntil = j;
+                i++;
+                continue;
             }
-            return true;
+            for (int k = i; k <= close; k++) {
+                fenced[k] = true;
+            }
+            i = close + 1;
         }
+        return fenced;
     }
 
     @Override
@@ -86,6 +124,7 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                 ? lines.length - 1
                 : lines.length;
 
+        boolean[] fenced = fenced(lines, lineCount);
         int i = 0;
 
         while (i < lineCount) {
@@ -151,12 +190,10 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                     i++;
 
                     // Collect finding body until next heading outside a code fence
-                    Fence fence = new Fence();
                     while (i < lineCount) {
                         String bodyLine = lines[i];
-                        boolean fenced = fence.read(bodyLine);
                         Matcher nextHeading = HEADING.matcher(bodyLine);
-                        if (!fenced && nextHeading.matches()) {
+                        if (!fenced[i] && nextHeading.matches()) {
                             break;
                         }
                         rawText.append(bodyLine).append("\n");
@@ -186,12 +223,10 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                     i++;
 
                     // Collect the log entry body until the next heading of level <= 3 outside a code fence
-                    Fence fence = new Fence();
                     while (i < lineCount) {
                         String bodyLine = lines[i];
-                        boolean fenced = fence.read(bodyLine);
                         Matcher nextHeading = HEADING.matcher(bodyLine);
-                        if (!fenced
+                        if (!fenced[i]
                                 && nextHeading.matches()
                                 && nextHeading.group(1).length() <= 3) {
                             break;
@@ -223,17 +258,15 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
                 // Nesting by level would swallow the findings under "## Findings" and the log entries under
                 // "## Review log". The Summary and the Verdict are prose: a deeper heading in them is theirs
                 boolean prose = PROSE_SECTION.matcher(line.strip()).matches();
-                Fence fence = new Fence();
                 while (i < lineCount) {
                     String bodyLine = lines[i];
-                    boolean fenced = fence.read(bodyLine);
                     Matcher nextHeading = HEADING.matcher(bodyLine);
                     // A deeper heading is the prose section's own, unless it starts another Summary or Verdict
                     boolean own = prose
                             && nextHeading.matches()
                             && nextHeading.group(1).length() > level
                             && !PROSE_SECTION.matcher(bodyLine.strip()).matches();
-                    if (!fenced && nextHeading.matches() && !own) {
+                    if (!fenced[i] && nextHeading.matches() && !own) {
                         break;
                     }
                     sectionText.append(bodyLine).append("\n");
@@ -246,14 +279,11 @@ public final class ReviewFileParserImpl implements ReviewFileParser {
 
             // Not a heading - collect as unknown until next heading or table outside a code fence
             StringBuilder unknownText = new StringBuilder(line).append("\n");
-            Fence fence = new Fence();
-            fence.read(line);
             i++;
 
             while (i < lineCount) {
                 String nextLine = lines[i];
-                boolean fenced = fence.read(nextLine);
-                if (!fenced
+                if (!fenced[i]
                         && (HEADING.matcher(nextLine).matches()
                                 || nextLine.strip().startsWith("|"))) {
                     break;

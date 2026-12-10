@@ -29,8 +29,13 @@ final class NewJobs {
     private static final String SHA = "^[0-9a-f]{40}$";
     private static final Set<String> SYNC_KEYS = Set.of("baseRef", "stackParents", "oldBase", "oldHead");
     private static final String BRANCH = "^[A-Za-z0-9._/-]{1,200}$";
-    /** Jobs posted without {@code head} that are pinned to the PR's latest synced head. */
-    static final Set<JobType> PINNED_TO_LATEST = Set.of(JobType.REVIEW, JobType.CARRY_FORWARD);
+    /**
+     * Jobs posted without {@code head} that are pinned to the PR's latest synced head when posted. Not a REVIEW (wave
+     * UXb review, F25-7): one queued behind another review while a sync moved the head would pay for a review of the
+     * old head, as a review has no HEAD_MOVED check. Its handler takes the latest synced head when it starts, and its
+     * run records that head, which the review history pairs it by.
+     */
+    static final Set<JobType> PINNED_TO_LATEST = Set.of(JobType.CARRY_FORWARD);
 
     /** The longest REVIEW {@code context}, in characters after trimming (UX §3.5). */
     static final int CONTEXT_LIMIT = 2_000;
@@ -66,7 +71,7 @@ final class NewJobs {
             default -> params;
         };
         if (head == null && PINNED_TO_LATEST.contains(type) && pr != null) {
-            // The head the handler would take, recorded now, so the job names the head it reviews or carries to and
+            // The head the handler would take, recorded now, so the job names the head it carries to and
             // the history pairs it with the entry it writes (wave UXa review, UX3-1). A carry forward whose head
             // moves before it runs ends HEAD_MOVED rather than carry to a head the user did not see
             head = snapshots.latest(PrNumber.of(pr)).map(s -> s.head().hex()).orElse(null);

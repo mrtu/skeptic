@@ -93,13 +93,18 @@ final class FakeJobs {
 
     /** Stores an event with its summary without telling listeners. */
     JobEvent store(JobId job, String type, String summary) {
+        return store(job, type, summary, Optional.empty());
+    }
+
+    /** Stores an event with its summary and detail without telling listeners. */
+    JobEvent store(JobId job, String type, String summary, Optional<Map<String, Object>> detail) {
         long sequence = stored.stream()
                         .filter(e -> e.job().equals(job))
                         .mapToLong(JobEvent::sequence)
                         .max()
                         .orElse(0)
                 + 1;
-        JobEvent event = new JobEvent(job, sequence, T0, type, summary, OptionalLong.empty());
+        JobEvent event = new JobEvent(job, sequence, T0, type, summary, OptionalLong.empty(), detail);
         stored.add(event);
         return event;
     }
@@ -178,6 +183,18 @@ final class FakeJobs {
         @Override
         public JobEvent emit(JobId job, String type, String summary, OptionalLong traceOffset) {
             JobEvent event = store(job, type, summary);
+            notifyListeners(event);
+            return event;
+        }
+
+        @Override
+        public JobEvent emit(
+                JobId job,
+                String type,
+                String summary,
+                Optional<Map<String, Object>> detail,
+                OptionalLong traceOffset) {
+            JobEvent event = store(job, type, summary, detail);
             notifyListeners(event);
             return event;
         }

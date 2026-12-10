@@ -1505,8 +1505,8 @@ components:
         latest synced head and the rebase verdict recorded for that pair: `none` with no promoted review, `current` when
         the heads match, `rebased` when the verdict is REBASE_ONLY, `stale` when it is SUBSTANTIVE, `unknown` when there
         is no verdict for the pair yet or it is UNREACHABLE, or when a review exists but its `Reviewed at head` is not a
-        full SHA. `running` is independent of it: a REVIEW or CARRY_FORWARD job of the PR is queued or running, and
-        `lastRun` is then that job
+        full SHA. A verdict checked from another base than the file's `Base SHA` is no verdict for it. `running` is
+        independent of it: a REVIEW or CARRY_FORWARD job of the PR is queued or running, and `lastRun` is then that job
       required: [freshness, running, runs, next]
       properties:
         freshness: { type: string, enum: [none, current, stale, rebased, unknown] }
@@ -1519,7 +1519,11 @@ components:
           type: integer
           minimum: 0
           description: Review runs of the PR, the rows `/api/prs/{n}/reviews` lists
-        lastRun: { $ref: '#/components/schemas/ReviewRun' }
+        lastRun:
+          $ref: '#/components/schemas/ReviewRun'
+          description: >
+            The running job while one runs, else the newest run that is not a HUMAN_PASS: the last review or carry
+            forward, never an export (wave UXb review, U9-2)
         rebase:
           $ref: '#/components/schemas/RebaseCheck'
           description: The verdict for the latest synced head against the reviewed head, when one is recorded
@@ -1529,22 +1533,30 @@ components:
           description: >
             The primary action, never one the server would refuse: REVIEW (freshness `none`), NONE (`current`),
             CARRY_FORWARD (`rebased`), RE_REVIEW (`stale`), SYNC (`unknown` with no verdict for the pair yet, so a
-            sync records one), RE_REVIEW (`unknown` where no sync can help: the review's head is not a full SHA, or the
-            check was UNREACHABLE). VIEW while `running`, while `resumeJob` is present (resume or dismiss that review
-            first: a new review would discard its drafts, and a carry forward or an export is refused
-            REVIEW_RESUMABLE), and for a `rebased` review whose file `failsLint` (the carry forward is refused
-            FILE_FAILS_LINT)
+            sync records one), RE_REVIEW (`unknown` where no sync can help: the review's head or its `Base SHA` is not
+            a full SHA, or the check was UNREACHABLE). VIEW while `running`, while `resumeJob` is present (resume or
+            dismiss that review first: a new review would discard its drafts, and a carry forward or an export is
+            refused REVIEW_RESUMABLE), for a `rebased` review whose file `failsLint` (the carry forward is refused
+            FILE_FAILS_LINT), and when `fileUnreadable` (every job that reads the file is refused)
         resumeJob:
           $ref: '#/components/schemas/Ulid'
           description: >
-            The PR's newest review when it stopped BUDGET_EXCEEDED or INTERRUPTED and can still be resumed
-            (`POST /api/jobs/{id}/resume`) or dismissed (`POST /api/jobs/{id}/dismiss`)
+            The PR's newest review run when it stopped BUDGET_EXCEEDED or INTERRUPTED and can still be resumed
+            (`POST /api/jobs/{id}/resume`) or dismissed (`POST /api/jobs/{id}/dismiss`). A newer review job that
+            never started does not hide it
         failsLint:
           type: boolean
           const: true
           description: >
-            Present when the review file failed the skill's linter the last time it was checked (the status never runs
-            the linter itself, the workspace does). A carry forward refuses such a file until it is fixed
+            Present when a `rebased` review's file fails the skill's linter. The verdict is kept per content and
+            linter version, and the status lints a rebased review's file when none is kept (after a restart, say). A
+            carry forward refuses such a file until it is fixed
+        fileUnreadable:
+          type: boolean
+          const: true
+          description: >
+            Present when the PR's review file can't be read: several files for the PR, a link or a file too large.
+            `next` is then VIEW, and `GET /api/prs/{n}/review-file` says why (a 409)
     ReviewVerdict:
       type: object
       required: [text, kind]
@@ -2169,6 +2181,12 @@ components:
             The parts of `changed` whose new agent text the user's edit kept out: `body` (see the draft's
             `generatedBody`) or a comment's ID
           items: { type: string }
+        dropped:
+          type: array
+          description: >
+            The IDs of comments the review added that the draft could not take: it held 200 already, GitHub's most
+            for one review. Say so, as they are not in `changed` nor in the draft (wave UXb review)
+          items: { type: string }
 
     # -------------------------------------------------- jobs
     JobType:
@@ -2255,12 +2273,18 @@ components:
             skillSha256: { type: string }
             permissionDenials:
               type: array
+              description: >
+                A review's permission denials, of every call, in order. Sent for a review only (wave UXb review, U7-5).
+                `input` is the denied call's input as JSON text, untrusted: cleaned, credentials and the home directory
+                hidden, cut to 1,024 bytes
               items:
                 type: object
                 properties:
                   tool: { type: string }
-                  input: { type: string }
-                  flagged: { type: boolean }
+                  input: { type: string, maxLength: 1024 }
+                  flagged: { type: boolean, description: A write or network denial }
+            runCounts:
+              $ref: '#/components/schemas/RunCounts'
             stages:
               type: array
               items: { $ref: '#/components/schemas/StageResult' }
@@ -2278,6 +2302,37 @@ components:
                 ended, and until it ends it is that alone (`export before the review: ...`, or `... skipped: <why>`).
                 A resumed review runs no export of its own, and its outcome names the export its first attempt ran.
                 Quotes the review file, so untrusted
+    RunCounts:
+      type: object
+      description: >
+        An agent job's run counted over all its stored step events, by the live trace's rules, so a finished run's
+        header is whole however few `recentEvents` carry (wave UXb review, U7-2). Sent for AI jobs only. A tool call is
+        a TOOL or SUBMISSION step, once per `toolUseId`. Files read are the distinct targets of `Read`. `turns` is the
+        highest turn, the tokens the latest cumulative ones, the cost the latest, the result's once it came
+      required: [throughSequence, turns, toolCalls, filesRead, submissions, estimated, finished, complete]
+      properties:
+        throughSequence:
+          type: integer
+          minimum: 0
+          description: The last event counted. A client adds streamed events after it
+        turns: { type: integer, minimum: 0 }
+        toolCalls: { type: integer, minimum: 0 }
+        filesRead: { type: integer, minimum: 0 }
+        submissions:
+          type: object
+          required: [findings, hints, dispositions]
+          properties:
+            findings: { type: integer, minimum: 0 }
+            hints: { type: integer, minimum: 0 }
+            dispositions: { type: integer, minimum: 0 }
+        tokensIn: { type: integer, minimum: 0 }
+        tokensOut: { type: integer, minimum: 0 }
+        costUsd: { type: number, minimum: 0 }
+        estimated: { type: boolean, description: True while the cost is estimated from the usage }
+        finished: { type: boolean, description: The result event was counted }
+        complete:
+          type: boolean
+          description: False when the run had more than 50,000 step events and only the latest were counted
     StageResult:
       type: object
       required: [stage, status]

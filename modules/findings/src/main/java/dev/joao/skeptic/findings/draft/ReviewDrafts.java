@@ -16,13 +16,15 @@ import java.util.regex.Pattern;
  *       Pending human-pass decisions count already: a finding voided is left out, and a severity or text edit is
  *       applied (wave UXa review, UX5-4).
  *   <li><b>Refreshed</b> on a read while the user has not touched it (every part the agent's, nothing posted, no
- *       generated comment deleted) and the review file or the latest head is not the one it was generated for. A
- *       touched draft is kept and says {@link ReviewDraft#reviewChanged()} instead (UX5-2).
+ *       generated comment deleted) and the review file, the pending human-pass edits (wave UXb review, F25-2) or the
+ *       latest head is not the one it was generated for. A touched draft is kept and says {@link
+ *       ReviewDraft#reviewChanged()} instead (UX5-2).
  *   <li><b>Saved</b> whole with the version read. Text that differs from what was generated becomes {@code EDITED},
  *       text the user added is {@code HUMAN}. Control characters other than tab and newline are removed. Markdown is
  *       never rewritten.
  *   <li><b>Regenerated</b> on request: the agent's parts are rebuilt from the review file as it is now, every edited
- *       and human part is kept, and a generated comment the user deleted stays deleted.
+ *       and human part is kept, and a generated comment the user deleted stays deleted. A new comment that does not fit
+ *       under {@link #COMMENTS_MAX} is named in {@link Regeneration.Regenerated#dropped()}.
  *   <li><b>Outdated</b> once a newer head is synced: served as written with each comment's state and lines at the
  *       latest head, never moved silently. A save may move it to the latest head: a comment the client sends back at
  *       its old lines is carried to its lines there, keeping its origin, and a move that would leave a comment whose

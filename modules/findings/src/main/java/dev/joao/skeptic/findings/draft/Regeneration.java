@@ -11,11 +11,20 @@ public sealed interface Regeneration {
      *     removed), the parts the user's edit kept included
      * @param kept the parts of {@code changed} the review changed but the user's edit kept: the draft still has the
      *     user's text, and {@link ReviewDraft#generatedBody()} the agent's new body (wave UXa review, UX5-3)
+     * @param dropped the ids of comments the review added that did not fit: the draft held {@link
+     *     ReviewDrafts#COMMENTS_MAX} already, GitHub's most for one review (wave UXb review)
      */
-    record Regenerated(ReviewDraft draft, List<String> changed, List<String> kept) implements Regeneration {
+    record Regenerated(ReviewDraft draft, List<String> changed, List<String> kept, List<String> dropped)
+            implements Regeneration {
         public Regenerated {
             changed = List.copyOf(changed);
             kept = List.copyOf(kept);
+            dropped = List.copyOf(dropped);
+        }
+
+        /** Nothing left out. */
+        public Regenerated(ReviewDraft draft, List<String> changed, List<String> kept) {
+            this(draft, changed, kept, List.of());
         }
 
         /** Nothing kept against the review. */

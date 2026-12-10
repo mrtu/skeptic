@@ -54,6 +54,41 @@ class CarrySkillTest {
         }
     }
 
+    /**
+     * Wave UXb review, F24-1: a head committed after midnight east of UTC, carried while UTC is still on the day
+     * before, failed R004 of the real linter. The pass is dated the head's own day.
+     */
+    @Test
+    void aHeadCommittedADayAheadOfUtcIsCarriedCleanByTheRealLinter() throws IOException {
+        try (CarryHarness h = new CarryHarness(temp)) {
+            ReviewLint lint = realLint(h);
+            Path before = Files.copy(h.target(), temp.resolve("before.md"));
+            dev.joao.skeptic.reviewfile.ReviewFile file = dev.joao.skeptic.reviewfile.ReviewFileParser.create()
+                    .parse(Files.readAllBytes(before))
+                    .file()
+                    .orElseThrow();
+            dev.joao.skeptic.workflows.internal.carry.CarriedFile.Target ahead =
+                    new dev.joao.skeptic.workflows.internal.carry.CarriedFile.Target(
+                            CarryHarness.HEAD,
+                            REBASED,
+                            CarryHarness.MERGE_BASE,
+                            java.time.OffsetDateTime.parse("2026-12-08T01:00:00+09:00"));
+
+            dev.joao.skeptic.workflows.internal.carry.CarriedFile.Built built =
+                    dev.joao.skeptic.workflows.internal.carry.CarriedFile.carry(
+                            file, ahead, LocalDate.parse("2026-12-07"));
+
+            assertThat(built).isInstanceOf(dev.joao.skeptic.workflows.internal.carry.CarriedFile.Built.Carried.class);
+            Path carried = Files.write(
+                    temp.resolve("carried.md"),
+                    dev.joao.skeptic.reviewfile.ReviewFileWriter.create()
+                            .write(((dev.joao.skeptic.workflows.internal.carry.CarriedFile.Built.Carried) built)
+                                    .file()));
+            LintResult result = lint.lint(carried, PR, SKILL_VERSION, Optional.of(before));
+            assertThat(result.violations()).as(result.rawOutput()).isEmpty();
+        }
+    }
+
     @Test
     void aCarryThatExportsFirstLintsCleanToo() throws IOException {
         try (CarryHarness h = new CarryHarness(temp)) {

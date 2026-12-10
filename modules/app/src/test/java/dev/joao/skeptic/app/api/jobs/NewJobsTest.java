@@ -133,12 +133,14 @@ class NewJobsTest {
     }
 
     /**
-     * Wave UXa review, UX3-1: a REVIEW posted without {@code head} (the queue screen's button) was stored with no head,
-     * so the history could never pair it with the log entry it wrote. It is pinned to the latest synced head, the one
-     * the review handler would take.
+     * Wave UXa review, UX3-1 and wave UXb review, F25-7: a REVIEW posted without {@code head} (the queue screen's
+     * button) was pinned to the latest head when posted, so one queued behind another review while a sync moved the
+     * head paid for a review of the old head. It is left unpinned: the handler takes the latest synced head when it
+     * starts, and its run records that head, which the history pairs it by. A carry forward is still pinned when
+     * posted: it ends HEAD_MOVED rather than carry to a head the user did not see.
      */
     @Test
-    void aReviewWithoutAHeadIsPinnedToTheLatestSyncedHead() {
+    void aReviewWithoutAHeadIsPinnedWhenItStartsAndACarryWhenPosted() {
         InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
         dev.joao.skeptic.core.model.CommitSha older = dev.joao.skeptic.core.model.CommitSha.of("1".repeat(40));
         dev.joao.skeptic.core.model.CommitSha latest = dev.joao.skeptic.core.model.CommitSha.of("2".repeat(40));
@@ -152,7 +154,7 @@ class NewJobsTest {
         EnqueueRequest unsynced =
                 NewJobs.toRequest(new NewJobs.NewJob(JobType.REVIEW, 8, null, new LinkedHashMap<>()), snapshots);
 
-        assertThat(pinned.headSha()).isEqualTo(latest.hex());
+        assertThat(pinned.headSha()).as("pinned by the handler when it starts").isEmpty();
         assertThat(given.headSha()).as("a head given is kept").isEqualTo(older.hex());
         assertThat(NewJobs.toRequest(
                                 new NewJobs.NewJob(JobType.CARRY_FORWARD, 7, null, new LinkedHashMap<>()), snapshots)

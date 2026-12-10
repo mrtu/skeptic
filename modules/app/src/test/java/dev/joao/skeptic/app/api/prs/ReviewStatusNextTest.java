@@ -49,6 +49,7 @@ class ReviewStatusNextTest {
                 "|---|---|",
                 "| PR | [#" + PR + "](https://github.com/example/repo/pull/" + PR + ") |",
                 "| Reviewed at head | `" + reviewedAtHead + "` |",
+                "| Base SHA | `" + "3".repeat(40) + "` |",
                 "| Review performed | 2026-12-01 |",
                 "| Skill version | 2026-09-09 |",
                 "| Verdict | " + verdict + " |",

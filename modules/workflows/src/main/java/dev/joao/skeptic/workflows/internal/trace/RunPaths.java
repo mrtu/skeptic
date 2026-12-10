@@ -77,11 +77,7 @@ public record RunPaths(Optional<Path> repo, Optional<Path> work) {
     }
 
     String redact(String text, Optional<String> home) {
-        String out = text;
-        for (Pattern p : NAMED_SECRETS) {
-            out = p.matcher(out).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + REDACTED));
-        }
-        out = KEY_SECRETS.matcher(out).replaceAll(REDACTED);
+        String out = secrets(text);
         // The longest first, so the repository is not shown as the run's directory and "/repo"
         if (repo.isPresent()) {
             out = out.replace(repo.get().toString(), ".");
@@ -97,6 +93,15 @@ public record RunPaths(Optional<Path> repo, Optional<Path> work) {
             out = out.replace(home.get(), "~");
         }
         return out;
+    }
+
+    /** Free text with credentials of the common shapes hidden (see the class comment), and nothing else changed. */
+    public static String secrets(String text) {
+        String out = text;
+        for (Pattern p : NAMED_SECRETS) {
+            out = p.matcher(out).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + REDACTED));
+        }
+        return KEY_SECRETS.matcher(out).replaceAll(REDACTED);
     }
 
     /** The path as shown. Its text is not cleaned here: the caller cleans and cuts it. */

@@ -376,6 +376,9 @@ public final class FindingMergerImpl implements FindingMerger {
                 .query(String.class)
                 .list());
         Map<FindingFileId, List<Placed>> placed = new LinkedHashMap<>();
+        // Carried in one call, so a diff git cannot compute is tried once, not once per finding (wave UXb review,
+        // F24-4). A placeholder keeps each finding's place in the file's order
+        Map<FindingFileId, List<Anchor>> toCarry = new LinkedHashMap<>();
         for (Finding finding : file.findings()) {
             if (submitted.contains(finding.id().toString())) {
                 continue;
@@ -389,8 +392,12 @@ public final class FindingMergerImpl implements FindingMerger {
             if (!derived.isEmpty()) {
                 placed.put(finding.id(), derived);
             } else if (!had.isEmpty()) {
-                placed.put(finding.id(), carry(service, finding.id(), had, heads.get()));
+                placed.put(finding.id(), List.of());
+                toCarry.put(finding.id(), had);
             }
+        }
+        if (!toCarry.isEmpty()) {
+            placed.putAll(carry(service, toCarry, heads.get()));
         }
         return placed;
     }
@@ -416,15 +423,25 @@ public final class FindingMergerImpl implements FindingMerger {
         return derived(where);
     }
 
-    /** The finding's anchors carried to {@code heads}. A git failure loses them all, kept where they were (N2-4). */
-    private static List<Placed> carry(AnchorService service, FindingFileId id, List<Anchor> had, Heads heads) {
+    /**
+     * The findings' anchors carried to {@code heads}, in one call. A git failure the service does not absorb loses
+     * them all, kept where they were (N2-4).
+     */
+    private static Map<FindingFileId, List<Placed>> carry(
+            AnchorService service, Map<FindingFileId, List<Anchor>> had, Heads heads) {
+        Map<FindingFileId, List<Placed>> out = new LinkedHashMap<>();
         try {
-            return carried(service.remapAll(Map.of(id, had), heads).getOrDefault(id, List.of()));
+            Map<FindingFileId, List<RemappedAnchor>> remapped = service.remapAll(had, heads);
+            had.keySet().forEach(id -> out.put(id, carried(remapped.getOrDefault(id, List.of()))));
         } catch (InfrastructureException git) {
-            return had.stream()
-                    .map(a -> new Placed(new AnchorRows.Stored(a, Optional.of(AnchorStatus.LOST)), Optional.empty()))
-                    .toList();
+            had.forEach((id, anchors) -> out.put(
+                    id,
+                    anchors.stream()
+                            .map(a -> new Placed(
+                                    new AnchorRows.Stored(a, Optional.of(AnchorStatus.LOST)), Optional.empty()))
+                            .toList()));
         }
+        return out;
     }
 
     private Optional<String> mergedWhere(PrNumber pr, FindingFileId id) {

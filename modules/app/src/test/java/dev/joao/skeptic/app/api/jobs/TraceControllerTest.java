@@ -283,6 +283,55 @@ class TraceControllerTest {
                         e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
     }
 
+    /**
+     * Wave UXb review, F25-6: the live trace's steps hid credentials and read a path starting with {@code ~} as outside
+     * the run, the endpoint did not, so a step said {@code Authorization: [redacted]} and its detail the token.
+     */
+    @Test
+    void aSliceHidesCredentialsAndAHomePathAsTheStepsDo() throws IOException {
+        trace(
+                run,
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"tu_5\",\"name\":\"Bash\","
+                        + "\"input\":{\"command\":\"curl -H 'Authorization: Bearer tok-123' https://x?token=abc123"
+                        + " ghp_abcdefghijklmnopqrstuvwxyz0123\"}},"
+                        + "{\"type\":\"tool_use\",\"id\":\"tu_6\",\"name\":\"Read\",\"input\":{\"file_path\":\"~/.ssh/id_rsa\"}},"
+                        + "{\"type\":\"text\",\"text\":\"export API_KEY=sk-abcdefghijklmnopqrstuvwxyz\"}]}}",
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu_5\","
+                        + "\"content\":\"password=hunter2 Bearer tok-456\"}]}}");
+
+        TraceController.TraceJson slice = get(ID, 0L, null);
+
+        String all = JSON.writeValueAsString(slice);
+        assertThat(all)
+                .doesNotContain("tok-123", "abc123", "ghp_abcdefghij", "sk-abcdefghij", "hunter2", "tok-456")
+                .contains("[redacted]");
+        JsonNode uses = line(slice, 0).path("message").path("content");
+        assertThat(uses.get(0).path("input").path("command").asString()).contains("Authorization: [redacted]");
+        assertThat(uses.get(1).path("input").path("file_path").asString()).isEqualTo(TraceSlices.OUTSIDE);
+    }
+
+    /**
+     * Wave UXb review, smaller: a slice was bounded by what it read, not by what it answered, so one line of a thousand
+     * blocks, each cut to 4 KB, answered megabytes. A rebuilt line is bounded, and says how many blocks it left out.
+     */
+    @Test
+    void aLineOfManyBlocksIsBoundedByWhatItAnswers() throws IOException {
+        String block = "{\"type\":\"text\",\"text\":\"" + "z".repeat(5_000) + "\"}";
+        StringBuilder blocks = new StringBuilder();
+        for (int i = 0; i < 1_020; i++) {
+            blocks.append(i == 0 ? "" : ",").append(block);
+        }
+        trace(run, "{\"type\":\"assistant\",\"message\":{\"content\":[" + blocks + "]}}");
+
+        TraceController.TraceJson slice = get(ID, 0L, null);
+
+        assertThat(slice.lines()).hasSize(1);
+        String text = slice.lines().getFirst().text();
+        assertThat(text.getBytes(StandardCharsets.UTF_8)).hasSizeLessThanOrEqualTo(TraceSlices.LINE_BYTES + 200);
+        JsonNode content = line(slice, 0).path("message").path("content");
+        assertThat(content.get(content.size() - 1).path("text").asString()).contains("more blocks not shown");
+    }
+
     @Test
     void aLineTooLongToReadIsAnsweredEmptyAndTheNextSliceGoesOn() throws IOException {
         Files.createDirectories(run);

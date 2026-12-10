@@ -43,7 +43,7 @@ public record DraftJson(
     public record GeneratedFromJson(String sha256, String at) {}
 
     /** The contract's {@code DraftRegeneration}. */
-    public record RegenerationJson(DraftJson draft, List<String> changed, List<String> kept) {}
+    public record RegenerationJson(DraftJson draft, List<String> changed, List<String> kept, List<String> dropped) {}
 
     static DraftJson of(ReviewDraft draft) {
         return new DraftJson(

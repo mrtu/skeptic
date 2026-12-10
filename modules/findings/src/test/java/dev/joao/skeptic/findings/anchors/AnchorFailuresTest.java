@@ -84,18 +84,22 @@ class AnchorFailuresTest {
         assertThat(result.anchors()).isEmpty();
     }
 
+    /**
+     * A mapping failure loses the anchors of its pair of commits only: git diffs a pair whole, so a diff that timed
+     * out for one anchor would time out for every other of the pair (wave UXb review, F24-4).
+     */
     @Test
-    void aMappingFailureLosesOnlyItsAnchor() {
-        LineMapper failingForCore = (path, lines, from, to) -> {
-            if (path.value().equals(CORE)) {
+    void aMappingFailureLosesOnlyTheAnchorsOfItsPair() {
+        LineMapper failingFromH1 = (path, lines, from, to) -> {
+            if (from.equals(git.sha("h1"))) {
                 throw new InfrastructureException("git diff timed out");
             }
             return git.map(path, lines, from, to);
         };
-        AnchorService service = AnchorService.create(git, git, failingForCore);
+        AnchorService service = AnchorService.create(git, git, failingFromH1);
         Map<String, List<Anchor>> anchors = new LinkedHashMap<>();
         anchors.put("B1", List.of(anchor("h1", CORE, LineRange.of(1, 2), "core1\ncore2")));
-        anchors.put("W1", List.of(anchor("h1", USER, LineRange.line(5), "user5")));
+        anchors.put("W1", List.of(anchor("m0", USER, LineRange.line(5), "user5")));
 
         Map<String, List<RemappedAnchor>> out = service.remapAll(anchors, h2);
 
@@ -106,6 +110,66 @@ class AnchorFailuresTest {
             assertThat(r.status()).isEqualTo(AnchorStatus.MOVED);
             assertThat(r.after().orElseThrow().anchor().lines()).isEqualTo(LineRange.line(8));
         });
+    }
+
+    /**
+     * Wave UXb review, F24-4: a diff git could not compute was run again for every anchor, eight findings and a diff
+     * that times out being eight times 30 seconds under the PR lock. A pair git failed on is not mapped again in the
+     * call.
+     */
+    @Test
+    void aMappingGitFailedOnIsNotTriedAgainForThatPair() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        LineMapper timingOut = (path, lines, from, to) -> {
+            calls.incrementAndGet();
+            throw new InfrastructureException("git diff timed out");
+        };
+        AnchorService service = AnchorService.create(git, git, timingOut);
+        Map<String, List<Anchor>> anchors = new LinkedHashMap<>();
+        for (int i = 1; i <= 8; i++) {
+            anchors.put("W" + i, List.of(anchor("h1", USER, LineRange.line(5), "user5")));
+        }
+
+        Map<String, List<RemappedAnchor>> out = service.remapAll(anchors, h2);
+
+        assertThat(calls).hasValue(1);
+        assertThat(out.values())
+                .allSatisfy(list -> assertThat(list).singleElement().satisfies(r -> {
+                    assertThat(r.status()).isEqualTo(AnchorStatus.LOST);
+                    assertThat(r.lostBecause()).contains(LostBecause.UNMAPPABLE);
+                }));
+    }
+
+    /**
+     * Wave UXb review, F24-3: "since the last review" probed another diff than the mapper ran to tell a changed line
+     * from one git could not map, so a mapper over its cap read as CODE_CHANGED. The service says why it lost each
+     * anchor.
+     */
+    @Test
+    void aLostAnchorSaysWhetherItsLinesChangedOrGitCouldNotMapThem() {
+        AnchorService service = AnchorService.create(git, git, git);
+
+        RemappedAnchor changed = service.remap(anchor("h1", USER, LineRange.line(5), "not what it says"), h2);
+        RemappedAnchor unknown = service.remap(
+                new Anchor(
+                        CommitSha.of("1".repeat(40)),
+                        RepoPath.of(USER),
+                        Side.HEAD,
+                        LineRange.line(5),
+                        RemapTest.sha256("user5"),
+                        AnchorRole.PRIMARY,
+                        false),
+                h2);
+        RemappedAnchor failed = AnchorService.create(git, git, (path, lines, from, to) -> {
+                    throw new InfrastructureException("git diff over the cap");
+                })
+                .remap(anchor("h1", USER, LineRange.line(5), "user5"), h2);
+        RemappedAnchor moved = service.remap(anchor("h1", USER, LineRange.line(5), "user5"), h2);
+
+        assertThat(changed.lostBecause()).contains(LostBecause.NOT_FOUND);
+        assertThat(unknown.lostBecause()).as("a commit the clone does not have").contains(LostBecause.UNMAPPABLE);
+        assertThat(failed.lostBecause()).contains(LostBecause.UNMAPPABLE);
+        assertThat(moved.lostBecause()).isEmpty();
     }
 
     @Test

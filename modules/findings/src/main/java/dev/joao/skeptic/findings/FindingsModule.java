@@ -56,6 +56,11 @@ public final class FindingsModule {
         return new Store(findings, findings);
     }
 
+    /** Counts of the store's findings per PR and severity, in one query (wave UXb review, U7-6). */
+    public static FindingCounts findingCounts(DataSource dataSource) {
+        return new dev.joao.skeptic.findings.internal.SqliteFindingCounts(JdbcClient.create(dataSource));
+    }
+
     /**
      * Merges a parsed review file with the job's submissions (DESIGN §7.7, step 5), leaving the anchors of findings
      * only in the file as they are. The app should move to {@link #merger(DataSource, UlidGenerator, AnchorService)},

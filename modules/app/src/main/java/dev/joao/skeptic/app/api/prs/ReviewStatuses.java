@@ -54,11 +54,12 @@ import org.springframework.stereotype.Component;
  * {@link RebaseVerdicts} (UX-1), taken when there is one, so without it every moved head is {@code unknown}. Review
  * file text is untrusted and passes through as data.
  *
- * <p>The next action never leads to a refusal (wave UXa review, UX3-2, UX3-3): a review that can still resume, or a
- * review file the linter fails (as last checked: the status never runs the linter itself), makes it {@code VIEW} with
- * {@code resumeJob} or {@code failsLint} saying why, and a review whose head no sync can find ({@code Reviewed at head}
- * not a full sha, or the rebase check {@code UNREACHABLE}) makes it {@code RE_REVIEW}, not a {@code SYNC} that changes
- * nothing.
+ * <p>The next action never leads to a refusal (wave UXa review, UX3-2, UX3-3, wave UXb review F25-3 to F25-5): a
+ * review that can still resume, a rebased review whose file the linter fails (linted when no verdict is kept for its
+ * content), or a review file that can't be read makes it {@code VIEW} with {@code resumeJob}, {@code failsLint} or
+ * {@code fileUnreadable} saying why. A review no sync can place ({@code Reviewed at head} or {@code Base SHA} not a full
+ * sha, or the rebase check {@code UNREACHABLE}) makes it {@code RE_REVIEW}, not a {@code SYNC} that changes nothing. A
+ * rebase verdict checked from another base than the file's is no verdict for it, as a carry forward refuses it.
  */
 @Component
 public class ReviewStatuses {
@@ -117,9 +118,21 @@ public class ReviewStatuses {
                         pr -> Optional.ofNullable(resumable.getIfAvailable())
                                 .flatMap(r -> r.of(pr))
                                 .map(ResumableReviews.Resumable::job),
-                        (pr, file) -> Optional.ofNullable(lint.getIfAvailable())
-                                .flatMap(l -> l.cached(pr, file.bytes()))
-                                .map(result -> result.status() == ReviewFileLint.Status.FAILED)));
+                        lintVerdict(lint)));
+    }
+
+    /**
+     * Whether a review file fails the linter: the verdict kept for its content, else the linter's, kept after (wave
+     * UXb review, F25-5: kept only in memory, a restart lost it, and a lint-failing file was offered a carry that
+     * ends FILE_FAILS_LINT). The status asks only for a rebased review, the one a carry forward is offered for, so
+     * the linter runs for few PRs and once per content. Empty when the linter could not say.
+     */
+    static BiFunction<PrNumber, WorkspaceReviewFiles.Read, Optional<Boolean>> lintVerdict(
+            ObjectProvider<ReviewFileLint> lint) {
+        return (pr, file) -> Optional.ofNullable(lint.getIfAvailable())
+                .map(l -> l.cached(pr, file.bytes()).orElseGet(() -> l.lint(pr, file.path(), file.bytes())))
+                .filter(result -> result.status() != ReviewFileLint.Status.UNAVAILABLE)
+                .map(result -> result.status() == ReviewFileLint.Status.FAILED);
     }
 
     /** The rebase verdicts bean when there is one, asked on each use, so a bean that comes later is seen. */
@@ -162,8 +175,10 @@ public class ReviewStatuses {
      *
      * @param resumeJob a review of the PR that stopped and can still be resumed: resume or dismiss it before anything
      *     else, as a new review would discard its drafts and an export or a carry forward is refused meanwhile
-     * @param failsLint present and true when the review file failed the linter when last checked, so it can't be
-     *     carried forward until it is fixed
+     * @param failsLint present and true when the review file fails the linter, so it can't be carried forward until it
+     *     is fixed
+     * @param fileUnreadable present and true when the PR's review file can't be read (several files, a link, too
+     *     large): every job that reads it is refused, so the next action is VIEW, where the workspace says why
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record ReviewStatusJson(
@@ -176,7 +191,8 @@ public class ReviewStatuses {
             Optional<RebaseCheckJson> rebase,
             String next,
             Optional<String> resumeJob,
-            Optional<Boolean> failsLint) {}
+            Optional<Boolean> failsLint,
+            Optional<Boolean> fileUnreadable) {}
 
     /** The contract's {@code RebaseCheck}. */
     public record RebaseCheckJson(String from, String to, String result, Instant recordedAt) {}
@@ -186,8 +202,13 @@ public class ReviewStatuses {
      * the verdict and the Review log, newest first. The verdict is the metadata's {@code Verdict} row whatever the
      * other rows hold: a short or missing {@code Reviewed at head} loses the head, never the verdict (UX3-2).
      */
-    record FileFacts(Optional<CommitSha> reviewedHead, Optional<String> verdict, List<LogEntry> log) {
-        static final FileFacts UNPARSED = new FileFacts(Optional.empty(), Optional.empty(), List.of());
+    record FileFacts(
+            Optional<CommitSha> reviewedHead,
+            Optional<String> verdict,
+            List<LogEntry> log,
+            Optional<CommitSha> baseSha) {
+        static final FileFacts UNPARSED =
+                new FileFacts(Optional.empty(), Optional.empty(), List.of(), Optional.empty());
 
         static FileFacts of(ReviewFileView view) {
             return of(view, Optional.empty());
@@ -207,7 +228,8 @@ public class ReviewStatuses {
             return new FileFacts(
                     metadata.flatMap(m -> sha(m.reviewedAtHead())),
                     metadata.flatMap(Metadata::verdict).or(() -> verdictRow),
-                    view.logEntries());
+                    view.logEntries(),
+                    metadata.flatMap(Metadata::baseSha).flatMap(ReviewStatuses::sha));
         }
     }
 
@@ -260,12 +282,14 @@ public class ReviewStatuses {
         public ReviewStatusJson status(PrSnapshot latest, List<Job> jobs) {
             Optional<WorkspaceReviewFiles.Read> read;
             Optional<FileFacts> file;
+            boolean unreadable = false;
             try {
                 read = reader.apply(latest.pr());
                 file = read.map(ReviewStatuses.this::facts);
-            } catch (RuntimeException unreadable) {
+            } catch (RuntimeException e) {
                 read = Optional.empty();
                 file = Optional.of(FileFacts.UNPARSED);
+                unreadable = true;
             }
             List<ReviewRunJson> history =
                     ReviewHistory.rows(jobs, file.map(FileFacts::log).orElse(List.of()), this::recorded);
@@ -273,28 +297,40 @@ public class ReviewStatuses {
                     .filter(ReviewStatuses::isRunning)
                     .max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
             Optional<CommitSha> reviewedHead = file.flatMap(FileFacts::reviewedHead);
+            Optional<CommitSha> fileBase = file.flatMap(FileFacts::baseSha);
             CommitSha head = latest.head();
             Optional<RebaseRecord> rebase = reviewedHead
                     .filter(reviewed -> !reviewed.equals(head))
                     // By pair: a newer verdict for the head against another old head never hides this one (UXC-1)
                     .flatMap(reviewed -> verdicts.get()
                             .flatMap(v -> v.forPair(latest.pr(), reviewed, head))
-                            .filter(r -> r.from().equals(reviewed) && r.to().equals(head)));
+                            .filter(r -> r.from().equals(reviewed) && r.to().equals(head)))
+                    // A check from another base than the file's is no verdict for it: a carry refuses it (wave UXb
+                    // review, smaller). One recorded before bases were kept is taken, as the carry takes it
+                    .filter(r -> r.fromBase().isEmpty() || r.fromBase().equals(fileBase));
             String freshness = freshness(file.isPresent(), reviewedHead, head, rebase);
             Optional<JobId> resumable = running.isPresent() ? Optional.empty() : resumable(latest.pr(), jobs);
             boolean failsLint = freshness.equals("rebased")
                     && read.flatMap(r -> sources.failsLint().apply(latest.pr(), r))
                             .orElse(false);
+            // A sync records a verdict only for a file with a full Reviewed at head and Base SHA (F25-4)
             boolean noSyncHelps = file.isPresent()
                     && (reviewedHead.isEmpty()
+                            || fileBase.isEmpty()
                             || rebase.map(r -> r.result() == RebaseResult.UNREACHABLE)
                                     .orElse(false));
+            // While none runs, the last review or carry: an export is a human pass, with no model or trace (U9-2)
             Optional<ReviewRunJson> lastRun = running.isPresent()
                     ? history.stream()
                             .filter(r -> r.job()
                                     .equals(Optional.of(running.get().id().value())))
                             .findFirst()
-                    : history.stream().findFirst();
+                    : history.stream()
+                            .filter(r -> !r.kind().equals("HUMAN_PASS"))
+                            .findFirst();
+            String next = unreadable
+                    ? "VIEW"
+                    : next(freshness, running.isPresent(), noSyncHelps, resumable.isPresent(), failsLint);
             return new ReviewStatusJson(
                     freshness,
                     running.isPresent(),
@@ -304,9 +340,10 @@ public class ReviewStatuses {
                     lastRun,
                     rebase.map(r -> new RebaseCheckJson(
                             r.from().hex(), r.to().hex(), r.result().name(), r.recordedAt())),
-                    next(freshness, running.isPresent(), noSyncHelps, resumable.isPresent(), failsLint),
+                    next,
                     resumable.map(JobId::value),
-                    failsLint ? Optional.of(true) : Optional.empty());
+                    failsLint ? Optional.of(true) : Optional.empty(),
+                    unreadable ? Optional.of(true) : Optional.empty());
         }
 
         /** The PR's review history, as {@link ReviewStatuses#history}. */
@@ -340,12 +377,15 @@ public class ReviewStatuses {
         }
 
         /**
-         * The PR's newest review when it stopped and can still resume. Only a stopped newest review is asked about, so
-         * the list asks for almost no PR.
+         * The PR's newest review run when it stopped and can still resume. Only a PR with a stopped review job is asked
+         * about, so the list asks for almost no PR.
          */
         private Optional<JobId> resumable(PrNumber pr, List<Job> jobs) {
+            // The newest review that ran: one that ended before it started (cancelled while queued) made no run, so
+            // the stopped review behind it is still the PR's newest run, and resumable (wave UXb review, F25-3)
             Optional<Job> newest = jobs.stream()
                     .filter(j -> j.type() == JobType.REVIEW)
+                    .filter(j -> j.started().isPresent() || !j.status().isTerminal())
                     .max(Comparator.comparing(Job::created).thenComparing(j -> j.id().value()));
             if (newest.isEmpty() || !STOPPED.contains(newest.get().status())) {
                 return Optional.empty();

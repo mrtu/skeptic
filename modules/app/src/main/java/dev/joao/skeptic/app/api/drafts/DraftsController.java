@@ -76,7 +76,7 @@ public class DraftsController {
         long version = version(body);
         return switch (drafts.regenerate(pr, version)) {
             case Regeneration.Regenerated done ->
-                new DraftJson.RegenerationJson(DraftJson.of(done.draft()), done.changed(), done.kept());
+                new DraftJson.RegenerationJson(DraftJson.of(done.draft()), done.changed(), done.kept(), done.dropped());
             case Regeneration.Conflict conflict -> throw DraftProblems.conflict(conflict.current());
             case Regeneration.NoReview unused -> throw ApiProblems.notFound("PR " + n + " has no review file");
             case Regeneration.NotSynced unused -> throw notSynced(n);
