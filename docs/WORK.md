@@ -67,7 +67,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | ANA-1 | M4 |  | done | 5855216 |  |
 | ANA-2 | M4 |  | todo |  |  |
 | ANA-3 | M4 |  | todo |  |  |
-| OVL-1 | M4 |  | todo |  |  |
+| OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-2 | M4 | yes | todo |  |  |
 | FIX-1 | M1 | yes | merged | 9af7ff1 | Fable 2a GIT-2 and X2/X3: C-quoted and UTF-8 paths decoded, paths from `---`/`+++` and rename lines (no header guessing), hunks read by count, mapper catches only unknown commits, real goldens from `generate.sh`, exact property tests with a printed seed, binary files unmappable, diff cache, `ProcessSpec.maxOutputBytes` (64 MiB, `truncated()`), stdin on its own thread, grep `-z --max-count` streamed and killed at the limit with 4 KiB lines, `GitObjects.blobSize`, deleted files carry their removed lines. core 132, cli 103, git 121. Coordinator mutations (UTF-8 decoding, truncation flag) caught. Follow-up: exact renames have empty modes from real git |
 | FIX-2 | M1 | yes | merged | cd538b7 | Fable 2a WF-1: blocker fixed, sync records in a `--no-checkout` clone (no PR files on disk), two guards refuse a working tree, allow-listed environment with `PYTHONSAFEPATH`, `GIT_ALLOW_PROTOCOL=file`. `rebase_check.sh` recorded with the agent's arguments from the review file or job params, both wrappers always generated, real base branch pinned and checked, PR number checked, atomic snapshot save with sortable time, shim replays the last record past the duplicates. Coordinator mutation (check out the PR head, both guards off) caught by the planted-module test. Not done: CI log excerpts (the skill's JSON has none: decision pending). Requests open: `MainClone.fetch` takes the base branch, `WorkflowsWiring` passes `reviewsDir` |
