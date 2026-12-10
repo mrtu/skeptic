@@ -105,7 +105,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-7 | UX | yes | done | 139bd64 |  |
 | UX-8 | UX | yes | done | 51e24a2 |  |
 | UX-9 | UX | yes | done | c82e785 |  |
-| UX-10 | UX | yes | in-progress |  |  |
+| UX-10 | UX | yes | done | 7988608 |  |
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
@@ -164,3 +164,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Fixed (2026-12-10): the e2e "flakes" were two gates in two worktrees sharing port 7780 with a reused server (6ad1576), and seven parallel browsers on a loaded machine (45b1a54, the gate runs e2e with CI settings). Still to fix: `SyncCancellationTest.cancelAfterTheScriptExitedWhileAnOrphanHoldsItsOutputStopsWaiting` races `ProcessHandle.of(pid).isEmpty()` against `orElseThrow()` (line 124).
 - UX-7 requests (2026-12-10), for the UX fix round: `Meta` gains `reviewModels`, `reviewEfforts` and `reviewBudgetUsd` so the review dialog offers the allowed choices and the live trace shows the budget, and `GET /api/jobs/{id}/trace` (a step's input and result, 4 KB cap, never thinking) and `/canary` are served, as the UI already calls them and handles their 404.
 - Skill change (user, 2026-12-10): `review_lint.py` R022 accepts a newest log entry without a disposition table when no id was ever raised (a review with no findings has nothing to disposition), and `SKILL.md` says so. Backup in `~/.claude-optz/skill-backups/code-review.2026-12-10.r022.bak`. The skill's 153 tests pass. FIX-27 turns `CarrySkillTest` round.
+- UX-10 requests (2026-12-10): move the `githubUrl` meta mock from `mocks/drafts.ts` into `mocks/meta.ts`, give the shared `Dialog` a column layout with a sticky footer in `ui.css` (UX-10 worked around it), and UX6-8 (the theme flash before the entry script runs) is still open, as Vite moves the entry script into the head.
