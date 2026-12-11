@@ -14,7 +14,7 @@ export const THEME_LABELS: Record<ThemeChoice, string> = {
   dark: 'Dark',
 }
 
-/** The `localStorage` key, remembered per browser. */
+/** The `localStorage` key, remembered per browser. `public/theme-boot.js` reads it too, before the first paint. */
 export const THEME_STORAGE_KEY = 'skeptic.theme'
 
 const DARK_QUERY = '(prefers-color-scheme: dark)'
@@ -87,8 +87,9 @@ function onStorage(event: StorageEvent): void {
 let followingTabs = false
 
 /**
- * Reads the stored choice and sets `<html data-theme>`. `main.tsx` calls it before the first render, so the page
- * never paints in the wrong theme. Also follows the system setting while the choice is System.
+ * Reads the stored choice and sets `<html data-theme>`. `main.tsx` calls it before the first render, and
+ * `public/theme-boot.js` has already set the same theme before the first paint (UX6-8). Also follows the system
+ * setting while the choice is System.
  */
 export function initTheme(): ResolvedTheme {
   if (!mediaQuery) {

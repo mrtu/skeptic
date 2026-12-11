@@ -171,3 +171,90 @@ test('the collector keeps a violation from an earlier page (negative control, UX
   expect((await violations()).some((v) => v.startsWith('script-src'))).toBe(true)
   expect(await page.evaluate(() => (window as { __inline?: number }).__inline)).toBe(undefined)
 })
+
+/**
+ * What the page looked like at its first rendering opportunity: `requestAnimationFrame` runs just before the browser
+ * paints a frame, and never while a render-blocking resource is pending, so its first callback sees the first paint.
+ */
+interface FirstFrame {
+  theme: string | undefined
+  background: string
+}
+
+/**
+ * Opens `/` with `stored` saved as the user's choice (nothing saved for System) and the system set to `system`, with
+ * the entry module held back so the browser has every chance to paint before it runs (wave UXa review, UX6-8).
+ */
+async function firstFrame(
+  page: Page,
+  stored: Theme | 'system',
+  system: Theme,
+): Promise<FirstFrame> {
+  await page.emulateMedia({ colorScheme: system })
+  await page.addInitScript((choice) => {
+    if (choice === 'system') window.localStorage.removeItem('skeptic.theme')
+    else window.localStorage.setItem('skeptic.theme', choice)
+    requestAnimationFrame(() => {
+      const body = document.body ?? document.documentElement
+      ;(window as unknown as { __firstFrame: FirstFrame }).__firstFrame = {
+        theme: document.documentElement.dataset.theme,
+        background: getComputedStyle(body).backgroundColor,
+      }
+    })
+  }, stored)
+  // The entry module is large: hold it back, so a frame surely comes first unless something blocks rendering
+  await page.route(/\/assets\/index-[^/]*\.js$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 750))
+    await route.continue()
+  })
+  await page.goto('/')
+  await expect(page.getByRole('banner')).toBeVisible()
+  return page.evaluate(() => (window as unknown as { __firstFrame: FirstFrame }).__firstFrame)
+}
+
+for (const stored of ['light', 'dark'] as const) {
+  const system: Theme = stored === 'light' ? 'dark' : 'light'
+
+  test(`the first paint is already in the stored ${stored} theme, against the system (UX6-8)`, async ({
+    page,
+  }) => {
+    const violations = await collectViolations(page)
+    expect(await firstFrame(page, stored, system)).toEqual({
+      theme: stored,
+      background: BACKGROUND[stored],
+    })
+    // The app takes over in the same theme
+    await expectTheme(page, stored)
+    expect(await violations()).toEqual([])
+  })
+
+  test(`with no stored choice the first paint follows the ${stored} system setting`, async ({
+    page,
+  }) => {
+    const violations = await collectViolations(page)
+    expect(await firstFrame(page, 'system', stored)).toEqual({
+      theme: stored,
+      background: BACKGROUND[stored],
+    })
+    await expectTheme(page, stored)
+    expect(await violations()).toEqual([])
+  })
+}
+
+test('the theme boot script is a classic script in the head, before the stylesheet', async ({
+  page,
+}) => {
+  const response = await page.request.get('/theme-boot.js')
+  expect(response.status()).toBe(200)
+  expect(response.headers()['content-type']).toMatch(/javascript/)
+  await page.goto('/')
+  const head = await page.evaluate(() =>
+    [...document.head.querySelectorAll('script, link[rel="stylesheet"]')].map((el) =>
+      el instanceof HTMLScriptElement
+        ? `${el.type || 'classic'} ${new URL(el.src).pathname}${el.async || el.defer ? ' deferred' : ''}`
+        : 'stylesheet',
+    ),
+  )
+  expect(head[0]).toBe('classic /theme-boot.js')
+  expect(head).toContain('stylesheet')
+})

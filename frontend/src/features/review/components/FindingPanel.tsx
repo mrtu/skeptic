@@ -1,7 +1,7 @@
 import { Badge, Icon, OriginMark, SeverityBadge } from '../../../ui'
 import type { components } from '../../../api/schema'
 import { revealBidi, SafeMarkdown } from '../markdown'
-import { ORIGIN, STATUS } from './FindingsList'
+import { ORIGIN, STATUS } from './labels'
 
 type Finding = components['schemas']['Finding']
 type Anchor = components['schemas']['Anchor']

@@ -55,6 +55,16 @@ class SpaFallbackLiveTest {
     }
 
     @Test
+    void theRootThemeScriptIsServedAsJavaScriptNotThePage() throws IOException {
+        // UX-13: index.html loads /theme-boot.js before the stylesheet, so the first paint has the stored theme
+        Response r = get("/theme-boot.js");
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.head().toLowerCase(java.util.Locale.ROOT))
+                .containsPattern("content-type: (text|application)/javascript");
+        assertThat(r.body()).contains("skeptic-theme-boot-test").doesNotContain(PAGE);
+    }
+
+    @Test
     void aMissingAssetIsNotFoundRatherThanThePage() throws IOException {
         Response r = get("/assets/nope.js");
         assertThat(r.status()).isEqualTo(404);
@@ -68,7 +78,7 @@ class SpaFallbackLiveTest {
         assertThat(r.body()).doesNotContain(PAGE);
     }
 
-    private record Response(int status, String body) {}
+    private record Response(int status, String head, String body) {}
 
     private Response get(String path) throws IOException {
         try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
@@ -81,7 +91,8 @@ class SpaFallbackLiveTest {
             String all = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             int status = Integer.parseInt(all.substring(9, 12));
             int split = all.indexOf("\r\n\r\n");
-            return new Response(status, split < 0 ? "" : all.substring(split + 4));
+            return new Response(
+                    status, split < 0 ? all : all.substring(0, split), split < 0 ? "" : all.substring(split + 4));
         }
     }
 }

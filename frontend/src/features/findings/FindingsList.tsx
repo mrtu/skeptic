@@ -1,36 +1,23 @@
-import { Fragment, useEffect, useRef, type ReactNode } from 'react'
-import type { components } from '../../../api/schema'
-import { Icon, OriginMark, SEVERITY_TONES } from '../../../ui'
-import { revealBidi } from '../markdown'
+import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import type { components } from '../../api/schema'
+import { Icon, OriginMark, SEVERITY_TONES } from '../../ui'
+import { revealBidi } from '../review/markdown'
+import { ORIGIN, SEVERITY_ORDER, STATUS } from '../review/components'
 
 type Finding = components['schemas']['Finding']
 type Severity = components['schemas']['Severity']
 
-interface FindingsListProps {
+export interface FindingsListProps {
   findings: readonly Finding[]
   selectedKey?: string
   onSelectFinding: (key: string) => void
+  /** Opens the selected finding on Enter. Without it Enter stays with the row's button. */
+  onOpenFinding?: (key: string) => void
+  /** The row slot: what a feature adds to each row, after its button and before its mark (a thread mark, say). */
+  renderRowEnd?: (finding: Finding) => ReactNode
   /** Shown under the selected finding: its panel and actions. */
   renderDetail?: (finding: Finding) => ReactNode
 }
-
-/** A finding's status and origin in words, kept apart from its id (first look at the app, 2026-12-10). */
-export const STATUS: Record<Finding['status'], string> = {
-  DRAFT: 'draft',
-  OPEN: 'open',
-  FIXED: 'fixed',
-  NOT_RELEVANT: 'not relevant',
-  VOIDED: 'voided',
-  REGRESSED: 'regressed',
-}
-
-export const ORIGIN: Record<Finding['origin'], string> = {
-  FILE: 'from the review file',
-  SUBMISSION: 'submitted by the agent',
-  HUMAN: 'added by hand',
-}
-
-export const SEVERITY_ORDER: readonly Severity[] = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT']
 
 const GROUP_NAMES: Record<Severity, string> = {
   BLOCKER: 'Blockers',
@@ -46,20 +33,17 @@ const SEVERITY_ICONS = {
   NIT: 'dot',
 } as const
 
-/** The findings in display order: by severity, then as listed. `n` and `p` walk this order. */
-export function inDisplayOrder(findings: readonly Finding[]): Finding[] {
-  return SEVERITY_ORDER.flatMap((severity) => findings.filter((f) => f.severity === severity))
-}
-
 /**
  * The findings grouped by severity with a count per group (UX §1.1). Each row keeps its id, title and status apart,
  * and carries the Skeptic mark for the agent's findings, the person for the user's, both once the user edited one
- * (UX §1.5). Titles and ids are untrusted text.
+ * (UX §1.5). Titles and ids are untrusted text. Features add to a row through `renderRowEnd`, never by copying it.
  */
 export function FindingsList({
   findings,
   selectedKey,
   onSelectFinding,
+  onOpenFinding,
+  renderRowEnd,
   renderDetail,
 }: FindingsListProps) {
   const selectedRow = useRef<HTMLLIElement>(null)
@@ -91,6 +75,15 @@ export function FindingsList({
               {group.map((finding) => {
                 const selected = selectedKey === finding.key
                 const edited = finding.pendingEdits.length > 0
+                const onKeyDown = onOpenFinding
+                  ? (event: KeyboardEvent) => {
+                      // Enter on the selected row opens it, as a second click would close it
+                      if (event.key === 'Enter' && selected && !event.metaKey && !event.ctrlKey) {
+                        event.preventDefault()
+                        onOpenFinding(finding.key)
+                      }
+                    }
+                  : undefined
                 return (
                   <Fragment key={finding.key}>
                     <li
@@ -104,6 +97,7 @@ export function FindingsList({
                         aria-expanded={renderDetail ? selected : undefined}
                         aria-pressed={renderDetail ? undefined : selected}
                         onClick={() => onSelectFinding(finding.key)}
+                        onKeyDown={onKeyDown}
                       >
                         {finding.fileId && (
                           <span className="finding-row-id">{revealBidi(finding.fileId)}</span>
@@ -115,6 +109,7 @@ export function FindingsList({
                           {edited ? ', edited by you' : ''}
                         </span>
                       </button>
+                      {renderRowEnd?.(finding)}
                       <OriginMark origin={finding.origin} edited={edited} size={14} />
                     </li>
                     {selected && renderDetail && (

@@ -1,25 +1,8 @@
-import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Icon, OriginMark, SEVERITY_TONES, Tooltip } from '../../ui'
-import { ORIGIN, SEVERITY_ORDER, STATUS } from '../review/components'
-import { revealBidi } from '../review/markdown'
+import type { ReactNode } from 'react'
+import { Icon, Tooltip } from '../../ui'
+import { FindingsList } from '../findings'
 import type { Finding } from './api'
 import './thread.css'
-
-type Severity = Finding['severity']
-
-const GROUP_NAMES: Record<Severity, string> = {
-  BLOCKER: 'Blockers',
-  WARNING: 'Warnings',
-  SUGGESTION: 'Suggestions',
-  NIT: 'Nits',
-}
-
-const SEVERITY_ICONS = {
-  BLOCKER: 'x-circle',
-  WARNING: 'alert',
-  SUGGESTION: 'light-bulb',
-  NIT: 'dot',
-} as const
 
 /** "3 messages, 1 proposal waiting", for a row's thread mark and its accessible name. */
 export function describeThread(finding: Finding): string {
@@ -71,87 +54,17 @@ export interface FindingRowsProps {
 }
 
 /**
- * The findings grouped by severity (UX §1.1), as `FindingsList` draws them, with each row's thread mark (THR §9).
- * Enter on the selected row opens it. A local adapter until `FindingsList` takes a row slot (see the THR-6 report).
+ * The findings list (UX §1.1) with each row's thread mark (THR §9) in its row slot. Enter on the selected row opens
+ * it.
  */
-export function FindingRows({
-  findings,
-  selectedKey,
-  onSelectFinding,
-  onOpenFinding,
-  renderDetail,
-}: FindingRowsProps) {
-  const selectedRow = useRef<HTMLLIElement>(null)
-  useEffect(() => {
-    selectedRow.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedKey])
-
-  if (findings.length === 0) return null
+export function FindingRows({ onOpenFinding, ...props }: FindingRowsProps) {
   return (
-    <div className="findings-list">
-      {SEVERITY_ORDER.map((severity) => {
-        const group = findings.filter((f) => f.severity === severity)
-        if (group.length === 0) return null
-        return (
-          <section
-            key={severity}
-            className={`severity-group sk-tone-${SEVERITY_TONES[severity]}`}
-            aria-label={GROUP_NAMES[severity]}
-          >
-            <h3 className="severity-group-title">
-              <Icon name={SEVERITY_ICONS[severity]} size={12} />
-              {GROUP_NAMES[severity]}
-              <span className="sk-counter">{group.length}</span>
-            </h3>
-            <ul className="finding-rows">
-              {group.map((finding) => {
-                const selected = selectedKey === finding.key
-                const edited = finding.pendingEdits.length > 0
-                const onKeyDown = (event: KeyboardEvent) => {
-                  // Enter on the selected row opens it, as a second click would close it
-                  if (event.key === 'Enter' && selected && !event.metaKey && !event.ctrlKey) {
-                    event.preventDefault()
-                    onOpenFinding(finding.key)
-                  }
-                }
-                return (
-                  <Fragment key={finding.key}>
-                    <li
-                      ref={selected ? selectedRow : undefined}
-                      className={`finding-row${selected ? ' selected' : ''} status-${finding.status.toLowerCase()}`}
-                      data-finding-key={finding.key}
-                    >
-                      <button
-                        type="button"
-                        className="finding-row-button"
-                        aria-expanded={renderDetail ? selected : undefined}
-                        aria-pressed={renderDetail ? undefined : selected}
-                        onClick={() => onSelectFinding(finding.key)}
-                        onKeyDown={onKeyDown}
-                      >
-                        {finding.fileId && (
-                          <span className="finding-row-id">{revealBidi(finding.fileId)}</span>
-                        )}
-                        <span className="finding-row-title">{revealBidi(finding.title)}</span>
-                        <span className="finding-row-status">{STATUS[finding.status]}</span>
-                        <span className="sk-visually-hidden">
-                          {ORIGIN[finding.origin]}
-                          {edited ? ', edited by you' : ''}
-                        </span>
-                      </button>
-                      <ThreadMark finding={finding} onOpen={() => onOpenFinding(finding.key)} />
-                      <OriginMark origin={finding.origin} edited={edited} size={14} />
-                    </li>
-                    {selected && renderDetail && (
-                      <li className="finding-detail">{renderDetail(finding)}</li>
-                    )}
-                  </Fragment>
-                )
-              })}
-            </ul>
-          </section>
-        )
-      })}
-    </div>
+    <FindingsList
+      {...props}
+      onOpenFinding={onOpenFinding}
+      renderRowEnd={(finding) => (
+        <ThreadMark finding={finding} onOpen={() => onOpenFinding(finding.key)} />
+      )}
+    />
   )
 }

@@ -13,9 +13,9 @@ async function enableMocking() {
 }
 
 /**
- * Starts the app. The theme goes on `<html data-theme>` first, before anything renders, so the page never paints in
- * the wrong one. A module script runs after parsing and is not inline, so the CSP needs nothing: until it runs, the
- * CSS follows the system setting.
+ * Starts the app. The theme goes on `<html data-theme>` first, before anything renders. The first paint comes before
+ * this module runs, so `public/theme-boot.js`, a classic script in `index.html`'s head, sets the same theme before it
+ * (UX6-8): `initTheme` then only confirms it and adds the choice and the listeners.
  */
 export async function renderApp(router: AnyRouter, root: HTMLElement): Promise<void> {
   initTheme()

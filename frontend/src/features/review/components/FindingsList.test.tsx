@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../../../api/schema'
-import { FindingsList, inDisplayOrder } from './FindingsList'
+import { FindingsList } from '../../findings'
+import { inDisplayOrder } from './labels'
 
 type Finding = components['schemas']['Finding']
 

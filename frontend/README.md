@@ -31,10 +31,13 @@ src/
     diff/         The stacked light diffs, the focused Monaco diff, finding zones, lazy mounting
     draft/        The Review tab (UX §5): the GitHub review draft, the CodeMirror Markdown editor, the pre-post check
     edits/        Human edits of findings, the pending-edits bar and its export (`e`)
+    findings/     `FindingsList`, the findings grouped by severity: a row slot (`renderRowEnd`), Enter to open
     flags/        Feature flag hook and component
     jobs/         The queue, the jobs list and page, the live trace, the review and carry-forward dialogs
     rereview/     The PR page with re-reviews (UX §3, §4): the freshness bar, "Since review" and Agent tabs
     review/       Shared review pieces: `markdown/` holds SafeMarkdown and the parser the pre-post check reads
+    thread/       A finding's conversation with the agent (THR §1-3, §9): the opened finding, its thread, the
+                  composer with Send and Note, proposal cards to accept or reject, the rows' thread marks
     workspace/    The PR workspace (UX §1.1): header, three synced panes, the lazy repository tree, URL state
   mocks/          MSW mock handlers: what the app sends, no more
     handlers.ts   Collects all handlers
@@ -97,9 +100,12 @@ Severity: Blocker `danger`, Warning `attention`, Suggestion `accent`, Nit `fg-mu
 
 - System (the default), Light or Dark, stored in `localStorage` under `skeptic.theme`. A storage that throws means
   System on read and a choice kept for the page on write.
-- `renderApp` (`ui/bootstrap.tsx`) sets `<html data-theme="light|dark">` (the theme in effect) and
-  `data-theme-choice` before the first render. No inline script: until the module runs, the CSS follows
-  `prefers-color-scheme`. Under System the attribute follows system changes.
+- `public/theme-boot.js`, a classic external script in `index.html`'s head before the stylesheet, sets
+  `<html data-theme="light|dark">` from the stored choice or `prefers-color-scheme` before the first paint (UX6-8). It
+  blocks rendering and the CSP allows it, where Vite's module entry is deferred. Keep its key and values equal to
+  `ui/theme.ts`, and keep it tiny. `e2e/theme.spec.ts` checks the first frame with the entry held back.
+- `renderApp` (`ui/bootstrap.tsx`) then sets the same `data-theme` and `data-theme-choice` before the first render.
+  Under System the attribute follows system changes.
 - The header's menu and `⇧D` switch it. `onThemeChange` and `useTheme` let code follow it: Monaco does
   (`monaco/theme.ts`, one global `setTheme`), and React Flow's `colorMode` should.
 - `styles/legacy.css` maps the light-only inline colours of screens not yet restyled to tokens. UX-7 and UX-8 delete
