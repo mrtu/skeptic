@@ -4,6 +4,8 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +29,21 @@ public interface FindingMerger {
      * @return merged findings with stable surrogate keys keyed by (pr, fileId)
      */
     List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job);
+
+    /**
+     * {@link #mergeAndPersist(PrNumber, ReviewFileView, JobId)}, recorded in each changed finding's history as made by
+     * {@code actor}: the review job for a review and its re-merge, the carry job for a carry forward. {@code operation}
+     * is what the history calls the merge: {@code MERGED} for a review, {@code CARRIED_FORWARD} for a carry,
+     * {@code FILE_RESTORED} for a whole-file restore (THR-8). A finding the merge creates is {@code CREATED}, one whose
+     * primary anchor alone moved or was lost {@code REANCHORED}. The three-argument form records {@code SYSTEM} and
+     * {@code MERGED}.
+     *
+     * <p>A merger that keeps no history (a test's) ignores the actor and operation.
+     */
+    default List<MergedFinding> mergeAndPersist(
+            PrNumber pr, ReviewFileView file, JobId job, Actor actor, EventOperation operation) {
+        return mergeAndPersist(pr, file, job);
+    }
 
     record MergedFinding(
             FindingKey key,

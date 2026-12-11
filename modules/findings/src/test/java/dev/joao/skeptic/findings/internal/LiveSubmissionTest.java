@@ -35,6 +35,7 @@ import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import dev.joao.skeptic.store.TestDatabase;
@@ -129,10 +130,11 @@ class LiveSubmissionTest {
         accept(first, submission(W1, "only submitted", Introduced.INTRODUCED, 3, "  long b;"));
         merger.mergeAndPersist(PR, file(B1), first.job());
         // The user decided B1 since, as an export would record it
-        db.jdbc()
-                .sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
-                .param(promoted.key().value())
-                .update();
+        History.seed(
+                db.dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
+                        .param(promoted.key().value())
+                        .update());
         FindingView decided = only(B1);
         FindingView mergedDraft = only(W1);
         assertThat(mergedDraft.status()).isEqualTo(FindingStatus.DRAFT);

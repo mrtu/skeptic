@@ -11,6 +11,7 @@ import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.SubmissionSinkContract;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.edits.EditOutcome;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.store.TestDatabase;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -33,11 +34,11 @@ public final class SqliteFindingsTest extends SubmissionSinkContract {
 
     @Override
     protected void merge(Findings store, FindingKey key) {
-        database()
-                .jdbc()
-                .sql("UPDATE finding SET origin = 'BOTH', status = 'OPEN' WHERE key = ?")
-                .param(key.value())
-                .update();
+        History.seed(
+                database().dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET origin = 'BOTH', status = 'OPEN' WHERE key = ?")
+                        .param(key.value())
+                        .update());
     }
 
     @Override

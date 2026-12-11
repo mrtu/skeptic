@@ -27,7 +27,14 @@ import dev.joao.skeptic.findings.anchors.Heads;
 import dev.joao.skeptic.findings.anchors.LocationResult;
 import dev.joao.skeptic.findings.anchors.RemappedAnchor;
 import dev.joao.skeptic.findings.anchors.WhereAnchors;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
+import dev.joao.skeptic.findings.events.EventRefs;
+import dev.joao.skeptic.findings.internal.events.EventScope;
+import dev.joao.skeptic.findings.internal.events.EventScopes;
+import dev.joao.skeptic.findings.internal.events.EventSpec;
 import dev.joao.skeptic.reviewfile.Finding;
+import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import java.util.ArrayList;
@@ -61,6 +68,7 @@ public final class FindingMergerImpl implements FindingMerger {
     private final TransactionTemplate tx;
     private final UlidGenerator ids;
     private final Optional<AnchorService> anchoring;
+    private final EventScopes events;
 
     /** A merger that leaves the anchors of findings only in the file as they are. */
     public FindingMergerImpl(JdbcClient jdbc, TransactionTemplate tx, UlidGenerator ids) {
@@ -73,6 +81,7 @@ public final class FindingMergerImpl implements FindingMerger {
         this.tx = tx;
         this.ids = ids;
         this.anchoring = anchoring;
+        this.events = new EventScopes(jdbc, ids);
     }
 
     /**
@@ -98,10 +107,25 @@ public final class FindingMergerImpl implements FindingMerger {
                 .single());
     }
 
+    /** Recorded as Skeptic's ({@code SYSTEM}): the caller did not say which job merges. */
     @Override
     public List<MergedFinding> mergeAndPersist(PrNumber pr, ReviewFileView file, JobId job) {
+        return mergeAndPersist(pr, file, job, Actor.system(), EventOperation.MERGED);
+    }
+
+    @Override
+    public List<MergedFinding> mergeAndPersist(
+            PrNumber pr, ReviewFileView file, JobId job, Actor actor, EventOperation operation) {
         Map<FindingFileId, List<Placed>> placed = anchorFileOnly(pr, file, job);
-        return tx.execute(status -> {
+        EventRefs refs = EventRefs.job(job);
+        if (!file.logEntries().isEmpty()) {
+            LogEntry newest = file.logEntries().getFirst();
+            refs = refs.withLogEntry(newest.date() + " - " + newest.kind() + " @ " + newest.sha());
+        }
+        EventSpec spec = EventSpec.of(actor, operation)
+                .head(file.metadata().flatMap(FindingMergerImpl::heads).map(Heads::head))
+                .refs(refs);
+        return tx.execute(status -> events.within(spec, history -> {
             List<Stored> stored = jdbc
                     .sql("""
                             SELECT submission_json, head_sha, merge_base FROM finding_submission
@@ -319,7 +343,7 @@ public final class FindingMergerImpl implements FindingMerger {
                 }
             }
 
-            closeFindingsThatLeft(pr, file, fileFindings.keySet());
+            closeFindingsThatLeft(history, pr, file, fileFindings.keySet());
 
             // The job's dispositions count from now on: latestDispositions reads merged ones only (F9-4)
             jdbc.sql("UPDATE disposition SET merged = 1 WHERE job_id = ?")
@@ -327,7 +351,7 @@ public final class FindingMergerImpl implements FindingMerger {
                     .update();
 
             return results;
-        });
+        }));
     }
 
     /**
@@ -335,7 +359,8 @@ public final class FindingMergerImpl implements FindingMerger {
      * {@code FIXED} after a re-review removed it (wave M2b review, X-1). A draft keeps its status, and an id the log
      * never names keeps the one it has.
      */
-    private void closeFindingsThatLeft(PrNumber pr, ReviewFileView file, Set<FindingFileId> inFindings) {
+    private void closeFindingsThatLeft(
+            EventScope history, PrNumber pr, ReviewFileView file, Set<FindingFileId> inFindings) {
         List<Map.Entry<FindingKey, FindingFileId>> left = jdbc
                 .sql(
                         "SELECT key, file_id FROM finding WHERE pr_number = ? AND file_id IS NOT NULL AND status <> 'DRAFT'")
@@ -356,6 +381,11 @@ public final class FindingMergerImpl implements FindingMerger {
                         .param(FileStatuses.status(logged.get()).name())
                         .param(e.getKey().value())
                         .update();
+                history.note(
+                        e.getKey(),
+                        Optional.empty(),
+                        Optional.of("left the Findings section, the review log says " + logged.get()),
+                        EventRefs.none());
             }
         }
     }

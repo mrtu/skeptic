@@ -6,8 +6,13 @@ plugins {
 dependencies {
     api(project(":core"))
     implementation(libs.jackson.databind)
+    implementation(libs.slf4j.api)
     api(project(":store"))
     api(project(":reviewfile"))
     testImplementation(testFixtures(project(":store")))
     testImplementation(testFixtures(project(":core")))
+    // The negative control of NoUnattributedEvents runs a test class through the launcher
+    testImplementation(libs.junit.launcher)
+    // NoUnattributedEvents (THR-1) reads each test's database, for the findings, workflows and app suites
+    testFixturesRuntimeOnly(libs.sqlite.jdbc)
 }

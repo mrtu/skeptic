@@ -1,6 +1,7 @@
 package dev.joao.skeptic.findings.internal.export;
 
 import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
@@ -11,11 +12,16 @@ import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
+import dev.joao.skeptic.findings.events.EventRefs;
 import dev.joao.skeptic.findings.export.ExportBackups;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.ExportRequest;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.internal.events.EventScopes;
+import dev.joao.skeptic.findings.internal.events.EventSpec;
 import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ParseResult;
@@ -56,6 +62,7 @@ public final class ExporterImpl implements Exporter {
     private final Promoter promoter;
     private final Clock clock;
     private final PrLocks locks;
+    private final EventScopes events;
 
     public ExporterImpl(
             JdbcClient jdbc,
@@ -72,6 +79,7 @@ public final class ExporterImpl implements Exporter {
         this.promoter = promoter;
         this.clock = clock;
         this.locks = locks;
+        this.events = new EventScopes(jdbc, new UlidGenerator(clock));
     }
 
     /** The file as read, once, under the lock. */
@@ -80,9 +88,14 @@ public final class ExporterImpl implements Exporter {
 
     @Override
     public ExportResult export(ExportRequest request) {
+        return export(request, Actor.system());
+    }
+
+    @Override
+    public ExportResult export(ExportRequest request, Actor actor) {
         PrLocks.Held held = locks.lock(request.pr());
         try {
-            return exportLocked(request);
+            return exportLocked(request, actor);
         } finally {
             held.close();
         }
@@ -104,6 +117,11 @@ public final class ExporterImpl implements Exporter {
 
     @Override
     public Optional<ExportResult.Exported> recover(ExportRequest request) {
+        return recover(request, Actor.system());
+    }
+
+    @Override
+    public Optional<ExportResult.Exported> recover(ExportRequest request, Actor actor) {
         PrLocks.Held held = locks.lock(request.pr());
         try {
             if (staged(request.pr()).isEmpty()) {
@@ -113,13 +131,13 @@ public final class ExporterImpl implements Exporter {
             if (read.refused().isPresent()) {
                 return Optional.empty();
             }
-            return recover(request, read.read().orElseThrow());
+            return recover(request, read.read().orElseThrow(), actor);
         } finally {
             held.close();
         }
     }
 
-    private ExportResult exportLocked(ExportRequest request) {
+    private ExportResult exportLocked(ExportRequest request, Actor actor) {
         PrNumber pr = request.pr();
         List<PendingEdit> pending = edits.pending(pr);
         // An attempt is recovered even when nothing is pending: every edit it wrote may have been undone since, and
@@ -136,18 +154,18 @@ public final class ExporterImpl implements Exporter {
         Read file = read.read().orElseThrow();
         // An earlier export that promoted this very file and died before its commit is completed, not redone (E-5).
         // The edits made since are exported on top of it (F13-3)
-        Optional<ExportResult.Exported> recovered = recover(request, file);
+        Optional<ExportResult.Exported> recovered = recover(request, file, actor);
         if (recovered.isPresent()) {
             List<PendingEdit> left = edits.pending(pr);
             if (left.isEmpty()) {
                 return recovered.get();
             }
-            return after(recovered.get(), exportRead(request, file, left, subjects(left)));
+            return after(recovered.get(), exportRead(request, actor, file, left, subjects(left)));
         }
         if (pending.isEmpty()) {
             return new ExportResult.NothingPending(0);
         }
-        return exportRead(request, file, pending, subjects(pending));
+        return exportRead(request, actor, file, pending, subjects(pending));
     }
 
     /**
@@ -172,7 +190,11 @@ public final class ExporterImpl implements Exporter {
     }
 
     private ExportResult exportRead(
-            ExportRequest request, Read file, List<PendingEdit> pending, Map<FindingKey, ExportPass.Subject> subjects) {
+            ExportRequest request,
+            Actor actor,
+            Read file,
+            List<PendingEdit> pending,
+            Map<FindingKey, ExportPass.Subject> subjects) {
         PrNumber pr = request.pr();
         // Edits of findings the file has closed lapse, whatever the rest of the export does (W-2), but only once the
         // file as it is lints: a file cut short or half written closes nothing (F13-1)
@@ -192,7 +214,7 @@ public final class ExporterImpl implements Exporter {
                 return refused.get();
             }
             if (!lapsed.isEmpty()) {
-                lapse(lapsed, request);
+                lapse(lapsed, request, actor);
             }
             if (outcome instanceof ExportPass.Nothing(int waiting)) {
                 return new ExportResult.NothingPending(waiting, lapsed);
@@ -213,7 +235,7 @@ public final class ExporterImpl implements Exporter {
                 }
                 case PASSED -> {}
             }
-            return commit(request, built, staged, file.bytes(), lapsed);
+            return commit(request, actor, built, staged, file.bytes(), lapsed);
         } finally {
             delete(dir);
         }
@@ -239,13 +261,14 @@ public final class ExporterImpl implements Exporter {
      */
     private ExportResult commit(
             ExportRequest request,
+            Actor actor,
             ExportPass.Built built,
             byte[] staged,
             byte[] previous,
             List<ExportResult.Lapsed> lapsed) {
         recordAttempt(request, built, staged, previous);
         try {
-            ExportResult done = tx.execute(status -> {
+            ExportResult done = tx.execute(status -> events.within(spec(request, actor), history -> {
                 markAndStore(request, built);
                 ExportBackups.write(request.reviewFile(), request.job(), previous);
                 Promoter.PromotionResult promoted =
@@ -256,7 +279,7 @@ public final class ExporterImpl implements Exporter {
                 }
                 attemptState(request.job(), "DONE");
                 return new ExportResult.Exported(built.applied(), built.newIds(), lapsed);
-            });
+            }));
             if (done == null) {
                 throw new IllegalStateException("the export transaction returned nothing");
             }
@@ -394,12 +417,12 @@ public final class ExporterImpl implements Exporter {
      * changed since, promoted (F16-4). One whose file is still the one it read, or shows nothing of it, never did and
      * is dropped. An attempt from before V9 whose file is neither stays {@code STAGED}.
      */
-    private Optional<ExportResult.Exported> recover(ExportRequest request, Read file) {
+    private Optional<ExportResult.Exported> recover(ExportRequest request, Read file, Actor actor) {
         Optional<ExportResult.Exported> done = Optional.empty();
         for (Attempt a : staged(request.pr())) {
             Promoted promoted = promoted(a, file);
             if (done.isEmpty() && promoted == Promoted.YES) {
-                done = Optional.of(complete(request, a, file));
+                done = Optional.of(complete(request, a, file, actor));
             } else if (done.isPresent() || promoted == Promoted.NO) {
                 attemptState(a.job(), "ABANDONED");
             }
@@ -434,7 +457,7 @@ public final class ExporterImpl implements Exporter {
                 .orElse(List.of());
     }
 
-    private ExportResult.Exported complete(ExportRequest request, Attempt a, Read file) {
+    private ExportResult.Exported complete(ExportRequest request, Attempt a, Read file, Actor actor) {
         List<PendingEdit> written = Stream.concat(
                         edits.pending(request.pr()).stream(),
                         edits.closed(request.pr()).stream().map(ClosedEdit::edit))
@@ -452,7 +475,10 @@ public final class ExporterImpl implements Exporter {
                         .map(ids -> asWritten(built, ids, file.file()))
                         .orElse(built));
         ExportRequest as = new ExportRequest(request.pr(), request.reviewFile(), a.job(), request.kind());
-        ExportResult.Exported done = tx.execute(status -> {
+        EventSpec recovery = spec(as, actor)
+                .reason("completed export " + a.job() + ", which promoted the file and stopped before its store"
+                        + " committed");
+        ExportResult.Exported done = tx.execute(status -> events.within(recovery, history -> {
             List<EditId> marked = new ArrayList<>();
             for (PendingEdit e : written) {
                 if (markExported(as, e.id())) {
@@ -463,7 +489,7 @@ public final class ExporterImpl implements Exporter {
             attemptState(a.job(), "DONE");
             return new ExportResult.Exported(
                     marked, rebuilt.map(ExportPass.Built::newIds).orElse(Map.of()));
-        });
+        }));
         if (done == null) {
             throw new IllegalStateException("the recovery transaction returned nothing");
         }
@@ -556,11 +582,26 @@ public final class ExporterImpl implements Exporter {
                 .update();
     }
 
+    /** The history scope of an export by {@code request}'s job. */
+    private static EventSpec spec(ExportRequest request, Actor actor) {
+        return EventSpec.of(actor, EventOperation.EXPORTED).refs(EventRefs.job(request.job()));
+    }
+
     /** Closes lapsed edits as {@code REPLACED} by the export's job, with the reason (W-2). */
-    private void lapse(List<ExportResult.Lapsed> lapsed, ExportRequest request) {
-        tx.executeWithoutResult(status -> {
+    private void lapse(List<ExportResult.Lapsed> lapsed, ExportRequest request, Actor actor) {
+        EventSpec spec = EventSpec.of(actor, EventOperation.LAPSED).refs(EventRefs.job(request.job()));
+        tx.executeWithoutResult(status -> events.within(spec, history -> {
             String now = clock.instant().toString();
             for (ExportResult.Lapsed l : lapsed) {
+                jdbc.sql("SELECT finding_key FROM pending_edit WHERE id = ?")
+                        .param(l.edit().value())
+                        .query((rs, row) -> FindingKey.of(rs.getString(1)))
+                        .optional()
+                        .ifPresent(finding -> history.note(
+                                finding,
+                                Optional.of(EventOperation.LAPSED),
+                                Optional.of(l.reason()),
+                                EventRefs.edit(l.edit())));
                 jdbc.sql("""
                                 UPDATE pending_edit SET state = 'REPLACED', closed_by = ?, closed_at = ?,
                                     closed_reason = ?
@@ -572,7 +613,8 @@ public final class ExporterImpl implements Exporter {
                         .param(l.edit().value())
                         .update();
             }
-        });
+            return lapsed.size();
+        }));
     }
 
     private record ReadOrRefused(Optional<Read> read, Optional<ExportResult> refused) {}

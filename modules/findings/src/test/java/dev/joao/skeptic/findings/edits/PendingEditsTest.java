@@ -13,6 +13,7 @@ import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.edits.EditOutcome.Refusal;
 import dev.joao.skeptic.findings.export.ExportFixture;
 import dev.joao.skeptic.findings.internal.AnchorRows;
+import dev.joao.skeptic.findings.testing.History;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -86,10 +87,11 @@ class PendingEditsTest {
         assertThat(refusal(edits.voidFinding(w1, "Again", "joao"))).isEqualTo(Refusal.CONFLICT);
         FindingKey draft = f.draft("301-W9", Severity.WARNING, "Draft");
         assertThat(refusal(edits.voidFinding(draft, "reason", "joao"))).isEqualTo(Refusal.CONFLICT);
-        f.jdbc()
-                .sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
-                .param(f.key("301-W2").value())
-                .update();
+        History.seed(
+                f.db.dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
+                        .param(f.key("301-W2").value())
+                        .update());
         assertThat(refusal(edits.voidFinding(f.key("301-W2"), "reason", "joao")))
                 .isEqualTo(Refusal.CONFLICT);
         assertThat(refusal(edits.voidFinding(FindingKey.of(f.ids.next()), "reason", "joao")))
@@ -261,10 +263,11 @@ class PendingEditsTest {
     @Test
     void aClosedFindingTakesNoEdit() {
         FindingKey w2 = f.key("301-W2");
-        f.jdbc()
-                .sql("UPDATE finding SET status = 'VOIDED' WHERE key = ?")
-                .param(w2.value())
-                .update();
+        History.seed(
+                f.db.dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET status = 'VOIDED' WHERE key = ?")
+                        .param(w2.value())
+                        .update());
 
         assertThat(refusal(edits.changeSeverity(w2, Severity.NIT, "joao"))).isEqualTo(Refusal.CONFLICT);
         assertThat(refusal(edits.editText(w2, title("x"), "joao"))).isEqualTo(Refusal.CONFLICT);

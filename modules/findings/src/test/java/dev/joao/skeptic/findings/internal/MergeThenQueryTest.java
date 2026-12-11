@@ -25,6 +25,7 @@ import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
 import dev.joao.skeptic.store.TestDatabase;
@@ -99,10 +100,11 @@ class MergeThenQueryTest {
         accept(submission(W1, Introduced.INTRODUCED, 3, "  long b;"));
         merger.mergeAndPersist(PR, file(W1, W2), scope.job());
         FindingView before = byId(store.query().findings(PR), W1);
-        db.jdbc()
-                .sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
-                .param(before.key().value())
-                .update();
+        History.seed(
+                db.dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET status = 'FIXED' WHERE key = ?")
+                        .param(before.key().value())
+                        .update());
 
         ReviewScope next =
                 new ReviewScope(JobId.of("01J00000000000000000000001"), PR, scope.base(), scope.head(), Set.of(W1, W2));
@@ -126,11 +128,12 @@ class MergeThenQueryTest {
 
     @Test
     void rowsWithMergeOriginNamesReadAsFileOrSubmission() {
-        db.jdbc().sql("""
+        History.seed(
+                db.dataSource(), seeded -> seeded.sql("""
                         INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced,
                             origin, status)
                         VALUES ('01J00000000000000000000009', 101, '101-W3', 'W', 'WARNING', 't', NULL, ?, 'OPEN')
-                        """).param("NOT_IN_FILE").update();
+                        """).param("NOT_IN_FILE").update());
 
         assertThat(store.query().findings(PR)).singleElement().satisfies(f -> {
             assertThat(f.origin()).isEqualTo(FindingOrigin.SUBMISSION);

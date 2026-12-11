@@ -27,6 +27,12 @@ import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Side;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
+import dev.joao.skeptic.findings.events.EventRefs;
+import dev.joao.skeptic.findings.internal.events.EventScope;
+import dev.joao.skeptic.findings.internal.events.EventScopes;
+import dev.joao.skeptic.findings.internal.events.EventSpec;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -47,6 +53,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
     private final GitObjects git;
     private final DiffSource diffs;
     private final UlidGenerator ids;
+    private final EventScopes events;
 
     /** @param diffs read through a small cache: a review checks many submissions against one (base, head) */
     public SqliteFindings(
@@ -56,6 +63,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
         this.git = git;
         this.diffs = new CachedDiffs(diffs);
         this.ids = ids;
+        this.events = new EventScopes(jdbc, ids);
     }
 
     /**
@@ -96,11 +104,14 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
             return new SubmissionResult.Rejected(errors);
         }
         CommitSha mergeBase = diff.mergeBase();
-        return tx.execute(status -> store(scope, s, mergeBase));
+        EventSpec spec = EventSpec.of(Actor.reviewJob(scope.job()), EventOperation.MERGED)
+                .head(scope.head())
+                .refs(EventRefs.job(scope.job()));
+        return tx.execute(status -> events.within(spec, history -> store(history, scope, s, mergeBase)));
     }
 
     /** Stores a checked submission. Runs in the transaction and reads no git. */
-    private SubmissionResult store(ReviewScope scope, FindingSubmission s, CommitSha mergeBase) {
+    private SubmissionResult store(EventScope history, ReviewScope scope, FindingSubmission s, CommitSha mergeBase) {
         boolean submittedBefore = jdbc.sql("SELECT COUNT(*) FROM finding_submission WHERE job_id = ? AND file_id = ?")
                         .param(scope.job().value())
                         .param(s.id().toString())
@@ -135,10 +146,25 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
             jdbc.sql("UPDATE finding SET file_id = NULL WHERE key = ?")
                     .param(existing.get().key().value())
                     .update();
+            history.note(
+                    existing.get().key(),
+                    Optional.empty(),
+                    Optional.of("gave up its id to the agent's new draft of " + s.id()),
+                    EventRefs.none());
             existing = Optional.empty();
         }
 
         FindingKey key = existing.map(Existing::key).orElseGet(() -> FindingKey.of(ids.next()));
+        if (existing.isPresent()) {
+            history.note(
+                    key,
+                    Optional.empty(),
+                    Optional.of(
+                            existing.get().isLiveDraft()
+                                    ? "the agent submitted the draft again"
+                                    : "the agent submitted it again, for the merge of its review"),
+                    EventRefs.none());
+        }
 
         if (existing.isEmpty()) {
             jdbc.sql(
@@ -215,7 +241,9 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
 
     @Override
     public int discardDrafts(JobId job) {
-        return tx.execute(status -> {
+        EventSpec spec = EventSpec.of(Actor.reviewJob(job), EventOperation.DRAFT_DISCARDED)
+                .refs(EventRefs.job(job));
+        return tx.execute(status -> events.within(spec, history -> {
             jdbc.sql("UPDATE finding_submission SET discarded = 1 WHERE job_id = ?")
                     .param(job.value())
                     .update();
@@ -241,7 +269,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                     .param(job.value())
                     .param(job.value())
                     .update();
-        });
+        }));
     }
 
     @Override
@@ -254,7 +282,12 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
 
     @Override
     public SubmissionResult submitDisposition(ReviewScope scope, DispositionSubmission s) {
-        return tx.execute(status -> {
+        // Only a merged row is the finding's: the reviewer's own row of this job's human pass, replaced here (F13-6)
+        EventSpec spec = EventSpec.of(Actor.reviewJob(scope.job()), EventOperation.MERGED)
+                .reason("the review's disposition replaces the reviewer's row of its human pass")
+                .head(scope.head())
+                .refs(EventRefs.job(scope.job()));
+        return tx.execute(status -> events.within(spec, history -> {
             List<String> errors = new ArrayList<>();
 
             if (!scope.previousIds().contains(s.id())) {
@@ -301,7 +334,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
                     .update();
 
             return new SubmissionResult.Accepted(s.id().toString());
-        });
+        }));
     }
 
     @Override
@@ -485,7 +518,7 @@ public final class SqliteFindings implements SubmissionSink, FindingQuery {
      * The stored origin. Rows the merger wrote carry its merge origin: {@code BOTH} and {@code FILE_ONLY} are in the
      * file, {@code NOT_IN_FILE} was only submitted.
      */
-    static FindingOrigin origin(String stored) {
+    public static FindingOrigin origin(String stored) {
         return switch (stored) {
             case "BOTH", "FILE_ONLY" -> FindingOrigin.FILE;
             case "NOT_IN_FILE" -> FindingOrigin.SUBMISSION;

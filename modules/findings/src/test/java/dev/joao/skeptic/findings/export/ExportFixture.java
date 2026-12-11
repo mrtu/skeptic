@@ -21,6 +21,7 @@ import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.internal.export.ExporterImpl;
 import dev.joao.skeptic.findings.internal.export.PrLocks;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.store.TestDatabase;
 import java.io.IOException;
@@ -124,17 +125,19 @@ public final class ExportFixture implements AutoCloseable {
     /** A draft the agent submitted with the id, which no review file has. */
     public FindingKey draft(String fileId, Severity severity, String title) {
         FindingKey key = FindingKey.of(ids.next());
-        jdbc().sql("""
+        History.seed(
+                db.dataSource(),
+                seeded -> seeded.sql("""
                         INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced,
                             origin, status)
                         VALUES (?, 301, ?, ?, ?, ?, 'INTRODUCED', 'SUBMISSION', 'DRAFT')
                         """)
-                .param(key.value())
-                .param(fileId)
-                .param(String.valueOf(severity.letter()))
-                .param(severity.name())
-                .param(title)
-                .update();
+                        .param(key.value())
+                        .param(fileId)
+                        .param(String.valueOf(severity.letter()))
+                        .param(severity.name())
+                        .param(title)
+                        .update());
         return key;
     }
 

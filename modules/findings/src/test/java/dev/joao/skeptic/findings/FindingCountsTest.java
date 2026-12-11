@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.store.TestDatabase;
 import java.util.EnumSet;
 import java.util.Map;
@@ -28,18 +29,20 @@ class FindingCountsTest {
 
     private void finding(int pr, Severity severity, FindingStatus status) {
         keys++;
-        jdbc.sql("""
+        History.seed(
+                db.dataSource(),
+                seeded -> seeded.sql("""
                         INSERT INTO finding (key, pr_number, letter, current_severity, title, origin, status)
                         VALUES (?, ?, ?, ?, ?, 'FILE', ?)
                         """)
-                .params(
-                        "01J0000000000000000000" + String.format("%04d", keys),
-                        pr,
-                        "W",
-                        severity.name(),
-                        "t",
-                        status.name())
-                .update();
+                        .params(
+                                "01J0000000000000000000" + String.format("%04d", keys),
+                                pr,
+                                "W",
+                                severity.name(),
+                                "t",
+                                status.name())
+                        .update());
     }
 
     @Test

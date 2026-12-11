@@ -1,6 +1,7 @@
 package dev.joao.skeptic.findings.export;
 
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.events.Actor;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -27,7 +28,17 @@ import java.util.Optional;
  */
 public interface Exporter {
 
+    /** Recorded in the findings' history as Skeptic's ({@code SYSTEM}), with the request's job. */
     ExportResult export(ExportRequest request);
+
+    /**
+     * {@link #export(ExportRequest)}, recorded in each changed finding's history as made by {@code actor}: the export
+     * job for an export the user started, the review or carry job for an export inside one. An exporter that keeps no
+     * history (a test's) ignores the actor.
+     */
+    default ExportResult export(ExportRequest request, Actor actor) {
+        return export(request);
+    }
 
     /**
      * Completes an earlier export of the PR that promoted its file and died before its store committed (E-5), and
@@ -38,6 +49,11 @@ public interface Exporter {
      * @return the completed attempt, empty when there was none to complete or the file can't be read
      */
     Optional<ExportResult.Exported> recover(ExportRequest request);
+
+    /** {@link #recover(ExportRequest)}, recorded in the findings' history as made by {@code actor}. */
+    default Optional<ExportResult.Exported> recover(ExportRequest request, Actor actor) {
+        return recover(request);
+    }
 
     /**
      * Why an export of the file as it is now would be refused before any edit is applied: {@link ExportResult.ReadOnly}

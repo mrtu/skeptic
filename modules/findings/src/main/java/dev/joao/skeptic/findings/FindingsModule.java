@@ -13,6 +13,7 @@ import dev.joao.skeptic.findings.anchors.AnchorStatus;
 import dev.joao.skeptic.findings.draft.PromotedReviews;
 import dev.joao.skeptic.findings.draft.ReviewDrafts;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.FindingEvents;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.findings.export.LinterProbe;
@@ -22,6 +23,8 @@ import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
 import dev.joao.skeptic.findings.internal.draft.SqliteReviewDrafts;
 import dev.joao.skeptic.findings.internal.edits.SqlitePendingEdits;
+import dev.joao.skeptic.findings.internal.events.EventScopes;
+import dev.joao.skeptic.findings.internal.events.SqliteFindingEvents;
 import dev.joao.skeptic.findings.internal.export.ExporterImpl;
 import dev.joao.skeptic.findings.internal.export.HumanPassProbe;
 import dev.joao.skeptic.findings.internal.export.PrLocks;
@@ -54,6 +57,19 @@ public final class FindingsModule {
                 diffs,
                 ids);
         return new Store(findings, findings);
+    }
+
+    /**
+     * The findings' history (THR-1, finding-threads §4): every change to a finding, attributed, newest first. A read
+     * first folds any change made outside a recorded operation into an {@code UNATTRIBUTED} event, so pass the writer
+     * data source, not a reader pool.
+     */
+    public static FindingEvents events(DataSource dataSource, UlidGenerator ids) {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        return new SqliteFindingEvents(
+                jdbc,
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                new EventScopes(jdbc, ids));
     }
 
     /** Counts of the store's findings per PR and severity, in one query (wave UXb review, U7-6). */

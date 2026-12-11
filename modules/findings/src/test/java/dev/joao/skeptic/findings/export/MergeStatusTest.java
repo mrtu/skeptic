@@ -7,6 +7,7 @@ import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.findings.FindingsModule;
 import dev.joao.skeptic.findings.edits.EditOutcome;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -76,10 +77,11 @@ class MergeStatusTest {
     void aVoidedFindingTheAgentRaisesAgainUnderItsIdIsOpen() {
         f = new ExportFixture(dir);
         FindingKey w1 = f.key("301-W1");
-        f.jdbc()
-                .sql("UPDATE finding SET status = 'VOIDED' WHERE key = ?")
-                .param(w1.value())
-                .update();
+        History.seed(
+                f.db.dataSource(),
+                seeded -> seeded.sql("UPDATE finding SET status = 'VOIDED' WHERE key = ?")
+                        .param(w1.value())
+                        .update());
 
         merge(f.fixtureText());
 

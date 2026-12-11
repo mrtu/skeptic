@@ -22,7 +22,13 @@ import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.HumanFinding;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
+import dev.joao.skeptic.findings.events.EventRefs;
 import dev.joao.skeptic.findings.internal.AnchorRows;
+import dev.joao.skeptic.findings.internal.events.EventScope;
+import dev.joao.skeptic.findings.internal.events.EventScopes;
+import dev.joao.skeptic.findings.internal.events.EventSpec;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -34,7 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -51,6 +57,7 @@ public final class SqlitePendingEdits implements PendingEdits {
     private final GitObjects git;
     private final UlidGenerator ids;
     private final Clock clock;
+    private final EventScopes events;
 
     public SqlitePendingEdits(JdbcClient jdbc, TransactionTemplate tx, GitObjects git, UlidGenerator ids, Clock clock) {
         this.jdbc = jdbc;
@@ -58,6 +65,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         this.git = git;
         this.ids = ids;
         this.clock = clock;
+        this.events = new EventScopes(jdbc, ids);
     }
 
     /** The state of the finding an edit is for, as the checks need it. */
@@ -84,7 +92,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         List<String> problems = new ArrayList<>();
         checkBy(by, problems);
         HumanText.checkText(text, problems);
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.EDIT_MADE), history -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
                 return notFound(finding);
@@ -114,7 +122,7 @@ public final class SqlitePendingEdits implements PendingEdits {
             if (pendingOf(finding, EditKind.ACCEPT).isPresent()) {
                 return conflict("the draft is already accepted, pending export");
             }
-            return record(s, new EditPayload.Accept(strip(text)), by);
+            return record(history, EventOperation.EDIT_MADE, s, new EditPayload.Accept(strip(text)), by);
         });
     }
 
@@ -124,7 +132,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         checkBy(by, problems);
         String r = reason.strip();
         HumanText.checkLine("the reason", r, REASON_MAX, problems);
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.EDIT_MADE).reason(r), history -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
                 return notFound(finding);
@@ -145,7 +153,7 @@ public final class SqlitePendingEdits implements PendingEdits {
             if (pendingOf(finding, EditKind.VOID).isPresent()) {
                 return conflict("the finding is already voided, pending export");
             }
-            return record(s, new EditPayload.VoidFinding(r), by);
+            return record(history, EventOperation.EDIT_MADE, s, new EditPayload.VoidFinding(r), by);
         });
     }
 
@@ -156,7 +164,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         if (!problems.isEmpty()) {
             return invalid(problems);
         }
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.EDIT_MADE), history -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
                 return notFound(finding);
@@ -173,7 +181,12 @@ public final class SqlitePendingEdits implements PendingEdits {
                 return conflict("that is the severity the finding has: undo the pending change instead");
             }
             earlier.ifPresent(e -> close(e.id(), "REPLACED", by));
-            return record(s, new EditPayload.SeverityChange(s.severity(), to), by);
+            return record(
+                    history,
+                    earlier.isPresent() ? EventOperation.EDIT_REPLACED : EventOperation.EDIT_MADE,
+                    s,
+                    new EditPayload.SeverityChange(s.severity(), to),
+                    by);
         });
     }
 
@@ -192,7 +205,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         t.what().ifPresent(v -> HumanText.checkField("What", v, problems));
         t.failure().ifPresent(v -> HumanText.checkField("Failure", v, problems));
         t.rule().ifPresent(v -> HumanText.checkField("Rule", v, problems));
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.EDIT_MADE), history -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
                 return notFound(finding);
@@ -218,7 +231,12 @@ public final class SqlitePendingEdits implements PendingEdits {
                 kept = t.over((EditPayload.Text) earlier.get().payload());
                 close(earlier.get().id(), "REPLACED", by);
             }
-            return record(s, kept, by);
+            return record(
+                    history,
+                    earlier.isPresent() ? EventOperation.EDIT_REPLACED : EventOperation.EDIT_MADE,
+                    s,
+                    kept,
+                    by);
         });
     }
 
@@ -238,7 +256,7 @@ public final class SqlitePendingEdits implements PendingEdits {
             problems.add(at.path() + ":" + at.lines() + " does not exist at "
                     + at.commit().shortHex());
         }
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.CREATED), history -> {
             checkIds(
                     pr,
                     problems,
@@ -276,7 +294,11 @@ public final class SqlitePendingEdits implements PendingEdits {
             AnchorRows.replaceAnchors(jdbc, key, List.of(new AnchorRows.Stored(anchor, Optional.empty())));
             Subject s = new Subject(key, pr, finding.severity(), FindingOrigin.HUMAN.name(), FindingStatus.DRAFT);
             return record(
-                    s, new EditPayload.Add(new HumanFinding(finding.severity(), finding.introduced(), text, at)), by);
+                    history,
+                    EventOperation.CREATED,
+                    s,
+                    new EditPayload.Add(new HumanFinding(finding.severity(), finding.introduced(), text, at)),
+                    by);
         });
     }
 
@@ -287,7 +309,7 @@ public final class SqlitePendingEdits implements PendingEdits {
         if (!problems.isEmpty()) {
             return invalid(problems);
         }
-        return inTx(() -> {
+        return inTx(spec(by, EventOperation.EDIT_UNDONE), history -> {
             Optional<Stored> found = jdbc.sql("SELECT " + COLUMNS + ", state FROM pending_edit WHERE id = ?")
                     .param(edit.value())
                     .query((rs, row) -> new Stored(edit(rs), rs.getString("state")))
@@ -299,6 +321,7 @@ public final class SqlitePendingEdits implements PendingEdits {
             if (!e.state().equals("PENDING")) {
                 return conflict("the edit is " + e.state().toLowerCase(Locale.ROOT) + ", not pending");
             }
+            history.note(e.edit().finding(), EventOperation.EDIT_UNDONE, EventRefs.edit(edit));
             if (e.edit().kind() == EditKind.ADD) {
                 // The finding exists only because of the add: it goes, with every pending edit of it
                 for (PendingEdit other : pending(e.edit().finding())) {
@@ -410,9 +433,11 @@ public final class SqlitePendingEdits implements PendingEdits {
                 Instant.parse(rs.getString("created_at")));
     }
 
-    private EditOutcome record(Subject s, EditPayload payload, String by) {
+    private EditOutcome record(
+            EventScope history, EventOperation operation, Subject s, EditPayload payload, String by) {
         PendingEdit edit =
                 new PendingEdit(EditId.of(ids.next()), s.pr(), s.key(), payload, by.strip(), clock.instant());
+        history.note(s.key(), operation, EventRefs.edit(edit.id()));
         jdbc.sql("""
                         INSERT INTO pending_edit (id, pr_number, finding_key, kind, payload_json, created_by,
                             created_at, state)
@@ -503,9 +528,15 @@ public final class SqlitePendingEdits implements PendingEdits {
         return new EditOutcome.Refused(Refusal.CONFLICT, reason);
     }
 
-    private EditOutcome inTx(Supplier<EditOutcome> work) {
+    /** The scope of one edit: the user's, or Skeptic's when no one is named (refused all the same). */
+    private static EventSpec spec(String by, EventOperation operation) {
+        return EventSpec.of(by.isBlank() ? Actor.system() : Actor.user(by), operation);
+    }
+
+    /** Runs the edit in one transaction and one history scope. A refusal rolls both back. */
+    private EditOutcome inTx(EventSpec spec, Function<EventScope, EditOutcome> work) {
         EditOutcome outcome = tx.execute(status -> {
-            EditOutcome o = work.get();
+            EditOutcome o = events.within(spec, work);
             if (o instanceof EditOutcome.Refused) {
                 status.setRollbackOnly();
             }
