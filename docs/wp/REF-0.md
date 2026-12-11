@@ -16,6 +16,7 @@ owns:
   - "contracts/CHANGELOG.md"
   - "modules/app/src/test/resources/api/pending-operations.txt"
   - "frontend/src/mocks/annotations.ts"
+  - "frontend/src/mocks/annotations.test.ts"
   - "frontend/src/mocks/handlers.ts"
 sec: false
 status: ready
