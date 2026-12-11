@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
-import org.jspecify.annotations.Nullable;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,13 +26,13 @@ class SqliteCodeFactsContractTest extends CodeFactsContract {
     @TempDir
     Path temp;
 
-    private @Nullable TestDatabase database;
+    private final List<TestDatabase> databases = new ArrayList<>();
 
     @Override
     protected CodeFacts index(CommitSha commit, Map<String, String> sources) {
         TestDatabase db = TestDatabase.create(IndexModule.SCHEMA);
-        database = db;
-        Path tree = temp.resolve("tree");
+        databases.add(db);
+        Path tree = temp.resolve("tree-" + commit.shortHex());
         sources.forEach((path, content) -> write(tree.resolve(path), content));
         JavaIndexer indexer = new JavaIndexer(
                 db.dataSource(),
@@ -42,11 +44,14 @@ class SqliteCodeFactsContractTest extends CodeFactsContract {
         return new SqliteCodeFacts(db.dataSource());
     }
 
+    @Override
+    protected Optional<CodeFacts> indexEntryPoints(CommitSha commit, Map<String, String> sources) {
+        return Optional.of(index(commit, sources));
+    }
+
     @AfterEach
     void close() {
-        if (database != null) {
-            database.close();
-        }
+        databases.forEach(TestDatabase::close);
     }
 
     private static void write(Path file, String content) {

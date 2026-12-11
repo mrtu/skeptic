@@ -231,6 +231,224 @@ public abstract class CodeFactsContract {
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(MAIN, EntryPointKind.MAIN));
     }
 
+    // Entry points of every kind (IDX-2, DESIGN §9.5)
+
+    public static final CommitSha ENTRY_COMMIT = CommitSha.of("e".repeat(40));
+
+    /** Sources with an entry point of every kind, indexed at {@link #ENTRY_COMMIT} by {@link #indexEntryPoints}. */
+    public static final Map<String, String> ENTRY_SOURCES =
+            Map.of("entry/Stubs.java", """
+            package io.example.entry;
+
+            @interface RestController {}
+            @interface PostMapping { String[] value() default {}; }
+            @interface ControllerAdvice {}
+            @interface ExceptionHandler { Class<?>[] value() default {}; }
+            @interface PostConstruct {}
+            @interface Test {}
+            abstract class BaseJavaMigration { public abstract void migrate(Object context); }
+            interface DataFetcher { Object get(Object env); }
+            class TypeRuntimeWiring {
+                static Builder newTypeWiring(String type) { return new Builder(); }
+                static class Builder { Builder dataFetcher(String field, DataFetcher fetcher) { return this; } }
+            }
+            """, "servlet/Filter.java", """
+            package io.example.servlet;
+
+            public interface Filter { void doFilter(Object request, Object response, Object chain); }
+            """, "entry/Entries.java", """
+            package io.example.entry;
+
+            import java.util.concurrent.Executors;
+
+            public class Entries {
+                Object fetch(Object env) { return null; }
+                DataFetcher factory(Class<?> type) { return env -> null; }
+                DataFetcher sync(DataFetcher fetcher) { return fetcher; }
+                void wire() {
+                    TypeRuntimeWiring.Builder query = TypeRuntimeWiring.newTypeWiring("Query");
+                    query.dataFetcher("one", sync(this::fetch));
+                    TypeRuntimeWiring.newTypeWiring("Mutation").dataFetcher("two", this::fetch);
+                    TypeRuntimeWiring.Builder org = TypeRuntimeWiring.newTypeWiring("Org");
+                    org.dataFetcher("a", factory(String.class));
+                    org.dataFetcher("b", factory(String.class));
+                    Executors.newSingleThreadExecutor().execute(this::work);
+                }
+                void work() {}
+                @PostConstruct void init() {}
+                @Test void checks() {}
+                public static void main(String[] args) {}
+            }
+
+            @RestController
+            class Api {
+                @PostMapping({"/a", "/b"})
+                void post() {}
+            }
+
+            @ControllerAdvice
+            class Advice {
+                @ExceptionHandler(IllegalStateException.class)
+                void handle(IllegalStateException e) {}
+            }
+
+            class AuthFilter implements io.example.servlet.Filter {
+                public void doFilter(Object a, Object b, Object c) {}
+            }
+
+            class V1__Init extends BaseJavaMigration {
+                public void migrate(Object context) {}
+            }
+            """);
+
+    private static final String E = "io.example.entry.";
+    private static final String AT = "entry/Entries.java:";
+
+    /** What {@link #ENTRY_SOURCES} declares, detail included: the {@code EntryDetail} convention of the index. */
+    public static final List<EntryPointFact> ENTRY_POINTS = List.of(
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#fetch(java.lang.Object)"),
+                    EntryPointKind.GRAPHQL_QUERY,
+                    "GraphQL query one",
+                    false,
+                    Map.of(
+                            "type",
+                            "Query",
+                            "field",
+                            "one",
+                            "wrapper",
+                            E + "Entries#sync(" + E + "DataFetcher)",
+                            "at",
+                            AT + "11")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#fetch(java.lang.Object)"),
+                    EntryPointKind.GRAPHQL_MUTATION,
+                    "GraphQL mutation two",
+                    false,
+                    Map.of("type", "Mutation", "field", "two", "at", AT + "12")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#factory(java.lang.Class)"),
+                    EntryPointKind.GRAPHQL_FIELD,
+                    "GraphQL field Org.a (via Entries#factory)",
+                    false,
+                    Map.of(
+                            "type",
+                            "Org",
+                            "field",
+                            "a",
+                            "via",
+                            E + "Entries#factory(java.lang.Class)",
+                            "at",
+                            AT + "14")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#factory(java.lang.Class)"),
+                    EntryPointKind.GRAPHQL_FIELD,
+                    "GraphQL field Org.b (via Entries#factory)",
+                    false,
+                    Map.of(
+                            "type",
+                            "Org",
+                            "field",
+                            "b",
+                            "via",
+                            E + "Entries#factory(java.lang.Class)",
+                            "at",
+                            AT + "15")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Api#post()"),
+                    EntryPointKind.REST,
+                    "POST /a",
+                    false,
+                    Map.of("verb", "POST", "path", "/a", "class", E + "Api", "at", AT + "27")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Api#post()"),
+                    EntryPointKind.REST,
+                    "POST /b",
+                    false,
+                    Map.of("verb", "POST", "path", "/b", "class", E + "Api", "at", AT + "27")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Advice#handle(java.lang.IllegalStateException)"),
+                    EntryPointKind.ERROR_HANDLER,
+                    "Error handler Advice#handle",
+                    true,
+                    Map.of("class", E + "Advice", "exception", "java.lang.IllegalStateException", "at", AT + "33")),
+            new EntryPointFact(
+                    SymbolId.of(E + "AuthFilter#doFilter(java.lang.Object,java.lang.Object,java.lang.Object)"),
+                    EntryPointKind.SERVLET_FILTER,
+                    "Filter AuthFilter (every matching request)",
+                    true,
+                    Map.of("class", E + "AuthFilter", "at", AT + "36")),
+            new EntryPointFact(
+                    SymbolId.of(E + "V1__Init#migrate(java.lang.Object)"),
+                    EntryPointKind.MIGRATION,
+                    "Migration V1__Init",
+                    false,
+                    Map.of("class", E + "V1__Init", "at", AT + "40")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#work()"),
+                    EntryPointKind.BACKGROUND,
+                    "Background task in Entries#wire",
+                    false,
+                    Map.of("scheduler", "ExecutorService#execute", "at", AT + "16")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#init()"),
+                    EntryPointKind.LIFECYCLE,
+                    "Startup Entries#init",
+                    false,
+                    Map.of("phase", "startup", "at", AT + "19")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#checks()"),
+                    EntryPointKind.TEST,
+                    "Test Entries#checks",
+                    false,
+                    Map.of("at", AT + "20")),
+            new EntryPointFact(
+                    SymbolId.of(E + "Entries#main(java.lang.String[])"),
+                    EntryPointKind.MAIN,
+                    "Main Entries",
+                    false,
+                    Map.of("at", AT + "21")));
+
+    /**
+     * Indexes {@link #ENTRY_SOURCES} at {@code commit}. Empty, the default, skips the entry point tests, for a fake
+     * whose facts are built by hand.
+     */
+    protected Optional<CodeFacts> indexEntryPoints(CommitSha commit, Map<String, String> sources) {
+        return Optional.empty();
+    }
+
+    @Test
+    void everyEntryPointKindRoundTripsWithItsDetail() {
+        Optional<CodeFacts> entries = indexEntryPoints(ENTRY_COMMIT, ENTRY_SOURCES);
+        org.junit.jupiter.api.Assumptions.assumeTrue(entries.isPresent(), "facts built by hand");
+
+        List<EntryPointFact> found = entries.get().entryPoints(ENTRY_COMMIT);
+
+        assertThat(found).containsExactlyInAnyOrderElementsOf(ENTRY_POINTS);
+        assertThat(found).extracting(EntryPointFact::kind).containsAll(List.of(EntryPointKind.values()));
+    }
+
+    @Test
+    void oneSymbolMayBeSeveralEntryPoints() {
+        Optional<CodeFacts> entries = indexEntryPoints(ENTRY_COMMIT, ENTRY_SOURCES);
+        org.junit.jupiter.api.Assumptions.assumeTrue(entries.isPresent(), "facts built by hand");
+
+        List<EntryPointFact> found = entries.get().entryPoints(ENTRY_COMMIT);
+
+        assertThat(found)
+                .filteredOn(e -> e.symbol().equals(SymbolId.of(E + "Entries#factory(java.lang.Class)")))
+                .extracting(e -> e.detail().get("field"))
+                .containsExactlyInAnyOrder("a", "b");
+        assertThat(found)
+                .filteredOn(e -> e.symbol().equals(SymbolId.of(E + "Entries#fetch(java.lang.Object)")))
+                .extracting(EntryPointFact::kind)
+                .containsExactlyInAnyOrder(EntryPointKind.GRAPHQL_QUERY, EntryPointKind.GRAPHQL_MUTATION);
+        assertThat(found)
+                .filteredOn(e -> e.symbol().equals(SymbolId.of(E + "Api#post()")))
+                .extracting(EntryPointFact::displayName)
+                .containsExactlyInAnyOrder("POST /a", "POST /b");
+    }
+
     @Test
     void containsLambdaEdgeFromEnclosingMethod() {
         // main contains a lambda, so there should be a CONTAINS_LAMBDA edge from MAIN to LAMBDA

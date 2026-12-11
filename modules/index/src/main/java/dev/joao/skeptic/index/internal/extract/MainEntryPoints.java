@@ -3,6 +3,7 @@ package dev.joao.skeptic.index.internal.extract;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.index.entry.EntryDetail;
 import java.util.Map;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.IMethodBinding;
@@ -31,7 +32,11 @@ final class MainEntryPoints implements UnitVisitor {
                                         EntryPointKind.MAIN,
                                         "Main " + owner.getName(),
                                         false,
-                                        Map.of()));
+                                        Map.of(
+                                                EntryDetail.AT,
+                                                context.path().value() + ":"
+                                                        + context.line(
+                                                                node.getName().getStartPosition()))));
                     });
                 }
                 return true;

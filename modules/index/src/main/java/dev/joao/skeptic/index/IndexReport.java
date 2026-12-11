@@ -2,6 +2,7 @@ package dev.joao.skeptic.index;
 
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.index.entry.EntryPointCheck;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +25,8 @@ import java.util.OptionalLong;
  *     included. Never above {@code -Xmx}, unlike S1's sum of pool peaks
  * @param skippedUnits source files whose extraction failed, so their facts are missing (each is named in the note)
  * @param run the run's row id in {@code commit_index}, never reused. 0 for a report not read from the store
+ * @param entryPointCheck the counts of the GraphQL schema check, absent when the commit has no schema file that
+ *     parsed. The fields are {@link IndexStore#entryPointCheck}'s
  */
 public record IndexReport(
         CommitSha commit,
@@ -41,10 +44,49 @@ public record IndexReport(
         Optional<Duration> duration,
         OptionalLong heapPeakBytes,
         int skippedUnits,
-        long run) {
+        long run,
+        Optional<EntryPointCheck.Summary> entryPointCheck) {
     public IndexReport {
         unresolvedTypes = Map.copyOf(unresolvedTypes);
         missingArtifacts = List.copyOf(missingArtifacts);
+    }
+
+    /** A report without a schema check. */
+    public IndexReport(
+            CommitSha commit,
+            IndexStatus.State state,
+            int files,
+            int generatedFiles,
+            double resolutionRate,
+            int callSites,
+            Map<String, Integer> unresolvedTypes,
+            List<String> missingArtifacts,
+            int compileErrors,
+            Optional<String> error,
+            Instant startedAt,
+            Optional<Instant> finishedAt,
+            Optional<Duration> duration,
+            OptionalLong heapPeakBytes,
+            int skippedUnits,
+            long run) {
+        this(
+                commit,
+                state,
+                files,
+                generatedFiles,
+                resolutionRate,
+                callSites,
+                unresolvedTypes,
+                missingArtifacts,
+                compileErrors,
+                error,
+                startedAt,
+                finishedAt,
+                duration,
+                heapPeakBytes,
+                skippedUnits,
+                run,
+                Optional.empty());
     }
 
     /** A report with no skipped units, not read from the store. */

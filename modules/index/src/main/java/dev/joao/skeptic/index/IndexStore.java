@@ -3,10 +3,13 @@ package dev.joao.skeptic.index;
 import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.index.entry.EntryPointCheck;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,8 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class IndexStore {
 
-    private static final List<String> COMMIT_TABLES =
-            List.of("reference", "symbol", "override", "entry_point", "compile_error", "name", "file");
+    private static final List<String> COMMIT_TABLES = List.of(
+            "reference", "symbol", "override", "entry_point", "compile_error", "name", "file", "entry_point_check");
 
     /** The run whose status a commit shows: its ready run, or else its latest. */
     private static final String CURRENT_RUN =
@@ -83,6 +86,7 @@ public final class IndexStore {
      * The figures a successful run records.
      *
      * @param skippedUnits source files whose extraction failed, so their facts are missing
+     * @param entryPointCheck the GraphQL schema check, absent when the commit has no schema file that parsed
      */
     public record Completion(
             int files,
@@ -94,10 +98,37 @@ public final class IndexStore {
             int compileErrors,
             Optional<String> note,
             OptionalLong heapPeakBytes,
-            int skippedUnits) {
+            int skippedUnits,
+            Optional<EntryPointCheck> entryPointCheck) {
         public Completion {
             unresolvedTypes = Map.copyOf(unresolvedTypes);
             missingArtifacts = List.copyOf(missingArtifacts);
+        }
+
+        /** A completion without a schema check. */
+        public Completion(
+                int files,
+                int generatedFiles,
+                double resolutionRate,
+                int callSites,
+                Map<String, Integer> unresolvedTypes,
+                List<String> missingArtifacts,
+                int compileErrors,
+                Optional<String> note,
+                OptionalLong heapPeakBytes,
+                int skippedUnits) {
+            this(
+                    files,
+                    generatedFiles,
+                    resolutionRate,
+                    callSites,
+                    unresolvedTypes,
+                    missingArtifacts,
+                    compileErrors,
+                    note,
+                    heapPeakBytes,
+                    skippedUnits,
+                    Optional.empty());
         }
 
         /** A completion with no skipped units. */
@@ -175,6 +206,7 @@ public final class IndexStore {
                     .param(12, completion.skippedUnits())
                     .param(13, id)
                     .update();
+            completion.entryPointCheck().ifPresent(check -> writeCheck(id, check));
         });
     }
 
@@ -192,7 +224,7 @@ public final class IndexStore {
             runRow(id)
                     .ifPresent(run -> jdbc.sql("""
                                     UPDATE commit_index SET status = 'FAILED', error = ?, finished_at = ?,
-                                        duration_ms = ?
+                                        duration_ms = ?, schema_files = NULL
                                     WHERE id = ?""")
                             .params(
                                     error,
@@ -257,7 +289,8 @@ public final class IndexStore {
         return jdbc.sql("SELECT * FROM commit_index WHERE id = ?")
                 .param(id)
                 .query((rs, n) -> report(rs))
-                .optional();
+                .optional()
+                .map(r -> checkSummary(id).map(summary -> withCheck(r, summary)).orElse(r));
     }
 
     /** Every recorded commit, any state, in the order first recorded. */
@@ -313,6 +346,78 @@ public final class IndexStore {
                 .orElse(List.of());
     }
 
+    /**
+     * The GraphQL schema check of a commit's status run (DESIGN §9.5): every root schema field with its resolver or
+     * without one, and every root fetcher the schema doesn't have, each with {@code path:line}. Absent when the run
+     * had no schema file that parsed, or the commit has no run.
+     */
+    public Optional<EntryPointCheck> entryPointCheck(CommitSha commit) {
+        return currentRun(commit).flatMap(this::entryPointCheck);
+    }
+
+    private Optional<EntryPointCheck> entryPointCheck(long run) {
+        return schemaFiles(run)
+                .map(files -> new EntryPointCheck(
+                        files,
+                        jdbc.sql("""
+                                SELECT status, type, field, path, line, resolver FROM entry_point_check
+                                WHERE commit_id = ? ORDER BY seq""")
+                                .param(run)
+                                .query((rs, n) -> new EntryPointCheck.CheckedField(
+                                        EntryPointCheck.Status.valueOf(rs.getString(1)),
+                                        rs.getString(2),
+                                        rs.getString(3),
+                                        RepoPath.of(rs.getString(4)),
+                                        rs.getInt(5),
+                                        Optional.ofNullable(rs.getString(6)).map(SymbolId::of)))
+                                .list()));
+    }
+
+    private Optional<Integer> schemaFiles(long run) {
+        return jdbc.sql("SELECT schema_files FROM commit_index WHERE id = ? AND schema_files IS NOT NULL")
+                .param(run)
+                .query(Integer.class)
+                .optional();
+    }
+
+    /** The check's counts, from the run's rows. */
+    private Optional<EntryPointCheck.Summary> checkSummary(long run) {
+        return schemaFiles(run).map(files -> {
+            Map<String, Integer> counts = new HashMap<>();
+            jdbc.sql("SELECT status, count(*) FROM entry_point_check WHERE commit_id = ? GROUP BY status")
+                    .param(run)
+                    .query((rs, n) -> Map.entry(rs.getString(1), rs.getInt(2)))
+                    .list()
+                    .forEach(e -> counts.put(e.getKey(), e.getValue()));
+            return new EntryPointCheck.Summary(
+                    files,
+                    counts.getOrDefault(EntryPointCheck.Status.MATCHED.name(), 0),
+                    counts.getOrDefault(EntryPointCheck.Status.NO_RESOLVER.name(), 0),
+                    counts.getOrDefault(EntryPointCheck.Status.NO_SCHEMA_FIELD.name(), 0));
+        });
+    }
+
+    private void writeCheck(long run, EntryPointCheck check) {
+        jdbc.sql("UPDATE commit_index SET schema_files = ? WHERE id = ?")
+                .params(check.schemaFiles(), run)
+                .update();
+        int seq = 0;
+        for (EntryPointCheck.CheckedField field : check.fields()) {
+            jdbc.sql("""
+                            INSERT INTO entry_point_check (commit_id, seq, status, type, field, path, line, resolver)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""")
+                    .param(1, run)
+                    .param(2, seq++)
+                    .param(3, field.status().name())
+                    .param(4, field.type())
+                    .param(5, field.field())
+                    .param(6, field.path().value())
+                    .param(7, field.line())
+                    .param(8, field.resolver().map(SymbolId::value).orElse(null))
+                    .update();
+        }
+    }
+
     private Optional<Long> currentRun(CommitSha commit) {
         return jdbc.sql(CURRENT_RUN).param(commit.hex()).query(Long.class).optional();
     }
@@ -337,6 +442,27 @@ public final class IndexStore {
         for (String table : COMMIT_TABLES) {
             jdbc.sql("DELETE FROM " + table + " WHERE commit_id = ?").param(id).update();
         }
+    }
+
+    private static IndexReport withCheck(IndexReport r, EntryPointCheck.Summary summary) {
+        return new IndexReport(
+                r.commit(),
+                r.state(),
+                r.files(),
+                r.generatedFiles(),
+                r.resolutionRate(),
+                r.callSites(),
+                r.unresolvedTypes(),
+                r.missingArtifacts(),
+                r.compileErrors(),
+                r.error(),
+                r.startedAt(),
+                r.finishedAt(),
+                r.duration(),
+                r.heapPeakBytes(),
+                r.skippedUnits(),
+                r.run(),
+                Optional.of(summary));
     }
 
     private IndexReport report(ResultSet rs) throws SQLException {

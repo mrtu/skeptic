@@ -82,7 +82,12 @@ class UnitVisitorTest {
                             EntryPointFact::crossCutting,
                             EntryPointFact::detail)
                     .containsExactlyInAnyOrder(
-                            tuple("m.M#main(java.lang.String[])", EntryPointKind.MAIN, "Main M", false, Map.of()),
+                            tuple(
+                                    "m.M#main(java.lang.String[])",
+                                    EntryPointKind.MAIN,
+                                    "Main M",
+                                    false,
+                                    Map.of("at", "m/M.java:2")),
                             tuple(
                                     "t.T#testOne()",
                                     EntryPointKind.TEST,

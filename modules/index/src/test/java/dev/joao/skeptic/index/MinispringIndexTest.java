@@ -14,6 +14,7 @@ import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.index.entry.EntryPointCheck;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,7 +22,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,6 +33,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -119,34 +124,72 @@ class MinispringIndexTest {
 
     @Test
     void declaresEveryEntryPointSymbolOfExpectedJson() {
-        Set<String> methods;
+        Map<String, SymbolKind> declared;
         try (Stream<SymbolFact> symbols = facts.symbols(COMMIT)) {
-            methods = symbols.filter(s -> s.kind() == SymbolKind.METHOD)
-                    .map(s -> s.id().value())
-                    .collect(Collectors.toSet());
+            declared = symbols.collect(Collectors.toMap(s -> s.id().value(), SymbolFact::kind));
         }
-        List<String> wanted = new ArrayList<>();
+        Set<String> wanted = new TreeSet<>();
         expected.path("entry_points").forEach(e -> wanted.add(e.path("symbol").asString()));
-        assertThat(wanted).hasSize(21);
-        assertThat(methods).containsAll(wanted);
+        assertThat(wanted).hasSize(41);
+        assertThat(declared).containsKeys(wanted.toArray(String[]::new));
+        assertThat(wanted).allSatisfy(id -> assertThat(declared.get(id)).isIn(SymbolKind.METHOD, SymbolKind.LAMBDA));
     }
 
     @Test
-    void findsExactlyTheMainEntryPointsOfExpectedJson() {
-        List<String> mains = new ArrayList<>();
-        expected.path("entry_points").forEach(e -> {
-            if (e.path("kind").asString().equals("main")) {
-                mains.add(e.path("symbol").asString());
-            }
-        });
-        // The other kinds are IDX-2's
-        assertThat(facts.entryPoints(COMMIT))
-                .extracting(e -> e.symbol().value(), EntryPointFact::kind)
-                .containsExactlyElementsOf(
-                        mains.stream().map(m -> tuple(m, EntryPointKind.MAIN)).toList());
-        assertThat(facts.entryPoints(COMMIT))
-                .extracting(EntryPointFact::displayName)
-                .containsExactly("Main Main");
+    void findsEveryEntryPointOfExpectedJsonAndNothingElse() {
+        List<EntryPointFact> wanted = new ArrayList<>();
+        for (JsonNode e : expected.path("entry_points")) {
+            Map<String, String> detail = new TreeMap<>();
+            e.path("detail")
+                    .properties()
+                    .forEach(d -> detail.put(d.getKey(), d.getValue().asString()));
+            wanted.add(new EntryPointFact(
+                    SymbolId.of(e.path("symbol").asString()),
+                    EntryPointKind.valueOf(e.path("kind").asString()),
+                    e.path("display_name").asString(),
+                    e.path("cross_cutting").asBoolean(),
+                    detail));
+        }
+        assertThat(wanted).hasSize(43);
+
+        List<EntryPointFact> found = facts.entryPoints(COMMIT);
+
+        assertThat(found).containsExactlyInAnyOrderElementsOf(wanted);
+        assertThat(found)
+                .extracting(EntryPointFact::kind)
+                .as("at least one entry point of each kind")
+                .containsAll(List.of(EntryPointKind.values()));
+    }
+
+    @Test
+    void theSchemaCheckReportsExactlyThePlantedMismatches() {
+        JsonNode check = expected.path("schema_check");
+        EntryPointCheck found = fixture.store().entryPointCheck(COMMIT).orElseThrow();
+
+        assertThat(found.schemaFiles()).isEqualTo(check.path("schema_files").asInt());
+        List<String> matched = new ArrayList<>();
+        check.path("matched").forEach(m -> matched.add(m.asString()));
+        assertThat(found.matched()).extracting(f -> f.type() + "." + f.field()).containsExactlyElementsOf(matched);
+        assertThat(found.withoutResolver())
+                .extracting(f -> f.type() + "." + f.field(), EntryPointCheck.CheckedField::at)
+                .containsExactlyElementsOf(planted(check.path("without_resolver")));
+        assertThat(found.withoutSchemaField())
+                .extracting(f -> f.type() + "." + f.field(), EntryPointCheck.CheckedField::at)
+                .containsExactlyElementsOf(planted(check.path("without_schema_field")));
+        assertThat(found.matched())
+                .filteredOn(f -> f.field().equals("experiment"))
+                .extracting(EntryPointCheck.CheckedField::resolver)
+                .containsExactly(Optional.of(SymbolId.of(P + "handlers.graphql.ExperimentHandler#getExperiment(" + P
+                        + "handlers.graphql.DataFetcherContext)")));
+        assertThat(report.entryPointCheck()).contains(found.summary());
+        assertThat(report.entryPointCheck().orElseThrow().matched()).isEqualTo(matched.size());
+    }
+
+    private static List<Tuple> planted(JsonNode fields) {
+        List<Tuple> planted = new ArrayList<>();
+        fields.forEach(
+                f -> planted.add(tuple(f.path("field").asString(), f.path("at").asString())));
+        return planted;
     }
 
     @Test

@@ -9,6 +9,9 @@ import dev.joao.skeptic.index.internal.bind.JdtBatch;
 import dev.joao.skeptic.index.internal.classpath.Classpath;
 import dev.joao.skeptic.index.internal.classpath.ClasspathBuilder;
 import dev.joao.skeptic.index.internal.db.IndexWriter;
+import dev.joao.skeptic.index.internal.entry.EntryNotes;
+import dev.joao.skeptic.index.internal.entry.EntryPointTap;
+import dev.joao.skeptic.index.internal.entry.SchemaCheck;
 import dev.joao.skeptic.index.internal.extract.FactExtractor;
 import dev.joao.skeptic.index.internal.extract.ResolutionStats;
 import dev.joao.skeptic.index.internal.extract.UnitVisitor;
@@ -27,13 +30,16 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
@@ -153,22 +159,30 @@ public final class JavaIndexer {
 
         ResolutionStats stats = new ResolutionStats();
         FactExtractor extractor = new FactExtractor(stats, visitors);
+        List<EntryNotes> entryNotes = entryNotes();
+        entryNotes.forEach(EntryNotes::drain);
         long heapPeak;
         int compileErrors;
+        List<SchemaCheck.Registration> registrations;
         try (IndexWriter writer = new IndexWriter(dataSource, id);
                 HeapPeak heap = HeapPeak.start()) {
             sources.values().forEach(writer::registerFile);
+            EntryPointTap tap = new EntryPointTap(writer);
             onBindThread(() -> JdtBatch.bind(files, classpath.jars(), config.javaRelease(), (file, unit) -> {
                 RepoPath path = sources.get(file);
                 if (path != null) {
-                    extractor.extract(unit, path, read(Path.of(file)), writer);
+                    extractor.extract(unit, path, read(Path.of(file)), tap);
                 }
             }));
             heapPeak = heap.peakBytes();
             writer.flush();
             compileErrors = writer.compileErrors();
+            registrations = tap.registrations();
         }
         notes.addAll(extractor.notes());
+        entryNotes.forEach(n -> notes.addAll(n.drain()));
+        SchemaCheck.Outcome schema = SchemaCheck.check(root, registrations);
+        notes.addAll(schema.notes());
 
         store.ready(
                 id,
@@ -182,8 +196,20 @@ public final class JavaIndexer {
                         compileErrors,
                         notes.isEmpty() ? Optional.empty() : Optional.of(String.join(" ", notes)),
                         heapPeak > 0 ? OptionalLong.of(heapPeak) : OptionalLong.empty(),
-                        extractor.skippedUnits()),
+                        extractor.skippedUnits(),
+                        schema.check()),
                 clock.instant());
+    }
+
+    /** The notes of the entry point visitors, each once however many visitors share it. */
+    private List<EntryNotes> entryNotes() {
+        Set<EntryNotes> all = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (UnitVisitor visitor : visitors) {
+            if (visitor instanceof EntryNotes.Noting noting) {
+                all.add(noting.notes());
+            }
+        }
+        return List.copyOf(all);
     }
 
     /**

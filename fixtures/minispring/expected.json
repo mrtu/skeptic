@@ -1,111 +1,497 @@
 {
   "entry_points": [
     {
-      "kind": "graphql_query",
+      "kind": "GRAPHQL_QUERY",
       "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
-      "display_name": "Query.experiment"
+      "display_name": "GraphQL query experiment",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Query",
+        "field": "experiment",
+        "at": "polymon/handlers/graphql/ExperimentHandler.java:16",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
     },
     {
-      "kind": "graphql_query",
+      "kind": "GRAPHQL_QUERY",
       "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#listExperiments(io.example.polymon.handlers.graphql.DataFetcherContext)",
-      "display_name": "Query.experiments"
+      "display_name": "GraphQL query experiments",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Query",
+        "field": "experiments",
+        "at": "polymon/handlers/graphql/ExperimentHandler.java:17",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
     },
     {
-      "kind": "graphql_mutation",
+      "kind": "GRAPHQL_MUTATION",
       "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#createExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
-      "display_name": "Mutation.createExperiment"
+      "display_name": "GraphQL mutation createExperiment",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Mutation",
+        "field": "createExperiment",
+        "at": "polymon/handlers/graphql/ExperimentHandler.java:20",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
     },
     {
-      "kind": "graphql_mutation",
+      "kind": "GRAPHQL_MUTATION",
       "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#updateExperiment(io.example.polymon.handlers.graphql.DataFetcherContext)",
-      "display_name": "Mutation.updateExperiment"
+      "display_name": "GraphQL mutation updateExperiment",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Mutation",
+        "field": "updateExperiment",
+        "at": "polymon/handlers/graphql/ExperimentHandler.java:21",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
     },
     {
-      "kind": "graphql_type_field",
+      "kind": "GRAPHQL_FIELD",
+      "symbol": "io.example.polymon.handlers.graphql.TypeFieldHandler#getName(io.example.polymon.handlers.graphql.DataFetcherContext)",
+      "display_name": "GraphQL field Experiment.name",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Experiment",
+        "field": "name",
+        "at": "polymon/handlers/graphql/TypeFieldHandler.java:16",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_FIELD",
       "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#org(java.lang.Class)",
-      "display_name": "Experiment.org (via CommonFetchers#org)"
+      "display_name": "GraphQL field Experiment.org (via CommonFetchers#org)",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Experiment",
+        "field": "org",
+        "at": "polymon/handlers/graphql/TypeFieldHandler.java:19",
+        "via": "io.example.polymon.handlers.graphql.CommonFetchers#org(java.lang.Class)"
+      }
     },
     {
-      "kind": "rest",
+      "kind": "GRAPHQL_FIELD",
+      "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#org(java.lang.Class)",
+      "display_name": "GraphQL field Experiment.owner (via CommonFetchers#org)",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Experiment",
+        "field": "owner",
+        "at": "polymon/handlers/graphql/TypeFieldHandler.java:20",
+        "via": "io.example.polymon.handlers.graphql.CommonFetchers#org(java.lang.Class)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_QUERY",
+      "symbol": "io.example.polymon.handlers.graphql.AdminWiring#auditLog(io.example.polymon.handlers.graphql.DataFetcherContext)",
+      "display_name": "GraphQL query auditLog",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Query",
+        "field": "auditLog",
+        "at": "polymon/handlers/graphql/AdminWiring.java:21",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_QUERY",
+      "symbol": "io.example.polymon.handlers.graphql.AdminWiring#adminStats(io.example.polymon.handlers.graphql.DataFetcherContext)",
+      "display_name": "GraphQL query adminStats",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Query",
+        "field": "adminStats",
+        "at": "polymon/handlers/graphql/AdminWiring.java:22",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#async(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_MUTATION",
+      "symbol": "io.example.polymon.handlers.graphql.AdminWiring#purgeExperiments(io.example.polymon.handlers.graphql.DataFetcherContext)",
+      "display_name": "GraphQL mutation purgeExperiments",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Mutation",
+        "field": "purgeExperiments",
+        "at": "polymon/handlers/graphql/AdminWiring.java:23",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_FIELD",
+      "symbol": "io.example.polymon.handlers.graphql.AdminWiring#orgExperiments(io.example.polymon.handlers.graphql.DataFetcherContext)",
+      "display_name": "GraphQL field Org.experiments",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Org",
+        "field": "experiments",
+        "at": "polymon/handlers/graphql/AdminWiring.java:27",
+        "wrapper": "io.example.polymon.handlers.graphql.CommonFetchers#sync(io.example.polymon.handlers.graphql.DataFetcherFunction)"
+      }
+    },
+    {
+      "kind": "GRAPHQL_FIELD",
+      "symbol": "io.example.polymon.handlers.graphql.AdminWiring#wiring()$lambda2",
+      "display_name": "GraphQL field Experiment.audit",
+      "cross_cutting": false,
+      "detail": {
+        "type": "Experiment",
+        "field": "audit",
+        "at": "polymon/handlers/graphql/AdminWiring.java:33"
+      }
+    },
+    {
+      "kind": "REST",
       "symbol": "io.example.polymon.rest.ExperimentController#getExperiment(long)",
-      "display_name": "GET /api/experiments/{id}"
+      "display_name": "GET /api/experiments/{id}",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "GET",
+        "path": "/api/experiments/{id}",
+        "class": "io.example.polymon.rest.ExperimentController",
+        "at": "polymon/rest/ExperimentController.java:18"
+      }
     },
     {
-      "kind": "rest",
+      "kind": "REST",
       "symbol": "io.example.polymon.rest.ExperimentController#listExperiments()",
-      "display_name": "GET /api/experiments"
+      "display_name": "GET /api/experiments",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "GET",
+        "path": "/api/experiments",
+        "class": "io.example.polymon.rest.ExperimentController",
+        "at": "polymon/rest/ExperimentController.java:24"
+      }
     },
     {
-      "kind": "rest",
+      "kind": "REST",
       "symbol": "io.example.polymon.rest.ExperimentController#createExperiment(io.example.polymon.model.ExperimentCompilable)",
-      "display_name": "POST /api/experiments"
+      "display_name": "POST /api/experiments",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "POST",
+        "path": "/api/experiments",
+        "class": "io.example.polymon.rest.ExperimentController",
+        "at": "polymon/rest/ExperimentController.java:30"
+      }
     },
     {
-      "kind": "rest",
+      "kind": "REST",
       "symbol": "io.example.polymon.rest.ExperimentController#updateExperiment(long,io.example.polymon.model.ExperimentCompilable)",
-      "display_name": "POST /api/experiments/{id}"
+      "display_name": "POST /api/experiments/{id}",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "POST",
+        "path": "/api/experiments/{id}",
+        "class": "io.example.polymon.rest.ExperimentController",
+        "at": "polymon/rest/ExperimentController.java:36"
+      }
     },
     {
-      "kind": "error_handler",
+      "kind": "REST",
+      "symbol": "io.example.polymon.rest.AdminController#stats()",
+      "display_name": "GET /api/admin/stats",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "GET",
+        "path": "/api/admin/stats",
+        "class": "io.example.polymon.rest.AdminController",
+        "at": "polymon/rest/AdminController.java:14"
+      }
+    },
+    {
+      "kind": "REST",
+      "symbol": "io.example.polymon.rest.AdminController#purge(long)",
+      "display_name": "DELETE /api/admin/experiments/{id}",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "DELETE",
+        "path": "/api/admin/experiments/{id}",
+        "class": "io.example.polymon.rest.AdminController",
+        "at": "polymon/rest/AdminController.java:19"
+      }
+    },
+    {
+      "kind": "REST",
+      "symbol": "io.example.polymon.rest.AdminController#refreshCache()",
+      "display_name": "POST /api/admin/cache",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "POST",
+        "path": "/api/admin/cache",
+        "class": "io.example.polymon.rest.AdminController",
+        "at": "polymon/rest/AdminController.java:24"
+      }
+    },
+    {
+      "kind": "REST",
+      "symbol": "io.example.polymon.rest.AdminController#refreshCache()",
+      "display_name": "PUT /api/admin/cache",
+      "cross_cutting": false,
+      "detail": {
+        "verb": "PUT",
+        "path": "/api/admin/cache",
+        "class": "io.example.polymon.rest.AdminController",
+        "at": "polymon/rest/AdminController.java:24"
+      }
+    },
+    {
+      "kind": "ERROR_HANDLER",
       "symbol": "io.example.polymon.rest.GlobalExceptionHandler#handleIllegalArgument(java.lang.IllegalArgumentException)",
-      "display_name": "@ExceptionHandler IllegalArgumentException"
+      "display_name": "Error handler GlobalExceptionHandler#handleIllegalArgument",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.rest.GlobalExceptionHandler",
+        "exception": "java.lang.IllegalArgumentException",
+        "at": "polymon/rest/GlobalExceptionHandler.java:10"
+      }
     },
     {
-      "kind": "error_handler",
+      "kind": "ERROR_HANDLER",
+      "symbol": "io.example.polymon.rest.GlobalExceptionHandler#handleRuntimeException(java.lang.RuntimeException)",
+      "display_name": "Error handler GlobalExceptionHandler#handleRuntimeException",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.rest.GlobalExceptionHandler",
+        "exception": "java.lang.RuntimeException",
+        "at": "polymon/rest/GlobalExceptionHandler.java:15"
+      }
+    },
+    {
+      "kind": "ERROR_HANDLER",
       "symbol": "io.example.polymon.rest.ApiExceptionHandler#handleIllegalState(java.lang.IllegalStateException)",
-      "display_name": "@ExceptionHandler IllegalStateException (REST)"
+      "display_name": "Error handler ApiExceptionHandler#handleIllegalState",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.rest.ApiExceptionHandler",
+        "exception": "java.lang.IllegalStateException",
+        "at": "polymon/rest/ApiExceptionHandler.java:14"
+      }
     },
     {
-      "kind": "servlet_filter",
+      "kind": "ERROR_HANDLER",
+      "symbol": "io.example.polymon.rest.ApiExceptionHandler#handleGeneric(java.lang.Exception)",
+      "display_name": "Error handler ApiExceptionHandler#handleGeneric",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.rest.ApiExceptionHandler",
+        "exception": "java.lang.Exception",
+        "at": "polymon/rest/ApiExceptionHandler.java:19"
+      }
+    },
+    {
+      "kind": "SERVLET_FILTER",
       "symbol": "io.example.polymon.servlet.TenantFilter#doFilterInternal(io.example.third_party.servlet.ServletRequest,io.example.third_party.servlet.ServletResponse,io.example.third_party.servlet.FilterChain)",
-      "display_name": "TenantFilter (OncePerRequestFilter)"
+      "display_name": "Filter TenantFilter (every matching request)",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.servlet.TenantFilter",
+        "at": "polymon/servlet/TenantFilter.java:12"
+      }
     },
     {
-      "kind": "migration",
+      "kind": "SERVLET_FILTER",
+      "symbol": "io.example.polymon.servlet.AuditFilter#doFilter(io.example.third_party.servlet.ServletRequest,io.example.third_party.servlet.ServletResponse,io.example.third_party.servlet.FilterChain)",
+      "display_name": "Filter AuditFilter (every matching request)",
+      "cross_cutting": true,
+      "detail": {
+        "class": "io.example.polymon.servlet.AuditFilter",
+        "at": "polymon/servlet/AuditFilter.java:9"
+      }
+    },
+    {
+      "kind": "MIGRATION",
       "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate(io.example.third_party.flyway.Context)",
-      "display_name": "V001__CreateExperimentsTable"
+      "display_name": "Migration V001__CreateExperimentsTable",
+      "cross_cutting": false,
+      "detail": {
+        "class": "io.example.opal.migrations.V001__CreateExperimentsTable",
+        "at": "opal/migrations/V001__CreateExperimentsTable.java:6"
+      }
     },
     {
-      "kind": "scheduled",
+      "kind": "BACKGROUND",
+      "symbol": "io.example.polymon.background.ScheduledTasks#start()$lambda1",
+      "display_name": "Scheduled task in ScheduledTasks#start",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "ScheduledExecutorService#scheduleAtFixedRate",
+        "at": "polymon/background/ScheduledTasks.java:17"
+      }
+    },
+    {
+      "kind": "BACKGROUND",
+      "symbol": "io.example.polymon.background.ScheduledTasks#start()$lambda2",
+      "display_name": "Thread in ScheduledTasks#start",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "new Thread",
+        "at": "polymon/background/ScheduledTasks.java:23"
+      }
+    },
+    {
+      "kind": "BACKGROUND",
+      "symbol": "io.example.polymon.background.ScheduledTasks#cleanup()",
+      "display_name": "Scheduled task in ScheduledTasks#start",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "ScheduledExecutorService#schedule",
+        "at": "polymon/background/ScheduledTasks.java:29"
+      }
+    },
+    {
+      "kind": "BACKGROUND",
       "symbol": "io.example.polymon.background.ScheduledTasks#scheduledCleanup()",
-      "display_name": "@Scheduled scheduledCleanup"
+      "display_name": "Scheduled task ScheduledTasks#scheduledCleanup",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "@Scheduled",
+        "at": "polymon/background/ScheduledTasks.java:34"
+      }
     },
     {
-      "kind": "scheduled",
+      "kind": "BACKGROUND",
       "symbol": "io.example.polymon.background.ScheduledTasks#hourlyTask()",
-      "display_name": "@Scheduled hourlyTask"
+      "display_name": "Scheduled task ScheduledTasks#hourlyTask",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "@Scheduled",
+        "at": "polymon/background/ScheduledTasks.java:40"
+      }
     },
     {
-      "kind": "lifecycle",
+      "kind": "BACKGROUND",
+      "symbol": "io.example.polymon.lifecycle.CacheWarmer#warm()",
+      "display_name": "Background task in CacheWarmer#afterPropertiesSet",
+      "cross_cutting": false,
+      "detail": {
+        "scheduler": "ExecutorService#submit",
+        "at": "polymon/lifecycle/CacheWarmer.java:15"
+      }
+    },
+    {
+      "kind": "LIFECYCLE",
       "symbol": "io.example.polymon.lifecycle.ApplicationLifecycle#init()",
-      "display_name": "@PostConstruct init"
+      "display_name": "Startup ApplicationLifecycle#init",
+      "cross_cutting": false,
+      "detail": {
+        "phase": "startup",
+        "at": "polymon/lifecycle/ApplicationLifecycle.java:13"
+      }
     },
     {
-      "kind": "lifecycle",
+      "kind": "LIFECYCLE",
       "symbol": "io.example.polymon.lifecycle.ApplicationLifecycle#destroy()",
-      "display_name": "@PreDestroy destroy"
+      "display_name": "Shutdown ApplicationLifecycle#destroy",
+      "cross_cutting": false,
+      "detail": {
+        "phase": "shutdown",
+        "at": "polymon/lifecycle/ApplicationLifecycle.java:19"
+      }
     },
     {
-      "kind": "main",
+      "kind": "LIFECYCLE",
+      "symbol": "io.example.polymon.lifecycle.CacheWarmer#afterPropertiesSet()",
+      "display_name": "Startup CacheWarmer#afterPropertiesSet",
+      "cross_cutting": false,
+      "detail": {
+        "phase": "startup",
+        "at": "polymon/lifecycle/CacheWarmer.java:14"
+      }
+    },
+    {
+      "kind": "LIFECYCLE",
+      "symbol": "io.example.polymon.lifecycle.CacheWarmer#start()",
+      "display_name": "Startup CacheWarmer#start",
+      "cross_cutting": false,
+      "detail": {
+        "phase": "startup",
+        "at": "polymon/lifecycle/CacheWarmer.java:19"
+      }
+    },
+    {
+      "kind": "LIFECYCLE",
+      "symbol": "io.example.polymon.lifecycle.CacheWarmer#stop()",
+      "display_name": "Shutdown CacheWarmer#stop",
+      "cross_cutting": false,
+      "detail": {
+        "phase": "shutdown",
+        "at": "polymon/lifecycle/CacheWarmer.java:24"
+      }
+    },
+    {
+      "kind": "MAIN",
       "symbol": "io.example.polymon.Main#main(java.lang.String[])",
-      "display_name": "Main"
+      "display_name": "Main Main",
+      "cross_cutting": false,
+      "detail": {
+        "at": "polymon/Main.java:4"
+      }
     },
     {
-      "kind": "test",
+      "kind": "TEST",
       "symbol": "io.example.polymon.tests.ExperimentServiceTest#testCreateExperiment()",
-      "display_name": "Test testCreateExperiment"
+      "display_name": "Test ExperimentServiceTest#testCreateExperiment",
+      "cross_cutting": false,
+      "detail": {
+        "at": "polymon/tests/ExperimentServiceTest.java:21"
+      }
     },
     {
-      "kind": "test",
+      "kind": "TEST",
       "symbol": "io.example.polymon.tests.ExperimentServiceTest#testUpdateExperiment()",
-      "display_name": "Test testUpdateExperiment"
+      "display_name": "Test ExperimentServiceTest#testUpdateExperiment",
+      "cross_cutting": false,
+      "detail": {
+        "at": "polymon/tests/ExperimentServiceTest.java:27"
+      }
     },
     {
-      "kind": "test",
+      "kind": "TEST",
       "symbol": "io.example.polymon.tests.ExperimentServiceTest#testDeleteExperiment()",
-      "display_name": "Test testDeleteExperiment"
+      "display_name": "Test ExperimentServiceTest#testDeleteExperiment",
+      "cross_cutting": false,
+      "detail": {
+        "at": "polymon/tests/ExperimentServiceTest.java:33"
+      }
+    },
+    {
+      "kind": "TEST",
+      "symbol": "io.example.polymon.tests.ExperimentServiceTest#testCreateWithNullName()",
+      "display_name": "Test ExperimentServiceTest#testCreateWithNullName",
+      "cross_cutting": false,
+      "detail": {
+        "at": "polymon/tests/ExperimentServiceTest.java:39"
+      }
     }
   ],
+  "schema_check": {
+    "schema_files": 2,
+    "matched": [
+      "Query.auditLog",
+      "Mutation.purgeExperiments",
+      "Query.experiment",
+      "Query.experiments",
+      "Mutation.createExperiment",
+      "Mutation.updateExperiment"
+    ],
+    "without_resolver": [
+      {
+        "field": "Query.archivedExperiments",
+        "at": "polymon/handlers/graphql/schema/experiment.graphqls:10"
+      }
+    ],
+    "without_schema_field": [
+      {
+        "field": "Query.adminStats",
+        "at": "polymon/handlers/graphql/AdminWiring.java:22"
+      }
+    ]
+  },
   "call_edges": [
     {
       "caller": "io.example.polymon.handlers.graphql.ExperimentHandler#updateWiring(io.example.third_party.graphql.TypeRuntimeWiring$Builder,io.example.third_party.graphql.TypeRuntimeWiring$Builder)",

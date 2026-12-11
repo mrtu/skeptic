@@ -131,7 +131,7 @@ class IndexIntegrationTest {
                 .containsExactlyInAnyOrder(head.hex(), base.hex());
         assertThat(store.report(head).orElseThrow().state()).isEqualTo(IndexStatus.State.READY);
         assertThat(store.report(base).orElseThrow().state()).isEqualTo(IndexStatus.State.READY);
-        assertThat(store.report(head).orElseThrow().files()).isEqualTo(48);
+        assertThat(store.report(head).orElseThrow().files()).isEqualTo(56);
         // The temporary exports are gone
         for (Job job : indexJobs()) {
             assertThat(runs.resolve(job.id().value())).doesNotExist();

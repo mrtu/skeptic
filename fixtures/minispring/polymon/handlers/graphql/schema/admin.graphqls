@@ -1,0 +1,7 @@
+extend type Query {
+    auditLog: [String!]!
+}
+
+extend type Mutation {
+    purgeExperiments: Int
+}

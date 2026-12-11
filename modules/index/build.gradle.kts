@@ -7,6 +7,8 @@ dependencies {
     api(project(":core"))
     api(project(":store"))
     implementation(libs.jdt.core)
+    // The GraphQL schema check parses .graphqls files (IDX-2)
+    implementation(libs.graphql.java)
     implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":store")))
     testImplementation(testFixtures(project(":core")))

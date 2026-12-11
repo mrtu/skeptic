@@ -70,6 +70,27 @@ class SourceExportTest {
     }
 
     @Test
+    void writesTheSchemaFilesTheEntryPointCheckReads() throws IOException {
+        InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
+                .commit(
+                        "schema",
+                        List.of(),
+                        Map.of(
+                                "x/X.java", "class X {}",
+                                "api/schema/query.graphqls", "type Query { a: Int }",
+                                "api/schema/other.graphql", "type Query { b: Int }",
+                                "api/schema/notes.txt", "type Query { c: Int }"))
+                .build());
+        Path dir = temp.resolve("s");
+
+        assertThat(SourceExport.export(git, git.sha("schema"), dir)).isEqualTo(3);
+
+        assertThat(Files.readString(dir.resolve("api/schema/query.graphqls"))).isEqualTo("type Query { a: Int }");
+        assertThat(Files.readString(dir.resolve("api/schema/other.graphql"))).isEqualTo("type Query { b: Int }");
+        assertThat(dir.resolve("api/schema/notes.txt")).doesNotExist();
+    }
+
+    @Test
     void writesNothingButJavaWhenThereIsNoLockFile() {
         InMemoryGit git = InMemoryGit.of(RepoSpec.builder()
                 .commit("only", List.of(), Map.of("x/X.java", "class X {}"))

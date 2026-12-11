@@ -23,4 +23,11 @@ public class TypeFieldHandler {
     private String getName(DataFetcherContext ctx) {
         return "experiment-name";
     }
+
+    // The helper's parameter is the builder this call passes
+    public TypeRuntimeWiring.Builder experimentWiring() {
+        TypeRuntimeWiring.Builder experiment = TypeRuntimeWiring.newTypeWiring("Experiment");
+        updateExperimentType(experiment);
+        return experiment;
+    }
 }
