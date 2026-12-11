@@ -68,7 +68,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | ANA-2 | M4 |  | in-progress |  |  |
 | ANA-3 | M4 |  | done | 6f41167 |  |
 | OVL-1 | M4 |  | done | 558ebba |  |
-| OVL-3 | M4 |  | in-progress |  | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
+| OVL-3 | M4 |  | done | 0405345 | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
 | OVL-4 | M4 |  | done | repo-overlays skeptic-format-v1 | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
 | GRF-3 | M4 |  | in-progress |  | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
@@ -106,9 +106,9 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
-| UX-13 | UX |  | in-progress |  | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
+| UX-13 | UX |  | done | f04811a | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
 | THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
-| THR-2 | THR | yes | in-progress |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
+| THR-2 | THR | yes | done | b012f7f | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
@@ -201,3 +201,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Decided (user, 2026-12-11): the overlay format note accepted in full (`docs/design/overlay-format.md` Decisions). Skeptic's index is the source of truth for call edges, and the builder reads its export. GitNexus `call-graph.json` is retired for Java, regenerated from Skeptic's export. Builder changes are made by an agent on a local `repo-overlays` branch, never pushed. DESIGN §10's flow rule is relaxed to "every step and edge holds at the overlay commit". OVL-2 now depends on OVL-3.
 - GRF-2 follow-ups (2026-12-11): the dormant "MAIN only" coverage hints (`PathsHandler.coverage`, `EmptyReasons.coverage`) can go. Wrapper counts are per wrapper id, so overloads count separately. Coordinator fixed the shared `/api/prs/:n` mock to answer an unknown PR with the app's "not synced" problem (UX-12 request).
 - OVL-4 (2026-12-11): 7 commits on `skeptic-format-v1` in `repo-overlays`, not pushed or merged, `main` untouched. 416 tests pass. `tests/test_docs.py` fails until the user copies the `MAINTAINING.md` mirror to `netspring-extra/_repo_overlays/`. The backfills are in `MAINTAINING.md` "The Skeptic format" and need GRF-3's `bin/skeptic export-graph`. Gaps: `changed.py` spans still use GitNexus, and the parent `CLAUDE.md` still describes the old `flow` form.
+- THR-2 (2026-12-11) requests for THR-5: map `EditOutcome.Refused.code` to the problem code, wire `reopenProbe` into `pendingEdits`, `exporter` and `rollbacks`, serialise the anchor and reopen kinds in `FindingJson`. `findings` should get `cli` as a test dependency. Tidy `SqlitePendingEdits.undoIn`.
+- OVL-3 (2026-12-11): the live test found all 152 modules, and 1,223 of 1,243 netspring Java entries joined (98%). Coordinator to move `OverlayQueryContract` and `InMemoryOverlay` to the new fixture names (six cases switched off), and update `fixtures/verify.sh` and `generate-from-manifest.sh` to `status.sourceHash` and the `.ai/meta.json` walk.
+- UI-5 (2026-12-11): layout nits for UI-9 (a clipped "removed" label, a "via" label over a node). UI-9 needs per-symbol line ranges from the backend. Mounting `FlowPanel` in the workspace is UI-8's.
+- GRF-3 (2026-12-11): `extends`, `implements` and `returnType` aren't in the export, since the index doesn't store them. Netspring validation waits for a reinstall.
+- ANA-2 (2026-12-11): the path tie-break needs a test that fails without it. The `wraps` term lets a wrapper unit dominate the risk order (577 in the fixture), which the user may want capped. WF-5 and APP-7 must serialise ids, paths and SHAs as plain strings.
