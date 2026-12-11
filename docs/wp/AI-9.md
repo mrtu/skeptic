@@ -33,6 +33,8 @@ owns:
   - "modules/app/src/*/java/dev/joao/skeptic/app/mcp/**"
   - "modules/ai/src/*/java/dev/joao/skeptic/ai/**"
   - "modules/ai/src/main/resources/**"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/api/jobs/JobsController.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/api/jobs/JobsExplainRefusalTest.java"
   - "contracts/openapi.yaml"
   - "contracts/mcp-tools.json"
   - "contracts/CHANGELOG.md"
