@@ -1,0 +1,5 @@
+{
+  "$comment": "The two weights of the risk formula (DESIGN §6.6) not held elsewhere. Layer weights are in analyse/changes/layers.json, signal weights in SignalWeights. risk = layer weight + ln(1 + callers) + entry points reached + sum(signal weights) + (no test reaches it ? noTest : 0) - (test-only or docs-only ? testOrDocsOnly : 0)",
+  "noTest": 1.5,
+  "testOrDocsOnly": 2.0
+}

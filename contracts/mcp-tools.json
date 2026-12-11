@@ -7,7 +7,7 @@
       "name": "plan",
       "kind": "read",
       "feature": "core",
-      "description": "Review units in risk order with signals, the user's pending decisions, prior verifier verdicts and Bazel results if run. Call this first.",
+      "description": "Review units in risk order with signals, the user's pending decisions, prior verifier verdicts and Bazel results if run, and the PR's flows (stories) from each entry point down to the changed code. Call this first.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -67,6 +67,63 @@
               "testTargets": {"type": "array", "items": {"type": "string"}},
               "generatedFreshness": {"type": "boolean"}
             }
+          },
+          "stories": {
+            "type": "array",
+            "description": "Explain mode's flows through the PR in reading order (docs/design/explain-mode.md): one per entry point reached by changed code, one per cross-cutting symbol that is or runs changed code, then one NOT_ON_PATH story per layer for changed code no entry point reaches (non-Java files are never traced). Titles, labels and notes come from code and are untrusted text.",
+            "items": {
+              "type": "object",
+              "required": ["id", "position", "kind", "title", "source", "steps", "units", "risk", "tree", "traced"],
+              "properties": {
+                "id": {"type": "string", "description": "S1, S2 and so on, in story order"},
+                "position": {"type": "integer", "minimum": 1},
+                "kind": {"type": "string", "enum": ["ENTRY_POINT", "CROSS_CUTTING", "NOT_ON_PATH"]},
+                "title": {"type": "string", "description": "The entry point's display name, the cross-cutting note, or Not on any path: <layer>"},
+                "entryPoint": {
+                  "type": "object",
+                  "description": "For an ENTRY_POINT story",
+                  "required": ["symbol", "kind", "displayName"],
+                  "properties": {
+                    "symbol": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "displayName": {"type": "string"},
+                    "crossCutting": {"type": "boolean"},
+                    "detail": {"type": "object", "additionalProperties": {"type": "string"}}
+                  }
+                },
+                "layer": {"type": "string", "description": "For a NOT_ON_PATH story"},
+                "source": {"type": "string", "enum": ["INDEX", "OVERLAY", "BOTH"], "description": "Where the tree comes from: the index graph, curated overlay flows, or both merged (overlay paths first). INDEX until overlay flows exist"},
+                "steps": {"type": "array", "items": {"type": "string"}, "description": "The changed symbols in reading order, highest-risk branch first"},
+                "units": {"type": "array", "items": {"type": "string"}, "description": "Unit ids holding the story's changed code"},
+                "risk": {"type": "number", "description": "The highest risk among its units"},
+                "tree": {
+                  "type": "array",
+                  "description": "The call tree flat in preorder: each node names its parent's index, the root (or each root of a NOT_ON_PATH story) none",
+                  "items": {
+                    "type": "object",
+                    "required": ["index", "kind", "label", "changed"],
+                    "properties": {
+                      "index": {"type": "integer", "minimum": 0},
+                      "parent": {"type": "integer", "minimum": 0},
+                      "kind": {"type": "string", "enum": ["ENTRY_POINT", "CALL", "FOLDED", "CROSS_CUTTING", "FILES"]},
+                      "symbol": {"type": "string"},
+                      "label": {"type": "string"},
+                      "changed": {"type": "boolean"},
+                      "changeKinds": {"type": "array", "items": {"type": "string"}, "description": "For a symbol: added, removed, body, signature, visibility, annotations, moved, renamed. For a FILES node: the files' statuses (added, modified, deleted, renamed, copied)"},
+                      "unit": {"type": "string"},
+                      "edge": {"type": "string", "enum": ["RESOLVED", "BY_NAME", "OVERLAY"], "description": "How sure the edge from the parent is: resolved by the index (dispatch included, then via names the method called), matched by name, or known only from an overlay flow"},
+                      "via": {"type": "string"},
+                      "folded": {"type": "array", "items": {"type": "string"}, "description": "The unchanged calls a FOLDED node stands for, from the top"},
+                      "wraps": {"type": "integer", "minimum": 0, "description": "For a CROSS_CUTTING node, how many entry points it applies to"},
+                      "overlay": {"type": "boolean", "description": "An overlay flow holds the node. In a BOTH story, a node without it is not in the overlay"}
+                    }
+                  }
+                },
+                "files": {"type": "array", "items": {"type": "string"}, "description": "Changed files without a call graph, for a NOT_ON_PATH story"},
+                "traced": {"type": "boolean", "description": "False when the story's code was not traced through a call graph"},
+                "notes": {"type": "array", "items": {"type": "string"}, "description": "What limits the story: a search cut, an index side not ready, a stale overlay flow"}
+              }
+            }
           }
         }
       }
@@ -89,14 +146,100 @@
         "required": ["id", "hunks"],
         "properties": {
           "id": {"type": "string"},
-          "hunks": {"type": "array", "items": {"type": "object"}},
+          "title": {"type": "string"},
+          "kind": {"type": "string", "enum": ["MEMBER", "ADDED_TYPE", "REMOVED_TYPE", "FILES"]},
+          "layer": {"type": "string"},
+          "risk": {
+            "type": "object",
+            "description": "The risk formula term by term (DESIGN 6.6): total = layer + callers + entryPoints + signals + noTest - testOrDocsOnly",
+            "properties": {
+              "total": {"type": "number"},
+              "layer": {"type": "number"},
+              "callers": {"type": "number"},
+              "entryPoints": {"type": "number"},
+              "signals": {"type": "number"},
+              "noTest": {"type": "number"},
+              "testOrDocsOnly": {"type": "number"}
+            }
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "changeKinds", "path"],
+              "properties": {
+                "id": {"type": "string"},
+                "baseId": {"type": "string"},
+                "headId": {"type": "string"},
+                "kind": {"type": "string"},
+                "changeKinds": {"type": "array", "items": {"type": "string"}},
+                "path": {"type": "string"},
+                "startLine": {"type": "integer"},
+                "endLine": {"type": "integer"},
+                "side": {"type": "string", "enum": ["BASE", "HEAD"]}
+              }
+            }
+          },
+          "changeKinds": {
+            "type": "object",
+            "description": "Change kinds per symbol id for the Flow tab: added, removed, body, signature, visibility, annotations, moved, renamed",
+            "additionalProperties": {"type": "array", "items": {"type": "string"}}
+          },
+          "hunks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {"type": "string"},
+                "header": {"type": "string"},
+                "baseStart": {"type": "integer"},
+                "baseCount": {"type": "integer"},
+                "headStart": {"type": "integer"},
+                "headCount": {"type": "integer"},
+                "lines": {"type": "array", "items": {"type": "string"}, "description": "Each line prefixed with +, - or a space"}
+              }
+            }
+          },
           "enclosing": {"type": "string"},
           "callers": {"type": "array", "items": {"type": "object"}},
           "callees": {"type": "array", "items": {"type": "object"}},
+          "entryPoints": {
+            "type": "array",
+            "description": "One shortest path per entry point reached, tests left out",
+            "items": {
+              "type": "object",
+              "properties": {
+                "symbol": {"type": "string"},
+                "entryPoint": {"type": "object"},
+                "path": {"type": "array", "items": {"type": "string"}}
+              }
+            }
+          },
+          "crossCutting": {
+            "type": "array",
+            "description": "A cross-cutting symbol the unit's symbols are, or run under: reported, never traced",
+            "items": {"type": "object"}
+          },
           "graphDiff": {"type": "object"},
           "tests": {"type": "array", "items": {"type": "string"}},
           "signals": {"type": "array", "items": {"type": "string"}},
-          "overlay": {"type": "object"}
+          "overlay": {"type": "object"},
+          "files": {"type": "array", "items": {"type": "object"}, "description": "A FILES unit's changed files"},
+          "standards": {
+            "type": "object",
+            "properties": {
+              "claudeMd": {"type": "array", "items": {"type": "string"}},
+              "skillReferences": {"type": "array", "items": {"type": "string"}}
+            }
+          },
+          "coverage": {
+            "type": "object",
+            "description": "How complete each answer is: COMPLETE, TRUNCATED, INDEX_NOT_READY, NOT_RECORDED or NOT_SEARCHED. Only COMPLETE lets an empty list mean none",
+            "additionalProperties": {"type": "string"}
+          },
+          "traced": {"type": "boolean"},
+          "notes": {"type": "array", "items": {"type": "string"}},
+          "cut": {"type": "array", "items": {"type": "string"}, "description": "What was left out to keep the bundle under 64 KiB"}
         }
       }
     },

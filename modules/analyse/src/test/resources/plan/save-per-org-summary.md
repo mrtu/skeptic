@@ -1,0 +1,22 @@
+# Facts for PR #7 at c44f7f2
+
+- **TEXT_SIGNAL**: `Broad catch at polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java:7`
+- **PRIOR_FINDINGS**: `1 prior findings`
+- **PENDING_DECISION**: `1 pending decisions`
+- **SIZE**: `11 files, +44 -11`
+- **SIZE**: `docs: 1 files, +2 -0`
+- **SIZE**: `firewatch: 1 files, +1 -1`
+- **SIZE**: `polymon: 9 files, +41 -10`
+- **FILE_CLASS**: `Test files: 1`
+- **FILE_CLASS**: `Documentation files: 1`
+- **FILE_CLASS**: `Config files: 1`
+- **STACK**: `Not stacked`
+- **CONFIG_KEY**: `Config file changed: polymon/src/main/resources/application.yml`
+- **NEW_COMPILE_ERROR**: `1 compile error at the head that the merge-base does not have, in 1 file`
+- **CHANGED_SYMBOL**: `16 changed symbols, most called ExperimentService#save (3 direct callers)`
+- **TEST_REACH**: `3 of 10 changed methods reached by tests`
+- **UNTESTED_SYMBOL**: `7 changed methods no test reaches: CommonFetchers#sync, CommonFetchers#logFailure, ExperimentFetcher#save and 4 more`
+- **CHANGE_KIND**: `change kinds: 9 added, 6 body, 1 removed, 1 signature`
+- **ENTRY_POINT_REACHED**: `3 entry points reached: GraphQL mutation archiveExperiments, GraphQL mutation saveExperiment, POST /api/experiments/import; CommonFetchers#sync affects every GraphQL field it wraps (571)`
+- **GRAPH_DIFF**: `6 call edges added and 2 removed around the changed symbols`
+- **RISK**: `risk order: U1 CommonFetchers#sync and 1 more (577.5986), U2 ExperimentService#archiveAll (8.6931), U3 ExperimentFetcher#save and 1 more (7.0)`

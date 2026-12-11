@@ -1,0 +1,13 @@
+U1   577.5986  graphql      layer 3.0 + callers 1.0986 + entry points 571 + signals 1.00 + no test 1.5 - test or docs 0.0  CommonFetchers#sync and 1 more
+U2    8.6931  services     layer 2.0 + callers 0.6931 + entry points 1 + signals 3.50 + no test 1.5 - test or docs 0.0  ExperimentService#archiveAll
+U3    7.0000  graphql      layer 3.0 + callers 0.0000 + entry points 1 + signals 1.50 + no test 1.5 - test or docs 0.0  ExperimentFetcher#save and 1 more
+U4    6.5986  dao          layer 2.5 + callers 1.0986 + entry points 3 + signals 0.00 + no test 0.0 - test or docs 0.0  ExperimentDao#insert
+U5    5.3863  services     layer 2.0 + callers 1.3863 + entry points 2 + signals 0.00 + no test 0.0 - test or docs 0.0  ExperimentService#save and 1 more
+U6    4.6931  model        layer 1.5 + callers 0.6931 + entry points 1 + signals 0.00 + no test 1.5 - test or docs 0.0  OrgId (added type)
+U7    3.6931  services     layer 2.0 + callers 0.6931 + entry points 1 + signals 0.00 + no test 0.0 - test or docs 0.0  ExperimentService#legacySave
+U8    3.0000  migrations   layer 3.0 + callers 0.0000 + entry points 0 + signals 0.00 + no test 0.0 - test or docs 0.0  polymon/src/main/resources/db/migrations/V42__experiment_org.sql
+U9    2.0000  config       layer 1.5 + callers 0.0000 + entry points 0 + signals 0.50 + no test 0.0 - test or docs 0.0  polymon/src/main/resources/application.yml
+U10   1.5000  model        layer 1.5 + callers 0.0000 + entry points 0 + signals 0.00 + no test 0.0 - test or docs 0.0  Experiment#org
+U11   1.0000  frontend     layer 1.0 + callers 0.0000 + entry points 0 + signals 0.00 + no test 0.0 - test or docs 0.0  firewatch/src/experiments/save.ts
+U12  -1.5000  tests        layer 0.5 + callers 0.0000 + entry points 0 + signals 0.00 + no test 0.0 - test or docs 2.0  ExperimentServiceTest (added type)
+U13  -1.8000  docs         layer 0.2 + callers 0.0000 + entry points 0 + signals 0.00 + no test 0.0 - test or docs 2.0  docs/experiments.md

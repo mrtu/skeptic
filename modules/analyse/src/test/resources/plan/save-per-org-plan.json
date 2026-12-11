@@ -1,0 +1,1972 @@
+{
+  "pr" : 7,
+  "head" : "c44f7f22042eabc2efac3945aa27a2c7efe700ad",
+  "units" : [ {
+    "id" : "U1",
+    "position" : 1,
+    "risk" : 577.5986,
+    "title" : "CommonFetchers#sync and 1 more",
+    "symbols" : [ "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)", "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java" ],
+    "signals" : [ {
+      "kind" : "broad-catch",
+      "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+      "line" : 7,
+      "message" : "catch (Exception) added",
+      "weight" : 1.0
+    } ],
+    "bundle" : {
+      "id" : "U1",
+      "title" : "CommonFetchers#sync and 1 more",
+      "kind" : "MEMBER",
+      "layer" : "graphql",
+      "risk" : {
+        "total" : 577.5986,
+        "layer" : 3.0,
+        "callers" : 1.0986122886681096,
+        "entryPoints" : 571.0,
+        "signals" : 1.0,
+        "noTest" : 1.5,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "baseId" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "headId" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body" ],
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "startLine" : 4,
+        "endLine" : 11,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "baseId" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "headId" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body" ],
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "startLine" : 13,
+        "endLine" : 15,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)" : [ "body" ],
+        "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)" : [ "body" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "header" : "@@ -4,13 +4,13 @@",
+        "baseStart" : 4,
+        "baseCount" : 13,
+        "headStart" : 4,
+        "headCount" : 13,
+        "lines" : [ "     public Object sync(Fetcher fetcher) {", "         try {", "             return fetcher.get();", "-        } catch (RuntimeException e) {", "+        } catch (Exception e) {", "             logFailure(e);", "-            throw e;", "+            throw new RuntimeException(e);", "         }", "     }", " ", "     private void logFailure(Throwable e) {", "-        log.warn(\"fetch failed\", e);", "+        log.warn(\"fetch failed for org {}\", Org.current(), e);", "     }", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java:4-11\n    public Object sync(Fetcher fetcher) {\n        try {\n            return fetcher.get();\n        } catch (Exception e) {\n            logFailure(e);\n            throw new RuntimeException(e);\n        }\n    }\n// polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java:13-15\n    private void logFailure(Throwable e) {\n        log.warn(\"fetch failed for org {}\", Org.current(), e);\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "caller" : "io.ex.handlers.graphql.Wiring#register()",
+        "callee" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "line" : 40,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "caller" : "io.ex.handlers.graphql.AdminWiring#register()",
+        "callee" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "line" : 41,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "caller" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "callee" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "line" : 8,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "caller" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "callee" : "io.ex.Fetcher#get()",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "line" : 6,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "caller" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "callee" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/CommonFetchers.java",
+        "line" : 8,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "crossCutting" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "kind" : "GRAPHQL_WRAPPER",
+        "wraps" : 571,
+        "self" : true,
+        "summary" : "affects every GraphQL field it wraps (571)",
+        "sample" : [ "GraphQL mutation saveExperiment", "GraphQL mutation archiveExperiments" ]
+      }, {
+        "symbol" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+        "crossCutting" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+        "kind" : "GRAPHQL_WRAPPER",
+        "wraps" : 571,
+        "self" : false,
+        "summary" : "runs under a cross-cutting symbol: affects every GraphQL field it wraps (571)",
+        "sample" : [ "GraphQL mutation saveExperiment", "GraphQL mutation archiveExperiments" ]
+      } ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ "broad-catch (1.0): catch (Exception) added" ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U2",
+    "position" : 2,
+    "risk" : 8.6931,
+    "title" : "ExperimentService#archiveAll",
+    "symbols" : [ "io.ex.service.ExperimentService#archiveAll(java.util.List)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/service/ExperimentService.java" ],
+    "signals" : [ {
+      "kind" : "untested-change",
+      "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+      "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+      "line" : 15,
+      "message" : "no test reaches archiveAll",
+      "weight" : 1.5
+    }, {
+      "kind" : "query-in-loop",
+      "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+      "line" : 16,
+      "message" : "a DAO call inside a loop",
+      "weight" : 2.0
+    } ],
+    "bundle" : {
+      "id" : "U2",
+      "title" : "ExperimentService#archiveAll",
+      "kind" : "MEMBER",
+      "layer" : "services",
+      "risk" : {
+        "total" : 8.6931,
+        "layer" : 2.0,
+        "callers" : 0.6931471805599453,
+        "entryPoints" : 1.0,
+        "signals" : 3.5,
+        "noTest" : 1.5,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "baseId" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "headId" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body" ],
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "startLine" : 15,
+        "endLine" : 17,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.service.ExperimentService#archiveAll(java.util.List)" : [ "body" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "header" : "@@ -1,15 +1,18 @@",
+        "baseStart" : 1,
+        "baseCount" : 15,
+        "headStart" : 1,
+        "headCount" : 18,
+        "lines" : [ " package io.ex.service;", " ", " public class ExperimentService {", "-    public void save(Experiment e) {", "+    public void save(Experiment e, OrgId org) {", "+        requireOrg(e, org);", "         store.insert(e);", "     }", " ", "-    public void archiveAll(List<Experiment> all) {", "-        all.forEach(e -> save(e));", "+    private void requireOrg(Experiment e, OrgId org) {", "+        if (!org.equals(e.org())) {", "+            throw new IllegalArgumentException(\"wrong org\");", "+        }", "     }", " ", "-    public void legacySave(Experiment e) {", "-        store.insert(e);", "+    public void archiveAll(List<Experiment> all) {", "+        all.forEach(e -> save(e, e.org()));", "     }", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/service/ExperimentService.java:15-17\n    public void archiveAll(List<Experiment> all) {\n        all.forEach(e -> save(e, e.org()));\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 14,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "NAME"
+      } ],
+      "callees" : [ {
+        "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "caller" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 16,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "caller" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "callee" : "java.util.List#forEach(java.util.function.Consumer)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 16,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation archiveExperiments"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#archiveAll(java.util.List)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ {
+          "from" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        } ],
+        "removed" : [ {
+          "from" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment)",
+          "kind" : "CALL"
+        } ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ "untested-change (1.5): no test reaches archiveAll", "query-in-loop (2.0): a DAO call inside a loop" ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U3",
+    "position" : 3,
+    "risk" : 7.0,
+    "title" : "ExperimentFetcher#save and 1 more",
+    "symbols" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java" ],
+    "signals" : [ {
+      "kind" : "untested-change",
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+      "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+      "line" : 4,
+      "message" : "no test reaches save",
+      "weight" : 1.5
+    } ],
+    "bundle" : {
+      "id" : "U3",
+      "title" : "ExperimentFetcher#save and 1 more",
+      "kind" : "MEMBER",
+      "layer" : "graphql",
+      "risk" : {
+        "total" : 7.0,
+        "layer" : 3.0,
+        "callers" : 0.0,
+        "entryPoints" : 1.0,
+        "signals" : 1.5,
+        "noTest" : 1.5,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "baseId" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "headId" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body" ],
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "startLine" : 4,
+        "endLine" : 7,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "headId" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "startLine" : 9,
+        "endLine" : 11,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)" : [ "body" ],
+        "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)" : [ "added" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "header" : "@@ -2,10 +2,14 @@",
+        "baseStart" : 2,
+        "baseCount" : 10,
+        "headStart" : 2,
+        "headCount" : 14,
+        "lines" : [ " ", " public class ExperimentFetcher {", "     public Object save(DataFetchingEnvironment env) {", "-        service.legacySave(env.getArgument(\"experiment\"));", "+        service.save(env.getArgument(\"experiment\"), orgOf(env));", "         return null;", "     }", " ", "+    private OrgId orgOf(DataFetchingEnvironment env) {", "+        return new OrgId(env.getContext().org());", "+    }", "+", "     public Object archive(DataFetchingEnvironment env) {", "         service.archiveAll(env.getArgument(\"ids\"));", "         return null;" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java:4-7\n    public Object save(DataFetchingEnvironment env) {\n        service.save(env.getArgument(\"experiment\"), orgOf(env));\n        return null;\n    }\n// polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java:9-11\n    private OrgId orgOf(DataFetchingEnvironment env) {\n        return new OrgId(env.getContext().org());\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 10,
+        "depth" : 1,
+        "kind" : "CONSTRUCTOR_CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)" ]
+      }, {
+        "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "CALL"
+        }, {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        }, {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.model.OrgId#<init>(java.lang.String)",
+          "kind" : "CONSTRUCTOR_CALL"
+        } ],
+        "removed" : [ {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+          "kind" : "CALL"
+        } ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ "untested-change (1.5): no test reaches save" ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U4",
+    "position" : 4,
+    "risk" : 6.5986,
+    "title" : "ExperimentDao#insert",
+    "symbols" : [ "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/dao/ExperimentDao.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U4",
+      "title" : "ExperimentDao#insert",
+      "kind" : "MEMBER",
+      "layer" : "dao",
+      "risk" : {
+        "total" : 6.5986,
+        "layer" : 2.5,
+        "callers" : 1.0986122886681096,
+        "entryPoints" : 3.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "baseId" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "headId" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body" ],
+        "path" : "polymon/src/main/java/io/ex/dao/ExperimentDao.java",
+        "startLine" : 4,
+        "endLine" : 6,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" : [ "body" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/dao/ExperimentDao.java",
+        "header" : "@@ -2,6 +2,6 @@",
+        "baseStart" : 2,
+        "baseCount" : 6,
+        "headStart" : 2,
+        "headCount" : 6,
+        "lines" : [ " ", " public class ExperimentDao implements Store {", "     public void insert(Experiment e) {", "-        jdbi.useHandle(h -> h.execute(\"insert into experiment values (?)\", e.id()));", "+        jdbi.useHandle(h -> h.execute(\"insert into experiment values (?, ?)\", e.id(), e.org()));", "     }", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/dao/ExperimentDao.java:4-6\n    public void insert(Experiment e) {\n        jdbi.useHandle(h -> h.execute(\"insert into experiment values (?, ?)\", e.id(), e.org()));\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "callee" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 6,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "DISPATCH",
+        "via" : "io.ex.dao.Store#insert(io.ex.model.Experiment)"
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.jobs.ImportJob#flush()",
+        "callee" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "path" : "polymon/src/main/java/io/ex/jobs/ImportJob.java",
+        "line" : 30,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 16,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "line" : 6,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "caller" : "io.ex.jobs.ImportJob#batch(java.util.List)",
+        "callee" : "io.ex.jobs.ImportJob#flush()",
+        "path" : "polymon/src/main/java/io/ex/jobs/ImportJob.java",
+        "line" : 20,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" ]
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation archiveExperiments"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#archiveAll(java.util.List)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" ]
+      }, {
+        "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.rest.ImportController#importAll()",
+          "kind" : "REST",
+          "displayName" : "POST /api/experiments/import"
+        },
+        "path" : [ "io.ex.handlers.rest.ImportController#importAll()", "io.ex.jobs.ImportJob#run()", "io.ex.jobs.ImportJob#batch(java.util.List)", "io.ex.jobs.ImportJob#flush()", "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ "Test ExperimentServiceTest#savesWithOrg" ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ {
+          "module" : "polymon",
+          "kind" : "logic",
+          "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+          "path" : "polymon/src/main/java/io/ex/dao/ExperimentDao.java",
+          "text" : "insert writes one row per experiment",
+          "stale" : true,
+          "byName" : false
+        } ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U5",
+    "position" : 5,
+    "risk" : 5.3863,
+    "title" : "ExperimentService#save and 1 more",
+    "symbols" : [ "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/service/ExperimentService.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U5",
+      "title" : "ExperimentService#save and 1 more",
+      "kind" : "MEMBER",
+      "layer" : "services",
+      "risk" : {
+        "total" : 5.3863,
+        "layer" : 2.0,
+        "callers" : 1.3862943611198906,
+        "entryPoints" : 2.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "baseId" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment)",
+        "headId" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "body", "signature" ],
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "startLine" : 4,
+        "endLine" : 7,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "headId" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "startLine" : 9,
+        "endLine" : 13,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)" : [ "body", "signature" ],
+        "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" : [ "added" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "header" : "@@ -1,15 +1,18 @@",
+        "baseStart" : 1,
+        "baseCount" : 15,
+        "headStart" : 1,
+        "headCount" : 18,
+        "lines" : [ " package io.ex.service;", " ", " public class ExperimentService {", "-    public void save(Experiment e) {", "+    public void save(Experiment e, OrgId org) {", "+        requireOrg(e, org);", "         store.insert(e);", "     }", " ", "-    public void archiveAll(List<Experiment> all) {", "-        all.forEach(e -> save(e));", "+    private void requireOrg(Experiment e, OrgId org) {", "+        if (!org.equals(e.org())) {", "+            throw new IllegalArgumentException(\"wrong org\");", "+        }", "     }", " ", "-    public void legacySave(Experiment e) {", "-        store.insert(e);", "+    public void archiveAll(List<Experiment> all) {", "+        all.forEach(e -> save(e, e.org()));", "     }", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/service/ExperimentService.java:4-7\n    public void save(Experiment e, OrgId org) {\n        requireOrg(e, org);\n        store.insert(e);\n    }\n// polymon/src/main/java/io/ex/service/ExperimentService.java:9-13\n    private void requireOrg(Experiment e, OrgId org) {\n        if (!org.equals(e.org())) {\n            throw new IllegalArgumentException(\"wrong org\");\n        }\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 16,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "line" : 6,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 14,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "NAME"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "callee" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 16,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "line" : 6,
+        "depth" : 2,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "callee" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "caller" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "callee" : "io.ex.dao.Store#insert(io.ex.model.Experiment)",
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "line" : 6,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)" ]
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation archiveExperiments"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#archiveAll(java.util.List)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)" ]
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" ]
+      }, {
+        "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation archiveExperiments"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#archiveAll(java.util.List)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        }, {
+          "from" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        }, {
+          "from" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "to" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        }, {
+          "from" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        } ],
+        "removed" : [ {
+          "from" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment)",
+          "kind" : "CALL"
+        } ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ "Test ExperimentServiceTest#savesWithOrg" ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ {
+          "module" : "polymon",
+          "kind" : "contract",
+          "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+          "text" : "save checks that the experiment belongs to the caller's org",
+          "stale" : false,
+          "byName" : false
+        } ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U6",
+    "position" : 6,
+    "risk" : 4.6931,
+    "title" : "OrgId (added type)",
+    "symbols" : [ "io.ex.model.OrgId", "io.ex.model.OrgId#value", "io.ex.model.OrgId#<init>(java.lang.String)", "io.ex.model.OrgId#value()" ],
+    "paths" : [ "polymon/src/main/java/io/ex/model/OrgId.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U6",
+      "title" : "OrgId (added type)",
+      "kind" : "ADDED_TYPE",
+      "layer" : "model",
+      "risk" : {
+        "total" : 4.6931,
+        "layer" : 1.5,
+        "callers" : 0.6931471805599453,
+        "entryPoints" : 1.0,
+        "signals" : 0.0,
+        "noTest" : 1.5,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.model.OrgId",
+        "headId" : "io.ex.model.OrgId",
+        "kind" : "CLASS",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/model/OrgId.java",
+        "startLine" : 3,
+        "endLine" : 13,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.model.OrgId#value",
+        "headId" : "io.ex.model.OrgId#value",
+        "kind" : "FIELD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/model/OrgId.java",
+        "startLine" : 4,
+        "endLine" : 4,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "headId" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "kind" : "CONSTRUCTOR",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/model/OrgId.java",
+        "startLine" : 6,
+        "endLine" : 8,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.model.OrgId#value()",
+        "headId" : "io.ex.model.OrgId#value()",
+        "kind" : "METHOD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/model/OrgId.java",
+        "startLine" : 10,
+        "endLine" : 12,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.model.OrgId" : [ "added" ],
+        "io.ex.model.OrgId#value" : [ "added" ],
+        "io.ex.model.OrgId#<init>(java.lang.String)" : [ "added" ],
+        "io.ex.model.OrgId#value()" : [ "added" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/model/OrgId.java",
+        "header" : "@@ -0,0 +1,13 @@",
+        "baseStart" : 0,
+        "baseCount" : 0,
+        "headStart" : 1,
+        "headCount" : 13,
+        "lines" : [ "+package io.ex.model;", "+", "+public final class OrgId {", "+    private final String value;", "+", "+    public OrgId(String value) {", "+        this.value = value;", "+    }", "+", "+    public String value() {", "+        return value;", "+    }", "+}" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/model/OrgId.java:3-13\npublic final class OrgId {\n    private final String value;\n\n    public OrgId(String value) {\n        this.value = value;\n    }\n\n    public String value() {\n        return value;\n    }\n}",
+      "callers" : [ {
+        "symbol" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 10,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.model.OrgId#<init>(java.lang.String)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)", "io.ex.model.OrgId#<init>(java.lang.String)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.model.OrgId#<init>(java.lang.String)",
+          "kind" : "CONSTRUCTOR_CALL"
+        } ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U7",
+    "position" : 7,
+    "risk" : 3.6931,
+    "title" : "ExperimentService#legacySave",
+    "symbols" : [ "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)" ],
+    "paths" : [ "polymon/src/main/java/io/ex/service/ExperimentService.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U7",
+      "title" : "ExperimentService#legacySave",
+      "kind" : "MEMBER",
+      "layer" : "services",
+      "risk" : {
+        "total" : 3.6931,
+        "layer" : 2.0,
+        "callers" : 0.6931471805599453,
+        "entryPoints" : 1.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+        "baseId" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+        "kind" : "METHOD",
+        "changeKinds" : [ "removed" ],
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "startLine" : 12,
+        "endLine" : 14,
+        "side" : "BASE"
+      } ],
+      "changeKinds" : {
+        "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)" : [ "removed" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/service/ExperimentService.java",
+        "header" : "@@ -1,15 +1,18 @@",
+        "baseStart" : 1,
+        "baseCount" : 15,
+        "headStart" : 1,
+        "headCount" : 18,
+        "lines" : [ " package io.ex.service;", " ", " public class ExperimentService {", "-    public void save(Experiment e) {", "+    public void save(Experiment e, OrgId org) {", "+        requireOrg(e, org);", "         store.insert(e);", "     }", " ", "-    public void archiveAll(List<Experiment> all) {", "-        all.forEach(e -> save(e));", "+    private void requireOrg(Experiment e, OrgId org) {", "+        if (!org.equals(e.org())) {", "+            throw new IllegalArgumentException(\"wrong org\");", "+        }", "     }", " ", "-    public void legacySave(Experiment e) {", "-        store.insert(e);", "+    public void archiveAll(List<Experiment> all) {", "+        all.forEach(e -> save(e, e.org()));", "     }", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/service/ExperimentService.java:12-14 (merge-base)\n    public void legacySave(Experiment e) {\n        store.insert(e);\n    }",
+      "callers" : [ {
+        "symbol" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+        "caller" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+        "callee" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+        "path" : "polymon/src/main/java/io/ex/handlers/graphql/ExperimentFetcher.java",
+        "line" : 5,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "callees" : [ ],
+      "entryPoints" : [ {
+        "symbol" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+        "entryPoint" : {
+          "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "kind" : "GRAPHQL_MUTATION",
+          "displayName" : "GraphQL mutation saveExperiment"
+        },
+        "path" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)" ]
+      } ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ {
+          "from" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+          "to" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+          "kind" : "CALL"
+        } ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U8",
+    "position" : 8,
+    "risk" : 3.0,
+    "title" : "polymon/src/main/resources/db/migrations/V42__experiment_org.sql",
+    "symbols" : [ ],
+    "paths" : [ "polymon/src/main/resources/db/migrations/V42__experiment_org.sql" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U8",
+      "title" : "polymon/src/main/resources/db/migrations/V42__experiment_org.sql",
+      "kind" : "FILES",
+      "layer" : "migrations",
+      "risk" : {
+        "total" : 3.0,
+        "layer" : 3.0,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ ],
+      "changeKinds" : { },
+      "hunks" : [ {
+        "path" : "polymon/src/main/resources/db/migrations/V42__experiment_org.sql",
+        "header" : "@@ -0,0 +1,1 @@",
+        "baseStart" : 0,
+        "baseCount" : 0,
+        "headStart" : 1,
+        "headCount" : 1,
+        "lines" : [ "+alter table experiment add column org text;" ]
+      } ],
+      "callers" : [ ],
+      "callees" : [ ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ {
+        "path" : "polymon/src/main/resources/db/migrations/V42__experiment_org.sql",
+        "status" : "ADDED",
+        "layer" : "migrations"
+      } ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : { },
+      "traced" : false,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U9",
+    "position" : 9,
+    "risk" : 2.0,
+    "title" : "polymon/src/main/resources/application.yml",
+    "symbols" : [ ],
+    "paths" : [ "polymon/src/main/resources/application.yml" ],
+    "signals" : [ {
+      "kind" : "new-config-key",
+      "path" : "polymon/src/main/resources/application.yml",
+      "line" : 3,
+      "message" : "new key orgScoped",
+      "weight" : 0.5
+    } ],
+    "bundle" : {
+      "id" : "U9",
+      "title" : "polymon/src/main/resources/application.yml",
+      "kind" : "FILES",
+      "layer" : "config",
+      "risk" : {
+        "total" : 2.0,
+        "layer" : 1.5,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.5,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ ],
+      "changeKinds" : { },
+      "hunks" : [ {
+        "path" : "polymon/src/main/resources/application.yml",
+        "header" : "@@ -1,2 +1,3 @@",
+        "baseStart" : 1,
+        "baseCount" : 2,
+        "headStart" : 1,
+        "headCount" : 3,
+        "lines" : [ " experiments:", "   enabled: true", "+  orgScoped: true" ]
+      } ],
+      "callers" : [ ],
+      "callees" : [ ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ "new-config-key (0.5): new key orgScoped" ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ {
+        "path" : "polymon/src/main/resources/application.yml",
+        "basePath" : "polymon/src/main/resources/application.yml",
+        "status" : "MODIFIED",
+        "layer" : "config"
+      } ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : { },
+      "traced" : false,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U10",
+    "position" : 10,
+    "risk" : 1.5,
+    "title" : "Experiment#org",
+    "symbols" : [ "io.ex.model.Experiment#org" ],
+    "paths" : [ "polymon/src/main/java/io/ex/model/Experiment.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U10",
+      "title" : "Experiment#org",
+      "kind" : "MEMBER",
+      "layer" : "model",
+      "risk" : {
+        "total" : 1.5,
+        "layer" : 1.5,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.model.Experiment#org",
+        "headId" : "io.ex.model.Experiment#org",
+        "kind" : "FIELD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/main/java/io/ex/model/Experiment.java",
+        "startLine" : 5,
+        "endLine" : 5,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.model.Experiment#org" : [ "added" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/main/java/io/ex/model/Experiment.java",
+        "header" : "@@ -2,4 +2,5 @@",
+        "baseStart" : 2,
+        "baseCount" : 4,
+        "headStart" : 2,
+        "headCount" : 5,
+        "lines" : [ " ", " public class Experiment {", "     private String id;", "+    private OrgId org;", " }" ]
+      } ],
+      "enclosing" : "// polymon/src/main/java/io/ex/model/Experiment.java:5-5\n    private OrgId org;",
+      "callers" : [ ],
+      "callees" : [ ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U11",
+    "position" : 11,
+    "risk" : 1.0,
+    "title" : "firewatch/src/experiments/save.ts",
+    "symbols" : [ ],
+    "paths" : [ "firewatch/src/experiments/save.ts" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U11",
+      "title" : "firewatch/src/experiments/save.ts",
+      "kind" : "FILES",
+      "layer" : "frontend",
+      "risk" : {
+        "total" : 1.0,
+        "layer" : 1.0,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 0.0
+      },
+      "symbols" : [ ],
+      "changeKinds" : { },
+      "hunks" : [ {
+        "path" : "firewatch/src/experiments/save.ts",
+        "header" : "@@ -1,1 +1,1 @@",
+        "baseStart" : 1,
+        "baseCount" : 1,
+        "headStart" : 1,
+        "headCount" : 1,
+        "lines" : [ "-export const save = (e) => api.save(e);", "+export const save = (e, org) => api.save(e, org);" ]
+      } ],
+      "callers" : [ ],
+      "callees" : [ ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ {
+        "path" : "firewatch/src/experiments/save.ts",
+        "basePath" : "firewatch/src/experiments/save.ts",
+        "status" : "MODIFIED",
+        "layer" : "frontend"
+      } ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "frontend.md" ]
+      },
+      "coverage" : { },
+      "traced" : false,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U12",
+    "position" : 12,
+    "risk" : -1.5,
+    "title" : "ExperimentServiceTest (added type)",
+    "symbols" : [ "io.ex.service.ExperimentServiceTest", "io.ex.service.ExperimentServiceTest#savesWithOrg()" ],
+    "paths" : [ "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U12",
+      "title" : "ExperimentServiceTest (added type)",
+      "kind" : "ADDED_TYPE",
+      "layer" : "tests",
+      "risk" : {
+        "total" : -1.5,
+        "layer" : 0.5,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 2.0
+      },
+      "symbols" : [ {
+        "id" : "io.ex.service.ExperimentServiceTest",
+        "headId" : "io.ex.service.ExperimentServiceTest",
+        "kind" : "CLASS",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "startLine" : 3,
+        "endLine" : 8,
+        "side" : "HEAD"
+      }, {
+        "id" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "headId" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "kind" : "METHOD",
+        "changeKinds" : [ "added" ],
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "startLine" : 5,
+        "endLine" : 7,
+        "side" : "HEAD"
+      } ],
+      "changeKinds" : {
+        "io.ex.service.ExperimentServiceTest" : [ "added" ],
+        "io.ex.service.ExperimentServiceTest#savesWithOrg()" : [ "added" ]
+      },
+      "hunks" : [ {
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "header" : "@@ -0,0 +1,8 @@",
+        "baseStart" : 0,
+        "baseCount" : 0,
+        "headStart" : 1,
+        "headCount" : 8,
+        "lines" : [ "+package io.ex.service;", "+", "+class ExperimentServiceTest {", "+    @Test", "+    void savesWithOrg() {", "+        service.save(experiment, org);", "+    }", "+}" ]
+      } ],
+      "enclosing" : "// polymon/src/test/java/io/ex/service/ExperimentServiceTest.java:3-8\nclass ExperimentServiceTest {\n    @Test\n    void savesWithOrg() {\n        service.save(experiment, org);\n    }\n}",
+      "callers" : [ ],
+      "callees" : [ {
+        "symbol" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "caller" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+        "callee" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+        "path" : "polymon/src/test/java/io/ex/service/ExperimentServiceTest.java",
+        "line" : 6,
+        "depth" : 1,
+        "kind" : "CALL",
+        "confidence" : "RESOLVED"
+      } ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ {
+          "from" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+          "to" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+          "kind" : "CALL"
+        } ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ "Test ExperimentServiceTest#savesWithOrg" ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ "backend-polymon.md" ]
+      },
+      "coverage" : {
+        "callers" : "COMPLETE",
+        "entryPoints" : "COMPLETE",
+        "callees" : "COMPLETE",
+        "graphDiff" : "COMPLETE",
+        "tests" : "COMPLETE"
+      },
+      "traced" : true,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  }, {
+    "id" : "U13",
+    "position" : 13,
+    "risk" : -1.8,
+    "title" : "docs/experiments.md",
+    "symbols" : [ ],
+    "paths" : [ "docs/experiments.md" ],
+    "signals" : [ ],
+    "bundle" : {
+      "id" : "U13",
+      "title" : "docs/experiments.md",
+      "kind" : "FILES",
+      "layer" : "docs",
+      "risk" : {
+        "total" : -1.8,
+        "layer" : 0.2,
+        "callers" : 0.0,
+        "entryPoints" : 0.0,
+        "signals" : 0.0,
+        "noTest" : 0.0,
+        "testOrDocsOnly" : 2.0
+      },
+      "symbols" : [ ],
+      "changeKinds" : { },
+      "hunks" : [ {
+        "path" : "docs/experiments.md",
+        "header" : "@@ -1,1 +1,3 @@",
+        "baseStart" : 1,
+        "baseCount" : 1,
+        "headStart" : 1,
+        "headCount" : 3,
+        "lines" : [ " # Experiments", "+", "+Experiments belong to an org." ]
+      } ],
+      "callers" : [ ],
+      "callees" : [ ],
+      "entryPoints" : [ ],
+      "crossCutting" : [ ],
+      "graphDiff" : {
+        "added" : [ ],
+        "removed" : [ ],
+        "coverage" : "COMPLETE"
+      },
+      "tests" : [ ],
+      "signals" : [ ],
+      "overlay" : {
+        "notes" : [ ]
+      },
+      "files" : [ {
+        "path" : "docs/experiments.md",
+        "basePath" : "docs/experiments.md",
+        "status" : "MODIFIED",
+        "layer" : "docs"
+      } ],
+      "standards" : {
+        "claudeMd" : [ "CLAUDE.md" ],
+        "skillReferences" : [ ]
+      },
+      "coverage" : { },
+      "traced" : false,
+      "notes" : [ ],
+      "cut" : [ ]
+    }
+  } ],
+  "signals" : [ {
+    "kind" : "new-dependency",
+    "path" : "maven_install.json",
+    "message" : "new artefact",
+    "weight" : 1.0
+  } ],
+  "pendingDecisions" : [ "7-W1 WARNING: \"Archive skips the org check\"" ],
+  "stories" : [ {
+    "id" : "S1",
+    "position" : 1,
+    "kind" : "CROSS_CUTTING",
+    "title" : "CommonFetchers#sync affects every GraphQL field it wraps (571)",
+    "source" : "INDEX",
+    "steps" : [ "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)", "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)" ],
+    "units" : [ "U1" ],
+    "risk" : 577.5986,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "CROSS_CUTTING",
+      "symbol" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)",
+      "label" : "CommonFetchers#sync affects every GraphQL field it wraps (571)",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U1",
+      "folded" : [ ],
+      "wraps" : 571,
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "parent" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)",
+      "label" : "CommonFetchers#logFailure",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U1",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S2",
+    "position" : 2,
+    "kind" : "ENTRY_POINT",
+    "title" : "GraphQL mutation archiveExperiments",
+    "entryPoint" : {
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+      "kind" : "GRAPHQL_MUTATION",
+      "displayName" : "GraphQL mutation archiveExperiments",
+      "crossCutting" : false,
+      "detail" : { }
+    },
+    "source" : "INDEX",
+    "steps" : [ "io.ex.service.ExperimentService#archiveAll(java.util.List)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)", "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" ],
+    "units" : [ "U2", "U5", "U4" ],
+    "risk" : 8.6931,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "ENTRY_POINT",
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#archive(graphql.schema.DataFetchingEnvironment)",
+      "label" : "GraphQL mutation archiveExperiments",
+      "changed" : false,
+      "changeKinds" : [ ],
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "parent" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#archiveAll(java.util.List)",
+      "label" : "ExperimentService#archiveAll",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U2",
+      "edge" : "BY_NAME",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 2,
+      "parent" : 1,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+      "label" : "ExperimentService#save",
+      "changed" : true,
+      "changeKinds" : [ "body", "signature" ],
+      "unit" : "U5",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 3,
+      "parent" : 2,
+      "kind" : "CALL",
+      "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+      "label" : "ExperimentDao#insert",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U4",
+      "edge" : "RESOLVED",
+      "via" : "io.ex.dao.Store#insert(io.ex.model.Experiment)",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 4,
+      "parent" : 2,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+      "label" : "ExperimentService#requireOrg",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U5",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S3",
+    "position" : 3,
+    "kind" : "ENTRY_POINT",
+    "title" : "GraphQL mutation saveExperiment",
+    "entryPoint" : {
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+      "kind" : "GRAPHQL_MUTATION",
+      "displayName" : "GraphQL mutation saveExperiment",
+      "crossCutting" : false,
+      "detail" : {
+        "field" : "saveExperiment",
+        "type" : "Mutation",
+        "wrapper" : "io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher)"
+      }
+    },
+    "source" : "INDEX",
+    "steps" : [ "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)", "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)", "io.ex.model.OrgId#<init>(java.lang.String)", "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)", "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)", "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)" ],
+    "units" : [ "U3", "U6", "U5", "U4" ],
+    "risk" : 7.0,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "ENTRY_POINT",
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment)",
+      "label" : "GraphQL mutation saveExperiment",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U3",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "parent" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment)",
+      "label" : "ExperimentFetcher#orgOf",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U3",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 2,
+      "parent" : 1,
+      "kind" : "CALL",
+      "symbol" : "io.ex.model.OrgId#<init>(java.lang.String)",
+      "label" : "OrgId#<init>",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U6",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 3,
+      "parent" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId)",
+      "label" : "ExperimentService#save",
+      "changed" : true,
+      "changeKinds" : [ "body", "signature" ],
+      "unit" : "U5",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 4,
+      "parent" : 3,
+      "kind" : "CALL",
+      "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+      "label" : "ExperimentDao#insert",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U4",
+      "edge" : "RESOLVED",
+      "via" : "io.ex.dao.Store#insert(io.ex.model.Experiment)",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 5,
+      "parent" : 3,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)",
+      "label" : "ExperimentService#requireOrg",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U5",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S4",
+    "position" : 4,
+    "kind" : "ENTRY_POINT",
+    "title" : "POST /api/experiments/import",
+    "entryPoint" : {
+      "symbol" : "io.ex.handlers.rest.ImportController#importAll()",
+      "kind" : "REST",
+      "displayName" : "POST /api/experiments/import",
+      "crossCutting" : false,
+      "detail" : { }
+    },
+    "source" : "INDEX",
+    "steps" : [ "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)" ],
+    "units" : [ "U4" ],
+    "risk" : 6.5986,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "ENTRY_POINT",
+      "symbol" : "io.ex.handlers.rest.ImportController#importAll()",
+      "label" : "POST /api/experiments/import",
+      "changed" : false,
+      "changeKinds" : [ ],
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "parent" : 0,
+      "kind" : "FOLDED",
+      "label" : "3 calls",
+      "changed" : false,
+      "changeKinds" : [ ],
+      "edge" : "RESOLVED",
+      "folded" : [ "io.ex.jobs.ImportJob#run()", "io.ex.jobs.ImportJob#batch(java.util.List)", "io.ex.jobs.ImportJob#flush()" ],
+      "overlay" : false
+    }, {
+      "index" : 2,
+      "parent" : 1,
+      "kind" : "CALL",
+      "symbol" : "io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)",
+      "label" : "ExperimentDao#insert",
+      "changed" : true,
+      "changeKinds" : [ "body" ],
+      "unit" : "U4",
+      "edge" : "RESOLVED",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S5",
+    "position" : 5,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: model",
+    "layer" : "model",
+    "source" : "INDEX",
+    "steps" : [ "io.ex.model.OrgId", "io.ex.model.OrgId#value", "io.ex.model.OrgId#value()", "io.ex.model.Experiment#org" ],
+    "units" : [ "U6", "U10" ],
+    "risk" : 4.6931,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.model.OrgId",
+      "label" : "OrgId",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U6",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "kind" : "CALL",
+      "symbol" : "io.ex.model.OrgId#value",
+      "label" : "OrgId#value",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U6",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 2,
+      "kind" : "CALL",
+      "symbol" : "io.ex.model.OrgId#value()",
+      "label" : "OrgId#value",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U6",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 3,
+      "kind" : "CALL",
+      "symbol" : "io.ex.model.Experiment#org",
+      "label" : "Experiment#org",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U10",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S6",
+    "position" : 6,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: services",
+    "layer" : "services",
+    "source" : "INDEX",
+    "steps" : [ "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)" ],
+    "units" : [ "U7" ],
+    "risk" : 3.6931,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)",
+      "label" : "ExperimentService#legacySave",
+      "changed" : true,
+      "changeKinds" : [ "removed" ],
+      "unit" : "U7",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ "1 removed symbol: the tree is the head's, and they exist only at the merge-base" ]
+  }, {
+    "id" : "S7",
+    "position" : 7,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: migrations",
+    "layer" : "migrations",
+    "source" : "INDEX",
+    "steps" : [ ],
+    "units" : [ "U8" ],
+    "risk" : 3.0,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "FILES",
+      "label" : "polymon/src/main/resources/db/migrations/V42__experiment_org.sql",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U8",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ "polymon/src/main/resources/db/migrations/V42__experiment_org.sql" ],
+    "traced" : false,
+    "notes" : [ "not traced: no call graph for 1 changed file of this layer" ]
+  }, {
+    "id" : "S8",
+    "position" : 8,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: config",
+    "layer" : "config",
+    "source" : "INDEX",
+    "steps" : [ ],
+    "units" : [ "U9" ],
+    "risk" : 2.0,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "FILES",
+      "label" : "polymon/src/main/resources/application.yml",
+      "changed" : true,
+      "changeKinds" : [ "modified" ],
+      "unit" : "U9",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ "polymon/src/main/resources/application.yml" ],
+    "traced" : false,
+    "notes" : [ "not traced: no call graph for 1 changed file of this layer" ]
+  }, {
+    "id" : "S9",
+    "position" : 9,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: frontend",
+    "layer" : "frontend",
+    "source" : "INDEX",
+    "steps" : [ ],
+    "units" : [ "U11" ],
+    "risk" : 1.0,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "FILES",
+      "label" : "firewatch/src/experiments/save.ts",
+      "changed" : true,
+      "changeKinds" : [ "modified" ],
+      "unit" : "U11",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ "firewatch/src/experiments/save.ts" ],
+    "traced" : false,
+    "notes" : [ "not traced: no call graph for 1 changed file of this layer" ]
+  }, {
+    "id" : "S10",
+    "position" : 10,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: tests",
+    "layer" : "tests",
+    "source" : "INDEX",
+    "steps" : [ "io.ex.service.ExperimentServiceTest", "io.ex.service.ExperimentServiceTest#savesWithOrg()" ],
+    "units" : [ "U12" ],
+    "risk" : -1.5,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentServiceTest",
+      "label" : "ExperimentServiceTest",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U12",
+      "folded" : [ ],
+      "overlay" : false
+    }, {
+      "index" : 1,
+      "kind" : "CALL",
+      "symbol" : "io.ex.service.ExperimentServiceTest#savesWithOrg()",
+      "label" : "ExperimentServiceTest#savesWithOrg",
+      "changed" : true,
+      "changeKinds" : [ "added" ],
+      "unit" : "U12",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ ],
+    "traced" : true,
+    "notes" : [ ]
+  }, {
+    "id" : "S11",
+    "position" : 11,
+    "kind" : "NOT_ON_PATH",
+    "title" : "Not on any path: docs",
+    "layer" : "docs",
+    "source" : "INDEX",
+    "steps" : [ ],
+    "units" : [ "U13" ],
+    "risk" : -1.8,
+    "tree" : [ {
+      "index" : 0,
+      "kind" : "FILES",
+      "label" : "docs/experiments.md",
+      "changed" : true,
+      "changeKinds" : [ "modified" ],
+      "unit" : "U13",
+      "folded" : [ ],
+      "overlay" : false
+    } ],
+    "files" : [ "docs/experiments.md" ],
+    "traced" : false,
+    "notes" : [ "not traced: no call graph for 1 changed file of this layer" ]
+  } ],
+  "verdicts" : [ ]
+}

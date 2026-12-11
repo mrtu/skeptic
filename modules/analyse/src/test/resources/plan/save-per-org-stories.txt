@@ -1,0 +1,69 @@
+S1 CROSS_CUTTING "CommonFetchers#sync affects every GraphQL field it wraps (571)" risk 577.5986 source INDEX
+    steps [io.ex.handlers.graphql.CommonFetchers#sync(io.ex.Fetcher), io.ex.handlers.graphql.CommonFetchers#logFailure(java.lang.Throwable)]
+    units [U1]
+    CROSS_CUTTING CommonFetchers#sync affects every GraphQL field it wraps (571) *[body] U1 wraps 571
+      CALL <-RESOLVED CommonFetchers#logFailure *[body] U1
+S2 ENTRY_POINT "GraphQL mutation archiveExperiments" risk 8.6931 source INDEX
+    steps [io.ex.service.ExperimentService#archiveAll(java.util.List), io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId), io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment), io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)]
+    units [U2, U5, U4]
+    ENTRY_POINT GraphQL mutation archiveExperiments
+      CALL <-BY_NAME ExperimentService#archiveAll *[body] U2
+        CALL <-RESOLVED ExperimentService#save *[body, signature] U5
+          CALL <-RESOLVED via Store#insert ExperimentDao#insert *[body] U4
+          CALL <-RESOLVED ExperimentService#requireOrg *[added] U5
+S3 ENTRY_POINT "GraphQL mutation saveExperiment" risk 7.0 source INDEX
+    steps [io.ex.handlers.graphql.ExperimentFetcher#save(graphql.schema.DataFetchingEnvironment), io.ex.handlers.graphql.ExperimentFetcher#orgOf(graphql.schema.DataFetchingEnvironment), io.ex.model.OrgId#<init>(java.lang.String), io.ex.service.ExperimentService#save(io.ex.model.Experiment,io.ex.model.OrgId), io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment), io.ex.service.ExperimentService#requireOrg(io.ex.model.Experiment,io.ex.model.OrgId)]
+    units [U3, U6, U5, U4]
+    ENTRY_POINT GraphQL mutation saveExperiment *[body] U3
+      CALL <-RESOLVED ExperimentFetcher#orgOf *[added] U3
+        CALL <-RESOLVED OrgId#<init> *[added] U6
+      CALL <-RESOLVED ExperimentService#save *[body, signature] U5
+        CALL <-RESOLVED via Store#insert ExperimentDao#insert *[body] U4
+        CALL <-RESOLVED ExperimentService#requireOrg *[added] U5
+S4 ENTRY_POINT "POST /api/experiments/import" risk 6.5986 source INDEX
+    steps [io.ex.dao.ExperimentDao#insert(io.ex.model.Experiment)]
+    units [U4]
+    ENTRY_POINT POST /api/experiments/import
+      FOLDED <-RESOLVED 3 calls [io.ex.jobs.ImportJob#run(), io.ex.jobs.ImportJob#batch(java.util.List), io.ex.jobs.ImportJob#flush()]
+        CALL <-RESOLVED ExperimentDao#insert *[body] U4
+S5 NOT_ON_PATH "Not on any path: model" risk 4.6931 source INDEX
+    steps [io.ex.model.OrgId, io.ex.model.OrgId#value, io.ex.model.OrgId#value(), io.ex.model.Experiment#org]
+    units [U6, U10]
+    CALL OrgId *[added] U6
+    CALL OrgId#value *[added] U6
+    CALL OrgId#value *[added] U6
+    CALL Experiment#org *[added] U10
+S6 NOT_ON_PATH "Not on any path: services" risk 3.6931 source INDEX
+    steps [io.ex.service.ExperimentService#legacySave(io.ex.model.Experiment)]
+    units [U7]
+    note 1 removed symbol: the tree is the head's, and they exist only at the merge-base
+    CALL ExperimentService#legacySave *[removed] U7
+S7 NOT_ON_PATH "Not on any path: migrations" risk 3.0 source INDEX not traced
+    steps []
+    units [U8]
+    files [polymon/src/main/resources/db/migrations/V42__experiment_org.sql]
+    note not traced: no call graph for 1 changed file of this layer
+    FILES polymon/src/main/resources/db/migrations/V42__experiment_org.sql *[added] U8
+S8 NOT_ON_PATH "Not on any path: config" risk 2.0 source INDEX not traced
+    steps []
+    units [U9]
+    files [polymon/src/main/resources/application.yml]
+    note not traced: no call graph for 1 changed file of this layer
+    FILES polymon/src/main/resources/application.yml *[modified] U9
+S9 NOT_ON_PATH "Not on any path: frontend" risk 1.0 source INDEX not traced
+    steps []
+    units [U11]
+    files [firewatch/src/experiments/save.ts]
+    note not traced: no call graph for 1 changed file of this layer
+    FILES firewatch/src/experiments/save.ts *[modified] U11
+S10 NOT_ON_PATH "Not on any path: tests" risk -1.5 source INDEX
+    steps [io.ex.service.ExperimentServiceTest, io.ex.service.ExperimentServiceTest#savesWithOrg()]
+    units [U12]
+    CALL ExperimentServiceTest *[added] U12
+    CALL ExperimentServiceTest#savesWithOrg *[added] U12
+S11 NOT_ON_PATH "Not on any path: docs" risk -1.8 source INDEX not traced
+    steps []
+    units [U13]
+    files [docs/experiments.md]
+    note not traced: no call graph for 1 changed file of this layer
+    FILES docs/experiments.md *[modified] U13

@@ -2151,6 +2151,90 @@ components:
         pendingDecisions:
           type: array
           items: { type: string }
+        stories:
+          type: array
+          description: >-
+            Explain mode's flows through the PR in reading order (docs/design/explain-mode.md): one per entry point
+            reached by changed code, one per cross-cutting symbol that is or runs changed code, then one NOT_ON_PATH
+            story per layer. The same shape as the plan MCP tool's stories
+          items: { $ref: '#/components/schemas/Story' }
+        verdicts:
+          type: array
+          description: Verifier verdicts on prior findings, empty until Phase 5
+          items: { $ref: '#/components/schemas/VerifierVerdict' }
+    Story:
+      type: object
+      required: [id, position, kind, title, source, steps, units, risk, tree, traced]
+      properties:
+        id: { type: string, description: 'S1, S2 and so on, in story order' }
+        position: { type: integer, minimum: 1 }
+        kind: { type: string, enum: [ENTRY_POINT, CROSS_CUTTING, NOT_ON_PATH] }
+        title:
+          type: string
+          description: 'The display name of the entry point, the cross-cutting note, or "Not on any path: <layer>". Untrusted text'
+        entryPoint: { $ref: '#/components/schemas/EntryPoint' }
+        layer: { type: string, description: For a NOT_ON_PATH story }
+        source:
+          type: string
+          enum: [INDEX, OVERLAY, BOTH]
+          description: Where the tree comes from. INDEX until overlay flows exist (OVL-3, OVL-4)
+        steps:
+          type: array
+          description: The changed symbols in reading order, highest-risk branch first
+          items: { $ref: '#/components/schemas/SymbolId' }
+        units:
+          type: array
+          description: Ids of the review units holding the story's changed code
+          items: { type: string }
+        risk: { type: number, description: The highest risk among its units }
+        tree:
+          type: array
+          description: The call tree flat in preorder, each node naming its parent's index
+          items: { $ref: '#/components/schemas/StoryNode' }
+        files:
+          type: array
+          description: Changed files without a call graph, for a NOT_ON_PATH story
+          items: { $ref: '#/components/schemas/RepoPath' }
+        traced: { type: boolean, description: False when the story's code was not traced through a call graph }
+        notes:
+          type: array
+          description: What limits the story, such as a search cut at a limit or a stale overlay flow
+          items: { type: string }
+    StoryNode:
+      type: object
+      required: [index, kind, label, changed]
+      properties:
+        index: { type: integer, minimum: 0 }
+        parent: { type: integer, minimum: 0, description: Absent for a root }
+        kind: { type: string, enum: [ENTRY_POINT, CALL, FOLDED, CROSS_CUTTING, FILES] }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        label: { type: string, description: Untrusted text }
+        changed: { type: boolean }
+        changeKinds:
+          type: array
+          description: >-
+            For a symbol - added, removed, body, signature, visibility, annotations, moved, renamed. For a FILES
+            node - the files' statuses
+          items: { type: string }
+        unit: { type: string }
+        edge:
+          type: string
+          enum: [RESOLVED, BY_NAME, OVERLAY]
+          description: How sure the edge from the parent is. BY_NAME and OVERLAY are drawn dashed
+        via: { $ref: '#/components/schemas/SymbolId' }
+        folded:
+          type: array
+          description: The unchanged calls a FOLDED node stands for, from the top
+          items: { $ref: '#/components/schemas/SymbolId' }
+        wraps: { type: integer, minimum: 0, description: 'For a CROSS_CUTTING node, how many entry points it applies to' }
+        overlay: { type: boolean, description: 'An overlay flow holds the node. In a BOTH story, a node without it is not in the overlay' }
+    VerifierVerdict:
+      type: object
+      required: [findingId, verdict, rationale]
+      properties:
+        findingId: { type: string }
+        verdict: { type: string }
+        rationale: { type: string, description: Untrusted text }
     ReviewUnit:
       type: object
       required: [id, position, risk, title, symbols, paths, signals]
@@ -2168,9 +2252,146 @@ components:
         signals:
           type: array
           items: { $ref: '#/components/schemas/Signal' }
-        bundle:
+        bundle: { $ref: '#/components/schemas/UnitBundle' }
+    UnitBundle:
+      type: object
+      description: >-
+        A unit's context bundle, the unit MCP tool's output (DESIGN §6.6), at most 64 KiB. Lists cut to fit are named
+        under cut, and coverage says which answers are complete, so a cut or unsearched list never reads as none
+      required: [id, hunks]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        kind: { type: string, enum: [MEMBER, ADDED_TYPE, REMOVED_TYPE, FILES] }
+        layer: { type: string }
+        risk:
           type: object
-          description: Context bundle. Shape owned by analyse (ANA-3)
+          description: The risk formula term by term - total = layer + callers + entryPoints + signals + noTest - testOrDocsOnly
+          properties:
+            total: { type: number }
+            layer: { type: number }
+            callers: { type: number }
+            entryPoints: { type: number }
+            signals: { type: number }
+            noTest: { type: number }
+            testOrDocsOnly: { type: number }
+        symbols:
+          type: array
+          items:
+            type: object
+            required: [id, kind, changeKinds, path]
+            properties:
+              id: { $ref: '#/components/schemas/SymbolId' }
+              baseId: { $ref: '#/components/schemas/SymbolId' }
+              headId: { $ref: '#/components/schemas/SymbolId' }
+              kind: { type: string }
+              changeKinds: { type: array, items: { type: string } }
+              path: { $ref: '#/components/schemas/RepoPath' }
+              startLine: { type: integer }
+              endLine: { type: integer }
+              side: { $ref: '#/components/schemas/Side' }
+        changeKinds:
+          type: object
+          description: Change kinds per symbol id, for the Flow view
+          additionalProperties: { type: array, items: { type: string } }
+        hunks:
+          type: array
+          items:
+            type: object
+            properties:
+              path: { $ref: '#/components/schemas/RepoPath' }
+              header: { type: string }
+              baseStart: { type: integer }
+              baseCount: { type: integer }
+              headStart: { type: integer }
+              headCount: { type: integer }
+              lines: { type: array, description: 'Each line prefixed with +, - or a space', items: { type: string } }
+        enclosing: { type: string, description: 'The declarations, each headed by // path:start-end' }
+        callers: { type: array, items: { $ref: '#/components/schemas/BundleCallSite' } }
+        callees: { type: array, items: { $ref: '#/components/schemas/BundleCallSite' } }
+        entryPoints:
+          type: array
+          description: One shortest path per entry point reached, tests left out
+          items:
+            type: object
+            properties:
+              symbol: { $ref: '#/components/schemas/SymbolId' }
+              entryPoint: { $ref: '#/components/schemas/EntryPoint' }
+              path: { type: array, items: { $ref: '#/components/schemas/SymbolId' } }
+        crossCutting:
+          type: array
+          items:
+            type: object
+            properties:
+              symbol: { $ref: '#/components/schemas/SymbolId' }
+              crossCutting: { $ref: '#/components/schemas/SymbolId' }
+              kind: { type: string }
+              wraps: { type: integer }
+              self: { type: boolean }
+              summary: { type: string }
+              sample: { type: array, items: { type: string } }
+        graphDiff:
+          type: object
+          properties:
+            added: { type: array, items: { $ref: '#/components/schemas/BundleEdge' } }
+            removed: { type: array, items: { $ref: '#/components/schemas/BundleEdge' } }
+            coverage: { type: string }
+        tests: { type: array, items: { type: string } }
+        signals: { type: array, items: { type: string } }
+        overlay:
+          type: object
+          properties:
+            notes:
+              type: array
+              items:
+                type: object
+                properties:
+                  module: { type: string }
+                  kind: { type: string }
+                  symbol: { $ref: '#/components/schemas/SymbolId' }
+                  path: { $ref: '#/components/schemas/RepoPath' }
+                  text: { type: string, description: Untrusted text }
+                  stale: { type: boolean }
+                  byName: { type: boolean }
+        files:
+          type: array
+          items:
+            type: object
+            properties:
+              path: { $ref: '#/components/schemas/RepoPath' }
+              basePath: { $ref: '#/components/schemas/RepoPath' }
+              status: { type: string }
+              layer: { type: string }
+        standards:
+          type: object
+          properties:
+            claudeMd: { type: array, items: { type: string } }
+            skillReferences: { type: array, items: { type: string } }
+        coverage:
+          type: object
+          description: COMPLETE, TRUNCATED, INDEX_NOT_READY, NOT_RECORDED or NOT_SEARCHED per answer
+          additionalProperties: { type: string }
+        traced: { type: boolean }
+        notes: { type: array, items: { type: string } }
+        cut: { type: array, items: { type: string } }
+    BundleCallSite:
+      type: object
+      properties:
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        caller: { $ref: '#/components/schemas/SymbolId' }
+        callee: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer }
+        depth: { type: integer }
+        kind: { type: string }
+        confidence: { type: string, enum: [RESOLVED, DISPATCH, NAME] }
+        via: { $ref: '#/components/schemas/SymbolId' }
+    BundleEdge:
+      type: object
+      properties:
+        from: { $ref: '#/components/schemas/SymbolId' }
+        to: { $ref: '#/components/schemas/SymbolId' }
+        kind: { type: string }
     Signal:
       type: object
       required: [kind, message, weight]
