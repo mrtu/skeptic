@@ -72,7 +72,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | OVL-4 | M4 |  | done | repo-overlays skeptic-format-v1 | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
 | GRF-3 | M4 |  | done | dee100e | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
-| OVL-2 | M4 | yes | todo |  |  |
+| OVL-2 | M4 | yes | in-progress |  |  |
 | FIX-1 | M1 | yes | merged | 9af7ff1 | Fable 2a GIT-2 and X2/X3: C-quoted and UTF-8 paths decoded, paths from `---`/`+++` and rename lines (no header guessing), hunks read by count, mapper catches only unknown commits, real goldens from `generate.sh`, exact property tests with a printed seed, binary files unmappable, diff cache, `ProcessSpec.maxOutputBytes` (64 MiB, `truncated()`), stdin on its own thread, grep `-z --max-count` streamed and killed at the limit with 4 KiB lines, `GitObjects.blobSize`, deleted files carry their removed lines. core 132, cli 103, git 121. Coordinator mutations (UTF-8 decoding, truncation flag) caught. Follow-up: exact renames have empty modes from real git |
 | FIX-2 | M1 | yes | merged | cd538b7 | Fable 2a WF-1: blocker fixed, sync records in a `--no-checkout` clone (no PR files on disk), two guards refuse a working tree, allow-listed environment with `PYTHONSAFEPATH`, `GIT_ALLOW_PROTOCOL=file`. `rebase_check.sh` recorded with the agent's arguments from the review file or job params, both wrappers always generated, real base branch pinned and checked, PR number checked, atomic snapshot save with sortable time, shim replays the last record past the duplicates. Coordinator mutation (check out the PR head, both guards off) caught by the planted-module test. Not done: CI log excerpts (the skill's JSON has none: decision pending). Requests open: `MainClone.fetch` takes the base branch, `WorkflowsWiring` passes `reviewsDir` |
 | FIX-3 | M1 | yes | merged | a040b09 | Fable 2a MCP-1 and 2b MCP-2: blob size checked before reading, registry never throws, 64 KiB output budget on every tool, schema-true outputs with full fixtures, case-insensitive CI status, no fallback to another head, `ci_log`/`source`/`grep`/`github_checks` details, submission diff cache, control characters refused in paths, `overlay_learn` files checked, `maxLength` on stored strings, 100 hints per job, one contract loader. 287 tests. Coordinator switched the size adapter to `GitObjects.blobSize`, fixed a test made stale by FIX-1's grep cut, mutation on exception containment caught. Contract: `github_threads` path and line optional, length limits |
@@ -115,7 +115,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | THR-4 | THR | yes | done | 2e44a23 | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | in-progress |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
 | THR-6 | THR | yes | done | d0fee01 | Frontend: finding detail, thread, composer, proposal cards |
-| THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
+| THR-7 | THR |  | in-progress |  | Frontend: timeline, Activity tab, Revert to here |
 | THR-8 | THR | yes | deferred |  | Whole-file restore from export backups (if wanted) |
 | UX-1 | UX | yes | done | cc8e284 |  |
 | UX-2 | UX | yes | done | 87d9934 |  |
@@ -130,6 +130,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-5 | M4 |  | in-progress |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
+| APP-8 | M4 |  | in-progress |  | Serve the stored plan: `/api/prs/{n}/units` with the older-head fallback, `PLAN_NOT_FOUND`, finding keys and `symbolsKnown` per unit (split from APP-7) |
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-8 | M4 |  | in-progress |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |

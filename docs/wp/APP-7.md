@@ -5,7 +5,6 @@ depends: [OVL-2, APP-2, GRF-2]
 module: app
 owns:
   - "modules/app/src/*/java/dev/joao/skeptic/app/api/overlay/**"
-  - "modules/app/src/*/java/dev/joao/skeptic/app/api/units/**"
   - "modules/app/src/*/java/dev/joao/skeptic/app/poller/**"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/OverlayWiring.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/PollerWiring.java"
@@ -32,7 +31,7 @@ status: todo
 **Deliver:**
 - `OverlayWiring`: `skeptic.overlay.checkout` (`OVERLAY_CHECKOUT_BASE`), `repo-overlays`, `overlay` CLI and `g_commit` paths, all absolute and checked at start, the reader as `OverlayQuery`, the proposal store as `ProposalSink` (so `McpWiring` stops using `RejectingProposalSink`), the applier, `OverlayModule.SCHEMA`. Without a configured checkout the overlay feature stays off and says why at `/api/meta`.
 - Endpoints per the contract: list proposals by status, approve (409 while validation is not `ok`, enqueues `OVERLAY_APPLY`), reject with a reason, edit (re-validates), replace, and `POST /api/overlay/flow` (a user-drawn path through OVL-2's flow validator, kind `FLOW`, no job). Every mutating call needs the session token. Move the served lines from `pending-operations.txt` to `implemented-operations.txt`.
-- `GET /api/prs/{n}/units`: the `PlanSource` plan for the head (latest synced by default), 404 with a reason when analysis has not run.
+- (Moved to APP-8: `GET /api/prs/{n}/units`.)
 - `Symbol.overlay` on definition and hover answers, from `OverlayQuery` at the viewed commit, trimmed.
 - Poller: every 10 minutes on `Clock`, `gh search prs --review-requested=@me --state=open` through `GitHubCli` (plus a read-only `gh pr view <N> --json headRefOid` per PR if the search output lacks the head SHA), then a `SYNC` at poller priority for each PR whose head differs from its latest snapshot (analyse follows through WF-5). Off unless `skeptic.poller.enabled`. A `gh` failure is logged and retried at the next tick, never fatal.
 

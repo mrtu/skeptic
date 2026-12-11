@@ -11,7 +11,7 @@ owns:
   - "frontend/src/mocks/activity.ts"
   - "frontend/e2e/history*.spec.ts"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** see how a finding and a review evolved, and roll a finding back (`docs/design/finding-threads.md` §4.3, §5.1, §9): the finding timeline in `FindingDetail`, a PR-level Activity tab in the right pane, and "Revert to here" with a preview of the inverse edits.

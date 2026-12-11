@@ -18,7 +18,7 @@ owns:
   - "modules/core/src/testFixtures/java/dev/joao/skeptic/core/testing/InMemoryProposals.java"
   - "modules/core/src/testFixtures/java/dev/joao/skeptic/core/testing/ProposalSinkContract.java"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** overlay write-back (DESIGN §10): validate the agent's and the user's overlay proposals against the overlay commit, store them, and apply approved ones with the overlay CLI, then push into `repo-overlays` and commit with `g_commit`, under a process-wide lock and only when both trees are clean. This writes to a git repository the user trusts and carries agent-written prose into it, so it is security-sensitive.
@@ -54,3 +54,10 @@ status: todo
 **Out of scope:** `overlay triage`, contract and logic rewrites, the job and its triggers (WF-6), endpoints (APP-7).
 
 **Checks:** `CI=true ./gradlew :overlay:check :core:check`, `bin/check`, `bin/check-ownership OVL-2`. A second review by a fresh agent with the diff and DESIGN §14 before merge.
+
+**Added by the coordinator (2026-12-11), from OVL-3, OVL-4 and the user's decisions in `docs/design/overlay-format.md`:**
+- **Overlay shape:** a module is a directory, named by its path. Validate CLI writes against the checkout head, not `overlayCommit()`. `overlay flag` takes `OverlayEntry.name` with its namespace prefix. Findings use `/`-prefixed paths and `OverlayFinding.KINDS`, the overlay's eight kinds.
+- **The flow rule** is now "every step and edge holds at the overlay commit" (DESIGN §10, user decision). An impacted flow passes through changed code by design.
+- **Flow proposals** use the v1 flow shape of the design note §3 P4: an id, name, description, `entry` as a symbol id, steps as symbol ids with how each step reaches the next, and provenance. Check edges against Skeptic's index (`GraphCodeIntel`, GRF-3's export model) at the overlay commit.
+- **Paths found in the index but missing from the overlay** become flow proposals only on the user's click (decision 4). Never create them automatically.
+- **The builder branch** `skeptic-format-v1` in `repo-overlays` is not merged yet. Build validators against the design note's v1 shapes and keep the exact CLI arguments in one place, so WF-6 can follow the builder. Never write to `repo-overlays`: OVL-2 only validates and stores.
