@@ -70,7 +70,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-3 | M4 |  | done | 0405345 | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
 | OVL-4 | M4 |  | done | repo-overlays skeptic-format-v1 | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
-| GRF-3 | M4 |  | in-progress |  | Graph and id export for the overlay builder (after GRF-2) |
+| GRF-3 | M4 |  | done | dee100e | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
 | OVL-2 | M4 | yes | todo |  |  |
 | FIX-1 | M1 | yes | merged | 9af7ff1 | Fable 2a GIT-2 and X2/X3: C-quoted and UTF-8 paths decoded, paths from `---`/`+++` and rename lines (no header guessing), hunks read by count, mapper catches only unknown commits, real goldens from `generate.sh`, exact property tests with a printed seed, binary files unmappable, diff cache, `ProcessSpec.maxOutputBytes` (64 MiB, `truncated()`), stdin on its own thread, grep `-z --max-count` streamed and killed at the limit with 4 KiB lines, `GitObjects.blobSize`, deleted files carry their removed lines. core 132, cli 103, git 121. Coordinator mutations (UTF-8 decoding, truncation flag) caught. Follow-up: exact renames have empty modes from real git |
@@ -128,7 +128,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
-| UI-5 | M4 |  | in-progress |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-8 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-9 | M4 |  | todo |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
