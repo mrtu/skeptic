@@ -21,6 +21,8 @@ owns:
   - "frontend/src/features/workspace/components/FindingsPane.tsx"
   - "frontend/src/features/code/**"
   - "frontend/e2e/refs*.spec.ts"
+  - "frontend/src/features/workspace/jump.ts"
+  - "frontend/src/features/workspace/index.ts"
 sec: false
 status: ready
 ---
