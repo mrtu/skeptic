@@ -103,6 +103,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-28 | UX | yes | done | 17fa3ed | Fable UXb frontend: pre-post check on the parser's structure (U10-1 high), invisible characters and mentions, queue selection by PR, whole-run counts, Meta review choices, far-file jumps, page keyed by PR, CSP collectors |
 | FIX-29 | UX | yes | done | deef9ab | Fable UXb app and workflows: unclosed fences (F25-1), drafts after edits (F25-2), run counts and denials in JobDetail, grouped finding counts, lastRun, carry date, bounded commit records, status never offering a refused action |
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
+| FIX-31 | UX | yes | in-progress |  | User, 18381: the PR body was never stored (the parser hard-codes it empty, and the skill JSON now has it), and a finding reveal gives up after 4 s on large files |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
@@ -207,3 +208,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - UI-5 (2026-12-11): layout nits for UI-9 (a clipped "removed" label, a "via" label over a node). UI-9 needs per-symbol line ranges from the backend. Mounting `FlowPanel` in the workspace is UI-8's.
 - GRF-3 (2026-12-11): `extends`, `implements` and `returnType` aren't in the export, since the index doesn't store them. Netspring validation waits for a reinstall.
 - ANA-2 (2026-12-11): the path tie-break needs a test that fails without it. The `wraps` term lets a wrapper unit dominate the risk order (577 in the fixture), which the user may want capped. WF-5 and APP-7 must serialise ids, paths and SHAs as plain strings.
+- Skill change (user-approved, 2026-12-11): `pr_context.sh --json` prints `body`. Backup in `~/.claude-optz/skill-backups/code-review.2026-12-11.body.bak`.
