@@ -19,7 +19,7 @@ import {
   type RevealRequest,
   type SelectionSource,
 } from './DiffActions'
-import { FileDiffCard } from './FileDiffCard'
+import { FILE_READY_EVENT, FileDiffCard } from './FileDiffCard'
 import '../diff.css'
 
 export interface DiffWorkspaceProps {
@@ -42,8 +42,11 @@ export interface DiffWorkspaceProps {
 }
 
 const NO_TARGETS: readonly ZoneTarget[] = []
-/** How long a jump waits for a file to mount and its zone to appear. */
-const ZONE_WAIT_MS = 4000
+/**
+ * How long a jump waits for a file that never reports it has laid out its zones, before it says the zone could not
+ * be shown. A file that reports it is waited for however long it takes (FIX-31): this only ends a jump that is stuck.
+ */
+const ZONE_SAFETY_MS = 60_000
 /** How long a file jump keeps re-scrolling while the cards above it mount and grow (U8-1). */
 const SETTLE_MS = 3000
 /** Polls with the card where it was before it counts as settled. */
@@ -56,7 +59,11 @@ export /**
  * scroll anchoring may move the pane meanwhile, so only the user's own input (wheel, touch, keys, a press on the
  * scrollbar) ends it early. Returns the cleanup.
  */
-function settleOn(container: HTMLElement | null, card: HTMLElement): () => void {
+function settleOn(
+  container: HTMLElement | null,
+  card: HTMLElement,
+  block: ScrollLogicalPosition = 'start',
+): () => void {
   const topOf = () =>
     card.getBoundingClientRect().top - (container?.getBoundingClientRect().top ?? 0)
   let last = topOf()
@@ -71,7 +78,7 @@ function settleOn(container: HTMLElement | null, card: HTMLElement): () => void 
     }
     still = 0
     if (Date.now() - started > SETTLE_MS) return stop()
-    card.scrollIntoView?.({ block: 'start' })
+    card.scrollIntoView?.({ block })
     last = topOf()
   }, 50)
   const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
@@ -121,7 +128,11 @@ export function DiffWorkspace({
   const [mode, setMode] = useState<DiffMode>('unified')
   const [focusedPath, setFocusedPath] = useState<string>()
   const [flash, setFlash] = useState<FlashTarget>()
-  const [opened, setOpened] = useState<{ path: string; nonce: number }>()
+  const [opened, setOpened] = useState<{
+    path: string
+    nonce: number
+    lines?: RevealRequest['lines']
+  }>()
   const root = useRef<HTMLDivElement>(null)
 
   const ordered = useMemo(() => filesInTreeOrder(buildTree(files.data ?? [])), [files.data])
@@ -186,7 +197,9 @@ export function DiffWorkspace({
     missed.current = onRevealMissed
   })
   const nonce = reveal?.nonce
-  const loaded = files.data !== undefined
+  // A jump to a zone waits for the findings, hints and threads too: without them a file shows none of its zones
+  const zonesKnown = !findings.isPending && !hints.isPending && !threads.isPending
+  const loaded = files.data !== undefined && (reveal?.zone === undefined || zonesKnown)
   useEffect(() => {
     if (!reveal || !loaded) return
     const card = cardOf(root.current, reveal.path)
@@ -194,32 +207,67 @@ export function DiffWorkspace({
       missed.current?.(reveal)
       return
     }
-    setOpened({ path: reveal.path, nonce: reveal.nonce })
+    setOpened({
+      path: reveal.path,
+      nonce: reveal.nonce,
+      ...(reveal.zone && reveal.lines ? { lines: reveal.lines } : {}),
+    })
     if (reveal.focus && card.dataset.binary !== 'true') setFocusedPath(reveal.path)
     card.scrollIntoView?.({ block: 'start' })
     if (!reveal.zone) {
       card.querySelector<HTMLElement>('.file-diff-header')?.focus({ preventScroll: true })
       return settleOn(root.current, card)
     }
+    // To a zone: keep the card in view while it mounts, and look for the zone each time the card says it has laid
+    // its zones out. Only a card laid out without the zone, or one stuck past the safety time, is a miss (FIX-31)
     const zone = reveal.zone
-    const started = Date.now()
+    let stopSettle = settleOn(root.current, card)
     let flashTimer: ReturnType<typeof setTimeout> | undefined
-    const poll = setInterval(() => {
-      const found = zoneIn(card, zone)
-      if (!found && Date.now() - started < ZONE_WAIT_MS) return
-      clearInterval(poll)
-      if (!found) {
-        missed.current?.(reveal)
-        return
-      }
+    let done = false
+    const finish = () => {
+      done = true
+      card.removeEventListener(FILE_READY_EVENT, look)
+      clearTimeout(safety)
+    }
+    const land = (found: HTMLElement) => {
+      finish()
+      stopSettle()
       found.scrollIntoView?.({ block: 'center' })
+      // The files above may still grow: the zone is kept in view until they settle, as a file is
+      stopSettle = settleOn(root.current, found, 'center')
       if (reveal.lines) {
         setFlash({ path: reveal.path, ...reveal.lines, nonce: reveal.nonce })
         flashTimer = setTimeout(() => setFlash(undefined), FLASH_MS)
       }
-    }, 50)
+    }
+    const miss = () => {
+      finish()
+      missed.current?.(reveal)
+    }
+    function look() {
+      if (done) return
+      const found = zoneIn(card!, zone)
+      if (found) land(found)
+      // Read after this render's state lands: the card opens and pins the lines in the same commit
+      else if (
+        card!.dataset.ready === 'true' &&
+        card!.dataset.revealNonce === String(reveal!.nonce)
+      )
+        miss()
+    }
+    card.addEventListener(FILE_READY_EVENT, look)
+    const safety = setTimeout(() => {
+      if (done) return
+      const found = zoneIn(card, zone)
+      if (found) land(found)
+      else miss()
+    }, ZONE_SAFETY_MS)
+    // The card may be laid out already, and then fires no event: look once this jump's open has rendered
+    const first = setTimeout(look, 0)
     return () => {
-      clearInterval(poll)
+      finish()
+      clearTimeout(first)
+      stopSettle()
       if (flashTimer) clearTimeout(flashTimer)
     }
     // Once per request: a new nonce is a new jump
@@ -318,6 +366,7 @@ export function DiffWorkspace({
               onFocus={setFocusedPath}
               onViewed={onViewed}
               openNonce={opened?.path === file.path ? opened.nonce : undefined}
+              revealLines={opened?.path === file.path ? opened.lines : undefined}
             />
           ))}
         </div>

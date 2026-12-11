@@ -39,14 +39,37 @@ vi.mock('../../review/markdown', async (importOriginal) => {
   }
 })
 
-// Monaco cannot run in happy-dom. The Playwright smoke covers the real editor
-vi.mock('./FocusedDiff', () => ({
-  default: ({ diff, mode, zones }: FocusedDiffProps) => (
-    <div data-testid="focused-diff" data-path={diff.path} data-mode={mode}>
-      {zones.bySlot.size} zone lines
-    </div>
-  ),
-}))
+// How long the stand-in editor takes to add its view zones. Zero adds none, as before FIX-31
+const editorDelay = vi.hoisted(() => ({ ms: 0 }))
+
+// Monaco cannot run in happy-dom. The Playwright smoke covers the real editor. With a delay, the stand-in adds its
+// view zones late, as Monaco does on a cold chunk or a large file
+vi.mock('./FocusedDiff', async () => {
+  const { useEffect, useState } = await import('react')
+  const { editorZones } = await import('../model/placements')
+  const { ZoneList } = await import('./ZoneList')
+  return {
+    default: function FocusedDiffStandIn({ diff, mode, zones }: FocusedDiffProps) {
+      const [shown, setShown] = useState(false)
+      useEffect(() => {
+        if (editorDelay.ms === 0) return
+        const timer = setTimeout(() => setShown(true), editorDelay.ms)
+        return () => clearTimeout(timer)
+      }, [])
+      return (
+        <div data-testid="focused-diff" data-path={diff.path} data-mode={mode}>
+          {zones.bySlot.size} zone lines
+          {shown &&
+            editorZones(zones.bySlot, mode, diff.hunks).map((zone) => (
+              <div key={zone.key} className="diff-zone-host">
+                <ZoneList items={zone.items} />
+              </div>
+            ))}
+        </div>
+      )
+    },
+  }
+})
 
 // Mutating calls fetch a session token first (shared API client)
 const server = setupServer(...diffHandlers, ...sessionHandlers)
@@ -72,6 +95,7 @@ afterEach(async () => {
   resetDiffMocks()
   FakeIntersectionObserver.reset()
   vi.unstubAllGlobals()
+  editorDelay.ms = 0
   seen.clear()
   sanitised.length = 0
 })
@@ -782,6 +806,104 @@ describe('pane sync (P9)', () => {
     await waitFor(() =>
       expect(rowWithText(card(0), addedLine(0, anchor.lines.end)).row).toHaveClass('flash'),
     )
+    vi.restoreAllMocks()
+  })
+
+  it('waits for a slow-mounting editor to lay out its zones rather than giving up (FIX-31)', async () => {
+    // The editor adds its view zones after the four seconds a jump used to wait for them
+    editorDelay.ms = 4500
+    const scrolled: Element[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this)
+    })
+    const onRevealMissed = vi.fn()
+    const blocker = diffMockFindings[0]
+    const anchor = blocker.anchors[0]
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          onRevealMissed={onRevealMissed}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: anchor.path,
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
+            focus: true,
+            nonce: 7,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByTestId('focused-diff')
+    const zone = () =>
+      card(0).querySelector<HTMLElement>(`.diff-zone-host [data-zone="finding:${blocker.key}:0"]`)
+    await waitFor(() => expect(zone()).not.toBeNull(), { timeout: 8000 })
+    await waitFor(() => expect(scrolled).toContain(zone()))
+    expect(card(0)).toHaveAttribute('data-ready', 'true')
+    expect(onRevealMissed).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  }, 15_000)
+
+  it('shows revealed lines that sit in a collapsed run of unchanged lines (FIX-31)', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const blocker = diffMockFindings[0]
+    const at = blocker.anchors[0].lines.start
+    // The finding's line, then thirty unchanged lines, which collapse past the first three
+    const context = (k: number) => `        unchanged line ${at + k};`
+    server.use(
+      http.get('/api/prs/:n/diff', ({ request }) => {
+        if (new URL(request.url).searchParams.get('path') !== pathOf(0)) return undefined
+        return HttpResponse.json({
+          ...diffMockFile(0).diff,
+          hunks: [
+            {
+              baseStart: at,
+              baseCount: 30,
+              headStart: at,
+              headCount: 31,
+              section: 'public void process()',
+              lines: [
+                { kind: 'ADDED', headLine: at, text: '        int added = 1;' },
+                ...Array.from({ length: 30 }, (_, k) => ({
+                  kind: 'CONTEXT',
+                  baseLine: at + k,
+                  headLine: at + k + 1,
+                  text: context(k + 1),
+                })),
+              ],
+            },
+          ],
+        })
+      }),
+    )
+    const { rerender } = setup()
+    await waitForDiff(0)
+    expect(within(card(0)).getByRole('button', { name: /Show \d+ unchanged lines/ })).toBeVisible()
+    expect(within(card(0)).queryByText(context(12).trim())).toBeNull()
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: pathOf(0),
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: 'HEAD', start: at + 10, end: at + 14 },
+            nonce: 8,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(rowWithText(card(0), context(12)).row).toHaveClass('flash'))
     vi.restoreAllMocks()
   })
 

@@ -2,8 +2,15 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { Badge, Button, buttonClass, Icon, IconButton, Tooltip, type BadgeTone } from '../../../ui'
 import { revealBidi } from '../../review/markdown'
 import { useFileDiff } from '../api'
-import { placeZones, type FindingSummary, type ZoneTarget } from '../model/zones'
-import type { ChangedFile, DiffMode } from '../types'
+import { editorZones } from '../model/placements'
+import {
+  placeZones,
+  slotKey,
+  type FindingSummary,
+  type PlacedZones,
+  type ZoneTarget,
+} from '../model/zones'
+import type { ChangedFile, DiffMode, Side } from '../types'
 import { useNearViewport } from '../useNearViewport'
 import { codeHref } from '../../code/location'
 import { useDiffActions } from './DiffActions'
@@ -49,7 +56,19 @@ interface FileDiffCardProps {
   onViewed: (path: string, viewed: boolean) => void
   /** Changes when the workspace jumps here: the file opens, even when it was viewed and collapsed. */
   openNonce?: number
+  /** The lines the workspace jumped to: the light diff shows them even inside a collapsed run of unchanged lines. */
+  revealLines?: { side: Side; start: number; end: number }
 }
+
+/**
+ * Fired on the card's `section` once its body has mounted and laid out its zones (light diff rows, or the editor's
+ * view zones), and again whenever it does so anew. The card's `data-ready` says the same while it holds. A reveal
+ * waits for it rather than for a fixed time (FIX-31).
+ */
+export const FILE_READY_EVENT = 'skeptic:file-ready'
+
+/** The most revealed lines kept out of a collapsed run: an anchor longer than this shows its end only. */
+const MAX_PINNED_LINES = 200
 
 /** Line height used to reserve space for a file that has not been mounted yet. */
 const ESTIMATED_LINE_PX = 20
@@ -66,6 +85,7 @@ export function FileDiffCard({
   onFocus,
   onViewed,
   openNonce,
+  revealLines,
 }: FileDiffCardProps) {
   const ref = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -95,6 +115,44 @@ export function FileDiffCard({
   const diff = useFileDiff(pr, head, file.path, mounted && !file.binary)
   const { navigateCode } = useDiffActions()
   const zones = useMemo(() => placeZones(diff.data?.hunks ?? [], targets), [diff.data, targets])
+  const lightZones = useMemo(() => pinLines(zones, revealLines), [zones, revealLines])
+
+  // Whether the body has mounted and laid out its zones, said to the workspace (FIX-31). The light diff renders its
+  // zones with its rows. The editor adds its view zones once Monaco has loaded and mounted, which on a cold chunk
+  // or a large file takes a while: it is ready when every zone host it is given holds its zone
+  const expectedHosts = useMemo(
+    () => (focused && diff.data ? editorZones(zones.bySlot, mode, diff.data.hunks).length : 0),
+    [focused, diff.data, zones, mode],
+  )
+  const hasData = diff.data !== undefined
+  // The layout a readiness was measured for: a change (the editor opening, the body unmounting) makes it stale in
+  // the same render, so a jump never reads the light diff's readiness as the editor's
+  const layout = `${mounted}:${focused}:${mode}:${hasData}:${diff.isError}:${expectedHosts}`
+  const [readyFor, setReadyFor] = useState<string>()
+  const ready = readyFor === layout
+  useEffect(() => {
+    const body = bodyRef.current
+    const laidOut = () => {
+      if (!mounted || !body) return false
+      if (file.binary || diff.isError) return true
+      if (!hasData) return false
+      if (!focused || expectedHosts === 0) return true
+      const filled = [...body.querySelectorAll('.diff-zone-host')].filter(
+        (host) => host.querySelector('[data-zone]') !== null,
+      )
+      return filled.length >= expectedHosts || body.querySelector('.diff-error') !== null
+    }
+    const measure = () => setReadyFor(laidOut() ? layout : undefined)
+    measure()
+    if (!mounted || !body || !focused) return
+    const observer = new MutationObserver(measure)
+    observer.observe(body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [layout, mounted, focused, hasData, diff.isError, file.binary, expectedHosts])
+  // Said again for each jump here, so a jump to a card laid out before it still hears from it
+  useEffect(() => {
+    if (ready) ref.current?.dispatchEvent(new CustomEvent(FILE_READY_EVENT))
+  }, [ready, zones, openNonce])
   const bodyId = `diff-body-${file.path}`
 
   const findingCount = findings?.count ?? file.findingCount ?? 0
@@ -106,6 +164,8 @@ export function FileDiffCard({
       className={`file-diff${focused ? ' focused' : ''}${file.viewed ? ' viewed' : ''}`}
       data-path={file.path}
       data-binary={file.binary ? 'true' : undefined}
+      data-ready={ready ? 'true' : undefined}
+      data-reveal-nonce={openNonce}
       aria-label={file.path}
     >
       <header
@@ -207,6 +267,7 @@ export function FileDiffCard({
             file={file}
             diff={diff}
             zones={zones}
+            lightZones={lightZones}
             mode={mode}
             focused={focused}
           />
@@ -223,6 +284,7 @@ function FileBody({
   file,
   diff,
   zones,
+  lightZones,
   mode,
   focused,
   onFocus,
@@ -233,7 +295,9 @@ function FileBody({
   mergeBase?: string
   file: ChangedFile
   diff: ReturnType<typeof useFileDiff>
-  zones: ReturnType<typeof placeZones>
+  zones: PlacedZones
+  /** The zones with the revealed lines pinned, for the light diff only: the editor would add empty view zones. */
+  lightZones: PlacedZones
   mode: DiffMode
   focused: boolean
 }) {
@@ -275,10 +339,28 @@ function FileBody({
       ) : diff.data.hunks.length === 0 ? (
         <p className="diff-note">No changed lines</p>
       ) : (
-        <LightDiff hunks={diff.data.hunks} zones={zones} mode={mode} flash={flashHere} />
+        <LightDiff hunks={diff.data.hunks} zones={lightZones} mode={mode} flash={flashHere} />
       )}
     </>
   )
+}
+
+/**
+ * The zones with an empty slot on each revealed line that has none, so the light diff, which never hides a line
+ * that holds a zone, shows them even inside a collapsed run of unchanged lines (FIX-31). An empty slot draws no row.
+ */
+function pinLines(
+  zones: PlacedZones,
+  lines: { side: Side; start: number; end: number } | undefined,
+): PlacedZones {
+  if (!lines) return zones
+  const bySlot = new Map(zones.bySlot)
+  const from = Math.max(lines.start, lines.end - MAX_PINNED_LINES + 1)
+  for (let line = from; line <= lines.end; line++) {
+    const key = slotKey(lines.side, line)
+    if (!bySlot.has(key)) bySlot.set(key, [])
+  }
+  return { ...zones, bySlot }
 }
 
 /**

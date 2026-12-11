@@ -23,10 +23,20 @@ import tools.jackson.databind.ObjectMapper;
  * <p>The skill's keys are snake_case: {@code pr}, {@code title}, {@code url}, {@code author}, {@code state},
  * {@code base_ref}, {@code stack.down[].number}, {@code review_threads[]} ({@code resolved}, {@code author},
  * {@code path}, {@code line}, {@code snippet}), {@code ci[]} ({@code name}, {@code conclusion}) and
- * {@code linear_ids}. Threads carry only the first comment's snippet and no id, so ids are positional and the
- * comment time is the sync time.
+ * {@code linear_ids} and {@code body}. Threads carry only the first comment's snippet and no id, so ids are positional
+ * and the comment time is the sync time.
+ *
+ * <p>The body is the PR description as its author wrote it: untrusted text, kept as given (markup, bidi controls and
+ * line ends included) and cut at {@link #BODY_MAX_CODE_POINTS} code points with a note saying so (DESIGN §11.4). Skill
+ * versions before 2026-12-11 print no {@code body}, which reads as an empty one.
  */
 public final class SnapshotParser {
+
+    /** The most code points of a PR body kept, the note on a cut one included: 64 KiB. */
+    public static final int BODY_MAX_CODE_POINTS = 64 * 1024;
+
+    /** Ends a body cut at {@link #BODY_MAX_CODE_POINTS}. */
+    static final String BODY_CUT_NOTE = "\n\n[Skeptic cut this description at 64 KiB. Read the rest on GitHub.]";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -107,8 +117,28 @@ public final class SnapshotParser {
         }
 
         PrContext context = new PrContext(
-                pr, title, author, "", text(root, "state"), baseRef, mergeBase, stackParents, linearIds, ci, threads);
+                pr,
+                title,
+                author,
+                body(root),
+                text(root, "state"),
+                baseRef,
+                mergeBase,
+                stackParents,
+                linearIds,
+                ci,
+                threads);
         return new PrSnapshot(pr, title, author, url, baseRef, head, mergeBase, baseTip, syncedAt, context);
+    }
+
+    /** The PR body, bounded: a longer one keeps its first code points and ends with {@link #BODY_CUT_NOTE}. */
+    static String body(JsonNode root) {
+        String body = text(root, "body");
+        if (body.codePointCount(0, body.length()) <= BODY_MAX_CODE_POINTS) {
+            return body;
+        }
+        int keep = BODY_MAX_CODE_POINTS - BODY_CUT_NOTE.codePointCount(0, BODY_CUT_NOTE.length());
+        return body.substring(0, body.offsetByCodePoints(0, keep)) + BODY_CUT_NOTE;
     }
 
     private static String text(JsonNode node, String field) {
