@@ -113,6 +113,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
 | UX-13 | UX |  | done | f04811a | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
+| UX-14 | UX |  | in-progress |  | Syntax colouring in the stacked diff with Lezer, lazily, for files in view, CSP-safe spans (user, 2026-12-11) |
 | THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | done | b012f7f | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
