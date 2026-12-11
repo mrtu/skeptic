@@ -118,3 +118,10 @@ The user's addition: the heart of Explain is knowing the impacted flows. Each st
 - **UI-5:** the Flow graph exposes selection by symbol id and a "reveal" call, so the tree and the diff can drive it.
 - **UI-9 (Explain):** the call tree, the three-way sync and the explanation panel.
 - **New AI-9 (explain job):** the job, the tool, storage, the cap and the API (`POST /api/prs/{n}/stories/{id}/explain`, `GET` its result). It needs THR-3's scoped tools. Size M.
+
+### 7.1 Decisions on the explanation (user, 2026-12-11)
+
+- **Scope and trigger:** it runs for the whole PR, only when the user asks. It is never automatic.
+- **Model and cap:** medium effort by default, with a $5 default cap per run. The cap and effort are changeable in settings.
+- **Out of date:** a new push marks the explanation out of date, and so does a change of the overlay commit for any module the stories touch. The page shows which of the two it was, and the user regenerates it with a click.
+- **Agent tools:** like finding threads, the agent may only read. It can look up callers, definitions and symbol text in Skeptic's index for this PR. It has no shell, no clone, no file writes, no GitHub, and no way to change findings or the overlay. Its only output is the explanation.
