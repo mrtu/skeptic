@@ -70,6 +70,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-3 | M4 |  | done | 0405345 | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
 | OVL-4 | M4 |  | done | repo-overlays skeptic-format-v1 | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
+| OVL-5 | M4 |  | in-progress |  | Overlay creation and refresh guidance teaches the new format (ids, flows.json, rev, symbols, evidence, Skeptic's graph for Java), on local branches in repo-overlays and netspring-extra |
 | GRF-3 | M4 |  | done | dee100e | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
 | OVL-2 | M4 | yes | in-progress |  |  |
