@@ -15,7 +15,7 @@ PR 18304, finding 18304-N1, with the user's leave ("as long as it doesn't affect
 - `claude-optz -p "/code-review 18304"` from the netspring checkout ended before any turn, twice, at $0:
   1. "Contains brace with quote character (expansion obfuscation)": the brace group SKL-1 added to the preamble. Fixed with the user's approval: the logic moved into `scripts/pr_preamble.sh` and the preamble is one command. Backup `~/.claude-optz/skill-backups/code-review.2026-12-11.preamble.bak`, the skill's tests pass.
   2. "A variable in this command can't be checked before it runs": `$CLAUDE_CONFIG_DIR`, which the preamble used before SKL-1 too. Headless runs need an allow rule in the user's settings. Skeptic's runs are not affected (`Bash` is allowed inside its OS sandbox).
-- An interactive `/code-review` asks for approval instead. The user runs it to close this step.
+- The user ran `/code-review 18304` interactively on 2026-12-11: a `re-review` entry at the PR's new head `f799179992` above the two `human pass` entries, every id kept, `rebase_check.sh` SUBSTANTIVE (one new commit over five Firewatch files, base moved 58 commits). The user's linter with `--previous` against the file before the run: 0 errors, 0 warnings. The skill reads Skeptic's `human pass` entries as intended.
 
 ## Exit criteria (IMPLEMENTATION, M2)
 
@@ -23,4 +23,4 @@ PR 18304, finding 18304-N1, with the user's leave ("as long as it doesn't affect
 |---|---|
 | Findings anchored in the diff on real PRs | done (M1 PRs on the installed app, UX-8 workspace) |
 | A human pass exports and lints clean | done |
-| A manual /code-review still works | open: the user's interactive run |
+| A manual /code-review still works | done (interactive, the user) |
