@@ -58,7 +58,7 @@ Same rules as a review (DESIGN §7.2-7.4): a run directory under the run root, `
 ```
 
 - **No clone, no Bash, no skill.** `--tools Read,Grep,Glob`, each allowed only on `//<run>/work/**`. Code beyond `code.md` comes through the MCP read tools (`source`, `grep`, `history`, `symbol`, `callers`, `callees`, `tests_for`...), which read git objects at the scope's commits. With no Bash there are no shims and no replay, and the sandbox and canary stay on as defence in depth.
-- **Effort and model:** `--effort low`, the model `skeptic.ask.model` (default the review model, Q3), `--max-budget-usd` the lesser of `skeptic.ask.budget-usd` (1) and what remains under the cap.
+- **Effort and model:** `--effort medium`, the model `skeptic.ask.model` (default the review model, Q3 as decided), `--max-budget-usd` the lesser of `skeptic.ask.budget-usd` (2) and what remains under the cap.
 - **Fresh session per turn.** The thread is context, not a resumed session: no stale run directory to keep, and an injection in an earlier turn is fed back as quoted data, not as conversation state. DESIGN §22 already chose "Ask as a fresh session".
 - **Start-up assertions per job kind:** built-in tools exactly `Read`, `Grep`, `Glob`, MCP tools exactly the ask set, no skill expected, no expansion check, model and permission mode as for a review.
 - **Prompt:** a fixed string, "Answer the user's latest message in `context/thread.md` about the finding in `context/finding.md`". All variable text lives in files the addendum calls data.
@@ -224,7 +224,7 @@ GET   /api/prs/{n}/backups, POST /api/prs/{n}/restore   (THR-8)
 
 ## 8. Cost
 
-A reply at low effort reads `context/` and a few MCP results: expect 0.05 to 0.30 USD, capped at 1 USD per reply and by what remains under the PR head's 30 USD cap (charged to the PR's latest synced head, however the job ends). The composer shows what remains, and refuses with `BUDGET_EXHAUSTED` when nothing does. Each agent message shows its cost in its tooltip. Tests use fake-claude only. A `live` test, run only on request, records its cost in `docs/COSTS.md`.
+A reply at medium effort reads `context/` and a few MCP results: expect 0.10 to 0.60 USD, capped at 2 USD per reply and by what remains under the PR head's 30 USD cap (charged to the PR's latest synced head, however the job ends). The composer shows what remains, and refuses with `BUDGET_EXHAUSTED` when nothing does. Each agent message shows its cost in its tooltip. Tests use fake-claude only. A `live` test, run only on request, records its cost in `docs/COSTS.md`.
 
 ## 9. Mock-up
 
@@ -247,7 +247,7 @@ A reply at low effort reads `context/` and a few MCP results: expect 0.05 to 0.3
 │ └──────────────────────────────────────────────────────────────────────────────┘│
 │ ┌──────────────────────────────────────────────────────────────────────────────┐│
 │ │ Write a message…                                   ⌘B ⌘I ⌘K   [+ context]    ││
-│ └───────────────────────────────────── $28.40 left · low effort  [Note] [Send] ┘│
+│ └───────────────────────────────────── $28.40 left · medium effort  [Note] [Send] ┘│
 ├ Timeline ───────────────────────────────────────────────────────────────────────┤
 │ 10:43 ⌕ ask 01JF…      PROPOSAL_MADE   severity Warning → Nit                     │
 │ 10:43 ⌕ ask 01JF…      MESSAGE_POSTED                                             │
