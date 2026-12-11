@@ -20,6 +20,7 @@ GET /api/jobs/{id}/events
 GET /api/jobs/{id}/replay-misses
 GET /api/jobs/{id}/trace
 GET /api/meta
+GET /api/overlay/proposals
 GET /api/prs
 GET /api/prs/{n}
 GET /api/prs/{n}/activity
@@ -36,6 +37,7 @@ GET /api/prs/{n}/threads
 GET /api/prs/{n}/units
 GET /api/prs/{n}/viewed
 PATCH /api/findings/{key}
+PATCH /api/overlay/proposals/{id}/edit
 POST /api/edits/{id}/accept
 POST /api/edits/{id}/reject
 POST /api/edits/{id}/undo
@@ -45,6 +47,10 @@ POST /api/jobs
 POST /api/jobs/{id}/cancel
 POST /api/jobs/{id}/dismiss
 POST /api/jobs/{id}/resume
+POST /api/overlay/flow
+POST /api/overlay/proposals/{id}/approve
+POST /api/overlay/proposals/{id}/reject
+POST /api/overlay/proposals/{id}/replace
 POST /api/preflight
 POST /api/prs/{n}/draft/regenerate
 POST /api/prs/{n}/export

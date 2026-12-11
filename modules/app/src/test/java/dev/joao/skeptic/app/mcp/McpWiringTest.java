@@ -92,12 +92,23 @@ class McpWiringTest {
     }
 
     @Test
-    void aProposalSinkBeanDoesNotSwitchTheOverlayToolsOn() {
+    void aRealProposalStoreSwitchesTheOverlayToolsOn() {
+        // APP-7: with the overlay configured, its proposal store is the sink and the agent may propose to it
         withPorts(context)
                 .withBean(ProposalSink.class, () -> new InMemoryProposals(java.util.Set.of()))
                 .run(ctx -> {
-                    assertThat(toolNames(ctx)).hasSize(12).noneMatch(name -> name.startsWith("overlay"));
+                    assertThat(toolNames(ctx))
+                            .hasSize(16)
+                            .contains("overlay_finding", "overlay_learn", "overlay_flow", "overlay_flag");
                 });
+    }
+
+    @Test
+    void withoutAProposalStoreTheOverlayToolsStayOff() {
+        // No overlay configured: the rejecting stand-in is the sink and no overlay tool is offered
+        withPorts(context).run(ctx -> {
+            assertThat(toolNames(ctx)).hasSize(12).noneMatch(name -> name.startsWith("overlay"));
+        });
     }
 
     @Test

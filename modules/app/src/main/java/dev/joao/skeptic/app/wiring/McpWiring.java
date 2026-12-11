@@ -261,8 +261,10 @@ public class McpWiring {
         }
         ToolRegistry registry = ReadTools.createRegistry(snapshots, facts, git, json.mapper());
         // The findings store enforces the per-job finding and hint caps itself (FIX-9), so no stored counts here
+        // The overlay proposal tools are served only with the real store (APP-7), never with the rejecting stand-in
+        boolean overlayTools = !(ports.proposals() instanceof RejectingProposalSink);
         SubmitTools.register(
-                registry, submissions, ports.proposals(), git, diffs, json.mapper(), false, StoredCounts.NONE);
+                registry, submissions, ports.proposals(), git, diffs, json.mapper(), overlayTools, StoredCounts.NONE);
         CodeIntel intel = ports.intel();
         CodeFacts code = ports.code();
         if (!ports.navigation()) {

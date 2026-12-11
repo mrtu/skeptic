@@ -11,6 +11,7 @@ import dev.joao.skeptic.app.api.code.CodeJson.GraphDiffJson;
 import dev.joao.skeptic.app.api.code.CodeJson.HoverJson;
 import dev.joao.skeptic.app.api.code.CodeJson.HoverResultJson;
 import dev.joao.skeptic.app.api.code.CodeJson.IndexStateJson;
+import dev.joao.skeptic.app.api.code.CodeJson.OverlayNoteJson;
 import dev.joao.skeptic.app.api.code.CodeJson.OverridesJson;
 import dev.joao.skeptic.app.api.code.CodeJson.ReferenceJson;
 import dev.joao.skeptic.app.api.code.CodeJson.ReferencesJson;
@@ -30,11 +31,14 @@ import dev.joao.skeptic.core.code.ReferenceResult;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.core.overlay.OverlayQuery;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
  * around it, so a re-index or a prune landing mid-request can't turn a ready commit into a 404 (APP4-4). An index
  * whose read connections all stay busy answers 503 ({@link CodeProblems}), never an empty list.
  */
+@Slf4j
 @RestController
 @RequestMapping(path = "/api/code/{sha}", produces = MediaType.APPLICATION_JSON_VALUE)
 public class CodeIntelController {
@@ -68,14 +73,39 @@ public class CodeIntelController {
     /** The longest symbol id a query may give, as the MCP tools accept. */
     static final int MAX_SYMBOL_LENGTH = 2048;
 
+    /** The most overlay notes a definition or hover carries on its symbol. */
+    static final int MAX_OVERLAY_NOTES = 20;
+
     private final PrHeads heads;
     private final CodeIntel intel;
     private final CodeFacts facts;
+    private final Optional<OverlayQuery> overlay;
 
-    public CodeIntelController(PrHeads heads, CodeIntel intel, CodeFacts facts) {
+    public CodeIntelController(PrHeads heads, CodeIntel intel, CodeFacts facts, ObjectProvider<OverlayQuery> overlay) {
         this.heads = heads;
         this.intel = intel;
         this.facts = facts;
+        this.overlay = Optional.ofNullable(overlay.getIfAvailable());
+    }
+
+    /**
+     * The overlay's notes on {@code symbol} at the viewed commit, at most {@link #MAX_OVERLAY_NOTES}, each cut
+     * ({@link OverlayNoteJson#MAX_TEXT}). Empty without an overlay, or when it can't be read: a hover never fails for
+     * the overlay. Read after the index snapshot is released, so the reader's own index reads never wait on it.
+     */
+    private Optional<List<OverlayNoteJson>> overlayNotes(SymbolId symbol, CommitSha viewed) {
+        if (overlay.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(overlay.get().forSymbol(symbol, viewed).stream()
+                    .limit(MAX_OVERLAY_NOTES)
+                    .map(OverlayNoteJson::of)
+                    .toList());
+        } catch (RuntimeException e) {
+            log.warn("Overlay notes on {} at {} unavailable", symbol.value(), viewed.shortHex(), e);
+            return Optional.empty();
+        }
     }
 
     /** Runs {@code query} on one snapshot, handing it the snapshot's facts and the queries over them. */
@@ -90,7 +120,7 @@ public class CodeIntelController {
             @RequestParam("line") int line,
             @RequestParam("col") int col) {
         Position at = position(sha, path, line, col);
-        return read((f, in) -> {
+        DefinitionJson found = read((f, in) -> {
             IndexStateJson index = IndexStateJson.of(at.commit(), f.status(at.commit()));
             if (!index.ready()) {
                 return new DefinitionJson(index, Optional.empty());
@@ -98,6 +128,13 @@ public class CodeIntelController {
             return new DefinitionJson(
                     index, in.definition(at.commit(), at.path(), line, col).map(SymbolJson::of));
         });
+        if (found.symbol().isEmpty()) {
+            return found;
+        }
+        SymbolJson symbol = found.symbol().get();
+        return overlayNotes(SymbolId.of(symbol.id()), at.commit())
+                .map(notes -> new DefinitionJson(found.index(), Optional.of(symbol.withOverlay(notes))))
+                .orElse(found);
     }
 
     @GetMapping("/hover")
@@ -107,7 +144,7 @@ public class CodeIntelController {
             @RequestParam("line") int line,
             @RequestParam("col") int col) {
         Position at = position(sha, path, line, col);
-        return read((f, in) -> {
+        HoverResultJson found = read((f, in) -> {
             IndexStateJson index = IndexStateJson.of(at.commit(), f.status(at.commit()));
             if (!index.ready()) {
                 return new HoverResultJson(index, Optional.empty());
@@ -115,6 +152,13 @@ public class CodeIntelController {
             return new HoverResultJson(
                     index, in.hover(at.commit(), at.path(), line, col).map(HoverJson::of));
         });
+        if (found.hover().isEmpty()) {
+            return found;
+        }
+        HoverJson hover = found.hover().get();
+        return overlayNotes(SymbolId.of(hover.symbol().id()), at.commit())
+                .map(notes -> new HoverResultJson(found.index(), Optional.of(hover.withOverlay(notes))))
+                .orElse(found);
     }
 
     /**

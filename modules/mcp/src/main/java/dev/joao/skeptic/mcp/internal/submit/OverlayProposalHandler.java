@@ -153,35 +153,59 @@ public final class OverlayProposalHandler implements ToolHandler {
     }
 
     /**
-     * Steps naming a file are checked against the review's commits. A step naming only a symbol is checked for
-     * form, not resolved: there is no symbol port yet (wave 2b review, MCP-2 M3).
+     * A version 1 flow (overlay format P4): a name, an entry point and steps by symbol id, each with its edge. Ids are
+     * checked for form here: the store resolves them and confirms every edge in the index at the overlay commit. A
+     * step naming its file is checked against the review's commits, with or without a repository path's leading
+     * {@code /}.
      */
     private static void checkFlow(ScopeFiles files, JsonNode args, List<String> reasons) {
-        if (Args.required(args, "question").isBlank()) {
-            reasons.add("question is blank. Give the question the flow answers");
+        if (Args.required(args, "name").isBlank()) {
+            reasons.add("name is blank. Say what the flow does, e.g. Save an experiment");
         }
+        checkSymbol("entry: id", Args.required(args.path("entry"), "id"), reasons);
         int index = 0;
         for (JsonNode step : args.path("steps")) {
             index++;
-            String label = "step " + index;
-            Optional<String> file = Args.string(step, "file");
-            Optional<String> symbol = Args.string(step, "symbol");
-            if (file.isEmpty() && symbol.isEmpty()) {
-                reasons.add(label + " names neither a file nor a symbol. Give the file, the symbol id or both");
+            checkStep(files, "step " + index, step, reasons);
+        }
+    }
+
+    private static void checkStep(ScopeFiles files, String label, JsonNode step, List<String> reasons) {
+        checkSymbol(label + ": id", Args.required(step, "id"), reasons);
+        Optional<String> via = Args.string(step, "via");
+        via.ifPresent(v -> checkSymbol(label + ": via", v, reasons));
+        boolean viaEdge = Args.required(step, "edge").equals("via");
+        if (viaEdge && via.isEmpty()) {
+            reasons.add(label + ": a via edge names its wrapper in via");
+        } else if (!viaEdge && via.isPresent()) {
+            reasons.add(label + ": via is only for a via edge");
+        }
+        Optional<OptionalInt> line = Args.line(step, "line");
+        Optional<OptionalInt> endLine = Args.line(step, "endLine");
+        if (endLine.isPresent() && line.isEmpty()) {
+            reasons.add(label + ": endLine needs line");
+        } else if (line.isPresent() && endLine.isPresent()) {
+            OptionalInt start = line.get();
+            OptionalInt end = endLine.get();
+            if (start.isPresent() && end.isPresent() && end.getAsInt() < start.getAsInt()) {
+                reasons.add(label + ": endLine " + end.getAsInt() + " is before line " + start.getAsInt());
             }
-            if (file.isPresent()) {
-                Args.PathOrError path = Args.path(file.get());
-                path.error()
-                        .ifPresent(problem -> reasons.add(label + ": file " + Args.quote(file.get())
-                                + " is not a repository path (" + problem + ")"));
-                path.path().ifPresent(p -> requireExists(label, files, p, reasons));
-            }
-            symbol.ifPresent(s -> {
-                if (Args.symbol(s).isEmpty()) {
-                    reasons.add(label + ": symbol " + Args.quote(s) + " is not a symbol id. Use fqn or"
-                            + " fqn#method(paramErasures)");
-                }
-            });
+        }
+        Optional<String> file = Args.string(step, "file");
+        if (file.isPresent()) {
+            String text = file.get().startsWith("/") ? file.get().substring(1) : file.get();
+            Args.PathOrError path = Args.path(text);
+            path.error()
+                    .ifPresent(problem -> reasons.add(label + ": file " + Args.quote(file.get())
+                            + " is not a repository path (" + problem + ")"));
+            path.path().ifPresent(p -> requireExists(label, files, p, reasons));
+        }
+    }
+
+    private static void checkSymbol(String label, String text, List<String> reasons) {
+        if (Args.symbol(text).isEmpty()) {
+            reasons.add(label + " " + Args.quote(text) + " is not a symbol id. Use fqn or fqn#method(paramErasures),"
+                    + " e.g. io.netspring.Foo#bar(java.lang.String,int)");
         }
     }
 

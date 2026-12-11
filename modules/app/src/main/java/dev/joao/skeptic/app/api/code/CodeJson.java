@@ -11,7 +11,9 @@ import dev.joao.skeptic.core.code.IndexStatus;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.SymbolFact;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
+import dev.joao.skeptic.core.overlay.OverlayNote;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -144,7 +146,53 @@ public final class CodeJson {
             NamePositionJson namePosition,
             Optional<String> enclosing,
             List<String> modifiers,
-            List<String> annotations) {
+            List<String> annotations,
+            Optional<List<OverlayNoteJson>> overlay) {
+        /** The symbol without overlay notes, as every answer but definition and hover serves it. */
+        public SymbolJson(
+                String id,
+                String kind,
+                String name,
+                String signature,
+                Optional<String> javadoc,
+                String path,
+                LinesJson lines,
+                NamePositionJson namePosition,
+                Optional<String> enclosing,
+                List<String> modifiers,
+                List<String> annotations) {
+            this(
+                    id,
+                    kind,
+                    name,
+                    signature,
+                    javadoc,
+                    path,
+                    lines,
+                    namePosition,
+                    enclosing,
+                    modifiers,
+                    annotations,
+                    Optional.empty());
+        }
+
+        /** This symbol with the overlay's notes on it. */
+        SymbolJson withOverlay(List<OverlayNoteJson> notes) {
+            return new SymbolJson(
+                    id,
+                    kind,
+                    name,
+                    signature,
+                    javadoc,
+                    path,
+                    lines,
+                    namePosition,
+                    enclosing,
+                    modifiers,
+                    annotations,
+                    Optional.of(List.copyOf(notes)));
+        }
+
         static SymbolJson of(SymbolFact fact) {
             return new SymbolJson(
                     fact.id().value(),
@@ -171,6 +219,47 @@ public final class CodeJson {
     public record HoverJson(SymbolJson symbol, String signature, Optional<String> javadoc) {
         static HoverJson of(Hover hover) {
             return new HoverJson(SymbolJson.of(hover.symbol()), hover.signature(), hover.javadoc());
+        }
+
+        /** This hover with the overlay's notes on its symbol. */
+        HoverJson withOverlay(List<OverlayNoteJson> notes) {
+            return new HoverJson(symbol.withOverlay(notes), signature, javadoc);
+        }
+    }
+
+    /**
+     * The contract's {@code OverlayNote}: an overlay note on a symbol at the viewed commit. The text is untrusted, and
+     * cut to {@link #MAX_TEXT} code points with an ellipsis.
+     */
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record OverlayNoteJson(
+            String module,
+            String kind,
+            Optional<String> symbol,
+            Optional<String> path,
+            String text,
+            boolean stale,
+            boolean byName) {
+
+        /** The longest note text served on a symbol. */
+        public static final int MAX_TEXT = 1_000;
+
+        static OverlayNoteJson of(OverlayNote note) {
+            return new OverlayNoteJson(
+                    note.module(),
+                    note.kind(),
+                    note.symbol().map(SymbolId::value),
+                    note.path().map(RepoPath::value),
+                    cut(note.text().strip()),
+                    note.stale(),
+                    note.byName());
+        }
+
+        private static String cut(String text) {
+            if (text.codePointCount(0, text.length()) <= MAX_TEXT) {
+                return text;
+            }
+            return text.substring(0, text.offsetByCodePoints(0, MAX_TEXT)) + "…";
         }
     }
 

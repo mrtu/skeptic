@@ -71,7 +71,12 @@ class GraphDiffOrderTest {
                 BASE,
                 Instant.EPOCH,
                 new PrContext(pr, "t", "a", "", "open", "master", BASE, List.of(), List.of(), List.of(), List.of())));
-        return new CodeIntelController(new PrHeads(snapshots), recording("root"), new InMemoryCodeFacts());
+        return new CodeIntelController(
+                new PrHeads(snapshots),
+                recording("root"),
+                new InMemoryCodeFacts(),
+                new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                        .getBeanProvider(dev.joao.skeptic.core.overlay.OverlayQuery.class));
     }
 
     @Test

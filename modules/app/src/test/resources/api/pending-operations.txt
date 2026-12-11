@@ -1,7 +1,1 @@
 # Contract operations not served yet. A WP that implements one moves its line to implemented-operations.txt.
-GET /api/overlay/proposals
-PATCH /api/overlay/proposals/{id}/edit
-POST /api/overlay/flow
-POST /api/overlay/proposals/{id}/approve
-POST /api/overlay/proposals/{id}/reject
-POST /api/overlay/proposals/{id}/replace

@@ -1399,11 +1399,18 @@ paths:
     get:
       tags: [overlay]
       operationId: listProposals
-      summary: Overlay proposals
+      summary: Overlay learn, flow and flag proposals, oldest first
+      description: >
+        Every status when `status` is absent. Findings are not listed: they import at the end of their job without
+        approval. 503 OVERLAY_OFF when the app has no overlay configured, `detail` says why.
       parameters:
         - name: status
           in: query
           schema: { $ref: '#/components/schemas/ProposalStatus' }
+        - name: pr
+          in: query
+          description: Only the proposals made in this PR's workspace or review
+          schema: { type: integer, minimum: 1 }
       responses:
         '200':
           description: OK
@@ -1413,6 +1420,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Proposal' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
   /api/overlay/proposals/{id}/approve:
     parameters: [{ $ref: '#/components/parameters/ProposalId' }]
@@ -1420,6 +1428,12 @@ paths:
       tags: [overlay]
       operationId: approveProposal
       summary: Approve an overlay proposal
+      description: >
+        Validates again at the overlay checkout's head and approves only when the validation is `ok`: every check ran
+        and passed, and every conflict is replaced. Then enqueues an OVERLAY_APPLY job for the proposal's PR when a
+        handler runs that type, named in `applyJob`. 409 PROPOSAL_NOT_OK with the reasons in `errors` and the
+        proposal as just validated in `proposal`, PROPOSAL_DECIDED when it is not `proposed`, PROPOSAL_CHANGED when it
+        changed meanwhile.
       security: [{ skepticSession: [] }]
       responses:
         '200':
@@ -1429,31 +1443,36 @@ paths:
               schema: { $ref: '#/components/schemas/Proposal' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/OverlayConflict' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
   /api/overlay/proposals/{id}/reject:
     parameters: [{ $ref: '#/components/parameters/ProposalId' }]
     post:
       tags: [overlay]
       operationId: rejectProposal
-      summary: Reject an overlay proposal
+      summary: Reject a proposed or approved overlay proposal. Final
+      description: 409 PROPOSAL_DECIDED when it is applied or rejected already
       security: [{ skepticSession: [] }]
       requestBody:
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
-                reason: { type: string, maxLength: 1000 }
+                reason: { type: string, maxLength: 1000, description: "Written to the app's log only, for now" }
       responses:
         '200':
           description: Rejected
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Proposal' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/OverlayConflict' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
   /api/overlay/proposals/{id}/edit:
     parameters: [{ $ref: '#/components/parameters/ProposalId' }]
@@ -1461,6 +1480,11 @@ paths:
       tags: [overlay]
       operationId: editProposal
       summary: Edit a proposal's text before approving
+      description: >
+        Changes the named fields of the payload and validates it again. Stored even when the validation fails, so
+        the proposal shows why. An approved proposal goes back to `proposed`, and the replace choice is cleared.
+        `question` is for LEARN and FLOW, `name` and `description` for FLOW, `note` for FLAG: a field another kind does
+        not have is a 400. 409 PROPOSAL_DECIDED when it is applied or rejected
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -1468,27 +1492,35 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
+              minProperties: 1
               properties:
-                text: { type: string, maxLength: 2000 }
-                note: { type: string, maxLength: 500 }
-                question: { type: string, maxLength: 200 }
+                question: { type: string, minLength: 1, maxLength: 500 }
+                name: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 300 }
+                note: { type: string, minLength: 1, maxLength: 2000 }
       responses:
         '200':
-          description: Edited
+          description: Edited and validated again
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Proposal' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/OverlayConflict' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
   /api/overlay/proposals/{id}/replace:
     parameters: [{ $ref: '#/components/parameters/ProposalId' }]
     post:
       tags: [overlay]
       operationId: replaceProposal
-      summary: Replace an existing overlay entry with this proposal (for flows with duplicate questions)
+      summary: Replace the existing overlay content this proposal conflicts with, after seeing both
+      description: >
+        Validates again with its conflicts marked replaced. Allowed while `proposed` and only when the validation
+        lists a conflict: 409 REPLACE_REFUSED otherwise (nothing to replace, or the conflicts changed: look again),
+        PROPOSAL_DECIDED when it is not `proposed`
       security: [{ skepticSession: [] }]
       responses:
         '200':
@@ -1498,13 +1530,21 @@ paths:
               schema: { $ref: '#/components/schemas/Proposal' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/OverlayConflict' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
   /api/overlay/flow:
     post:
       tags: [overlay]
       operationId: proposeFlow
-      summary: A user-drawn path, stored as a flow proposal
+      summary: A user-drawn path ("Record this path"), stored as a flow proposal
+      description: >
+        Validated as the agent's `overlay_flow` is (version 1, overlay format P4), at the overlay checkout's head, with
+        cited lines in the numbering of the PR's base at `head`. No job runs. 400 PROPOSAL_INVALID with the reasons in
+        `errors` when a rule is broken, nothing stored. 409 FLOW_EXISTS when the module already has a flow with this
+        id or question and `replace` is not true: the problem's `conflicts` hold the existing flows, and nothing is
+        left waiting. Send it again with `replace: true` after seeing both. 404 PR_NOT_SYNCED for a PR never synced,
+        404 for a `head` that is not one of its synced heads
       security: [{ skepticSession: [] }]
       requestBody:
         required: true
@@ -1519,6 +1559,9 @@ paths:
               schema: { $ref: '#/components/schemas/Proposal' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OverlayConflict' }
+        '503': { $ref: '#/components/responses/OverlayOff' }
 
 components:
   securitySchemes:
@@ -1597,6 +1640,16 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    OverlayConflict:
+      description: Not allowed in the proposal's current state, `code` says why (`OverlayProblem`)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/OverlayProblem' }
+    OverlayOff:
+      description: The app has no overlay configured (code OVERLAY_OFF), `detail` says why
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/OverlayProblem' }
     IndexNotReady:
       description: The commit's index is not `READY` (code INDEX_NOT_READY), and `index` says which state it is in
       content:
@@ -3447,6 +3500,9 @@ components:
         entryPoint: { $ref: '#/components/schemas/EntryPoint' }
         overlay:
           type: array
+          description: >
+            On definition and hover answers, the overlay's notes on the symbol at the viewed commit: at most 20, each
+            text cut at 1,000 characters with an ellipsis. Absent when the app has no overlay or could not read it
           items: { $ref: '#/components/schemas/OverlayNote' }
     Hover:
       type: object
@@ -3869,31 +3925,149 @@ components:
     Proposal:
       type: object
       required: [id, kind, module, payload, validation, status, createdAt]
+      description: >
+        A learn, flow or flag proposal as stored. Payload, validation text and conflicts are untrusted. `pr`, `base`,
+        `head` and `replace` are always sent, optional in the schema until the UI's fixtures send them
       properties:
         id: { type: string }
-        job: { $ref: '#/components/schemas/Ulid' }
+        job:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The review job that proposed it, absent for one the user drew
+        pr: { type: integer, minimum: 1 }
+        base: { $ref: '#/components/schemas/CommitSha' }
+        head: { $ref: '#/components/schemas/CommitSha' }
         kind: { type: string, enum: [FINDING, LEARN, FLOW, FLAG] }
-        module: { type: string }
-        payload: { type: object, description: Tool input as in contracts/mcp-tools.json }
-        validation:
+        module: { type: string, description: 'The overlay module: its directory, `.` for the root' }
+        payload:
           type: object
-          properties:
-            ok: { type: boolean }
-            errors:
-              type: array
-              items: { type: string }
+          description: >
+            As proposed or last edited: the tool input as in contracts/mcp-tools.json, or the flow of a NewFlow
+            without `pr`, `head` and `replace`. Untrusted. Render as text
+        validation: { $ref: '#/components/schemas/ProposalValidation' }
         status: { $ref: '#/components/schemas/ProposalStatus' }
+        replace: { type: boolean, description: The user chose to replace the conflicts the validation lists }
         createdAt: { type: string, format: date-time }
         decidedAt: { type: string, format: date-time }
-        appliedCommit: { type: string }
+        appliedCommit: { $ref: '#/components/schemas/CommitSha' }
+        applyJob:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: Only in an approve's answer, the OVERLAY_APPLY job it enqueued, when a handler runs that type
+    ProposalValidation:
+      type: object
+      required: [ok, errors]
+      description: >
+        The last validation, run at the overlay checkout's head when proposed, edited, replaced or approved. `outcome`,
+        `notRun`, `conflicts` and `shown` are always sent, optional in the schema until the UI's fixtures send them
+      properties:
+        ok: { type: boolean, description: Every check ran and passed and every conflict is replaced. Only then approve }
+        outcome:
+          type: string
+          enum: [OK, FAILED, INCOMPLETE]
+          description: FAILED on an error or a conflict not replaced, else INCOMPLETE when a check did not run
+        errors:
+          type: array
+          description: Rules the proposal breaks, each with how to fix it. Untrusted, it quotes the proposal
+          items: { type: string }
+        notRun:
+          type: array
+          description: Checks that could not run, such as the symbol checks when the overlay commit is not indexed
+          items: { type: string }
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/ProposalConflict' }
+        shown:
+          type: object
+          description: What to show beside the proposal, such as a flagged entry's contract and the cited line. Untrusted
+          additionalProperties: { type: string }
+        checkedAt: { $ref: '#/components/schemas/CommitSha' }
+        normalized:
+          type: object
+          description: >
+            The proposal as it would be applied: repository paths with a leading `/`, lines in overlay-commit
+            numbering, entry names resolved, ids computed. Present when the checks that make it ran. Untrusted
+    ProposalConflict:
+      type: object
+      required: [what, existing, replaced]
+      description: Existing overlay content the proposal duplicates. Untrusted
+      properties:
+        what: { type: string }
+        existing: { type: string, description: 'The existing content as the overlay holds it, as JSON text' }
+        replaced: { type: boolean }
+    OverlayProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          description: >
+            Codes: OVERLAY_OFF (503) - the app has no overlay configured, `detail` says why. PROPOSAL_NOT_OK (409 from
+            approve) - the validation just run is not `ok`, `errors` lists its errors, the checks that did not run and
+            the conflicts not replaced. PROPOSAL_DECIDED (409) - the proposal's status does not allow the change.
+            PROPOSAL_CHANGED (409) - it changed meanwhile: look at it again. REPLACE_REFUSED (409 from replace) - it
+            conflicts with nothing, or its conflicts changed. FLOW_EXISTS (409 from POST /api/overlay/flow) - the
+            module has a flow with the same id or question, `conflicts` holds them. PROPOSAL_INVALID (400 from POST
+            /api/overlay/flow) - a rule is broken, `errors` says which. PR_NOT_SYNCED (404 from POST /api/overlay/flow)
+          properties:
+            proposal: { $ref: '#/components/schemas/Proposal' }
+            conflicts:
+              type: array
+              items: { $ref: '#/components/schemas/ProposalConflict' }
     NewFlow:
       type: object
-      required: [module, title, commit, steps]
+      additionalProperties: false
+      required: [module, steps]
+      description: >
+        A version 1 flow (overlay format P4), the fields the `overlay_flow` MCP tool takes plus `pr`, `head` and
+        `replace`. The server needs `pr`, `name`, `entry` and every step's `id` and `edge`, and answers 400 without them.
+        `title`, `commit` and the steps' `symbol`, `path` and `computed` are the form before version 1, refused with a
+        400 that says so. They stay in the schema only until the Record this path dialog sends version 1
       properties:
-        module: { type: string }
-        title: { type: string, minLength: 1, maxLength: 200 }
-        commit: { $ref: '#/components/schemas/CommitSha' }
+        pr: { type: integer, minimum: 1, description: The PR whose workspace the path was drawn in. Required }
+        head:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: A synced head of the PR, the latest by default. Cited lines are in its base's numbering
+        module: { type: string, minLength: 1, maxLength: 1000, description: The module of the entry point }
+        name: { type: string, minLength: 1, maxLength: 200, description: Required }
+        description: { type: string, maxLength: 300 }
+        question: { type: string, maxLength: 500 }
+        id: { type: string, maxLength: 64, description: 'Leave it out: Skeptic computes FL- and 12 hex digits' }
+        entry:
+          type: object
+          additionalProperties: false
+          required: [id]
+          description: Required
+          properties:
+            id: { $ref: '#/components/schemas/SymbolId' }
+            kind:
+              type: string
+              enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
         steps:
           type: array
-          minItems: 2
-          items: { $ref: '#/components/schemas/FlowStep' }
+          minItems: 1
+          maxItems: 30
+          items: { $ref: '#/components/schemas/NewFlowStep' }
+        replace:
+          type: boolean
+          description: Replace the module's flow with the same id or question, after the user saw both
+        title: { type: string, deprecated: true, description: Before version 1. Refused }
+        commit:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          deprecated: true
+          description: Before version 1. Refused
+    NewFlowStep:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/SymbolId' }
+        edge:
+          type: string
+          enum: [call, dispatch, ref, via, skip]
+          description: >
+            Required. How the step before it (the entry, for the first) reaches it: a call, a dispatch to a method it
+            overrides, a method reference or lambda, a call through the wrapper named in `via`, or skip (within 8 calls)
+        via: { $ref: '#/components/schemas/SymbolId' }
+        note: { type: string, maxLength: 200 }
+        line: { type: integer, minimum: 1, description: "A cited line in the PR base's numbering, within the step" }
+        endLine: { type: integer, minimum: 1 }
+        file: { type: string, maxLength: 1000, description: 'Where the step is declared, a repository path' }
+        symbol: { type: string, deprecated: true, description: Before version 1 (now `id`). Refused }
+        path: { type: string, deprecated: true, description: Before version 1 (now `file`). Refused }
+        computed: { type: boolean, deprecated: true, description: Before version 1. Refused }

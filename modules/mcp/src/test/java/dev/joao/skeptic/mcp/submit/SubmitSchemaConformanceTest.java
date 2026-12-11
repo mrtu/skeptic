@@ -212,10 +212,26 @@ final class SubmitSchemaConformanceTest {
         ObjectNode learn = f.mapper.createObjectNode().put("module", "polymon").put("question", "q");
         learn.putArray("files").add("src/Svc.java");
 
-        ObjectNode flow = f.mapper.createObjectNode().put("module", "polymon").put("question", "q");
+        ObjectNode flow = f.mapper
+                .createObjectNode()
+                .put("module", "polymon")
+                .put("name", "n")
+                .put("description", "d")
+                .put("question", "q");
+        flow.putObject("entry").put("id", "Api#post()").put("kind", "REST");
         ArrayNode steps = flow.putArray("steps");
-        steps.addObject().put("file", "src/Svc.java").put("note", "a");
-        steps.addObject().put("symbol", "Svc#run()").put("note", "b");
+        steps.addObject()
+                .put("id", "Svc#run()")
+                .put("edge", "call")
+                .put("file", "src/Svc.java")
+                .put("line", 4)
+                .put("endLine", 5)
+                .put("note", "a");
+        steps.addObject()
+                .put("id", "Svc#store()")
+                .put("edge", "via")
+                .put("via", "Wrap#sync()")
+                .put("note", "b");
 
         return Map.of(
                 "submit_finding", f.finding(),

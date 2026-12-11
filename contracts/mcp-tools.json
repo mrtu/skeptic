@@ -1583,53 +1583,177 @@
       "name": "overlay_flow",
       "kind": "propose",
       "feature": "overlay",
-      "description": "Propose a named flow through the code. Steps must resolve at the overlay commit. The user reviews it. Question replaces an existing flow with the same question unless the user chooses keep both.",
+      "description": "Propose a named flow (overlay format version 1): an entry point and the symbols a request passes through, in call order, each with how the one before it reaches it. Every step and edge must hold at the overlay commit, through the index. The user reviews it. A flow whose id or question the module already has is shown to the user beside the existing one, and replaces it only if the user chooses.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "module": {"type": "string"},
+          "module": {
+            "type": "string",
+            "description": "The overlay module of the entry point"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the flow does, e.g. Save an experiment"
+          },
+          "description": {
+            "type": "string",
+            "description": "One or two sentences (max 300 characters)"
+          },
           "question": {
             "type": "string",
-            "description": "Question the flow answers"
+            "description": "The question the flow answers, optional"
+          },
+          "entry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The entry point's symbol id, fqn#method(paramErasures)"
+              },
+              "kind": {
+                "type": "string",
+                "description": "The entry point's kind, as the entry_points tool shows it"
+              }
+            }
           },
           "steps": {
             "type": "array",
-            "description": "Flow steps: file, symbol (optional), note (max 200 characters each)",
+            "description": "1-30 steps in call order after the entry point",
             "items": {
               "type": "object",
-              "required": ["note"],
+              "required": [
+                "id",
+                "edge"
+              ],
               "additionalProperties": false,
               "properties": {
-                "file": {"type": "string"},
-                "symbol": {"type": "string"},
+                "id": {
+                  "type": "string",
+                  "description": "The step's symbol id"
+                },
+                "edge": {
+                  "type": "string",
+                  "description": "How the step before (the entry, for the first) reaches this one: call, dispatch (a call to a method this one overrides), ref (a method reference or lambda), via (through the wrapper named in via) or skip (within 8 calls)"
+                },
+                "via": {
+                  "type": "string",
+                  "description": "The wrapper's symbol id, for a via edge only"
+                },
                 "note": {
                   "type": "string",
                   "description": "Step note (max 200 characters)"
+                },
+                "line": {
+                  "type": "integer",
+                  "description": "A line the note cites, at the PR base (BASE), within the step"
+                },
+                "endLine": {
+                  "type": "integer",
+                  "description": "The last line cited, with line"
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The file that declares the step, optional"
                 }
               }
             }
           }
         },
-        "required": ["module", "question", "steps"],
+        "required": [
+          "module",
+          "name",
+          "entry",
+          "steps"
+        ],
         "validation": {
-          "module": {"maxLength": 200},
-          "question": {"maxLength": 500},
-          "steps[].file": {"maxLength": 1024},
-          "steps[].symbol": {"maxLength": 1000},
-          "steps": {"minItems": 2, "maxItems": 30},
-          "steps[].note": {"maxLength": 200}
+          "module": {
+            "maxLength": 200
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "maxLength": 300
+          },
+          "question": {
+            "maxLength": 500
+          },
+          "entry.id": {
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "entry.kind": {
+            "allowedValues": [
+              "GRAPHQL_QUERY",
+              "GRAPHQL_MUTATION",
+              "GRAPHQL_FIELD",
+              "REST",
+              "SERVLET_FILTER",
+              "ERROR_HANDLER",
+              "MIGRATION",
+              "BACKGROUND",
+              "LIFECYCLE",
+              "MAIN",
+              "TEST"
+            ]
+          },
+          "steps": {
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "steps[].id": {
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "steps[].edge": {
+            "allowedValues": [
+              "call",
+              "dispatch",
+              "ref",
+              "via",
+              "skip"
+            ]
+          },
+          "steps[].via": {
+            "maxLength": 1000
+          },
+          "steps[].note": {
+            "maxLength": 200
+          },
+          "steps[].line": {
+            "minimum": 1
+          },
+          "steps[].endLine": {
+            "minimum": 1
+          },
+          "steps[].file": {
+            "maxLength": 1024
+          }
         }
       },
       "outputSchema": {
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "properties": {
-          "status": {"type": "string"},
-          "id": {"type": "string"},
+          "status": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
           "reasons": {
             "type": "array",
-            "items": {"type": "string"}
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -1638,37 +1762,58 @@
       "name": "overlay_flag",
       "kind": "propose",
       "feature": "overlay",
-      "description": "Propose flagging a symbol's contract as incorrect. The evidence file:line must exist at the overlay commit. The user reviews it.",
+      "description": "Propose flagging a symbol's contract as incorrect. The note says what the code actually does and cites its evidence as file:line or file:a-b (a repository path with a leading /, or a path in the module's scope). Skeptic stores that citation as the flag's structured evidence, checked at the overlay commit, and shows the user the entry's contract beside the cited lines.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "module": {"type": "string"},
+          "module": {
+            "type": "string"
+          },
           "symbol": {
             "type": "string",
-            "description": "Symbol id, fqn#method(paramErasures)"
+            "description": "Symbol id, fqn#method(paramErasures), of code one entry of the module describes"
           },
           "note": {
             "type": "string",
-            "description": "What the code actually does, with file:line evidence"
+            "description": "What the code actually does, citing file:line or file:a-b evidence"
           }
         },
-        "required": ["module", "symbol", "note"],
+        "required": [
+          "module",
+          "symbol",
+          "note"
+        ],
         "validation": {
-          "module": {"maxLength": 200},
-          "symbol": {"maxLength": 1000},
-          "note": {"maxLength": 2000}
+          "module": {
+            "maxLength": 200
+          },
+          "symbol": {
+            "maxLength": 1000
+          },
+          "note": {
+            "minLength": 1,
+            "maxLength": 2000
+          }
         }
       },
       "outputSchema": {
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "properties": {
-          "status": {"type": "string"},
-          "id": {"type": "string"},
+          "status": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
           "reasons": {
             "type": "array",
-            "items": {"type": "string"}
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

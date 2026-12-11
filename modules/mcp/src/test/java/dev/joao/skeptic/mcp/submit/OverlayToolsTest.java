@@ -43,11 +43,27 @@ final class OverlayToolsTest {
         return args;
     }
 
+    /** A version 1 flow (overlay format P4): entry point, then steps by symbol id with their edges. */
     private ObjectNode flow() {
-        ObjectNode args = f.mapper.createObjectNode().put("module", "polymon").put("question", "How does run work?");
+        ObjectNode args = f.mapper
+                .createObjectNode()
+                .put("module", "polymon")
+                .put("name", "Run the service")
+                .put("question", "How does run work?");
+        args.putObject("entry").put("id", "web.Api#post()").put("kind", "REST");
         ArrayNode steps = args.putArray("steps");
-        steps.addObject().put("file", "src/Svc.java").put("note", "start");
-        steps.addObject().put("symbol", "Svc#run()").put("note", "then");
+        steps.addObject()
+                .put("id", "Svc#run()")
+                .put("edge", "call")
+                .put("file", "src/Svc.java")
+                .put("line", 4)
+                .put("endLine", 5)
+                .put("note", "start");
+        steps.addObject()
+                .put("id", "Svc#store()")
+                .put("edge", "via")
+                .put("via", "Wrap#sync(java.lang.Runnable)")
+                .put("note", "then");
         return args;
     }
 
@@ -208,40 +224,143 @@ final class OverlayToolsTest {
     }
 
     @Test
-    void flowStepsMustNameAFileOrASymbol() {
-        ObjectNode args = flow();
-        ((ArrayNode) args.get("steps")).addObject().put("note", "nowhere");
-        assertThat(reasons(registry.call(f.scope, "overlay_flow", args)))
-                .containsExactly("step 3 names neither a file nor a symbol. Give the file, the symbol id or both");
+    void flowStepsNeedAnIdAndAnEdgeByTheSchema() {
+        ObjectNode noEdge = flow();
+        ((ArrayNode) noEdge.get("steps")).addObject().put("id", "Svc#run()").put("note", "no edge");
+        assertThat(registry.call(f.scope, "overlay_flow", noEdge).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("invalid_input"));
+
+        ObjectNode oldForm = flow();
+        ((ArrayNode) oldForm.get("steps"))
+                .addObject()
+                .put("symbol", "Svc#run()")
+                .put("note", "the form before v1");
+        assertThat(registry.call(f.scope, "overlay_flow", oldForm).error())
+                .as("a step with symbol and no id is the old form")
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("invalid_input"));
+
+        ObjectNode noEntry = flow();
+        noEntry.remove("entry");
+        assertThat(registry.call(f.scope, "overlay_flow", noEntry).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("invalid_input"));
+        assertThat(f.proposals.calls).isEmpty();
     }
 
     @Test
-    void flowStepFileAndSymbolMustBeWellFormed() {
+    void flowEdgesAndEntryKindsComeFromTheValidationBlock() {
+        ObjectNode edge = flow();
+        ((ObjectNode) edge.get("steps").get(0)).put("edge", "calls");
+        assertThat(registry.call(f.scope, "overlay_flow", edge).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
+        ObjectNode kind = flow();
+        ((ObjectNode) kind.get("entry")).put("kind", "CRON");
+        assertThat(registry.call(f.scope, "overlay_flow", kind).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
+        ObjectNode note = flow();
+        ((ObjectNode) note.get("steps").get(0)).put("note", "x".repeat(201));
+        assertThat(registry.call(f.scope, "overlay_flow", note).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
+        assertThat(f.proposals.calls).isEmpty();
+    }
+
+    @Test
+    void flowIdsAndFilesMustBeWellFormed() {
         ObjectNode args = flow();
+        ((ObjectNode) args.get("entry")).put("id", "-x y");
         ((ArrayNode) args.get("steps"))
                 .addObject()
-                .put("file", "a/../b")
-                .put("symbol", "-x y")
-                .put("note", "n");
+                .put("id", "--help")
+                .put("edge", "call")
+                .put("file", "a/../b");
         assertThat(reasons(registry.call(f.scope, "overlay_flow", args)))
-                .hasSize(2)
-                .anySatisfy(r -> assertThat(r).startsWith("step 3: file \"a/../b\" is not a repository path"))
+                .hasSize(3)
                 .anySatisfy(r -> assertThat(r)
-                        .isEqualTo("step 3: symbol \"-x y\" is not a symbol id. Use fqn or fqn#method(paramErasures)"));
+                        .isEqualTo("entry: id \"-x y\" is not a symbol id. Use fqn or fqn#method(paramErasures), e.g."
+                                + " io.netspring.Foo#bar(java.lang.String,int)"))
+                .anySatisfy(r -> assertThat(r).startsWith("step 3: id \"--help\" is not a symbol id"))
+                .anySatisfy(r -> assertThat(r).startsWith("step 3: file \"a/../b\" is not a repository path"));
+        assertThat(f.proposals.calls).isEmpty();
     }
 
     @Test
-    void flowNeedsTwoStepsByTheValidationBlock() {
+    void flowStepFilesMustExistAtHeadOrBaseWithOrWithoutTheLeadingSlash() {
+        ObjectNode gone = flow();
+        ((ObjectNode) gone.get("steps").get(0)).put("file", "/src/Gone.java");
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", gone)))
+                .containsExactly("step 1: \"src/Gone.java\" exists at neither HEAD nor BASE. Check the path with the"
+                        + " source or grep tool");
+
+        ObjectNode slash = flow();
+        ((ObjectNode) slash.get("steps").get(0)).put("file", "/src/Svc.java");
+        assertThat(out(registry.call(f.scope, "overlay_flow", slash))
+                        .path("status")
+                        .asString())
+                .isEqualTo("queued");
+    }
+
+    @Test
+    void viaNamesTheWrapperOfAViaEdgeOnly() {
+        ObjectNode missing = flow();
+        ((ObjectNode) missing.get("steps").get(1)).remove("via");
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", missing)))
+                .containsExactly("step 2: a via edge names its wrapper in via");
+
+        ObjectNode extra = flow();
+        ((ObjectNode) extra.get("steps").get(0)).put("via", "Wrap#sync(java.lang.Runnable)");
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", extra)))
+                .containsExactly("step 1: via is only for a via edge");
+
+        ObjectNode bad = flow();
+        ((ObjectNode) bad.get("steps").get(1)).put("via", "not a symbol");
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", bad)))
+                .singleElement()
+                .satisfies(r -> assertThat(r).startsWith("step 2: via \"not a symbol\" is not a symbol id"));
+    }
+
+    @Test
+    void citedLinesAreARange() {
+        ObjectNode backwards = flow();
+        ((ObjectNode) backwards.get("steps").get(0)).put("line", 5).put("endLine", 4);
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", backwards)))
+                .containsExactly("step 1: endLine 4 is before line 5");
+
+        ObjectNode endOnly = flow();
+        ((ObjectNode) endOnly.get("steps").get(0)).remove("line");
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", endOnly)))
+                .containsExactly("step 1: endLine needs line");
+    }
+
+    @Test
+    void flowNeedsOneStepByTheValidationBlock() {
         ObjectNode args = flow();
-        ((ArrayNode) args.get("steps")).remove(1);
+        ((ArrayNode) args.get("steps")).removeAll();
         assertThat(registry.call(f.scope, "overlay_flow", args).error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
+        ObjectNode one = flow();
+        ((ArrayNode) one.get("steps")).remove(1);
+        assertThat(out(registry.call(f.scope, "overlay_flow", one))
+                        .path("status")
+                        .asString())
+                .isEqualTo("queued");
+    }
+
+    @Test
+    void flowNameMustNotBeBlank() {
+        assertThat(reasons(registry.call(f.scope, "overlay_flow", flow().put("name", "  "))))
+                .containsExactly("name is blank. Say what the flow does, e.g. Save an experiment");
+        assertThat(registry.call(f.scope, "overlay_flow", flow().put("name", ""))
+                        .error())
                 .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
     }
 
     @Test
-    void flowQuestionMustNotBeBlank() {
-        assertThat(reasons(registry.call(f.scope, "overlay_flow", flow().put("question", "  "))))
-                .containsExactly("question is blank. Give the question the flow answers");
+    void theQuestionIsOptional() {
+        ObjectNode args = flow();
+        args.remove("question");
+        assertThat(out(registry.call(f.scope, "overlay_flow", args))
+                        .path("status")
+                        .asString())
+                .isEqualTo("queued");
     }
 
     @Test
@@ -253,7 +372,19 @@ final class OverlayToolsTest {
 
     @Test
     void flagNoteMustNotBeBlank() {
-        assertThat(reasons(registry.call(f.scope, "overlay_flag", flag().put("note", ""))))
+        assertThat(reasons(registry.call(f.scope, "overlay_flag", flag().put("note", "  "))))
                 .containsExactly("note is blank. Say what the code actually does, with file:line evidence");
+        assertThat(registry.call(f.scope, "overlay_flag", flag().put("note", ""))
+                        .error())
+                .hasValueSatisfying(e -> assertThat(e.code()).isEqualTo("validation_error"));
+    }
+
+    @Test
+    void theFlagsContractSaysItsEvidenceIsStructured() {
+        String description = dev.joao.skeptic.mcp.internal.schema.ToolContract.tools(f.mapper)
+                .get("overlay_flag")
+                .path("description")
+                .asString();
+        assertThat(description).contains("file:line or file:a-b").contains("structured evidence");
     }
 }

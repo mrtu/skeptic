@@ -196,9 +196,19 @@ class SubmitInputHardeningTest {
 
     @Test
     void overlayFlowStepFilesMustExistAndSymbolOnlyStepsAreAccepted() {
-        ObjectNode args = f.mapper.createObjectNode().put("module", "polymon").put("question", "How?");
-        args.withArray("steps").addObject().put("file", "src/Gone.java").put("note", "a");
-        args.withArray("steps").addObject().put("symbol", "does.not.Exist#x()").put("note", "b");
+        ObjectNode args = f.mapper.createObjectNode().put("module", "polymon").put("name", "How?");
+        args.putObject("entry").put("id", "web.Api#post()");
+        args.withArray("steps")
+                .addObject()
+                .put("id", "Svc#run()")
+                .put("edge", "call")
+                .put("file", "src/Gone.java")
+                .put("note", "a");
+        args.withArray("steps")
+                .addObject()
+                .put("id", "does.not.Exist#x()")
+                .put("edge", "call")
+                .put("note", "b");
 
         assertThat(reasons(registry.call(f.scope, "overlay_flow", args)))
                 .containsExactly("step 1: \"src/Gone.java\" exists at neither HEAD nor BASE. Check the path with the"
