@@ -88,4 +88,5 @@ Placement: a finding or hint goes on the node whose symbol range contains its pr
 - **Q1:** stories are named by their entry point, with the agent's intent hint as a subtitle, marked as agent-written.
 - **Q3:** Explain is always opt-in, one click from the PR page. The diff stays the default view.
 - **Q4:** non-Java changes appear as one "Not on any path" story per layer (frontend, config, migrations and so on), marked as not traced.
-- **Q2** (a `FIX` hint kind) stays open, defaulting to fixes in the Summary text.
+- **Q2:** a new `FIX` hint kind: the agent submits it anchored to the code that repairs something, as with `INTENT`, so fixes sit on their node. An additive MCP contract change (`submit_hint` kind `fix`), no skill change.
+- **Interaction:** approved as in §3 (the right pane becomes Explain, stories on the left, a stepper with the change and the review side by side). Build: ANA-2 adds `Plan.stories`, then a UI-9 Explain package on UI-5's Flow view.
