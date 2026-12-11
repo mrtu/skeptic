@@ -108,7 +108,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-32 | THR |  | done | 2023fd0d | Flaky `QueueDowntimeTest` resume run time (20 min against 15), 1 in 3 when awake |
 | FIX-33 | THR | yes | in-progress |  | THR review: ask money and endings (T4-1 high, T4-2 to T4-6), token margin, sealed check, stale basis, confirmStale digest |
 | FIX-34 | THR | yes | in-progress |  | THR review: reopen and rollback text and anchors (T2-1 to T2-4, T2-6), one checked inverse-edit writer, history guards (T1-1 to T1-3, T5-1) |
-| FIX-35 | THR |  | in-progress |  | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
+| FIX-35 | THR |  | done | 0a02311b | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
 | FIX-36 | UX |  | deferred |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
@@ -135,7 +135,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-10 | UX | yes | done | 7988608 |  |
 | WF-5 | M4 |  | done | 608f7211 |  |
 | WF-6 | M4 |  | todo |  |  |
-| APP-7 | M4 |  | in-progress |  |  |
+| APP-7 | M4 |  | done | 9e9433be |  |
 | APP-8 | M4 |  | done | 2a0d6469 | Serve the stored plan: `/api/prs/{n}/units` with the older-head fallback, `PLAN_NOT_FOUND`, finding keys and `symbolsKnown` per unit (split from APP-7) |
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
@@ -234,3 +234,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | REF-4 | REF |  | todo |  | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
 | REF-5 | REF |  | todo |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
 - Decided (user, 2026-12-11): the code locator design accepted with all of §8's recommendations. REF-0 to REF-5 planned. FIX-36 is absorbed by REF-2.
+- Coordinator incident (2026-12-11): the merge-gate script ran `bin/check` after a failed rebase, because the ownership step had been changed to `;` to tolerate its warning. FIX-33's gate then failed on a half-rebased tree (a duplicated `RejectFindingProposal` key) and FIX-34's was stopped mid-run. Nothing broken reached master. The script now stops at a rebase conflict, checks `openapi.yaml` for duplicate keys first (PyYAML ignores them), and reports the merged branch's own sha.
