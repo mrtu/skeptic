@@ -167,11 +167,12 @@ class ExportHandlerTest {
         PendingEdit added = h.addSuggestion();
         // An agent's draft with a pending severity change: it waits for an accept
         String draft = h.ids.next();
-        h.db.jdbc().sql("""
+        dev.joao.skeptic.findings.testing.History.seed(
+                h.db.dataSource(), jdbc -> jdbc.sql("""
                         INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, introduced,
                             origin, status)
                         VALUES (?, 101, '101-W7', 'W', 'WARNING', 'Agent draft', 'INTRODUCED', 'SUBMISSION', 'DRAFT')
-                        """).param(draft).update();
+                        """).param(draft).update());
         ExportHarness.recorded(h.edits.changeSeverity(
                 dev.joao.skeptic.core.model.FindingKey.of(draft), dev.joao.skeptic.core.model.Severity.NIT, "joao"));
         ExportHarness.recorded(h.edits.undo(added.id(), "joao"));

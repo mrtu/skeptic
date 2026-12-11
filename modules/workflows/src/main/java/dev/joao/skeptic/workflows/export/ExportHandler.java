@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.findings.export.LinterProbe;
 import dev.joao.skeptic.jobs.Job;
@@ -77,8 +78,13 @@ public final class ExportHandler implements JobHandler {
     public ExportHandler(ExportSettings settings, Ports ports) {
         this.settings = settings;
         this.ports = ports;
-        this.export =
-                new PrExport(settings.reviewsDir(), settings.kind(), ports.exporter(), ports.edits(), ports.events());
+        this.export = new PrExport(
+                settings.reviewsDir(),
+                settings.kind(),
+                ports.exporter(),
+                ports.edits(),
+                ports.events(),
+                Actor::exportJob);
     }
 
     /**

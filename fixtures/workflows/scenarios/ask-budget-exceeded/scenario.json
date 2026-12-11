@@ -1,0 +1,12 @@
+{
+  "exit_code": 1,
+  "mcp_calls": [
+    {
+      "tool": "propose_severity",
+      "arguments": {
+        "to": "nit",
+        "rationale": "The script runs under CI only."
+      }
+    }
+  ]
+}

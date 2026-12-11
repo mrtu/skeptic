@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.findings.export.LinterProbe;
@@ -89,8 +90,13 @@ public final class ExportBeforeReview implements JobHandler {
         this.review = review;
         this.ports = ports;
         this.kind = settings.kind();
-        this.export =
-                new PrExport(settings.reviewsDir(), settings.kind(), ports.exporter(), ports.edits(), ports.events());
+        this.export = new PrExport(
+                settings.reviewsDir(),
+                settings.kind(),
+                ports.exporter(),
+                ports.edits(),
+                ports.events(),
+                Actor::reviewJob);
     }
 
     /** The handler this one runs after its export. */

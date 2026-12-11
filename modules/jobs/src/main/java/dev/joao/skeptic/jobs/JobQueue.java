@@ -12,13 +12,27 @@ import java.util.Optional;
  */
 public interface JobQueue extends AutoCloseable {
 
+    /** The problem code of an {@code ASK} refused because one on the same finding is queued or running. */
+    String ASK_RUNNING = "ASK_RUNNING";
+
+    /** The problem code of an {@code ASK} refused because {@link #MAX_ASKS_PER_PR} of its PR are queued or running. */
+    String ASK_QUEUE_FULL = "ASK_QUEUE_FULL";
+
+    /** The most {@code ASK} jobs of one PR queued or running at once (finding-threads §1). */
+    int MAX_ASKS_PER_PR = 3;
+
     /**
      * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) is queued or running, returns that job.
      * Otherwise creates a new one. Jobs that ended, {@code CANCELLED}, {@code NEEDS_ATTENTION}, {@code INTERRUPTED}
      * and {@code BUDGET_EXCEEDED} included, don't block a new job. A new job identical to a cancelled one whose
      * handler still runs waits in the queue until that handler returns.
      *
+     * <p>An {@code ASK} that is not a duplicate is refused when another {@code ASK} on the same finding (its params'
+     * {@code finding}) is queued or running ({@link #ASK_RUNNING}), or when {@link #MAX_ASKS_PER_PR} of its PR are
+     * ({@link #ASK_QUEUE_FULL}).
+     *
      * @return the job and whether it was created
+     * @throws JobRefusedException when an {@code ASK} is refused, storing nothing
      */
     Enqueued submit(EnqueueRequest request);
 
@@ -52,7 +66,8 @@ public interface JobQueue extends AutoCloseable {
     /**
      * Resume a {@code BUDGET_EXCEEDED} job, or an AI job left {@code INTERRUPTED} by a shutdown, when at least 1 USD
      * remains under the PR head's cap. The job is queued again with the next attempt number, and its handler runs
-     * again with the same job id. Refused while the job's handler still runs.
+     * again with the same job id. Refused while the job's handler still runs, and always for an {@code ASK}: each
+     * reply is a fresh session, so the user asks again instead (finding-threads §2.2).
      *
      * @return true if the job was re-queued, false otherwise
      */

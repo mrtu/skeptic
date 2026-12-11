@@ -1,0 +1,79 @@
+{
+  "exit_code": 0,
+  "mcp_calls": [
+    {
+      "tool": "propose_severity",
+      "arguments": {
+        "to": "nit",
+        "rationale": "One."
+      }
+    },
+    {
+      "tool": "propose_text",
+      "arguments": {
+        "fields": {
+          "title": "Build script lacks set -e"
+        },
+        "rationale": "Two."
+      }
+    },
+    {
+      "tool": "propose_evidence",
+      "arguments": {
+        "anchors": [
+          {
+            "side": "HEAD",
+            "path": "scripts/build.sh",
+            "start": 3,
+            "end": 3,
+            "quoted": "echo \"Building...\""
+          }
+        ],
+        "rationale": "Three."
+      }
+    },
+    {
+      "tool": "propose_anchor",
+      "arguments": {
+        "anchor": {
+          "side": "HEAD",
+          "path": "scripts/build.sh",
+          "start": 3,
+          "end": 3,
+          "quoted": "echo \"Building...\""
+        },
+        "where": "`scripts/build.sh:3`",
+        "rationale": "Four."
+      }
+    },
+    {
+      "tool": "propose_void",
+      "arguments": {
+        "reason": "Not a defect",
+        "rationale": "Five."
+      }
+    },
+    {
+      "tool": "propose_severity",
+      "arguments": {
+        "to": "suggestion",
+        "rationale": "Six."
+      }
+    },
+    {
+      "tool": "propose_text",
+      "arguments": {
+        "fields": {
+          "rule": "Fail fast"
+        },
+        "rationale": "Seven."
+      }
+    },
+    {
+      "tool": "thread_reply",
+      "arguments": {
+        "text": "I proposed what I could."
+      }
+    }
+  ]
+}

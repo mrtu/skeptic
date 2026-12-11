@@ -16,6 +16,7 @@ import dev.joao.skeptic.jobs.JobOutcome;
 import dev.joao.skeptic.jobs.JobOutcomeException;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.jobs.JobRefusedException;
 import dev.joao.skeptic.jobs.StageResult;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -49,10 +50,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Job queue implementation with deduplication, priorities, two executors, per-PR writer lock, recovery and cost
- * caps (DESIGN §5).
+ * Job queue implementation with deduplication, priorities, three executors, per-PR writer lock, recovery and cost
+ * caps (DESIGN §5). The executors are lanes: two deterministic workers, one AI worker for every AI job but
+ * {@code ASK}, and one worker for {@code ASK} alone (finding-threads §2.1), so a reply never waits for a review and two
+ * replies never run at once.
  *
  * <p>Every status change is one conditional update together with its event, in one transaction: a job that ended
  * keeps its status whatever arrives later, and a reader that sees a terminal status also sees the event that
@@ -79,6 +85,30 @@ public final class JobQueueImpl implements JobQueue {
      * 4 GB for minutes.
      */
     private static final Set<JobType> BACKGROUND = Set.of(JobType.INDEX);
+
+    /**
+     * The lane of the {@code ASK} worker. An ask is never resumed (each reply is a fresh session), and its own
+     * handler decides its budget: it may run on what remains under the cap, however little, and says so in the thread
+     * when nothing does.
+     */
+    private static final Set<JobType> ASK_LANE = Set.of(JobType.ASK);
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** The executors' lanes. */
+    private enum Lane {
+        DETERMINISTIC,
+        AI,
+        ASK;
+
+        boolean claims(JobType type) {
+            return switch (this) {
+                case DETERMINISTIC -> !type.isAi();
+                case AI -> type.isAi() && !ASK_LANE.contains(type);
+                case ASK -> ASK_LANE.contains(type);
+            };
+        }
+    }
 
     /** How many times one job resumes by itself after the Mac's down time stopped it, before it waits for a click. */
     public static final int MAX_AUTO_RESUMES = 3;
@@ -115,6 +145,7 @@ public final class JobQueueImpl implements JobQueue {
 
     private final ExecutorService deterministicExecutor;
     private final ExecutorService aiExecutor;
+    private final ExecutorService askExecutor;
     private volatile boolean running = false;
     private volatile boolean closed = false;
 
@@ -165,6 +196,11 @@ public final class JobQueueImpl implements JobQueue {
             t.setDaemon(true);
             return t;
         });
+        this.askExecutor = Executors.newFixedThreadPool(1, r -> {
+            Thread t = new Thread(r, "job-ask");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     @Override
@@ -185,10 +221,12 @@ public final class JobQueueImpl implements JobQueue {
         // One poll loop per worker: DESIGN §5.3 runs two deterministic jobs at once
         for (int i = 0; i < DETERMINISTIC_WORKERS; i++) {
             @SuppressWarnings("unused")
-            var deterministicFuture = deterministicExecutor.submit(() -> pollLoop(false));
+            var deterministicFuture = deterministicExecutor.submit(() -> pollLoop(Lane.DETERMINISTIC));
         }
         @SuppressWarnings("unused")
-        var aiFuture = aiExecutor.submit(() -> pollLoop(true));
+        var aiFuture = aiExecutor.submit(() -> pollLoop(Lane.AI));
+        @SuppressWarnings("unused")
+        var askFuture = askExecutor.submit(() -> pollLoop(Lane.ASK));
     }
 
     @Override
@@ -224,6 +262,9 @@ public final class JobQueueImpl implements JobQueue {
                         request.headSha());
                 return new Enqueued(existing.get(), false);
             }
+            if (ASK_LANE.contains(request.type()) && request.prNumber().isPresent()) {
+                refuseOverAskLimits(request, request.prNumber().getAsInt());
+            }
 
             JobId jobId = JobId.of(ulidGenerator.next());
             Instant now = clock.instant();
@@ -256,6 +297,41 @@ public final class JobQueueImpl implements JobQueue {
             return new Enqueued(findById(jobId).orElseThrow(), true);
         } finally {
             queueLock.unlock();
+        }
+    }
+
+    /**
+     * At most one {@code ASK} queued or running per finding and {@link #MAX_ASKS_PER_PR} per PR (finding-threads §1).
+     * Called holding {@code queueLock}, so two submits can't both pass.
+     */
+    private void refuseOverAskLimits(EnqueueRequest request, int pr) {
+        List<String> live = jdbc.sql("""
+                        SELECT params_json FROM job
+                        WHERE type = ? AND pr_number = ? AND status IN ('QUEUED', 'RUNNING')
+                        """)
+                .param(request.type().name())
+                .param(pr)
+                .query(String.class)
+                .list();
+        Optional<String> finding = askFinding(request.params());
+        if (finding.isPresent() && live.stream().map(JobQueueImpl::askFinding).anyMatch(finding::equals)) {
+            throw new JobRefusedException(
+                    ASK_RUNNING, "the agent is already answering on finding " + finding.get() + ": wait for its reply");
+        }
+        if (live.size() >= MAX_ASKS_PER_PR) {
+            throw new JobRefusedException(
+                    ASK_QUEUE_FULL,
+                    "PR " + pr + " already has " + live.size() + " replies queued or running, the most it may have");
+        }
+    }
+
+    /** The {@code finding} of an {@code ASK}'s params, empty when the params name none. */
+    static Optional<String> askFinding(String params) {
+        try {
+            JsonNode finding = JSON.readTree(params).path("finding");
+            return finding.isString() ? Optional.of(finding.asString()) : Optional.empty();
+        } catch (JacksonException e) {
+            return Optional.empty();
         }
     }
 
@@ -539,8 +615,14 @@ public final class JobQueueImpl implements JobQueue {
         return Boolean.TRUE.equals(changed);
     }
 
-    /** A budget-exceeded job, or an AI job interrupted by a shutdown: its session can be resumed (DESIGN §5.5). */
+    /**
+     * A budget-exceeded job, or an AI job interrupted by a shutdown: its session can be resumed (DESIGN §5.5). Never an
+     * {@code ASK}, whose every reply is a fresh session (finding-threads §2.2).
+     */
     private static boolean resumable(Job job) {
+        if (ASK_LANE.contains(job.type())) {
+            return false;
+        }
         return job.status() == JobStatus.BUDGET_EXCEEDED
                 || (job.status() == JobStatus.INTERRUPTED && job.type().isAi());
     }
@@ -606,24 +688,26 @@ public final class JobQueueImpl implements JobQueue {
             queueLock.unlock();
         }
 
-        deterministicExecutor.shutdown();
-        aiExecutor.shutdown();
+        List<ExecutorService> executors = List.of(deterministicExecutor, aiExecutor, askExecutor);
+        executors.forEach(ExecutorService::shutdown);
         try {
-            boolean stopped = deterministicExecutor.awaitTermination(closeGrace.toMillis(), TimeUnit.MILLISECONDS)
-                    && aiExecutor.awaitTermination(closeGrace.toMillis(), TimeUnit.MILLISECONDS);
+            boolean stopped = true;
+            for (ExecutorService executor : executors) {
+                stopped &= executor.awaitTermination(closeGrace.toMillis(), TimeUnit.MILLISECONDS);
+            }
             if (!stopped) {
                 log.warn("Job handlers still running after {}, interrupting them", closeGrace);
-                deterministicExecutor.shutdownNow();
-                aiExecutor.shutdownNow();
-                stopped = deterministicExecutor.awaitTermination(AFTER_INTERRUPT.toMillis(), TimeUnit.MILLISECONDS)
-                        && aiExecutor.awaitTermination(AFTER_INTERRUPT.toMillis(), TimeUnit.MILLISECONDS);
+                executors.forEach(ExecutorService::shutdownNow);
+                stopped = true;
+                for (ExecutorService executor : executors) {
+                    stopped &= executor.awaitTermination(AFTER_INTERRUPT.toMillis(), TimeUnit.MILLISECONDS);
+                }
                 if (!stopped) {
                     log.error("Job handlers {} did not stop", runningContexts.keySet());
                 }
             }
         } catch (InterruptedException e) {
-            deterministicExecutor.shutdownNow();
-            aiExecutor.shutdownNow();
+            executors.forEach(ExecutorService::shutdownNow);
             Thread.currentThread().interrupt();
         }
     }
@@ -682,14 +766,14 @@ public final class JobQueueImpl implements JobQueue {
         log.info("Recovery complete, processed {} interrupted jobs", interruptedJobs.size());
     }
 
-    private void pollLoop(boolean ai) {
+    private void pollLoop(Lane lane) {
         while (running && !Thread.currentThread().isInterrupted()) {
             try {
-                Optional<Claimed> next = claimNext(ai);
+                Optional<Claimed> next = claimNext(lane);
                 if (next.isPresent()) {
                     execute(next.get());
                 } else {
-                    if (ai) {
+                    if (lane == Lane.AI) {
                         resumeAfterWake();
                     }
                     queueLock.lock();
@@ -716,16 +800,17 @@ public final class JobQueueImpl implements JobQueue {
 
     /**
      * The first queued job of the worker's kind that can run now. Jobs whose PR writer lock is held are skipped,
-     * not waited for, so they don't hold up jobs behind them. An AI job without budget left ends BUDGET_EXCEEDED.
+     * not waited for, so they don't hold up jobs behind them. An AI job without budget left ends BUDGET_EXCEEDED, but
+     * not an {@code ASK}: its handler spends what remains and answers in the thread when nothing does.
      */
-    private Optional<Claimed> claimNext(boolean ai) {
+    private Optional<Claimed> claimNext(Lane lane) {
         queueLock.lock();
         try {
             if (!running) {
                 return Optional.empty();
             }
             String types = Arrays.stream(JobType.values())
-                    .filter(t -> t.isAi() == ai)
+                    .filter(lane::claims)
                     .map(t -> "'" + t.name() + "'")
                     .collect(Collectors.joining(", "));
             String background =
@@ -759,7 +844,9 @@ public final class JobQueueImpl implements JobQueue {
                 }
                 Optional<BigDecimal> budget = Optional.empty();
                 if (job.type().isAi()) {
-                    if (job.prNumber().isPresent() && remainingForPr(job).compareTo(MIN_AI_BUDGET) < 0) {
+                    if (!ASK_LANE.contains(job.type())
+                            && job.prNumber().isPresent()
+                            && remainingForPr(job).compareTo(MIN_AI_BUDGET) < 0) {
                         transition(
                                 job.id(),
                                 Set.of(JobStatus.QUEUED),
@@ -889,6 +976,7 @@ public final class JobQueueImpl implements JobQueue {
             downtime.networkLost("job " + job.id().value(), error);
         }
         if (job.type().isAi()
+                && !ASK_LANE.contains(job.type())
                 && job.priority() == JobPriority.USER
                 && autoResumes.getOrDefault(job.id(), 0) < MAX_AUTO_RESUMES) {
             resumeAfterWake.add(job.id());

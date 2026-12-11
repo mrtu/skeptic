@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.export.ExportRequest;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -34,13 +36,25 @@ public final class PrExport {
     private final Exporter exporter;
     private final PendingEdits edits;
     private final JobEvents events;
+    private final Function<JobId, Actor> actor;
 
-    public PrExport(Path reviewsDir, LogEntryKind kind, Exporter exporter, PendingEdits edits, JobEvents events) {
+    /**
+     * @param actor who the findings' history says made the export: the job, as the kind of job it is (the export job,
+     *     the review that exports first, the carry)
+     */
+    public PrExport(
+            Path reviewsDir,
+            LogEntryKind kind,
+            Exporter exporter,
+            PendingEdits edits,
+            JobEvents events,
+            Function<JobId, Actor> actor) {
         this.reviewsDir = reviewsDir;
         this.kind = kind;
         this.exporter = exporter;
         this.edits = edits;
         this.events = events;
+        this.actor = actor;
     }
 
     /** What one attempt found or did. */
@@ -72,7 +86,8 @@ public final class PrExport {
             // An earlier export that promoted the file and died before its store committed is completed first, also
             // when every edit it wrote was undone since and nothing is pending (wave M3b review, N19-3)
             Path file = reviewsDir.resolve(existing.get().name());
-            Optional<ExportResult.Exported> recovered = exporter.recover(new ExportRequest(pr, file, job, kind));
+            Optional<ExportResult.Exported> recovered =
+                    exporter.recover(new ExportRequest(pr, file, job, kind), actor.apply(job));
             if (recovered.isPresent() && edits.pending(pr).isEmpty()) {
                 events.emit(job, "export-recovered", "completed an export of PR " + pr.value() + " that stopped");
                 // The file before that export is gone: its entry is the newest
@@ -90,7 +105,7 @@ public final class PrExport {
         Path file = reviewsDir.resolve(existing.get().name());
         events.emit(job, "export-started", pending.size() + " pending edit(s) of PR " + pr.value() + " into " + file);
         Optional<byte[]> before = read(file);
-        ExportResult result = exporter.export(new ExportRequest(pr, file, job, kind));
+        ExportResult result = exporter.export(new ExportRequest(pr, file, job, kind), actor.apply(job));
         if (result instanceof ExportResult.Conflict conflict) {
             events.emit(job, "export-conflict", cut(conflict.threeWayDiff()));
         }

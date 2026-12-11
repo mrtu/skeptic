@@ -31,6 +31,14 @@ throw new JobOutcomeException(JobOutcome.needsAttention("LINT_FAILED: ..."));
 - **Dismiss (wave M2c review, F13-5):** `JobQueue.dismiss(job, reason)` ends a `BUDGET_EXCEEDED` or `INTERRUPTED` job `CANCELLED` with the error `DISMISSED: <reason>` and a `dismissed` event, so it can no longer be resumed, then calls `JobHandler.abandoned(job)` as for a job cancelled while queued. Refused while the handler runs. For the app's "dismiss a stopped review" action.
 - **Settle (wave 4 review, F9-3):** `JobQueue.settle(job, to, reason)` replaces an ended status with another ending when what happened after the end decides it (a review merged at the next start succeeded), with a `settled` event naming both and `reason` as the error. Refused while the handler runs. Before `start()` it also settles a `RUNNING` row, which only a previous process can have left, with now as its end: the start-up decides the run a crash left, and the recovery would otherwise turn it `INTERRUPTED` (wave M3 review, F16-2). Both are default methods that throw on other `JobQueue` implementations.
 
+## The ask lane (THR-4)
+
+- **Lanes:** two deterministic workers, one AI worker for every AI job but `ASK`, and one worker (`job-ask`) that claims only `ASK` (`docs/design/finding-threads.md` §2.1). A reply runs beside a review and two replies never run at once. At most two `claude` processes run.
+- **Limits:** `JobQueue.submit` deduplicates an `ASK` as any job (type, PR, head, params hash), then refuses with `JobRefusedException` and nothing stored: `ASK_RUNNING` when an `ASK` of the same params `finding` is queued or running, `ASK_QUEUE_FULL` when `MAX_ASKS_PER_PR` (3) of its PR are. Under the queue lock, so two submits can't both pass.
+- **Budget:** an `ASK` is never ended `BUDGET_EXCEEDED` by the queue for less than 1 USD left: its handler spends what remains, however little, and says so in the thread when nothing does. Its context's `remainingBudget` is the PR head's cap less what other jobs spent, as for any AI job.
+- **Never resumed:** `resume` refuses an `ASK`, `BUDGET_EXCEEDED` or `INTERRUPTED`, and the queue never resumes one after a wake. Each reply is a fresh session, so the user asks again.
+- **Tests:** `AskLaneTest`.
+
 ## Down times, run time and resume after a wake (JOB-2)
 
 Skeptic never keeps the Mac awake (the user's decision, 2026-12-10): no power assertion, no `caffeinate`, no `pmset` change. It runs when the machine is available and accounts for its down times.

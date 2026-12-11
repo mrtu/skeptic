@@ -16,6 +16,7 @@ import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
 import dev.joao.skeptic.core.testing.MutableClock;
 import dev.joao.skeptic.core.testing.RepoSpec;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.testing.History;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.JobsModule;
 import dev.joao.skeptic.store.TestDatabase;
@@ -301,14 +302,17 @@ class RunDirectoryCleanupTest {
     private String draft(JobId job, int n) {
         String key = ids.next();
         String fileId = "101-W" + n;
-        db.jdbc().sql("""
-                        INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, origin, status)
-                        VALUES (?, 101, ?, 'W', 'WARNING', 't', 'SUBMISSION', 'DRAFT')
-                        """).param(key).param(fileId).update();
-        db.jdbc().sql("""
-                        INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json)
-                        VALUES (?, ?, 0, ?, '{}')
-                        """).param(job.value()).param(fileId).param(key).update();
+        History.seed(db.dataSource(), jdbc -> {
+            jdbc.sql("""
+                            INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, origin,
+                                status)
+                            VALUES (?, 101, ?, 'W', 'WARNING', 't', 'SUBMISSION', 'DRAFT')
+                            """).param(key).param(fileId).update();
+            jdbc.sql("""
+                            INSERT INTO finding_submission (job_id, file_id, position, finding_key, submission_json)
+                            VALUES (?, ?, 0, ?, '{}')
+                            """).param(job.value()).param(fileId).param(key).update();
+        });
         return key;
     }
 
@@ -318,14 +322,17 @@ class RunDirectoryCleanupTest {
 
     private void anchorAt(CommitSha commit) {
         String key = ids.next();
-        db.jdbc().sql("""
-                        INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, origin, status)
-                        VALUES (?, 101, '101-W1', 'W', 'WARNING', 't', 'BOTH', 'OPEN')
-                        """).param(key).update();
-        db.jdbc().sql("""
-                        INSERT INTO finding_anchor (finding_key, position, commit_sha, path, side, line_start,
-                            line_end, quoted_sha256, role)
-                        VALUES (?, 0, ?, 'a.txt', 'HEAD', 1, 1, ?, 'PRIMARY')
-                        """).param(key).param(commit.hex()).param("a".repeat(64)).update();
+        History.seed(db.dataSource(), jdbc -> {
+            jdbc.sql("""
+                            INSERT INTO finding (key, pr_number, file_id, letter, current_severity, title, origin,
+                                status)
+                            VALUES (?, 101, '101-W1', 'W', 'WARNING', 't', 'BOTH', 'OPEN')
+                            """).param(key).update();
+            jdbc.sql("""
+                            INSERT INTO finding_anchor (finding_key, position, commit_sha, path, side, line_start,
+                                line_end, quoted_sha256, role)
+                            VALUES (?, 0, ?, 'a.txt', 'HEAD', 1, 1, ?, 'PRIMARY')
+                            """).param(key).param(commit.hex()).param("a".repeat(64)).update();
+        });
     }
 }

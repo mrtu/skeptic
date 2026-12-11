@@ -30,6 +30,8 @@ import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessRunner;
 import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.findings.Promoter;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.git.JobClone;
 import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobContext;
@@ -374,7 +376,8 @@ public final class ReviewHandler implements JobHandler {
                 if (view.isEmpty()) {
                     continue;
                 }
-                ports.merger().mergeAndPersist(run.get().pr(), view.get(), job);
+                ports.merger()
+                        .mergeAndPersist(run.get().pr(), view.get(), job, Actor.reviewJob(job), EventOperation.MERGED);
                 runs.recordMerged(job, ports.clock().instant());
                 runs.recordMergedAtStart(job, ports.clock().instant());
                 ports.events().emit(job, "review-merged", path.toString());
@@ -1018,7 +1021,7 @@ public final class ReviewHandler implements JobHandler {
         // A cancel from here on changes nothing: the file is promoted, so its findings are merged
         stage(job, "merge");
         try {
-            ports.merger().mergeAndPersist(pr, view, job);
+            ports.merger().mergeAndPersist(pr, view, job, Actor.reviewJob(job), EventOperation.MERGED);
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.ERROR, "Merging the promoted review file of " + job + " failed", e);
             return ReviewOutcome.of(

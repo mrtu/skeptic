@@ -276,7 +276,24 @@ final class CarryHarness implements AutoCloseable {
                         (file, pr, version, previous) -> lint.lint(file, pr, version, previous),
                         () -> probe.humanPass(),
                         (staged, target, previous) -> promoter.promote(staged, target, previous),
-                        (pr, view, job) -> remapper.mergeAndPersist(pr, view, job),
+                        new FindingMerger() {
+                            @Override
+                            public List<MergedFinding> mergeAndPersist(
+                                    PrNumber pr, dev.joao.skeptic.reviewfile.ReviewFileView view, JobId job) {
+                                return remapper.mergeAndPersist(pr, view, job);
+                            }
+
+                            @Override
+                            public List<MergedFinding> mergeAndPersist(
+                                    PrNumber pr,
+                                    dev.joao.skeptic.reviewfile.ReviewFileView view,
+                                    JobId job,
+                                    dev.joao.skeptic.findings.events.Actor actor,
+                                    dev.joao.skeptic.findings.events.EventOperation operation) {
+                                // The handler's actor and operation reach the store (THR-4)
+                                return remapper.mergeAndPersist(pr, view, job, actor, operation);
+                            }
+                        },
                         key -> FindingsModule.anchorStatuses(db.dataSource(), key),
                         CarryForwardHandler.commitTimes(processes, repo, System.getenv()),
                         events,

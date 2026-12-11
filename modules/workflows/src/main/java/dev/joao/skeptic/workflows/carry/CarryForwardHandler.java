@@ -17,6 +17,8 @@ import dev.joao.skeptic.findings.FindingMerger;
 import dev.joao.skeptic.findings.Promoter;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.events.Actor;
+import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.export.ExportBackups;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
@@ -155,8 +157,8 @@ public final class CarryForwardHandler implements JobHandler {
     public CarryForwardHandler(Path reviewsDir, Ports ports) {
         this.reviewsDir = reviewsDir;
         this.ports = ports;
-        this.export =
-                new PrExport(reviewsDir, LogEntryKind.HUMAN_PASS, ports.exporter(), ports.edits(), ports.events());
+        this.export = new PrExport(
+                reviewsDir, LogEntryKind.HUMAN_PASS, ports.exporter(), ports.edits(), ports.events(), Actor::carryJob);
     }
 
     /** When a commit of the clone at {@code clone} was committed, read with {@code git show}. */
@@ -494,7 +496,7 @@ public final class CarryForwardHandler implements JobHandler {
             JobContext context) {
         List<FindingMerger.MergedFinding> merged;
         try {
-            merged = ports.merger().mergeAndPersist(pr, view, job);
+            merged = ports.merger().mergeAndPersist(pr, view, job, Actor.carryJob(job), EventOperation.CARRIED_FORWARD);
         } catch (RuntimeException e) {
             log.log(System.Logger.Level.ERROR, "Carry forward " + job + " promoted and could not merge", e);
             return CarryOutcome.needsAttention(
