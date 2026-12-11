@@ -100,6 +100,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-29 | UX | yes | done | deef9ab | Fable UXb app and workflows: unclosed fences (F25-1), drafts after edits (F25-2), run counts and denials in JobDetail, grouped finding counts, lastRun, carry date, bounded commit records, status never offering a refused action |
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
+| UX-11 | UX |  | in-progress |  | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | THR-1 | THR |  | todo |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | todo |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
