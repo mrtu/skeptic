@@ -11,6 +11,8 @@ owns:
   - "frontend/e2e/flow*.spec.ts"
   - "frontend/package.json"
   - "frontend/yarn.lock"
+  - "frontend/src/mocks/handlers.ts"
+  - "frontend/src/mocks/meta.ts"
 sec: true
 status: ready
 ---
