@@ -90,3 +90,31 @@ Placement: a finding or hint goes on the node whose symbol range contains its pr
 - **Q4:** non-Java changes appear as one "Not on any path" story per layer (frontend, config, migrations and so on), marked as not traced.
 - **Q2:** a new `FIX` hint kind: the agent submits it anchored to the code that repairs something, as with `INTENT`, so fixes sit on their node. An additive MCP contract change (`submit_hint` kind `fix`), no skill change.
 - **Interaction:** approved as in §3 (the right pane becomes Explain, stories on the left, a stepper with the change and the review side by side). Build: ANA-2 adds `Plan.stories`, then a UI-9 Explain package on UI-5's Flow view.
+
+## 7. Impacted flows as a call tree, with agent explanations (user, 2026-12-11)
+
+The user's addition: the heart of Explain is knowing the impacted flows. Each story gets a **call tree view** beside the map, and the reader can jump freely between three synced places.
+
+**Call tree.** An indented tree, like an IDE's call hierarchy: the entry point at the root, then the calls down to each changed symbol. Changed nodes are marked by change kind, with finding and hint badges. Unchanged runs are folded ("3 calls"), and cross-cutting wrappers are one node. Each node can be expanded to callees the story didn't need, read from the code API on demand.
+
+**Three-way sync.** Selecting a tree node puts the centre pane on that symbol: the diff hunks if it changed, the head code if not. Moving the cursor or selection in the diff or code view highlights the enclosing symbol in the tree and on the map. Stepping (`→`) moves all three together. The URL holds the story and node, so a link reopens the same place.
+
+**Where the tree comes from:**
+1. **Overlay flows, when the module has them and they are fresh.** The user's curated flows are the best source: they name the flow and keep the paths that matter. Stale entries (their `sourceHash` or overlay commit is behind the head) are shown, marked stale, and checked against the index. Steps the index can't confirm are dashed.
+2. **The index graph otherwise.** The shortest paths from ANA-2's stories, with by-name edges dashed as in UI-5.
+3. **Both, merged, when both exist:** overlay paths first, then index paths the overlay doesn't cover, marked "not in the overlay". This marks where the overlay may need a new flow (an OVL-2 proposal).
+
+**Agent explanation of the stages.** An optional, agent-written explanation for each story: one short paragraph for the flow, then one or two sentences per stage saying what it does in this flow and what the PR changes there. It is shown beside the tree and in the step view, marked as agent-written, with each claim linked to its node.
+- **When it runs:** on demand, through "Explain this flow" on a story, or for all stories at once. Never automatically, since it costs money.
+- **What it costs:** the user's model at medium effort, capped at $1 per story by default and set in settings. The cost is recorded like other jobs.
+- **What the agent receives:** the agent gets the tree (symbol ids, signatures, the changed hunks inside the story's symbols), the overlay entries for those symbols, and the review's findings and hints on the story. It gets the same read-only, finding-scoped navigation tools as THR-3 (callers, definition, read a symbol), and no shell, clone or writes.
+- **How it answers:** it submits structured output (`flow_summary`, then `stage_notes` keyed by symbol id) through one MCP tool. Notes for symbols outside the tree are dropped and counted.
+- **Where it's kept:** stored per story and head commit. A new head marks it out of date, and it isn't regenerated without a click.
+- **Untrusted input:** the explanation is untrusted text, rendered as text. It never changes findings, and the agent can't propose edits from here.
+
+**How it folds in:**
+- **ANA-2:** `Plan.stories` gains `source` (`overlay`, `index`, `both`) and the per-step tree with each edge's provenance.
+- **The overlay note:** flows need to be stored as symbol-id paths from an entry point, so the tree can be built without guessing.
+- **UI-5:** the Flow graph exposes selection by symbol id and a "reveal" call, so the tree and the diff can drive it.
+- **UI-9 (Explain):** the call tree, the three-way sync and the explanation panel.
+- **New AI-9 (explain job):** the job, the tool, storage, the cap and the API (`POST /api/prs/{n}/stories/{id}/explain`, `GET` its result). It needs THR-3's scoped tools. Size M.
