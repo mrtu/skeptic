@@ -1,0 +1,11 @@
+{
+  "exit_code": 0,
+  "mcp_calls": [
+    {
+      "tool": "thread_reply",
+      "arguments": {
+        "text": "Agreed: `OrgFilter#doFilter` rejects requests without an org (`OrgFilter.java:41`), and every caller of `save` goes through `/api/experiments`."
+      }
+    }
+  ]
+}

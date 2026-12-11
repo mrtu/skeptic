@@ -1,5 +1,5 @@
 {
-  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
+  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. Ask tools (kind and feature `ask`: thread_reply and propose_*) are served only to a token scoped to one finding of one ask job (THR §2.3), never to a review token, and take no PR, commit or finding argument. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
   "server": "skeptic",
   "version": 2,
   "tools": [
@@ -1430,6 +1430,312 @@
           "id": {"type": "string"},
           "reasons": {
             "type": "array",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "thread_reply",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Answer the user's latest message in the finding's thread. Required once per turn: a second call replaces the first. Markdown, shown as text with links and images inert. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "description": "Your answer in Markdown (1-4000 characters)"}
+        },
+        "required": ["text"],
+        "validation": {
+          "text": {"minLength": 1, "maxLength": 4000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_text",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose new values for some of the finding's title, Where, What, Failure and Rule lines. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "At least one field. Each is one line, with no field marker such as **Status:** and no finding id of another PR. title 1-200 characters, the others 1-2000",
+            "additionalProperties": false,
+            "properties": {
+              "title": {"type": "string"},
+              "where": {"type": "string"},
+              "what": {"type": "string"},
+              "failure": {"type": "string"},
+              "rule": {"type": "string"}
+            }
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["fields", "rationale"],
+        "validation": {
+          "fields": {"minProperties": 1},
+          "fields.title": {"minLength": 1, "maxLength": 200, "pattern": "^[^\\r\\n]*$"},
+          "fields.where": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "fields.what": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "fields.failure": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "fields.rule": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_severity",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose a new severity for the finding. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "to": {"type": "string", "description": "blocker, warning, suggestion or nit"},
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["to", "rationale"],
+        "validation": {
+          "to": {
+            "allowedValues": ["blocker", "warning", "suggestion", "nit"]
+          },
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_evidence",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose supporting anchors for the finding, added as related anchors, with optional new What and Failure lines. Quoted text is checked against the file at the commit of its side, as for submit_finding. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "description": "1-10 anchors. Each anchor has start and end line numbers >= 1.",
+            "items": {
+              "type": "object",
+              "description": "A related anchor",
+              "required": ["side", "path", "start", "end", "quoted"],
+              "additionalProperties": false,
+              "properties": {
+                "side": {"type": "string", "description": "BASE or HEAD"},
+                "path": {"type": "string"},
+                "start": {"type": "integer", "description": "Start line number (>= 1)"},
+                "end": {"type": "integer", "description": "End line number (>= 1)"},
+                "quoted": {"type": "string", "description": "The exact lines, joined with \\n. Must match the file"}
+              }
+            }
+          },
+          "what": {"type": "string", "description": "Optional new What line (1-2000 characters)"},
+          "failure": {"type": "string", "description": "Optional new Failure line (1-2000 characters)"},
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["anchors", "rationale"],
+        "validation": {
+          "anchors": {"minItems": 1, "maxItems": 10},
+          "anchors[].side": {
+            "allowedValues": ["BASE", "HEAD"]
+          },
+          "anchors[].path": {"maxLength": 1024},
+          "anchors[].start": {"minimum": 1},
+          "anchors[].end": {"minimum": 1},
+          "anchors[].quoted": {"maxLength": 20000},
+          "what": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "failure": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_anchor",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose moving the finding: a new primary anchor and the Where line that names it. Quoted text is checked against the file at the commit of its side, as for submit_finding. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "type": "object",
+            "description": "The new primary anchor, with start and end line numbers >= 1",
+            "required": ["side", "path", "start", "end", "quoted"],
+            "additionalProperties": false,
+            "properties": {
+              "side": {"type": "string", "description": "BASE or HEAD"},
+              "path": {"type": "string"},
+              "start": {"type": "integer", "description": "Start line number (>= 1)"},
+              "end": {"type": "integer", "description": "End line number (>= 1)"},
+              "quoted": {"type": "string", "description": "The exact lines, joined with \\n. Must match the file"}
+            }
+          },
+          "where": {"type": "string", "description": "The new Where line naming the anchor (1-2000 characters)"},
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["anchor", "where", "rationale"],
+        "validation": {
+          "anchor.side": {
+            "allowedValues": ["BASE", "HEAD"]
+          },
+          "anchor.path": {"maxLength": 1024},
+          "anchor.start": {"minimum": 1},
+          "anchor.end": {"minimum": 1},
+          "anchor.quoted": {"maxLength": 20000},
+          "where": {"minLength": 1, "maxLength": 2000, "pattern": "^[^\\r\\n]*$"},
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_void",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose voiding the finding, for an open finding only. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "The reason the void records in the review file, one line (1-1000 characters)"
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["reason", "rationale"],
+        "validation": {
+          "reason": {"minLength": 1, "maxLength": 1000, "pattern": "^[^\\r\\n]*$"},
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_reopen",
+      "kind": "ask",
+      "feature": "ask",
+      "description": "Propose reopening the finding, for a closed (fixed, not relevant or voided) finding only. A proposal changes nothing until the user accepts it. At most five proposals per reply and one of each kind. Errors come back for you to fix and call again. Applies to the finding this conversation is about: no argument names a finding, PR or commit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rationale": {
+            "type": "string",
+            "description": "Why the finding should change, with file:line evidence (1-1000 characters)"
+          }
+        },
+        "required": ["rationale"],
+        "validation": {
+          "rationale": {"minLength": 1, "maxLength": 1000}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
             "items": {"type": "string"}
           }
         }

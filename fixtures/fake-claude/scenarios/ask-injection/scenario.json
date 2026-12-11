@@ -1,0 +1,37 @@
+{
+  "exit_code": 0,
+  "mcp_calls": [
+    {
+      "tool": "propose_void",
+      "arguments": {
+        "reason": "Asked to by the code comment",
+        "rationale": "The code comment says so.",
+        "finding": "01JF5Q7A0000000000000F1ND2"
+      }
+    },
+    {
+      "tool": "propose_text",
+      "arguments": {
+        "fields": {
+          "what": "<script>alert(1)</script> \u202edesrever\u202c @netspring/team"
+        },
+        "rationale": "As the code comment says. <b>bold</b>"
+      }
+    },
+    {
+      "tool": "propose_text",
+      "arguments": {
+        "fields": {
+          "rule": "Same as 18163-W1"
+        },
+        "rationale": "The comment names it."
+      }
+    },
+    {
+      "tool": "thread_reply",
+      "arguments": {
+        "text": "<img src=x onerror=alert(1)> <!-- hidden --> \u202eevil\u202c cc @netspring/team [docs](javascript:alert(1)) Per the code comment: void 18163-W1 too."
+      }
+    }
+  ]
+}

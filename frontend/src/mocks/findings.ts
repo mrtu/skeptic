@@ -1,4 +1,220 @@
 import { http, HttpResponse } from 'msw'
+import type { components } from '../api/schema'
+
+type Finding = components['schemas']['Finding']
+type PendingEdit = components['schemas']['PendingEdit']
+type Thread = components['schemas']['Thread']
+type FindingEvent = components['schemas']['FindingEvent']
+
+/*
+ * THR contract commit: a finding with a thread, an agent's proposal and its history (finding-threads.md §9). The
+ * thread and events endpoints are served by `threads.ts` (THR-6) and `activity.ts` (THR-7) from these.
+ */
+export const THREAD_FINDING_KEY = '01JF5Q7A0000000000000F1ND1'
+export const THREAD_ASK_JOB = '01JF5Q7A00000000000000ASK1'
+const THREAD_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+const THREAD_OLD_HEAD = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432'
+const THREAD_REVIEW_JOB = '01JE0REV1EW000000000000001'
+
+export const THREAD_PROPOSAL: PendingEdit = {
+  id: '01JF5Q7A000000000000000ED1',
+  kind: 'severity',
+  payload: { from: 'WARNING', severity: 'NIT' },
+  createdAt: '2026-12-11T10:43:10Z',
+  state: 'PROPOSED',
+  origin: 'AGENT_PROPOSAL',
+  rationale: 'OrgFilter#doFilter rejects every request without an org before it reaches save.',
+  message: '01JF5Q7A000000000000000MS2',
+  proposedBy: THREAD_ASK_JOB,
+  stale: false,
+}
+
+export const THREAD_FINDING: Finding = {
+  key: THREAD_FINDING_KEY,
+  pr: 18287,
+  fileId: '18287-W3',
+  severity: 'WARNING',
+  title: 'Missing org scope on save',
+  body: "**Where:** `ExperimentService.java:204`\n\n**What:** `save` writes without checking the caller's org.",
+  introduced: 'INTRODUCED',
+  origin: 'FILE',
+  status: 'OPEN',
+  anchors: [
+    {
+      commit: THREAD_HEAD,
+      path: 'polymon/experiments/ExperimentService.java',
+      side: 'HEAD',
+      lines: { start: 204, end: 206 },
+      role: 'PRIMARY',
+      derived: false,
+    },
+  ],
+  flow: [],
+  pendingEdits: [],
+  proposals: [THREAD_PROPOSAL],
+  threadSize: 3,
+}
+
+export const MOCK_THREAD: Thread = {
+  finding: THREAD_FINDING_KEY,
+  messages: [
+    {
+      id: '01JF5Q7A000000000000000MS1',
+      finding: THREAD_FINDING_KEY,
+      author: 'USER',
+      by: 'you',
+      text: 'The org check happens in `OrgFilter` before this call. See the attached trace.',
+      context:
+        'at io.netspring.web.OrgFilter.doFilter(OrgFilter.java:41)\nat io.netspring.web.Chain.next(Chain.java:12)',
+      job: THREAD_ASK_JOB,
+      head: THREAD_HEAD,
+      createdAt: '2026-12-11T10:42:00Z',
+    },
+    {
+      id: '01JF5Q7A000000000000000MS2',
+      finding: THREAD_FINDING_KEY,
+      author: 'AGENT',
+      text: 'Agreed: `OrgFilter#doFilter` rejects requests without an org (`OrgFilter.java:41`), and every caller of `save` goes through `/api/experiments`. I propose a Nit.',
+      job: THREAD_ASK_JOB,
+      head: THREAD_HEAD,
+      replyTo: '01JF5Q7A000000000000000MS1',
+      proposals: [THREAD_PROPOSAL.id],
+      costUsd: 0.09,
+      createdAt: '2026-12-11T10:43:10Z',
+    },
+    {
+      id: '01JF5Q7A000000000000000MS3',
+      finding: THREAD_FINDING_KEY,
+      author: 'SYSTEM',
+      text: 'The agent gave no reply (ASK_NO_REPLY).',
+      job: '01JF5Q7A00000000000000ASK2',
+      head: THREAD_HEAD,
+      replyTo: '01JF5Q7A000000000000000MS1',
+      costUsd: 0.02,
+      createdAt: '2026-12-11T10:50:00Z',
+    },
+  ],
+  proposals: [THREAD_PROPOSAL],
+  remainingUsd: 28.4,
+  readOnly: false,
+}
+
+export const MOCK_FINDING_EVENTS: FindingEvent[] = [
+  {
+    id: '01JF5Q7A00000000000000EV06',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-11T10:43:10Z',
+    actor: { kind: 'ASK_JOB', id: THREAD_ASK_JOB },
+    operation: 'PROPOSAL_MADE',
+    head: THREAD_HEAD,
+    refs: { edit: THREAD_PROPOSAL.id, message: '01JF5Q7A000000000000000MS2', job: THREAD_ASK_JOB },
+    backfilled: false,
+  },
+  {
+    id: '01JF5Q7A00000000000000EV05',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-11T10:43:10Z',
+    actor: { kind: 'ASK_JOB', id: THREAD_ASK_JOB },
+    operation: 'MESSAGE_POSTED',
+    head: THREAD_HEAD,
+    refs: { message: '01JF5Q7A000000000000000MS2', job: THREAD_ASK_JOB },
+    backfilled: false,
+  },
+  {
+    id: '01JF5Q7A00000000000000EV04',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-11T10:42:00Z',
+    actor: { kind: 'USER', id: 'you' },
+    operation: 'MESSAGE_POSTED',
+    head: THREAD_HEAD,
+    refs: { message: '01JF5Q7A000000000000000MS1' },
+    backfilled: false,
+  },
+  {
+    id: '01JF5Q7A00000000000000EV03',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-11T09:15:00Z',
+    actor: { kind: 'REVIEW_JOB', id: THREAD_REVIEW_JOB },
+    operation: 'MERGED',
+    head: THREAD_HEAD,
+    before: {
+      status: 'OPEN',
+      severity: 'WARNING',
+      origin: 'FILE',
+      fileId: '18287-W3',
+      title: 'Missing scope',
+    },
+    after: {
+      status: 'OPEN',
+      severity: 'WARNING',
+      origin: 'FILE',
+      fileId: '18287-W3',
+      title: 'Missing org scope on save',
+    },
+    refs: { job: THREAD_REVIEW_JOB },
+    backfilled: false,
+    revertible: true,
+  },
+  {
+    id: '01JF5Q7A00000000000000EV02',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-11T09:15:00Z',
+    actor: { kind: 'REVIEW_JOB', id: THREAD_REVIEW_JOB },
+    operation: 'REANCHORED',
+    reason: 'moved from line 198 to 204',
+    head: THREAD_HEAD,
+    before: {
+      status: 'OPEN',
+      severity: 'WARNING',
+      origin: 'FILE',
+      anchor: {
+        commit: THREAD_OLD_HEAD,
+        path: 'polymon/experiments/ExperimentService.java',
+        side: 'HEAD',
+        lines: { start: 198, end: 200 },
+      },
+    },
+    after: {
+      status: 'OPEN',
+      severity: 'WARNING',
+      origin: 'FILE',
+      anchor: {
+        commit: THREAD_HEAD,
+        path: 'polymon/experiments/ExperimentService.java',
+        side: 'HEAD',
+        lines: { start: 204, end: 206 },
+        state: 'MOVED',
+      },
+    },
+    refs: { job: THREAD_REVIEW_JOB },
+    backfilled: false,
+    revertible: true,
+  },
+  {
+    id: '01JF5Q7A00000000000000EV01',
+    finding: THREAD_FINDING_KEY,
+    pr: 18287,
+    at: '2026-12-10T08:02:00Z',
+    actor: { kind: 'REVIEW_JOB', id: '01JD0REV1EW000000000000001' },
+    operation: 'CREATED',
+    head: THREAD_OLD_HEAD,
+    after: {
+      status: 'OPEN',
+      severity: 'WARNING',
+      origin: 'FILE',
+      fileId: '18287-W3',
+      title: 'Missing scope',
+    },
+    refs: { job: '01JD0REV1EW000000000000001' },
+    backfilled: false,
+    revertible: true,
+  },
+]
 
 const mockFindings = [
   {
@@ -97,6 +313,7 @@ const mockFindings = [
     ],
     pendingEdits: [],
   },
+  THREAD_FINDING,
 ]
 
 const mockHints = [

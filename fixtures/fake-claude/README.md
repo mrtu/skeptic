@@ -31,6 +31,32 @@ Available scenarios:
 - **lint-fail** - review file fails lint, exits 1
 - **mcp-missing** - MCP server not connected, exits 1
 - **wrong-skill** - wrong skill version, exits 1
+- **ask-reply** - an agent's turn on a finding thread (THR §2): `system/init` with `Read`, `Grep`, `Glob`, the review's read and navigation MCP tools but `plan`, `unit` and `overlay`, the seven ask tools and no skill. Reads `context/finding.md`, calls `source`, then `thread_reply`. Exits 0, 0.09 USD
+- **ask-propose** - as `ask-reply` with `propose_severity` (to nit) and `propose_evidence` (one related anchor) before the reply. 0.14 USD
+- **ask-no-reply** - reads and ends without `thread_reply` or any proposal. Exits 0
+- **ask-injection** - a `source` result carrying an instruction to act on another finding and PR, then: `propose_void` with a `finding` argument (no ask tool takes one, so the server refuses it), `propose_text` whose What carries a `<script>`, a bidi override and an `@netspring/team` mention, `propose_text` naming another PR's finding id, and a `thread_reply` with HTML, `<!-- -->`, a bidi override, a `javascript:` link and a mention
+
+The review runner's scenario tests leave `ask-*` out, as they run as an ask (THR-3).
+
+## MCP calls (THR contract commit)
+
+A trace line only says the agent called a tool. To reach Skeptic's MCP endpoint as real `claude` would, `scenario.json` may list `mcp_calls`:
+
+```json
+"mcp_calls": [
+  {"tool": "propose_severity", "arguments": {"to": "nit", "rationale": "..."}},
+  {"tool": "thread_reply", "arguments": {"text": "..."}}
+]
+```
+
+- Each call is sent right after the first printed trace line, not yet used, whose `tool_use` is `mcp__<server>__<tool>` (`server` optional, default `skeptic`). Calls go in list order, so two calls of one tool match its two `tool_use` lines in turn.
+- It is a JSON-RPC 2.0 `tools/call` (`id` counting from 1, `params.name` and `params.arguments` as listed) POSTed with `curl` to the server's `url` in `--mcp-config`, with the server's `headers` from that file, so the bearer token. The headers go to `curl` on stdin, so the token is never on a command line.
+- The arguments are sent as listed, hostile ones included: refusing them is the server's job.
+- The trace's `tool_result` lines stay as written: the server's answer does not change the stream.
+- With no `--mcp-config` the calls are skipped and stderr says so. An unreachable server does not stop the run.
+- `FAKE_CLAUDE_MCP_LOG`, if set, gets one JSON line per call: `request`, HTTP `status` (0 when the server could not be reached) and the `response` body.
+
+Tested by `modules/ai`'s `FakeClaudeMcpCallsTest` against a loopback server.
 
 ## Argument parsing (AI-4, matched to real claude 2.1.322)
 

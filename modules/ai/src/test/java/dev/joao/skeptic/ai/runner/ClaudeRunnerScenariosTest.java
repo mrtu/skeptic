@@ -108,8 +108,11 @@ class ClaudeRunnerScenariosTest {
     void everySharedScenarioHasAnExpectation() throws IOException {
         List<String> dirs;
         try (Stream<Path> list = Files.list(RunnerFixtures.repoRoot().resolve("fixtures/fake-claude/scenarios"))) {
+            // The ask-* scenarios run as an ask, not a review: THR-3 gives them expectations with Invocations.ask.
+            // Their mcp_calls are tested in FakeClaudeMcpCallsTest
             dirs = list.filter(Files::isDirectory)
                     .map(p -> p.getFileName().toString())
+                    .filter(name -> !name.startsWith("ask-"))
                     .sorted()
                     .toList();
         }

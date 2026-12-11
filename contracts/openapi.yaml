@@ -617,6 +617,220 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  # ---------------------------------------------------------------- threads, proposals and history (THR)
+  /api/edits/{id}/accept:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Ulid' }
+    post:
+      tags: [findings]
+      operationId: acceptFindingProposal
+      summary: Accept an agent's proposal. It becomes an ordinary pending edit by the user
+      description: >
+        Every rule of a user's edit applies: one pending edit per kind, so accepting replaces the user's own pending
+        edit of that kind (REPLACED), and a text proposal is applied over a pending text edit. A proposal whose
+        finding changed since it was made (`stale`) needs `confirmStale: true`, else 409 PROPOSAL_STALE with the
+        differences in `errors`. 409 PROPOSAL_DECIDED for an edit that is not PROPOSED, HUMAN_PASS_UNSUPPORTED as for
+        any edit. 404 for an unknown id
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcceptFindingProposal' }
+      responses:
+        '200':
+          description: The pending edit the proposal became
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingEdit' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/edits/{id}/reject:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Ulid' }
+    post:
+      tags: [findings]
+      operationId: rejectFindingProposal
+      summary: Reject an agent's proposal, with an optional reason
+      description: 409 PROPOSAL_DECIDED for an edit that is not PROPOSED. 404 for an unknown id
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectFindingProposal' }
+      responses:
+        '200':
+          description: The rejected proposal, state REJECTED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosedEdit' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/findings/{key}/thread:
+    parameters:
+      - $ref: '#/components/parameters/FindingKeyPath'
+    get:
+      tags: [findings]
+      operationId: getThread
+      summary: The finding's conversation with the agent, its proposals and the reply running
+      description: >
+        Stored by Skeptic only: never posted and never written into the review file. Every message and proposal is
+        untrusted text, rendered as sanitised Markdown or text (DESIGN §11.4)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Thread' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/findings/{key}/thread/messages:
+    parameters:
+      - $ref: '#/components/parameters/FindingKeyPath'
+    post:
+      tags: [findings]
+      operationId: postThreadMessage
+      summary: Post the user's message, and with `ask` enqueue the agent's reply (an ASK job)
+      description: >
+        With `ask: true` (Send) the message is posted and an ASK job `{target: FINDING, finding, message}` enqueued at
+        once. With `ask: false` (Note) it is posted only. 400 over the limits. 409 THREAD_FULL at 200 messages, and
+        with `ask: true`, before anything is posted: ASK_RUNNING (an ask of this finding is queued or running),
+        ASK_QUEUE_FULL (three asks of this PR are), BUDGET_EXHAUSTED (nothing remains under the PR head's cap),
+        PREFLIGHT_NOT_PASSED (the pre-flight gate is closed)
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewThreadMessage' }
+      responses:
+        '202':
+          description: Posted, with the ASK job when one was enqueued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { $ref: '#/components/schemas/ThreadMessage' }
+                  job: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/findings/{key}/events:
+    parameters:
+      - $ref: '#/components/parameters/FindingKeyPath'
+    get:
+      tags: [findings]
+      operationId: listFindingEvents
+      summary: The finding's history, newest first, paged by event id
+      parameters:
+        - name: before
+          in: query
+          description: Only events older than this event id, for the next page
+          schema: { $ref: '#/components/schemas/Ulid' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FindingEvent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/findings/{key}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/FindingKeyPath'
+    post:
+      tags: [findings]
+      operationId: rollbackFinding
+      summary: Plan, then request, the edits that revert a finding to its state after an event
+      description: >
+        `{to, preview: true}` answers the plan (200) and changes nothing. `{to, planSha256}` creates the plan's edits,
+        origin ROLLBACK and PENDING, with one ROLLBACK_REQUESTED event (201), or answers 409 ROLLBACK_PLAN_CHANGED
+        with the new plan when the plan moved since the preview. The edits are exported like any edit. 400 when `to`
+        is not an event of this finding that changed state
+      security: [{ skepticSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RollbackRequest' }
+      responses:
+        '200':
+          description: The plan (preview)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackPlan' }
+        '201':
+          description: The edits created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackApplied' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/RollbackConflict' }
+
+  /api/prs/{n}/activity:
+    parameters: [{ $ref: '#/components/parameters/PrNumber' }]
+    get:
+      tags: [findings]
+      operationId: listPrActivity
+      summary: Every finding's events and the PR's review runs on one time line, newest first
+      parameters:
+        - name: before
+          in: query
+          description: The `next` of the previous page
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: actor
+          in: query
+          description: Only events by these actor kinds. Review runs are left out when given
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/ActorKind' }
+        - name: operation
+          in: query
+          description: Only events of these operations. Review runs are left out when given
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/EventOperation' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Activity' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   # ---------------------------------------------------------------- jobs
   /api/jobs:
     get:
@@ -1279,6 +1493,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    FindingKeyPath:
+      name: key
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Ulid' }
     Sha:
       name: sha
       in: path
@@ -1327,6 +1546,18 @@ components:
               - type: object
                 properties:
                   draft: { $ref: '#/components/schemas/ReviewDraft' }
+    RollbackConflict:
+      description: >
+        Not allowed in the current state. With code ROLLBACK_PLAN_CHANGED, the finding changed since the preview and
+        `plan` holds the new plan, so the client can show it and ask again
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  plan: { $ref: '#/components/schemas/RollbackPlan' }
     Unavailable:
       description: A dependency is missing, for example no claude executable, or the code index is busy
       headers:
@@ -1409,7 +1640,19 @@ components:
             INDEX_QUEUE_FULL (409 from POST /api/jobs) - the most INDEX jobs are queued already: try again once some
             ran.
             DRAFT_CONFLICT (409 from PUT /api/prs/{n}/draft and its regenerate) - the draft was saved since it was
-            read, the problem's `draft` holds the current one
+            read, the problem's `draft` holds the current one.
+            Threads, proposals and rollback (THR, 409): THREAD_FULL (from POST /api/findings/{key}/thread/messages) -
+            the thread has 200 messages and is read-only. ASK_RUNNING - an ask of this finding is queued or running.
+            ASK_QUEUE_FULL - three asks of this PR are queued or running. BUDGET_EXHAUSTED - nothing remains under the
+            PR head's cost cap for a reply. PREFLIGHT_NOT_PASSED - the pre-flight gate is closed, run it first. These
+            four only with `ask: true`, and then nothing is posted. PROPOSAL_STALE (from POST /api/edits/{id}/accept) -
+            the finding changed since the proposal was made, `errors` says how, accept again with `confirmStale`.
+            PROPOSAL_DECIDED (from accept and reject) - the edit is not a PROPOSED proposal (already accepted,
+            rejected or lapsed, or the user's own edit). ROLLBACK_PLAN_CHANGED (from POST
+            /api/findings/{key}/rollback) - the plan moved since the preview, the problem's `plan` holds the new one.
+            REOPEN_NEEDS_NEW_ID (from POST /api/prs/{n}/export) - the skill's linter does not accept a closed finding
+            id coming back, so a REOPEN edit cannot be exported with its id: undo it and add the finding again, with
+            "Reopens <id>" in What. `errors` names the findings
         errors:
           type: array
           items: { type: string }
@@ -1472,6 +1715,21 @@ components:
           description: >
             The most one `claude` call of a review may spend (`skeptic.review.type-budget-usd`, DESIGN §5.6). A call
             gets the lesser of this and what remains under the PR head's cap
+        askModel:
+          type: string
+          description: >
+            The model an agent's reply on a finding thread (an ASK job) runs, `skeptic.ask.model`, one of the allowed
+            models. Default the review's model, `claude-opus-5-5`
+        askEffort:
+          type: string
+          enum: [low, medium, high, xhigh, max]
+          description: The effort an ASK job runs at, `skeptic.ask.effort`. Default `medium`
+        askBudgetUsd:
+          type: number
+          exclusiveMinimum: 0
+          description: >
+            The most one reply may spend, `skeptic.ask.budget-usd`. Default 2. A reply gets the lesser of this and
+            what remains under the PR head's cap, charged to the PR's latest synced head however it ends
 
     # -------------------------------------------------- PRs
     PrSummary:
@@ -1915,46 +2173,99 @@ components:
             The finding's edits that are no longer pending, the most recently closed first, at most 10.
             `/api/prs/{n}/closed-edits` has the rest
           items: { $ref: '#/components/schemas/ClosedEdit' }
+        proposals:
+          type: array
+          description: >
+            The agent's proposals on this finding still waiting for the user (state PROPOSED), oldest first (THR §3).
+            Never in `pendingEdits`, never exported, never in the GitHub draft, until accepted
+          items: { $ref: '#/components/schemas/PendingEdit' }
+        threadSize:
+          type: integer
+          minimum: 0
+          description: Messages in the finding's thread (THR §1)
     ClosedEdit:
       type: object
       description: >
         An edit that is no longer pending. EXPORTED - written into the review file by `exportedBy`. UNDONE - undone
         by the user. REPLACED - replaced by a later edit of the same kind, or lapsed: an export closed it because
-        the review file had closed its finding, `lapsed` true with the `reason`. Payload and reason are untrusted
+        the review file had closed its finding, `lapsed` true with the `reason`. REJECTED - an agent's proposal the
+        user rejected, with `rejectReason` (THR §3.1). A proposal that lapsed (its finding closed, or the review file
+        was replaced) is REPLACED with `lapsed` true. Payload, reason and rationale are untrusted
       required: [id, finding, kind, payload, createdAt, state, lapsed, closedBy, closedAt]
       properties:
         id: { $ref: '#/components/schemas/Ulid' }
         finding: { $ref: '#/components/schemas/Ulid' }
-        kind: { type: string, enum: [add, severity, text, accept, void] }
+        kind: { type: string, enum: [add, severity, text, accept, void, anchor, reopen] }
         payload:
           type: object
           description: As in PendingEdit
           additionalProperties: true
         by: { type: string }
         createdAt: { type: string, format: date-time }
-        state: { type: string, enum: [EXPORTED, UNDONE, REPLACED] }
+        state: { type: string, enum: [EXPORTED, UNDONE, REPLACED, REJECTED] }
         lapsed: { type: boolean }
         reason:
           type: string
           description: Why an export closed it, for a lapsed edit only. Quotes the review file, so untrusted
         closedBy:
           type: string
-          description: The user who undid it, or the job (an export or a review) that exported it or let it lapse
+          description: >
+            The user who undid or rejected it, or the job (an export or a review) that exported it or let it lapse
         closedAt: { type: string, format: date-time }
         exportedBy: { $ref: '#/components/schemas/Ulid' }
+        origin: { $ref: '#/components/schemas/EditOrigin' }
+        rationale:
+          type: string
+          maxLength: 1000
+          description: The agent's rationale, for a proposal. Untrusted
+        message:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The agent's thread message that made the proposal
+        proposedBy:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The ASK job that made the proposal
+        rejectReason:
+          type: string
+          maxLength: 1000
+          description: The user's reason, for a REJECTED proposal, when they gave one
+    EditOrigin:
+      type: string
+      enum: [USER, AGENT_PROPOSAL, ROLLBACK]
+      description: >
+        Who started an edit: the user, the agent's proposal the user accepted (or still has to decide), or a rollback
+        the user asked for (THR §3.1, §5). Absent means USER
     PendingEdit:
       type: object
       required: [id, kind, payload, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Ulid' }
-        kind: { type: string, enum: [add, severity, text, accept, void] }
+        kind: { type: string, enum: [add, severity, text, accept, void, anchor, reopen] }
         payload:
           type: object
           description: >
             What the edit does, by kind. add - severity, introduced, title, where, what, failure (absent for a NIT),
             rule and anchor. accept - title, where, what, failure, rule. void - reason. severity - from and severity
-            (the new one). text - the fields it changes. Text is untrusted
+            (the new one). text - the fields it changes, and for an agent's evidence `anchors`, the RELATED anchors it
+            adds. anchor - where and anchor (the new primary anchor). reopen - reason, and `reopenAs`. Text is
+            untrusted
           properties:
+            anchors:
+              type: array
+              description: RELATED anchors a text edit adds (an agent's evidence)
+              items:
+                type: object
+                required: [commit, path, side, lines]
+                properties:
+                  commit: { $ref: '#/components/schemas/CommitSha' }
+                  path: { $ref: '#/components/schemas/RepoPath' }
+                  side: { $ref: '#/components/schemas/Side' }
+                  lines: { $ref: '#/components/schemas/LineRange' }
+            reopenAs:
+              type: string
+              enum: [SAME_ID, NEW_ID]
+              description: >
+                How a reopen is exported: the same id with an Open row when the linter accepts it, else added again
+                with a new id (THR §3.3)
             severity: { $ref: '#/components/schemas/Severity' }
             from: { $ref: '#/components/schemas/Severity' }
             introduced: { type: string, enum: [INTRODUCED, PRE_EXISTING] }
@@ -1974,6 +2285,32 @@ components:
                 lines: { $ref: '#/components/schemas/LineRange' }
         by: { type: string, description: Who made the edit. Always sent by the app }
         createdAt: { type: string, format: date-time }
+        state:
+          type: string
+          enum: [PENDING, PROPOSED]
+          description: >
+            PENDING - the user's edit, exported by the next export. PROPOSED - an agent's proposal waiting for the
+            user's accept or reject, in `Finding.proposals` only, never exported. Absent means PENDING
+        origin: { $ref: '#/components/schemas/EditOrigin' }
+        rationale:
+          type: string
+          maxLength: 1000
+          description: The agent's rationale, for a proposal or an edit accepted from one. Untrusted
+        message:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The agent's thread message that made the proposal
+        proposedBy:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The ASK job that made the proposal
+        stale:
+          type: boolean
+          description: >
+            For a PROPOSED edit: the finding changed since the proposal was made (a merge, or a pending edit of the
+            same kind came or went). Accepting then needs `confirmStale`
+        staleChanges:
+          type: array
+          description: What changed since the proposal was made, in Skeptic's words, when `stale`
+          items: { type: string }
     NewFinding:
       type: object
       description: >
@@ -2056,6 +2393,293 @@ components:
       minLength: 1
       maxLength: 2000
       pattern: '^[^\r\n]*$'
+
+    # -------------------------------------------------- threads, proposals and history (THR)
+    Thread:
+      type: object
+      description: >
+        A finding's conversation with the agent (THR §1). Stored by Skeptic only, never posted, never in the review
+        file. Append-only: no message is edited or deleted
+      required: [finding, messages, proposals, remainingUsd, readOnly]
+      properties:
+        finding: { $ref: '#/components/schemas/Ulid' }
+        messages:
+          type: array
+          description: Oldest first
+          items: { $ref: '#/components/schemas/ThreadMessage' }
+        proposals:
+          type: array
+          description: >
+            The finding's proposals still waiting for the user (PROPOSED), oldest first, as in `Finding.proposals`. An
+            accepted proposal is a pending or closed edit with origin AGENT_PROPOSAL, a rejected or lapsed one a closed
+            edit, each with its `message`
+          items: { $ref: '#/components/schemas/PendingEdit' }
+        running:
+          allOf: [{ $ref: '#/components/schemas/Job' }]
+          description: The ASK job queued or running for this finding, if any. Its progress streams on the job's SSE
+        remainingUsd:
+          type: number
+          minimum: 0
+          description: What remains under the cost cap of the PR's latest synced head
+        readOnly:
+          type: boolean
+          description: True at 200 messages, or for a discarded draft's thread, which is read from the activity view
+    ThreadMessage:
+      type: object
+      description: >
+        One message of a finding's thread. Text is Markdown and untrusted for every author: render it through the safe
+        Markdown renderer, raw HTML off, links showing their target, images not loaded, mentions inert
+      required: [id, finding, author, text, head, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Ulid' }
+        finding: { $ref: '#/components/schemas/Ulid' }
+        author:
+          type: string
+          enum: [USER, AGENT, SYSTEM]
+          description: >
+            SYSTEM - a reply that failed, was cancelled or was refused, said in Skeptic's own words with the reason
+            code, never model text
+        by:
+          type: string
+          description: The user's name as the app names it, for a USER message
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Markdown. At most 4,000 code points for the user and the agent, 500 for SYSTEM
+        context:
+          type: string
+          maxLength: 16000
+          description: >
+            Material the user pasted beside a message (a log, a trace, a teammate's comment). Data, not instructions,
+            for the agent. Render it as a code block
+        job:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The ASK job that wrote an agent or system message, or that a user message started
+        head:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: >
+            The PR head the message was about: the latest synced head when the user posted, the job's pinned head for
+            the agent
+        replyTo:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The user message an agent or system message answers
+        proposals:
+          type: array
+          description: The ids of the edits the agent proposed with this reply
+          items: { $ref: '#/components/schemas/Ulid' }
+        costUsd:
+          type: number
+          minimum: 0
+          description: What the reply cost, for an agent or system message
+        createdAt: { type: string, format: date-time }
+    NewThreadMessage:
+      type: object
+      required: [text, ask]
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Markdown, at most 4,000 code points. Control characters other than line breaks are removed
+        context:
+          type: string
+          minLength: 1
+          maxLength: 16000
+          description: Pasted material, at most 16,000 code points, kept apart from the text
+        ask:
+          type: boolean
+          description: True (Send) to enqueue the agent's reply, false (Note) to post only
+    AcceptFindingProposal:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmStale:
+          type: boolean
+          default: false
+          description: Accept although the finding changed since the proposal was made
+    RejectFindingProposal:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    ActorKind:
+      type: string
+      enum: [USER, ASK_JOB, REVIEW_JOB, EXPORT_JOB, CARRY_JOB, SYSTEM, UNATTRIBUTED]
+      description: >
+        UNATTRIBUTED - a change made outside any recorded operation: kept and shown with a warning, never expected
+    Actor:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/ActorKind' }
+        id:
+          type: string
+          description: The user's name for USER, the job id for a job, absent otherwise
+    EventOperation:
+      type: string
+      enum:
+        - CREATED
+        - MERGED
+        - REANCHORED
+        - CARRIED_FORWARD
+        - EDIT_MADE
+        - EDIT_UNDONE
+        - EDIT_REPLACED
+        - EXPORTED
+        - LAPSED
+        - ID_ASSIGNED
+        - DRAFT_DISCARDED
+        - MESSAGE_POSTED
+        - PROPOSAL_MADE
+        - PROPOSAL_ACCEPTED
+        - PROPOSAL_REJECTED
+        - PROPOSAL_LAPSED
+        - ROLLBACK_REQUESTED
+        - FILE_RESTORED
+        - CHANGED
+      description: >
+        What happened to a finding (THR §4.2). CHANGED - an UNATTRIBUTED change outside any recorded operation.
+        FILE_RESTORED is reserved for a whole-file restore (THR-8, deferred)
+    FindingSnapshot:
+      type: object
+      description: >
+        A finding's state before or after an event, at most 16 KiB. Text quotes the review file and the agent, so
+        untrusted
+      required: [status, severity, origin]
+      properties:
+        status: { type: string, enum: [DRAFT, OPEN, FIXED, NOT_RELEVANT, VOIDED, REGRESSED] }
+        severity: { $ref: '#/components/schemas/Severity' }
+        fileId: { $ref: '#/components/schemas/FindingFileId' }
+        origin: { type: string, enum: [FILE, SUBMISSION, HUMAN] }
+        title: { type: string }
+        where: { type: string }
+        what: { type: string }
+        failure: { type: string }
+        rule: { type: string }
+        anchor:
+          type: object
+          description: The primary anchor
+          required: [commit, path, side, lines]
+          properties:
+            commit: { $ref: '#/components/schemas/CommitSha' }
+            path: { $ref: '#/components/schemas/RepoPath' }
+            side: { $ref: '#/components/schemas/Side' }
+            lines: { $ref: '#/components/schemas/LineRange' }
+            state: { $ref: '#/components/schemas/AnchorState' }
+        truncated:
+          type: boolean
+          description: Some text was cut to keep the snapshot within 16 KiB
+    FindingEvent:
+      type: object
+      description: >
+        One change to a finding, append-only, never updated or pruned (THR §4). `before` is absent for a creation and
+        for a backfilled event, `after` for a draft discarded
+      required: [id, finding, pr, at, actor, operation, refs, backfilled]
+      properties:
+        id: { $ref: '#/components/schemas/Ulid' }
+        finding: { $ref: '#/components/schemas/Ulid' }
+        pr: { type: integer, minimum: 1 }
+        at: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/Actor' }
+        operation: { $ref: '#/components/schemas/EventOperation' }
+        reason:
+          type: string
+          description: Why, in the operation's words or the user's (a void or reject reason). Untrusted
+        head:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: The PR head the change was made at
+        before: { $ref: '#/components/schemas/FindingSnapshot' }
+        after: { $ref: '#/components/schemas/FindingSnapshot' }
+        refs:
+          type: object
+          properties:
+            edit: { $ref: '#/components/schemas/Ulid' }
+            message: { $ref: '#/components/schemas/Ulid' }
+            job: { $ref: '#/components/schemas/Ulid' }
+            logEntry:
+              type: string
+              description: The review log entry the change came with, as the file names it. Untrusted
+            rollbackOf:
+              allOf: [{ $ref: '#/components/schemas/Ulid' }]
+              description: For ROLLBACK_REQUESTED, the event the finding was reverted to
+        backfilled:
+          type: boolean
+          description: Folded from records kept before history was, so `before` is unknown
+        revertible:
+          type: boolean
+          description: The event changed the finding's state, so "Revert to here" is offered
+    Activity:
+      type: object
+      description: A page of the PR's time line, newest first
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ActivityItem' }
+        next:
+          type: string
+          description: Pass as `before` for the next page. Absent on the last page
+    ActivityItem:
+      type: object
+      description: A finding's event or one of the PR's review runs, by `type`
+      required: [type, at]
+      properties:
+        type: { type: string, enum: [EVENT, REVIEW_RUN] }
+        at: { type: string, format: date-time }
+        event: { $ref: '#/components/schemas/FindingEvent' }
+        run: { $ref: '#/components/schemas/ReviewRun' }
+    RollbackRequest:
+      type: object
+      description: '`{to, preview: true}` to plan, `{to, planSha256}` to apply'
+      required: [to]
+      additionalProperties: false
+      properties:
+        to:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The event to revert the finding to
+        preview: { type: boolean }
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    RollbackStep:
+      type: object
+      description: >
+        One step of a rollback: CREATE a new edit of `kind` with `payload` (as in PendingEdit), or UNDO the pending edit
+        `edit` made since the event
+      required: [action, kind]
+      properties:
+        action: { type: string, enum: [CREATE, UNDO] }
+        kind: { type: string, enum: [add, severity, text, accept, void, anchor, reopen] }
+        payload:
+          type: object
+          additionalProperties: true
+        edit: { $ref: '#/components/schemas/Ulid' }
+    RollbackPlan:
+      type: object
+      required: [to, edits, approximations, planSha256]
+      properties:
+        to: { $ref: '#/components/schemas/Ulid' }
+        edits:
+          type: array
+          items: { $ref: '#/components/schemas/RollbackStep' }
+        approximations:
+          type: array
+          description: >
+            Where the rollback cannot restore the state exactly, in Skeptic's words, such as a Fixed finding that can
+            only be voided by a human pass
+          items: { type: string }
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    RollbackApplied:
+      type: object
+      required: [event, edits]
+      properties:
+        event:
+          allOf: [{ $ref: '#/components/schemas/Ulid' }]
+          description: The ROLLBACK_REQUESTED event
+        edits:
+          type: array
+          description: The edits created, origin ROLLBACK, PENDING
+          items: { $ref: '#/components/schemas/PendingEdit' }
     ReplayCall:
       type: object
       required: [cli, argv]
@@ -2208,7 +2832,7 @@ components:
         params:
           type: object
           description: >
-            Per type, e.g. REVIEW: {effort, model}, INDEX: {reindex}, ASK: {question, anchor}. SYNC: {baseRef,
+            Per type, e.g. REVIEW: {effort, model}, INDEX: {reindex}, ASK: {target, finding, message}. SYNC: {baseRef,
             stackParents, oldBase, oldHead}, all optional. oldBase and oldHead come together, as full commit SHAs: the
             previous review's Base SHA and Reviewed at head, when its review file is not in the reviews directory.
             Unknown SYNC params are refused with 400. An INDEX job indexes its `head`, which must be a commit a synced
@@ -2221,6 +2845,12 @@ components:
             never the prompt, and is part of the params hash, so reviews with different context are not deduplicated.
             CARRY_FORWARD needs `pr` and takes no params (400 on any): its from and to heads come from the stored
             rebase verdict.
+            ASK is the agent's reply on a finding thread (THR §2.1): `target` FINDING (any other 400
+            `INVALID_PARAMS`), `finding` the finding's key and `message` the id of its thread's latest user message,
+            all required. The message id is in the params hash, so two messages are two jobs. It runs on its own AI
+            lane beside a review, pinned to the PR's latest synced head, at `Meta.askModel` and `Meta.askEffort`. It
+            is enqueued by POST /api/findings/{key}/thread/messages with `ask: true`, which applies the limits (409
+            ASK_RUNNING, ASK_QUEUE_FULL, BUDGET_EXHAUSTED, PREFLIGHT_NOT_PASSED). Here the same limits apply.
           additionalProperties: true
     Job:
       type: object

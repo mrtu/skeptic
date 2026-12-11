@@ -16,7 +16,7 @@ Domain types, ports, ULIDs and errors. Test fixtures hold the fakes and contract
 | `core.git` | `GitObjects`, `DiffSource`, `LineMapper`, `PrDiff`, `FileDiff`, `Hunk`, `DiffLine`, `GrepMatch`, `LogEntry`, `BlameLine` |
 | `core.code` | `CodeFacts` (provisional until S1), `CodeIntel`, facts and call graph types, `NamePosition` |
 | `core.overlay` | `OverlayQuery`, `ProposalSink`, `OverlayNote`, `OverlayProposal` |
-| `core.finding` | `SubmissionSink`, `FindingQuery`, `ReviewScope`, submissions, `FindingView` |
+| `core.finding` | `SubmissionSink`, `FindingQuery`, `ReviewScope`, submissions, `FindingView`. For an agent's turn on a finding (THR §2.3): `AskSink` (`reply`, `propose`, `seal`), `AskScope` (one PR, the pinned commits, one finding, the user message answered), `ProposalSubmission` (one record per `propose_*` tool), `ProposalKind`, `AskResult`, `SealedAsk` |
 | `core.plan` | `PlanSource`, `Plan`, `ReviewUnit`, `Signal` |
 | `core.pr` | `PrSnapshots`, `PrSnapshot`, `PrContext`, `CiCheck`, `ReviewThread`, `ThreadComment` |
 | `core.facts` | `Fact`, `FactKind`, `FactSource`, `FactsPack`, `FactProvider`, `FactContext`, `FactsStore` |
@@ -37,6 +37,7 @@ Package `dev.joao.skeptic.core.testing`. Each fake passes the same contract suit
 | `PrSnapshots` | `InMemoryPrSnapshots` | `PrSnapshotsContract` | workflows |
 | `FactsStore` | `InMemoryFactsStore` | `FactsStoreContract` | analyse |
 | `RebaseVerdicts` | `InMemoryRebaseVerdicts` | `RebaseVerdictsContract` | workflows (UX-1) |
+| `AskSink` | `InMemoryAskSink` (every finding open unless marked `closed`) | `AskSinkContract` (the implementation supplies a scope on an open `WARNING` finding and one on a closed finding) | findings (THR-2) |
 | `OverlayQuery`, `ProposalSink` | `InMemoryOverlay`, `InMemoryProposals` | written by OVL-1 against `fixtures/overlay` | overlay |
 | `PlanSource` | `StubPlanSource` | none | analyse |
 | `JobEvents` | `RecordingJobEvents` | none | jobs |
@@ -67,3 +68,4 @@ Also `MutableClock`.
 - Unresolved call targets use `?#methodName(argCount)` as the symbol id, with `Confidence.NAME`.
 - Deleted files have no hunks in their `FileDiff` (empty list), as there is nothing to show in the diff view.
 - `ProcessSpec.inheritEnvironment` false means the process sees only the explicitly provided environment variables, not the parent process's environment.
+- THR contract (2026-12-11): `core.finding.ProposalKind` (an agent's proposal on a finding) is a different type from `core.overlay.ProposalKind` (overlay write-backs). Anchors in a `ProposalSubmission` are checked against git by the MCP tool, as for `submit_finding`, so `AskSink` checks only their role and count. `seal` is idempotent, so a handler that stops after sealing can seal again.

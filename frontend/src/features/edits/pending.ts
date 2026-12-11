@@ -40,6 +40,11 @@ export function describePendingEdit(edit: Pick<PendingEdit, 'kind' | 'payload'>)
     }
     case 'text':
       return 'Title or text edited'
+    // THR contract: kinds an agent's proposal or a rollback makes. THR-6 words them with the edit's origin
+    case 'anchor':
+      return 'Moved'
+    case 'reopen':
+      return 'Reopened'
   }
 }
 

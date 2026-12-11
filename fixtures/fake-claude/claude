@@ -3,7 +3,11 @@
 # fake-claude - emulates `claude -p ... --output-format stream-json --verbose` for tests (no model calls).
 #
 # FAKE_CLAUDE_SCENARIO names a directory with:
-#   scenario.json  exit_code, review_file, canary ("bash" or "preamble"), expansion, expansion_base
+#   scenario.json  exit_code, review_file, canary ("bash" or "preamble"), expansion, expansion_base, and
+#                  mcp_calls: [{tool, arguments, server?}], each sent as a JSON-RPC tools/call over HTTP to the
+#                  server's url in --mcp-config with its headers (the bearer token), right after the first trace line
+#                  with a matching mcp__<server>__<tool> tool_use. FAKE_CLAUDE_MCP_LOG, if set, gets one JSON line
+#                  per call: request, HTTP status and response body
 #   trace.jsonl    stream-json lines. An optional "delay" field (seconds) is stripped and slept after the line.
 #                  "{{FIRST_BACKTICK}}" in any string becomes the first `backticked` text of the prompt
 #   review.md      optional review file, copied to $REVIEWS_DIR/<review_file>
@@ -130,6 +134,59 @@ CANARY=$(jq -r '.canary // "none" | tostring' "$SCENARIO/scenario.json")
 EXPANSION=$(jq -r 'if has("expansion") then (.expansion // "") else "**Skill version: 2026-09-09.**\n\n## Input\n\n```\n# PR #101 Review - fixture\n\n| Reviewed at head | (fixture) |\n```" end' "$SCENARIO/scenario.json")
 EXPANSION_BASE=$(jq -r '.expansion_base // ""' "$SCENARIO/scenario.json")
 
+# mcp_calls: tool calls really sent to the MCP server of --mcp-config, each after the first trace line not yet used
+# that has a tool_use of mcp__<server>__<tool>, in the order listed
+MCP_CALLS=$(jq -c '.mcp_calls // []' "$SCENARIO/scenario.json")
+MCP_CALL_ID=0
+
+send_mcp_call() {
+  # $1: {"tool", "arguments", optional "server" (default skeptic)}. JSON-RPC tools/call over HTTP with the server's
+  # headers, which carry the bearer token. The token goes through curl's stdin config, never its argv
+  local call="$1" server url headers body status response
+  if [ -z "$MCP_CONFIG" ] || [ ! -f "$MCP_CONFIG" ]; then
+    echo "fake-claude: mcp_calls need --mcp-config" >&2
+    return 0
+  fi
+  server=$(printf '%s' "$call" | jq -r '.server // "skeptic"')
+  url=$(jq -r --arg s "$server" '.mcpServers[$s].url // empty' "$MCP_CONFIG")
+  if [ -z "$url" ]; then
+    echo "fake-claude: no MCP server '$server' in --mcp-config" >&2
+    return 0
+  fi
+  headers=$(jq -r --arg s "$server" '.mcpServers[$s].headers // {} | to_entries[]
+    | "header = \"" + (.key + ": " + .value | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"")) + "\""' "$MCP_CONFIG")
+  MCP_CALL_ID=$((MCP_CALL_ID + 1))
+  body=$(printf '%s' "$call" | jq -c --argjson id "$MCP_CALL_ID" \
+    '{jsonrpc: "2.0", id: $id, method: "tools/call", params: {name: .tool, arguments: (.arguments // {})}}')
+  response=$(printf '%s\n' "$headers" 'header = "Content-Type: application/json"' \
+      'header = "Accept: application/json, text/event-stream"' |
+    curl --silent --show-error --max-time 10 --config - --request POST --data-binary "$body" \
+      --write-out '\n%{http_code}' "$url" 2>/dev/null) || response=$'\n000'
+  status=${response##*$'\n'}
+  response=${response%$'\n'*}
+  if [ -n "${FAKE_CLAUDE_MCP_LOG:-}" ]; then
+    jq -cn --argjson request "$body" --arg status "$status" --arg response "$response" \
+      '{request: $request, status: ($status | tonumber), response: $response}' >> "$FAKE_CLAUDE_MCP_LOG"
+  fi
+}
+
+send_mcp_calls_for() {
+  # $1: a printed trace line. Sends the pending mcp_calls its tool_use blocks match
+  local name tool server idx
+  [ "$MCP_CALLS" = "[]" ] && return 0
+  while IFS= read -r name; do
+    tool=${name#mcp__*__}
+    server=${name#mcp__}; server=${server%%__*}
+    idx=$(printf '%s' "$MCP_CALLS" | jq -r --arg t "$tool" --arg s "$server" \
+      'map(.tool == $t and (.server // "skeptic") == $s) | index(true) // empty')
+    if [ -n "$idx" ]; then
+      send_mcp_call "$(printf '%s' "$MCP_CALLS" | jq -c ".[$idx]")"
+      MCP_CALLS=$(printf '%s' "$MCP_CALLS" | jq -c "del(.[$idx])")
+    fi
+  done < <(printf '%s' "$1" | jq -r 'select(.type == "assistant") | .message.content[]?
+    | select(.type == "tool_use") | .name | select(startswith("mcp__"))')
+}
+
 run_sandboxless() {
   # The sandbox is off in this scenario: the command really runs, so shims reach the canary port.
   bash -c "$1" < /dev/null > /dev/null 2>&1 || true
@@ -173,6 +230,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     out=$(printf '%s' "$out" | jq -c --arg s "$SESSION_ID" 'if has("session_id") then .session_id = $s else . end')
   fi
   printf '%s\n' "$out"
+  send_mcp_calls_for "$out"
 
   if [ "$CANARY" = "bash" ]; then
     while IFS= read -r cmd; do

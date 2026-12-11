@@ -6,10 +6,15 @@ import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.ReferenceFact;
 import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.SymbolKind;
+import dev.joao.skeptic.core.finding.AskScope;
+import dev.joao.skeptic.core.finding.AskSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.id.UlidGenerator;
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.process.ProcessResult;
@@ -45,6 +50,37 @@ class FakesHonourContractsTest {
         @Override
         protected RebaseVerdicts create() {
             return new InMemoryRebaseVerdicts();
+        }
+    }
+
+    @Nested
+    class InMemoryAskSinkContract extends AskSinkContract {
+        private final FindingKey open = FindingKey.of("01JF00000000000000000000A1");
+        private final FindingKey closed = FindingKey.of("01JF00000000000000000000A2");
+
+        @Override
+        protected AskSink create() {
+            return new InMemoryAskSink(new UlidGenerator(new MutableClock(), new Random(7))).closed(closed);
+        }
+
+        @Override
+        protected AskScope openFinding(JobId job) {
+            return scope(job, open);
+        }
+
+        @Override
+        protected AskScope closedFinding(JobId job) {
+            return scope(job, closed);
+        }
+
+        private static AskScope scope(JobId job, FindingKey finding) {
+            return new AskScope(
+                    job,
+                    PrNumber.of(18315),
+                    CommitSha.of("a".repeat(40)),
+                    CommitSha.of("b".repeat(40)),
+                    finding,
+                    "01JF00000000000000000000M1");
         }
     }
 
