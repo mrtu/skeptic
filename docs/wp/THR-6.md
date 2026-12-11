@@ -11,7 +11,7 @@ owns:
   - "frontend/src/mocks/findings.ts"
   - "frontend/e2e/thread*.spec.ts"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** talk to the agent on a finding and decide its proposals (`docs/design/finding-threads.md` §1, §2.1, §3, §9): a finding detail view in the Findings tab with the thread, a composer, the running reply live, and proposal cards with accept and reject. Agent text that came from a run over untrusted PR content is rendered and decided on here, so it is security-sensitive. Starts on the contract commit's mocks and merges after THR-5.

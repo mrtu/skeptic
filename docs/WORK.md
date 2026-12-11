@@ -106,7 +106,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | THR-3 | THR | yes | in-progress |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
-| THR-6 | THR | yes | todo |  | Frontend: finding detail, thread, composer, proposal cards |
+| THR-6 | THR | yes | in-progress |  | Frontend: finding detail, thread, composer, proposal cards |
 | THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
 | THR-8 | THR | yes | deferred |  | Whole-file restore from export backups (if wanted) |
 | UX-1 | UX | yes | done | cc8e284 |  |
