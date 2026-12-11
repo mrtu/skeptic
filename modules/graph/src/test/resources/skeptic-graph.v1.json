@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://netspring.ai/schemas/ai-overlay/skeptic-graph.v1.json",
+  "title": "Skeptic graph export, version 1",
+  "description": "The symbols, edges and entry points of one commit under one path, as Skeptic's index has them. Served by `GET /api/code/{sha}/graph?scope=<path>` and written by `bin/skeptic export-graph <sha> <scope> <out>`. Read by `overlay graph`, `overlay ids`, `overlay flow --graph` and `overlay changed --graph`. AWAITING GRF-3. Defined by the overlay builder (repo-overlays, branch skeptic-format-v1, OVL-4) from the overlay-format design note §4, before Skeptic produces it. Skeptic's GRF-3 work package is to produce exactly this shape. Nothing in the builder has been run against a real export yet.",
+  "x-status": "awaiting GRF-3",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "commit",
+    "scope",
+    "symbols",
+    "edges",
+    "entryPoints"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "skeptic-graph"
+    },
+    "version": {
+      "const": 1,
+      "description": "Bumped only for a change old readers cannot ignore. New optional keys keep version 1."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$",
+      "description": "The commit indexed, full sha."
+    },
+    "scope": {
+      "type": "string",
+      "description": "Repo-relative path prefix the export covers, \"\" or \".\" for the whole repo. Symbols are those declared in files under it."
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "generatedBy": {
+      "type": "string",
+      "description": "Skeptic and its version."
+    },
+    "symbols": {
+      "type": "array",
+      "description": "Every declaration in files under scope, lambdas and anonymous classes included.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "file",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+          },
+          "kind": {
+            "enum": [
+              "CLASS",
+              "INTERFACE",
+              "ENUM",
+              "RECORD",
+              "ANNOTATION",
+              "ANONYMOUS_CLASS",
+              "METHOD",
+              "CONSTRUCTOR",
+              "FIELD",
+              "LAMBDA"
+            ],
+            "description": "Skeptic's SymbolKind."
+          },
+          "name": {
+            "type": "string",
+            "description": "Simple name, `<init>` for a constructor."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/]",
+            "description": "Repo-relative path, no leading slash."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[start, end] of the declaration, 1-based, inclusive, at commit."
+          },
+          "enclosing": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "The declaration around this one: the type of a member, the member around a lambda, an anonymous or a local class. Needed to fold a lambda's or an anonymous class's calls into the named member that holds them."
+          },
+          "extends": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "Types only: the superclass, library types included."
+          },
+          "implements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+              "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+            },
+            "description": "Types only: directly implemented or extended interfaces."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+              "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+            },
+            "description": "Methods only: the methods this one directly overrides (Skeptic's direct overrides)."
+          },
+          "parameterCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "returnType": {
+            "type": "string",
+            "description": "Methods only: the erased return type."
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "description": "References whose source is declared under scope. Targets may lie outside it.",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "kind",
+          "resolution"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+          },
+          "to": {
+            "type": "string",
+            "description": "A symbol id, or `?#name(argCount)` for an unresolved call."
+          },
+          "kind": {
+            "enum": [
+              "CALL",
+              "SUPER_CALL",
+              "CONSTRUCTOR_CALL",
+              "METHOD_REF",
+              "FIELD_ACCESS",
+              "TYPE_USE",
+              "CONTAINS_LAMBDA",
+              "CONTAINS_CLASS"
+            ],
+            "description": "Skeptic's ReferenceKind."
+          },
+          "resolution": {
+            "enum": [
+              "resolved",
+              "dispatch",
+              "name"
+            ],
+            "description": "resolved: bound by JDT. dispatch: a possible call to an override of the static target, named in via. name: matched by name only."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "via": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "dispatch: the static target the call names. A wrapper edge (GRF-2): the wrapper it passes through."
+          },
+          "crossCutting": {
+            "type": "boolean",
+            "description": "The edge passes through a cross-cutting wrapper (GRF-2)."
+          }
+        }
+      }
+    },
+    "entryPoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "kind",
+          "display"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+            "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+          },
+          "kind": {
+            "enum": [
+              "GRAPHQL_QUERY",
+              "GRAPHQL_MUTATION",
+              "GRAPHQL_FIELD",
+              "REST",
+              "SERVLET_FILTER",
+              "ERROR_HANDLER",
+              "MIGRATION",
+              "BACKGROUND",
+              "LIFECYCLE",
+              "MAIN",
+              "TEST"
+            ],
+            "description": "IDX-2's EntryPointKind."
+          },
+          "display": {
+            "type": "string",
+            "description": "e.g. `GraphQL mutation saveExperiment`."
+          },
+          "crossCutting": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

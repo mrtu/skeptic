@@ -7,6 +7,7 @@
   skeptic cancel <job>
   skeptic preflight
   skeptic status
+  skeptic export-graph <sha> <scope> <out> [--ids] [--timeout SECONDS]
 
 Talks only to 127.0.0.1. The port comes from SKEPTIC_PORT, else `port=` in ~/.skeptic/config, else 7779.
 Strings from the app (titles, event summaries, errors) are printed with control, format (zero-width,
@@ -17,6 +18,12 @@ enqueues the review, prints its id and returns.
 
 --base names the PR's base branch for the sync, for a PR stacked on another branch. Without it the app uses the
 base branch of the PR's last sync, else master, so a stacked PR needs it only on its first sync.
+
+`export-graph` writes the graph export of a commit under a path (format skeptic-graph version 1, GRF-3) to <out>,
+or with --ids its id map (skeptic-ids), for the overlay builder. <scope> is a repository-relative path, "." for the
+whole repository. When the commit's index is not ready it enqueues an INDEX job, waits for it and asks again, and
+while another run is indexing it waits for that. The commit must be one a synced PR pinned or one the app has indexed
+before, as INDEX jobs require. The file is written whole or not at all.
 
 Exit codes: 0 done (or the job succeeded), 1 failure, 2 the job needs attention, 64 usage error,
 130 interrupted. Python 3.9+ standard library only.
@@ -32,7 +39,9 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import time
+import urllib.parse
 import unicodedata
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple
 
@@ -63,6 +72,14 @@ MAX_BODY = 32 * 1024 * 1024
 MAX_LINE = 4 * 1024 * 1024
 RECONNECTS = 5
 REOPEN_PAUSE = 0.5
+
+# export-graph: the longest one export download may take, and the longest it waits for the index in all
+EXPORT_TIMEOUT = 600.0
+INDEX_WAIT = 3600.0
+INDEX_POLL = 5.0
+BUSY_RETRIES = 10
+EXPORT_PREFIX = {"graph": b'{"format":"skeptic-graph","version":1,', "ids": b'{"format":"skeptic-ids","version":1,'}
+READ_CHUNK = 1024 * 1024
 
 # Answers to the event stream that mean the app is starting or restarting: retried like a dropped connection
 RETRYABLE_STREAM = (502, 503, 504)
@@ -671,6 +688,133 @@ def cmd_preflight(api: Api, args: argparse.Namespace) -> int:
     return EXIT_FAILED
 
 
+class ExportNotReady(Exception):
+    """The export answered 409 INDEX_NOT_READY: the state of the commit's index."""
+
+    def __init__(self, state: str) -> None:
+        super().__init__(state)
+        self.state = state
+
+
+def export_once(api: Api, what: str, sha: str, scope: str, out: str, timeout: float) -> int:
+    """GET /api/code/{sha}/graph or /ids into a file next to `out`, then renamed over it. Returns the bytes written."""
+    path = "/api/code/" + sha + "/" + what + "?scope=" + urllib.parse.quote(scope, safe="/")
+    conn = api.connect(timeout)
+    tmp = None
+    try:
+        try:
+            conn.request("GET", path, headers={"Accept": "application/json", "User-Agent": "skeptic-cli"})
+            resp = conn.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            raise api.unreachable(e)
+        if resp.status != 200:
+            raw = resp.read(MAX_BODY + 1)
+            body: Any = None
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                pass
+            answer = Response(resp.status, body)
+            if resp.status == 409 and answer.code() == "INDEX_NOT_READY":
+                index = body.get("index") if isinstance(body, dict) else None
+                state = index.get("state") if isinstance(index, dict) else None
+                raise ExportNotReady(state if isinstance(state, str) else "UNKNOWN")
+            if resp.status == 503 and answer.code() == "INDEX_BUSY":
+                raise ExportNotReady("BUSY")
+            if resp.status == 404:
+                raise CliError(
+                    "the app has no commit " + sha + " to export: " + answer.detail() + ". Sync a PR whose head or"
+                    " base it is, or index it once from a PR, before exporting it"
+                )
+            if resp.status == 400:
+                raise CliError("the app refused the export: " + answer.detail(), EXIT_USAGE)
+            raise CliError("the export failed (" + str(resp.status) + "): " + answer.detail())
+        directory = os.path.dirname(os.path.abspath(out))
+        fd, tmp = tempfile.mkstemp(prefix=".skeptic-export-", suffix=".json", dir=directory)
+        written = 0
+        head = b""
+        with os.fdopen(fd, "wb") as f:
+            while True:
+                try:
+                    chunk = resp.read(READ_CHUNK)
+                except (OSError, http.client.HTTPException) as e:
+                    raise api.unreachable(e)
+                if not chunk:
+                    break
+                if len(head) < 64:
+                    head += chunk[:64]
+                f.write(chunk)
+                written += len(chunk)
+        if not head.startswith(EXPORT_PREFIX[what]):
+            raise CliError("the app's answer is not a " + what + " export of version 1")
+        os.replace(tmp, out)
+        tmp = None
+        return written
+    finally:
+        conn.close()
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def index_commit(api: Api, sha: str) -> None:
+    """Enqueues an INDEX job for the commit and waits for it to end."""
+    token = session_token(api)
+    resp = api.post("/api/jobs", {"type": "INDEX", "head": sha}, token)
+    if resp.status not in (200, 202):
+        if resp.code() == "INDEX_NOT_PINNED":
+            raise CliError(
+                "the app can't index " + sha + ": no synced PR pinned it and it has no index run. Sync a PR whose"
+                " head or base it is first"
+            )
+        raise CliError("the app refused the INDEX job (" + str(resp.status) + "): " + resp.detail())
+    job = checked_job(resp, "index")
+    say("Indexing " + sha[:10] + ": index job " + job["id"] + " (" + OUT.status(job["status"]) + ")")
+    try:
+        final = follow(api, job, "index", False)
+    except KeyboardInterrupt:
+        interrupted(job["id"])
+    if final["status"] != "SUCCEEDED":
+        raise CliError("the index of " + sha + " did not succeed (" + clean(final.get("status")) + ")")
+
+
+def cmd_export_graph(api: Api, args: argparse.Namespace) -> int:
+    what = "ids" if args.ids else "graph"
+    sha = args.sha.lower()
+    deadline = time.monotonic() + args.timeout
+    indexed = False
+    busy = 0
+    while True:
+        try:
+            written = export_once(api, what, sha, args.scope, args.out, EXPORT_TIMEOUT)
+            break
+        except ExportNotReady as e:
+            if e.state == "BUSY":
+                busy += 1
+                if busy > BUSY_RETRIES:
+                    raise CliError("the code index stayed busy, try again shortly")
+                time.sleep(1.0)
+                continue
+            if time.monotonic() > deadline:
+                raise CliError("the index of " + sha + " is still " + clean(e.state) + " after "
+                               + str(int(args.timeout)) + " s")
+            if e.state in ("NOT_INDEXED", "FAILED") and not indexed:
+                index_commit(api, sha)
+                indexed = True
+                continue
+            if e.state == "INDEXING":
+                say("Waiting for the index of " + sha[:10] + " that is running")
+                time.sleep(INDEX_POLL)
+                continue
+            raise CliError("the index of " + sha + " is " + clean(e.state) + ", so there is nothing to export")
+    scope = args.scope if args.scope not in ("", ".") else "the whole repository"
+    say("Wrote " + clean(args.out) + ": " + what + " export of " + sha[:10] + " under " + clean(scope) + " ("
+        + str(written // 1024) + " KiB)")
+    return EXIT_OK
+
+
 def pr_detail(api: Api, pr: int) -> Dict[str, Any]:
     resp = api.get("/api/prs/" + str(pr))
     if resp.status != 200 or not isinstance(resp.body, dict):
@@ -701,6 +845,24 @@ def branch(text: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", text) or text.startswith("-") or ".." in text:
         raise argparse.ArgumentTypeError("not a branch name: " + clean(text))
     return text
+
+
+def full_sha(text: str) -> str:
+    if not SHA.match(text.lower()):
+        raise argparse.ArgumentTypeError("not a full 40-character commit sha: " + clean(text))
+    return text.lower()
+
+
+def scope_path(text: str) -> str:
+    if len(text) > 1024 or text.startswith("/") or "\0" in text or ".." in text.split("/"):
+        raise argparse.ArgumentTypeError("not a repository-relative path: " + clean(text))
+    return text
+
+
+def seconds(text: str) -> float:
+    if not re.fullmatch(r"[0-9]{1,6}", text) or int(text) < 1:
+        raise argparse.ArgumentTypeError("not a number of seconds: " + clean(text))
+    return float(text)
 
 
 def limit(text: str) -> int:
@@ -741,6 +903,16 @@ def parser() -> Parser:
 
     status = sub.add_parser("status", help="is the app running, and which version")
     status.set_defaults(run=cmd_status)
+
+    export = sub.add_parser("export-graph", help="write a commit's graph export under a path, for the overlay builder")
+    export.add_argument("sha", type=full_sha, metavar="SHA")
+    export.add_argument("scope", type=scope_path, metavar="SCOPE", help='a repository-relative path, "." for all')
+    export.add_argument("out", metavar="OUT", help="the file to write")
+    export.add_argument("--ids", action="store_true", help="write the id map (skeptic-ids) instead")
+    export.add_argument(
+        "--timeout", type=seconds, default=INDEX_WAIT, metavar="SECONDS", help="the longest to wait for the index"
+    )
+    export.set_defaults(run=cmd_export_graph)
     return p
 
 

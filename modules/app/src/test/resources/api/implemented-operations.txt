@@ -4,8 +4,10 @@ GET /api/code/{sha}/callers
 GET /api/code/{sha}/definition
 GET /api/code/{sha}/entry-paths
 GET /api/code/{sha}/file
+GET /api/code/{sha}/graph
 GET /api/code/{sha}/graph-diff
 GET /api/code/{sha}/hover
+GET /api/code/{sha}/ids
 GET /api/code/{sha}/overrides
 GET /api/code/{sha}/references
 GET /api/code/{sha}/tree

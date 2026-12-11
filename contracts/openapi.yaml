@@ -1338,6 +1338,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /api/code/{sha}/graph:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/ExportScope'
+    get:
+      tags: [code]
+      operationId: getGraphExport
+      summary: The symbols, edges and entry points of a commit under a path, for the overlay builder (GRF-3)
+      description: >
+        Format `skeptic-graph` version 1 (`modules/graph/README.md`), which the overlay builder's
+        `schemas/skeptic-graph.v1.json` validates. Symbols are those declared in files under `scope`, edges those
+        whose source is, with a call through an overridden method expanded to each override (`resolution: dispatch`,
+        `via` the method called). The commit must be one a synced PR pinned or one with an index run, as an INDEX job's
+        head, else a 404. An index that is not `READY` is a 409 `INDEX_NOT_READY`, never an empty export: index the
+        commit with an INDEX job and ask again (`bin/skeptic export-graph` does both).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphExport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IndexNotReady' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /api/code/{sha}/ids:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/ExportScope'
+    get:
+      tags: [code]
+      operationId: getIdMap
+      summary: Candidate symbol ids per overlay name, file and kind, for the builder's `overlay ids` (GRF-3)
+      description: >
+        Format `skeptic-ids` version 1, which the overlay builder's `schemas/skeptic-ids.v1.json` validates. Overloads
+        are listed together under one name, never collapsed. Lambdas, anonymous and local types and their members, and
+        initialisers are not listed. The commit and index rules are the graph export's.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdMap' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IndexNotReady' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   # ---------------------------------------------------------------- overlay
   /api/overlay/proposals:
     get:
@@ -1512,6 +1561,13 @@ components:
       name: depth
       in: query
       schema: { type: integer, minimum: 1, maximum: 8, default: 3 }
+    ExportScope:
+      name: scope
+      in: query
+      description: >
+        A repository-relative path prefix, a directory or a file, by whole segments. Empty, absent or `.` for the whole
+        repository. A leading `./` and a trailing `/` are dropped. No absolute path, `..` or empty segment
+      schema: { type: string, maxLength: 1024 }
 
   responses:
     BadRequest:
@@ -1534,6 +1590,17 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    IndexNotReady:
+      description: The commit's index is not `READY` (code INDEX_NOT_READY), and `index` says which state it is in
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                required: [index]
+                properties:
+                  index: { $ref: '#/components/schemas/IndexState' }
     DraftConflict:
       description: >
         The draft was saved since it was read (code DRAFT_CONFLICT). `draft` holds the current draft, so the client can
@@ -1652,7 +1719,9 @@ components:
             /api/findings/{key}/rollback) - the plan moved since the preview, the problem's `plan` holds the new one.
             REOPEN_NEEDS_NEW_ID (from POST /api/prs/{n}/export) - the skill's linter does not accept a closed finding
             id coming back, so a REOPEN edit cannot be exported with its id: undo it and add the finding again, with
-            "Reopens <id>" in What. `errors` names the findings
+            "Reopens <id>" in What. `errors` names the findings.
+            INDEX_NOT_READY (409 from /api/code/{sha}/graph and /ids) - the commit's index is not `READY`, the
+            problem's `index` says which state it is in: index it with an INDEX job and ask again
         errors:
           type: array
           items: { type: string }
@@ -3243,6 +3312,117 @@ components:
           type: array
           description: The commits of the two whose index is not `READY`. When any is, both lists are empty and say nothing
           items: { $ref: '#/components/schemas/CommitSha' }
+    ExportSymbolId:
+      type: string
+      description: A symbol id (DESIGN §9.3) in the form the graph export carries
+      pattern: '^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|\?)(?:#[^\s#]+)?$'
+    GraphExport:
+      type: object
+      description: >
+        Format `skeptic-graph` version 1 (GRF-3, `modules/graph/README.md`). New optional keys keep version 1. Optional
+        keys are left out when absent, empty or false. `extends`, `implements` and `returnType` of the builder's schema
+        are never written: the index does not store supertypes or erased return types
+      required: [format, version, commit, scope, generatedAt, generatedBy, symbols, edges, entryPoints]
+      properties:
+        format: { type: string, const: skeptic-graph }
+        version: { type: integer, const: 1 }
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        scope: { type: string, description: 'The normalised scope, empty for the whole repository' }
+        generatedAt: { type: string, format: date-time }
+        generatedBy: { type: string, description: '`Skeptic <version>`' }
+        skipped:
+          type: integer
+          minimum: 1
+          description: Symbols, edges and entry points left out because an id they need is not in the export's id form
+        symbols:
+          type: array
+          items:
+            type: object
+            required: [id, kind, file, lines]
+            properties:
+              id: { $ref: '#/components/schemas/ExportSymbolId' }
+              kind: { type: string, enum: [CLASS, INTERFACE, ENUM, RECORD, ANNOTATION, ANONYMOUS_CLASS, METHOD, CONSTRUCTOR, FIELD, LAMBDA] }
+              name: { type: string, description: 'The simple name, `<init>` for a constructor. Absent for an anonymous class' }
+              file: { $ref: '#/components/schemas/RepoPath' }
+              lines:
+                type: array
+                description: '[start, end], 1-based, inclusive'
+                minItems: 2
+                maxItems: 2
+                items: { type: integer, minimum: 1 }
+              enclosing: { $ref: '#/components/schemas/ExportSymbolId' }
+              overrides:
+                type: array
+                description: Methods only, the methods it directly overrides, library methods included
+                items: { $ref: '#/components/schemas/ExportSymbolId' }
+              parameterCount: { type: integer, minimum: 0, description: Methods and constructors only }
+              modifiers:
+                type: array
+                items: { type: string }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [from, to, kind, resolution, line]
+            properties:
+              from: { $ref: '#/components/schemas/ExportSymbolId' }
+              to: { type: string, description: 'A symbol id, or `?#name(argCount)` for an unresolved call' }
+              kind: { $ref: '#/components/schemas/ReferenceKind' }
+              resolution:
+                type: string
+                enum: [resolved, dispatch, name]
+                description: >
+                  `dispatch` - a possible call to an override of the method called, which `via` names. `name` - matched
+                  by name only, or a dispatch expansion of such a call
+              line: { type: integer, minimum: 1 }
+              via:
+                allOf: [{ $ref: '#/components/schemas/ExportSymbolId' }]
+                description: The method a dispatch edge's call names, or the wrapper a wrapper edge's fetcher passes through
+              crossCutting:
+                type: boolean
+                description: The edge starts in, ends in or passes through a cross-cutting symbol (GRF-2). Only `true` is written
+        entryPoints:
+          type: array
+          items:
+            type: object
+            required: [symbol, kind, display]
+            properties:
+              symbol: { $ref: '#/components/schemas/ExportSymbolId' }
+              kind:
+                type: string
+                enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
+              display: { type: string }
+              crossCutting: { type: boolean }
+              detail:
+                type: object
+                additionalProperties: { type: string }
+    IdMap:
+      type: object
+      description: Format `skeptic-ids` version 1 (GRF-3, `modules/graph/README.md`)
+      required: [format, version, commit, scope, generatedAt, entries]
+      properties:
+        format: { type: string, const: skeptic-ids }
+        version: { type: integer, const: 1 }
+        commit: { $ref: '#/components/schemas/CommitSha' }
+        scope: { type: string }
+        generatedAt: { type: string, format: date-time }
+        entries:
+          type: array
+          description: By file, name and kind
+          items:
+            type: object
+            required: [name, file, kind, ids]
+            properties:
+              name:
+                type: string
+                description: 'The overlay name form: `Outer.Inner.member`, `Foo.Foo` for a constructor, no package, no parameters'
+              file: { $ref: '#/components/schemas/RepoPath' }
+              kind: { type: string, enum: [CLASS, INTERFACE, ENUM, RECORD, ANNOTATION, METHOD, CONSTRUCTOR, FIELD] }
+              ids:
+                type: array
+                minItems: 1
+                description: Every candidate, sorted. Overloads are listed together, never collapsed
+                items: { $ref: '#/components/schemas/ExportSymbolId' }
     SymbolQuery:
       type: string
       description: A symbol id as a query argument, at most 2,048 characters and without whitespace

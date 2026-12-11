@@ -14,7 +14,10 @@ import dev.joao.skeptic.core.code.PathResult;
 import dev.joao.skeptic.core.code.ReferenceKind;
 import dev.joao.skeptic.core.code.SymbolKind;
 import dev.joao.skeptic.core.model.CommitSha;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
@@ -48,6 +51,7 @@ class LargeGraphPerformanceTest {
 
     static final Duration SEARCH_LIMIT = Duration.ofSeconds(3);
     static final Duration DIFF_LIMIT = Duration.ofSeconds(10);
+    static final Duration EXPORT_LIMIT = Duration.ofSeconds(20);
 
     LargeGraphFacts facts = new LargeGraphFacts();
     CountingCodeFacts counted = new CountingCodeFacts(facts);
@@ -160,7 +164,15 @@ class LargeGraphPerformanceTest {
                     kind,
                     "GraphQL field f" + i,
                     false,
-                    Map.of("type", "T", "field", "f" + i, "wrapper", wrapper)));
+                    Map.of(
+                            "type",
+                            "T",
+                            "field",
+                            "f" + i,
+                            "wrapper",
+                            wrapper,
+                            "at",
+                            "p/Wiring.java:" + (wrapper.equals(SYNC) ? 3 : 4))));
         }
         // The other 100 entry points: REST, main, background, a filter and the lifecycle method
         for (int i = FETCHERS; i < FETCHERS + 80; i++) {
@@ -194,7 +206,7 @@ class LargeGraphPerformanceTest {
         long start = System.nanoTime();
         T value = query.get();
         Duration took = Duration.ofNanos(System.nanoTime() - start);
-        System.out.println("GRF-2 performance: " + what + " in " + took.toMillis() + " ms");
+        System.out.println("Performance: " + what + " in " + took.toMillis() + " ms");
         return new Timed<>(value, took);
     }
 
@@ -271,5 +283,60 @@ class LargeGraphPerformanceTest {
         assertThat(log.value().crossCutting()).isPresent();
         assertThat(sync.took()).isLessThan(SEARCH_LIMIT);
         assertThat(log.took()).isLessThan(SEARCH_LIMIT);
+    }
+
+    /**
+     * GRF-3: the whole commit exported, its 50,000 call edges and their dispatch expansions, written as JSON and read
+     * back, and its id map, under a generous bound. The export reads each file's references once and never scans them.
+     */
+    @Test
+    void aWholeCommitExportOfFiftyThousandEdgesIsQuickAndValid() {
+        counted.reset();
+        Timed<GraphDocument> graph = timed(
+                "graph export of the whole commit",
+                () -> GraphExport.graph(counted, C, ExportScope.WHOLE, Instant.EPOCH, "Skeptic test"));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Timed<Integer> written = timed("graph export written as JSON", () -> {
+            GraphExport.write(graph.value(), out);
+            return out.size();
+        });
+        Timed<GraphDocument> read = timed(
+                "graph export read back", () -> GraphExport.readGraph(new ByteArrayInputStream(out.toByteArray())));
+        Timed<IdsDocument> ids =
+                timed("id map of the whole commit", () -> GraphExport.ids(facts, C, ExportScope.WHOLE, Instant.EPOCH));
+
+        GraphDocument doc = graph.value();
+        long direct = doc.edges().stream()
+                .filter(e -> e.resolution() != GraphDocument.Resolution.DISPATCH)
+                .count();
+        long dispatch = doc.edges().size() - direct;
+        long wrapped = doc.edges().stream()
+                .filter(e -> e.via()
+                        .filter(v -> v.value().equals(SYNC) || v.value().equals(ASYNC))
+                        .isPresent())
+                .count();
+        System.out.println("GRF-3 performance: " + doc.symbols().size() + " symbols, " + direct + " edges, "
+                + dispatch + " dispatch edges, " + doc.entryPoints().size() + " entry points, "
+                + written.value() / 1024 + " KiB, " + counted.reads() + " reads");
+        assertThat(direct).isEqualTo(facts.at(C).references());
+        assertThat(facts.at(C).callEdges()).isGreaterThanOrEqualTo(CALL_EDGES);
+        // Each call of an interface method is expanded to its four implementations (the head replaced a few calls)
+        long interfaceCalls = doc.edges().stream()
+                .filter(e -> e.resolution() == GraphDocument.Resolution.RESOLVED
+                        && e.to().value().startsWith("p.I"))
+                .count();
+        assertThat(interfaceCalls).isBetween((long) INTERFACES, (long) INTERFACES * 2);
+        assertThat(dispatch).isEqualTo(interfaceCalls * 4);
+        assertThat(doc.edges())
+                .filteredOn(e -> e.resolution() == GraphDocument.Resolution.DISPATCH)
+                .allMatch(e -> e.via().filter(v -> v.value().startsWith("p.I")).isPresent());
+        assertThat(wrapped).isEqualTo(FETCHERS);
+        assertThat(doc.entryPoints()).hasSize(500);
+        assertThat(read.value()).isEqualTo(doc);
+        assertThat(ids.value().entries()).isNotEmpty();
+        assertThat(graph.took().plus(written.took())).isLessThan(EXPORT_LIMIT);
+        assertThat(ids.took()).isLessThan(EXPORT_LIMIT);
+        assertThat(counted.calls("references") + counted.calls("referencesOfKinds") + counted.calls("referencesTo"))
+                .isZero();
     }
 }

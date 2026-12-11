@@ -53,6 +53,7 @@ final class LargeGraphFacts implements CodeFacts {
         private final List<ReferenceFact> references = new ArrayList<>();
         private final Map<SymbolId, List<ReferenceFact>> to = new HashMap<>();
         private final Map<SymbolId, List<ReferenceFact>> from = new HashMap<>();
+        private final Map<RepoPath, List<ReferenceFact>> inFile = new HashMap<>();
         private final Map<SymbolId, Set<SymbolId>> overrides = new HashMap<>();
         private final Map<SymbolId, Set<SymbolId>> overriddenBy = new HashMap<>();
         private final List<EntryPointFact> entryPoints = new ArrayList<>();
@@ -99,6 +100,7 @@ final class LargeGraphFacts implements CodeFacts {
             references.add(ref);
             to.computeIfAbsent(ref.target(), k -> new ArrayList<>()).add(ref);
             from.computeIfAbsent(ref.from(), k -> new ArrayList<>()).add(ref);
+            inFile.computeIfAbsent(ref.path(), k -> new ArrayList<>()).add(ref);
             sorted = false;
             return this;
         }
@@ -114,6 +116,11 @@ final class LargeGraphFacts implements CodeFacts {
             return this;
         }
 
+        /** Every reference, the count of edges a graph export has before dispatch expansion. */
+        long references() {
+            return references.size();
+        }
+
         /** Call edges, the count the performance test sizes its graph by. */
         long callEdges() {
             return references.stream()
@@ -125,6 +132,7 @@ final class LargeGraphFacts implements CodeFacts {
             if (!sorted) {
                 to.values().forEach(list -> list.sort(BY_PATH));
                 from.values().forEach(list -> list.sort(BY_LINE));
+                inFile.values().forEach(list -> list.sort(BY_LINE));
                 sorted = true;
             }
         }
@@ -153,7 +161,12 @@ final class LargeGraphFacts implements CodeFacts {
 
     @Override
     public List<ReferenceFact> referencesIn(CommitSha commit, RepoPath path) {
-        return List.of();
+        return commit(commit)
+                .map(c -> {
+                    c.sort();
+                    return List.copyOf(c.inFile.getOrDefault(path, List.of()));
+                })
+                .orElse(List.of());
     }
 
     @Override

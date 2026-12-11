@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://netspring.ai/schemas/ai-overlay/skeptic-ids.v1.json",
+  "title": "Skeptic id map, version 1",
+  "description": "Candidate symbol ids per overlay name and file, for `overlay ids` and `overlay findings import --ids`. Served by `GET /api/code/{sha}/ids?scope=<path>`. Derivable from a graph export, which the builder also accepts in its place. AWAITING GRF-3. Defined by the overlay builder (repo-overlays, branch skeptic-format-v1, OVL-4) from the overlay-format design note §4, before Skeptic produces it. Skeptic's GRF-3 work package is to produce exactly this shape. Nothing in the builder has been run against a real export yet.",
+  "x-status": "awaiting GRF-3",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "commit",
+    "scope",
+    "entries"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "skeptic-ids"
+    },
+    "version": {
+      "const": 1
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "scope": {
+      "type": "string"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "file",
+          "ids"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The overlay `name` form: simple type names joined by dots, then the member (`Outer.Inner.member`, `Foo.Foo` for a constructor, `Foo.FIELD`), no package, no namespace prefix, no parameters. Anonymous and local types and lambdas are not listed."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/]",
+            "description": "Repo-relative path, no leading slash."
+          },
+          "kind": {
+            "enum": [
+              "CLASS",
+              "INTERFACE",
+              "ENUM",
+              "RECORD",
+              "ANNOTATION",
+              "ANONYMOUS_CLASS",
+              "METHOD",
+              "CONSTRUCTOR",
+              "FIELD",
+              "LAMBDA"
+            ],
+            "description": "When one name in one file has several kinds, one row per kind."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*|\\?)(?:#[^\\s#]+)?$",
+              "description": "A Skeptic symbol id (DESIGN §9.3): `io.x.Outer$Inner` for a type, `type#field`, `type#name(erasures)` for a method, `type#Type(erasures)` for a constructor, `<member>$lambda<n>` for a lambda."
+            },
+            "minItems": 1,
+            "description": "Every candidate. Overloads are listed together, never collapsed: the builder writes `id` only for exactly one."
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,5 +5,7 @@ plugins {
 // Allowed module dependencies: IMPLEMENTATION §2.2
 dependencies {
     api(project(":core"))
+    implementation(libs.jackson.databind)
     testImplementation(testFixtures(project(":core")))
+    testImplementation(libs.json.schema.validator)
 }
