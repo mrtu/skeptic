@@ -16,8 +16,14 @@ owns:
   - "modules/app/src/test/resources/api/*.txt"
   - "modules/app/src/main/resources/application.yaml"
   - "contracts/openapi.yaml"
+  - "contracts/mcp-tools.json"
+  - "contracts/CHANGELOG.md"
+  - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/submit/Overlay*.java"
+  - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/internal/submit/Overlay*.java"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/**/Overlay*.java"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/StoreWiring.java"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the overlay proposal endpoints (DESIGN §13), the plan endpoint `/api/prs/{n}/units`, overlay notes on symbols, the app's overlay beans, and the PR poller (DESIGN §5.4). Approving a proposal starts a job that writes to `repo-overlays`, so it is security-sensitive.
@@ -42,3 +48,8 @@ status: todo
 - Wiring test: with the overlay configured, `/mcp` lists the overlay tools and `submit_*` overlay calls reach the store.
 
 **Checks:** `CI=true ./gradlew :app:check`, `bin/check`, `bin/check-ownership APP-7`. A second review by a fresh agent with the diff and DESIGN §14 before merge.
+
+**Added by the coordinator (2026-12-11), from OVL-2's report:**
+- Add `OverlayModule.SCHEMA` to the app's migrator (`StoreWiring`, or wherever the schemas are listed), and use `OverlayModule.proposals(...)` as the `ProposalSink`.
+- Move the MCP `overlay_flow` and `overlay_flag` contracts (`mcp-tools.json`) and MCP-2's `OverlayProposalHandler` to OVL-2's v1 flow shape: `entry` as a symbol id, steps as symbol ids with the edge kind (`call`, `dispatch`, `ref`, `via`, `skip`), name, description, notes up to 200 characters. Move the flag to its structured evidence. Keep a CHANGELOG row.
+- AI-9 runs in parallel and owns `mcp.auth`, `app/mcp`, `JobsWiring` and the Explain parts of the contracts. Never touch its files, and resolve contract and CHANGELOG conflicts by keeping both sides.

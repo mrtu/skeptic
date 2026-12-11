@@ -130,7 +130,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-10 | UX | yes | done | 7988608 |  |
 | WF-5 | M4 |  | done | 608f7211 |  |
 | WF-6 | M4 |  | todo |  |  |
-| APP-7 | M4 |  | todo |  |  |
+| APP-7 | M4 |  | in-progress |  |  |
 | APP-8 | M4 |  | done | 2a0d6469 | Serve the stored plan: `/api/prs/{n}/units` with the older-head fallback, `PLAN_NOT_FOUND`, finding keys and `symbolsKnown` per unit (split from APP-7) |
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
