@@ -10,6 +10,7 @@ import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.findings.export.LinterProbe;
+import dev.joao.skeptic.findings.export.ReopenProbe;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.reviewfile.lint.ReviewLint;
 import dev.joao.skeptic.workflows.review.ResumableReviews;
@@ -33,9 +34,19 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class FindingsApiConfig {
 
+    /**
+     * The pending edits and the agent's proposals (THR-2). A reopen under the finding's own id is accepted only when
+     * the shared {@link ReopenProbe} says the user's linter takes a closed id back, else it is offered as a new id.
+     */
     @Bean
-    PendingEdits pendingEdits(DataSource dataSource, GitObjects git, UlidGenerator ids, Clock clock, MigratedSchema m) {
-        return FindingsModule.pendingEdits(dataSource, git, ids, clock);
+    PendingEdits pendingEdits(
+            DataSource dataSource,
+            GitObjects git,
+            UlidGenerator ids,
+            Clock clock,
+            ReopenProbe reopen,
+            MigratedSchema m) {
+        return FindingsModule.pendingEdits(dataSource, git, ids, clock, reopen);
     }
 
     /** The skill's {@code review_lint.py}, through {@link ReviewLint}. */
@@ -44,9 +55,29 @@ public class FindingsApiConfig {
         return new ReviewLint(skeptic.skillDir().toAbsolutePath().normalize(), processes)::lint;
     }
 
+    /** The one exporter, which writes a reopen back under its own id only when the shared probe accepts it. */
     @Bean
-    Exporter exporter(DataSource dataSource, PendingEdits edits, ExportLint lint, Clock clock, MigratedSchema m) {
-        return FindingsModule.exporter(dataSource, edits, lint, clock);
+    Exporter exporter(
+            DataSource dataSource,
+            PendingEdits edits,
+            ExportLint lint,
+            Clock clock,
+            ReopenProbe reopen,
+            MigratedSchema m) {
+        return FindingsModule.exporter(dataSource, edits, lint, clock, FindingsModule.promoter(), reopen);
+    }
+
+    /**
+     * Whether the user's {@code review_lint.py} accepts a closed finding's id coming back (THR-2, finding-threads
+     * §3.3), shared by the pending edits, the exporter and the rollbacks, so all three decide alike. Probed in the
+     * background like the human pass, once per content of the skill's {@code scripts/}.
+     */
+    @Bean
+    ReopenProbe reopenProbe(ExportLint lint, SkepticProperties skeptic, Clock clock) {
+        Executor executor =
+                task -> Thread.ofVirtual().name("skeptic-reopen-probe").start(task);
+        return FindingsModule.reopenProbe(
+                lint, skeptic.skillDir().toAbsolutePath().normalize(), clock, executor);
     }
 
     /**

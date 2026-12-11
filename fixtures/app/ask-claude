@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#
+# fake-claude for the app's ask tests (THR-5): fixtures/workflows/claude with the scenario read from a file at each
+# call, so one Spring context runs several scenarios in turn.
+#
+#   FAKE_CLAUDE_SCENARIO_FILE  a file holding the scenario directory's absolute path. Absent or empty: the
+#                              environment's FAKE_CLAUDE_SCENARIO, as the wrapped fake reads it
+#
+# Everything else goes to fixtures/workflows/claude unchanged.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+if [ -n "${FAKE_CLAUDE_SCENARIO_FILE:-}" ] && [ -s "$FAKE_CLAUDE_SCENARIO_FILE" ]; then
+  FAKE_CLAUDE_SCENARIO=$(cat "$FAKE_CLAUDE_SCENARIO_FILE")
+  export FAKE_CLAUDE_SCENARIO
+fi
+
+exec "$here/../workflows/claude" "$@"

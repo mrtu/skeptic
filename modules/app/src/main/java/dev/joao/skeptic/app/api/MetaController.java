@@ -38,6 +38,9 @@ public class MetaController {
      * @param reviewModels the models a REVIEW job's params may name, the default first (UX-7)
      * @param reviewEfforts the efforts a REVIEW job's params may name, the default first
      * @param reviewBudgetUsd the per-call budget of a review (DESIGN §5.6)
+     * @param askModel the model of an agent's reply on a finding thread, {@code skeptic.ask.model} (THR-5)
+     * @param askEffort the effort of a reply, {@code skeptic.ask.effort}
+     * @param askBudgetUsd the most one reply may spend, {@code skeptic.ask.budget-usd}
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record Meta(
@@ -49,7 +52,10 @@ public class MetaController {
             Optional<String> githubUrl,
             List<String> reviewModels,
             List<String> reviewEfforts,
-            BigDecimal reviewBudgetUsd) {}
+            BigDecimal reviewBudgetUsd,
+            String askModel,
+            String askEffort,
+            BigDecimal askBudgetUsd) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
@@ -64,7 +70,10 @@ public class MetaController {
                 githubUrl(properties.git().url()),
                 properties.review().models(),
                 properties.review().efforts(),
-                properties.review().budgetUsd());
+                properties.review().budgetUsd(),
+                properties.ask().model(properties.review()),
+                properties.ask().effortOrDefault(),
+                properties.ask().budgetOrDefault());
     }
 
     /**

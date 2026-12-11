@@ -15,6 +15,7 @@ import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.findings.edits.EditId;
+import dev.joao.skeptic.findings.edits.EditKind;
 import dev.joao.skeptic.findings.edits.EditOutcome;
 import dev.joao.skeptic.findings.edits.EditPayload;
 import dev.joao.skeptic.findings.edits.FindingText;
@@ -75,6 +76,7 @@ public class EditsController {
     private final JobQueue queue;
     private final HumanPassGate gate;
     private final ResumableReviews resumable;
+    private final FindingExtras extras;
 
     public EditsController(
             PrHeads heads,
@@ -84,7 +86,8 @@ public class EditsController {
             ReviewFileLint lint,
             JobQueue queue,
             HumanPassGate gate,
-            ResumableReviews resumable) {
+            ResumableReviews resumable,
+            FindingExtras extras) {
         this.heads = heads;
         this.findings = findings;
         this.edits = edits;
@@ -93,10 +96,16 @@ public class EditsController {
         this.queue = queue;
         this.gate = gate;
         this.resumable = resumable;
+        this.extras = extras;
     }
 
     /** A 409 {@code HUMAN_PASS_UNSUPPORTED} while the linter refuses a human pass (W-1). Undo stays open. */
     private void open() {
+        open(gate);
+    }
+
+    /** A 409 {@code HUMAN_PASS_UNSUPPORTED} while {@code gate} refuses a human pass (W-1). */
+    static void open(HumanPassGate gate) {
         Optional<String> refusal = gate.refusal();
         if (refusal.isPresent()) {
             throw WorkspaceProblems.refusal(
@@ -165,7 +174,7 @@ public class EditsController {
         } catch (IllegalArgumentException e) {
             throw ApiProblems.notFound("No edit " + id);
         }
-        return FindingJson.PendingEditJson.of(recorded(edits.undo(edit, BY)));
+        return FindingJson.PendingEditJson.undone(recorded(edits.undo(edit, BY)), extras.reopenAs());
     }
 
     /**
@@ -195,10 +204,12 @@ public class EditsController {
                     .setProperty(WorkspaceProblems.JOB, resumable.get().job().value());
             throw refusal;
         }
-        if (edits.pending(pr).isEmpty()) {
+        List<PendingEdit> pending = edits.pending(pr);
+        if (pending.isEmpty()) {
             throw WorkspaceProblems.refusal(
                     WorkspaceProblems.NOTHING_PENDING, "PR " + pr.value() + " has no pending edits", List.of());
         }
+        reopensNeedNewIds(pending);
         Optional<WorkspaceReviewFiles.Read> found;
         try {
             found = reviewFiles.find(pr);
@@ -226,6 +237,44 @@ public class EditsController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(JobJson.of(job));
     }
 
+    /**
+     * A 409 {@code REOPEN_NEEDS_NEW_ID} when a pending reopen cannot be exported under its own id: the user's linter
+     * takes no closed id back (THR §3.3). The export would refuse it and write nothing, so the user is told now, each
+     * finding named with the way out: undo the reopen and add the finding again, its What led by "Reopens &lt;id&gt;.".
+     */
+    private void reopensNeedNewIds(List<PendingEdit> pending) {
+        List<PendingEdit> reopens =
+                pending.stream().filter(e -> e.kind() == EditKind.REOPEN).toList();
+        if (reopens.isEmpty() || extras.reopenAs() == FindingJson.ReopenAs.SAME_ID) {
+            return;
+        }
+        List<String> errors = reopens.stream().map(this::readd).toList();
+        throw WorkspaceProblems.refusal(
+                EditOutcome.REOPEN_NEEDS_NEW_ID,
+                "The linter does not accept a closed finding's id coming back: undo the reopen and add the finding again",
+                errors);
+    }
+
+    /** One reopen that needs a new id, and the finding to add in its place. */
+    private String readd(PendingEdit reopen) {
+        String id = findings.finding(reopen.finding())
+                .flatMap(FindingView::fileId)
+                .map(Object::toString)
+                .orElse(reopen.finding().value());
+        return edits.reopenAsNew(reopen.finding())
+                .map(add -> id + ": undo the reopen (edit " + reopen.id().value() + ") and add it again as \""
+                        + add.text().title() + "\", its What starting \""
+                        + whatStart(add.text().what()) + "\"")
+                .orElse(id + ": undo the reopen (edit " + reopen.id().value()
+                        + ") and add the finding again with \"Reopens " + id + ".\" leading its What");
+    }
+
+    /** The first words of a What, enough to show it leads with "Reopens". */
+    private static String whatStart(String what) {
+        int end = what.offsetByCodePoints(0, Math.min(what.codePointCount(0, what.length()), 80));
+        return what.substring(0, end) + (end < what.length() ? "..." : "");
+    }
+
     /** Whether a job that writes the review file is queued or running. */
     static boolean busy(List<Job> jobs) {
         return jobs.stream()
@@ -236,15 +285,11 @@ public class EditsController {
         return WorkspaceProblems.refusal(WorkspaceProblems.EXPORT_REFUSED, "The export can't be built", reasons);
     }
 
-    /** The finding as the workspace lists it, with its pending edits. */
+    /** The finding as the workspace lists it, with its edits, proposals and thread size. */
     private FindingJson json(FindingKey key) {
         FindingView view = findings.finding(key).orElseThrow(() -> ApiProblems.notFound("No finding " + key));
         Map<String, String> bodies = reviewFiles.bodies(view.pr());
-        return FindingJson.of(
-                view,
-                bodies,
-                edits.pending(key).stream().map(FindingJson.PendingEditJson::of).toList(),
-                edits.closed(key).stream().map(FindingJson.ClosedEditJson::of).toList());
+        return FindingJson.of(view, bodies, extras.of(key));
     }
 
     private FindingView finding(String key) {
@@ -267,7 +312,11 @@ public class EditsController {
                     case INVALID -> HttpStatus.BAD_REQUEST;
                     case CONFLICT -> HttpStatus.CONFLICT;
                 };
-                throw WorkspaceProblems.withErrors(status, String.join("; ", refused.reasons()), refused.reasons());
+                ErrorResponseException problem =
+                        WorkspaceProblems.withErrors(status, String.join("; ", refused.reasons()), refused.reasons());
+                // The code the client acts on, such as PROPOSAL_STALE or REOPEN_NEEDS_NEW_ID (THR-2)
+                refused.code().ifPresent(code -> problem.getBody().setProperty(ApiProblems.CODE, code));
+                throw problem;
             }
         };
     }

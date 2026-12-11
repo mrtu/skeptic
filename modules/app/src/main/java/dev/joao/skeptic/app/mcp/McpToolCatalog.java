@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -67,7 +69,12 @@ public final class McpToolCatalog {
      * Fails when the registry has a tool the contract doesn't describe, so nothing undocumented is ever served.
      */
     public void requireDescribed(ToolRegistry registry) {
-        Set<String> unknown = new java.util.TreeSet<>(registry.listTools());
+        requireDescribed(registry.listTools());
+    }
+
+    /** Fails when a tool served is one the contract doesn't describe: for an ask job's tools too (THR-5). */
+    public void requireDescribed(Set<String> served) {
+        Set<String> unknown = new java.util.TreeSet<>(served);
         unknown.removeAll(descriptions.keySet());
         if (!unknown.isEmpty()) {
             throw new IllegalStateException("registry tools missing from " + CONTRACT + ": " + unknown);
@@ -76,7 +83,15 @@ public final class McpToolCatalog {
 
     /** The MCP tool definitions of the registry's tools. */
     public List<ObjectNode> describe(ToolRegistry registry, ObjectMapper mapper) {
-        Set<String> registered = registry.listTools();
+        return describe(registry.listTools(), registry::getInputSchema, registry::getOutputSchema, mapper);
+    }
+
+    /** The MCP tool definitions of the tools served, with the schemas they are validated against. */
+    public List<ObjectNode> describe(
+            Set<String> registered,
+            Function<String, Optional<JsonNode>> inputSchema,
+            Function<String, Optional<JsonNode>> outputSchema,
+            ObjectMapper mapper) {
         List<ObjectNode> tools = new ArrayList<>();
         descriptions.forEach((name, description) -> {
             if (!registered.contains(name)) {
@@ -85,8 +100,8 @@ public final class McpToolCatalog {
             ObjectNode tool = mapper.createObjectNode();
             tool.put("name", name);
             tool.put("description", description);
-            tool.set("inputSchema", registry.getInputSchema(name).orElseThrow().deepCopy());
-            registry.getOutputSchema(name).ifPresent(schema -> tool.set("outputSchema", schema.deepCopy()));
+            tool.set("inputSchema", inputSchema.apply(name).orElseThrow().deepCopy());
+            outputSchema.apply(name).ifPresent(schema -> tool.set("outputSchema", schema.deepCopy()));
             tools.add(tool);
         });
         return tools;

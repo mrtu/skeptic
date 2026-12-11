@@ -31,6 +31,7 @@ import org.springframework.util.unit.DataSize;
  * @param mcp {@code skeptic.mcp.*}, defaults applied
  * @param review {@code skeptic.review.*}
  * @param vertex {@code skeptic.vertex.*}
+ * @param ask {@code skeptic.ask.*}: an agent's reply on a finding thread (THR-5)
  */
 @ConfigurationProperties("skeptic")
 public record SkepticProperties(
@@ -46,7 +47,8 @@ public record SkepticProperties(
         Sync sync,
         Mcp mcp,
         Review review,
-        Vertex vertex) {
+        Vertex vertex,
+        Ask ask) {
 
     /** The repository Skeptic's main clone fetches from by default. */
     public static final String NETSPRING_URL = "https://github.com/netspringio/netspring";
@@ -65,7 +67,8 @@ public record SkepticProperties(
             @DefaultValue Sync sync,
             @DefaultValue Mcp mcp,
             @DefaultValue Review review,
-            @DefaultValue Vertex vertex) {
+            @DefaultValue Vertex vertex,
+            @DefaultValue Ask ask) {
         if (dataDir == null) {
             throw new IllegalArgumentException("skeptic.data-dir is required");
         }
@@ -106,6 +109,44 @@ public record SkepticProperties(
         this.mcp = mcp == null ? Mcp.defaults() : mcp;
         this.review = review == null ? Review.none() : review;
         this.vertex = vertex == null ? new Vertex(null, null) : vertex;
+        this.ask = ask == null ? Ask.none() : ask;
+        String askModel = this.ask.model(this.review);
+        if (!this.review.models().contains(askModel)) {
+            throw new IllegalArgumentException("skeptic.ask.model must be one of skeptic.review.model and"
+                    + " skeptic.review.allowed-models " + this.review.models() + ": " + askModel);
+        }
+    }
+
+    /** The settings without the ask section, which takes its defaults. */
+    public SkepticProperties(
+            Path dataDir,
+            Path runRoot,
+            Path skillDir,
+            Path corpusDir,
+            Path netspringClone,
+            BigDecimal costCap,
+            Map<String, Boolean> features,
+            Security security,
+            Git git,
+            Sync sync,
+            Mcp mcp,
+            Review review,
+            Vertex vertex) {
+        this(
+                dataDir,
+                runRoot,
+                skillDir,
+                corpusDir,
+                netspringClone,
+                costCap,
+                features,
+                security,
+                git,
+                sync,
+                mcp,
+                review,
+                vertex,
+                Ask.none());
     }
 
     /** The settings without the sections that have defaults, as tests build them. */
@@ -131,7 +172,8 @@ public record SkepticProperties(
                 new Sync(null, null, null),
                 Mcp.defaults(),
                 Review.none(),
-                new Vertex(null, null));
+                new Vertex(null, null),
+                Ask.none());
     }
 
     /**
@@ -354,6 +396,71 @@ public record SkepticProperties(
         /** The per-call budget of a review. */
         public BigDecimal budgetUsd() {
             return typeBudgetUsd != null ? typeBudgetUsd : DEFAULT_BUDGET_USD;
+        }
+    }
+
+    /**
+     * An agent's reply on a finding thread, an {@code ASK} job (finding-threads §2.2, §8, the user's decisions). Absent
+     * values take the defaults below, which {@code AskWiring} gives the job and {@code /api/meta} serves.
+     *
+     * @param model the reply's model, one of the review's ({@code skeptic.review.model} and {@code allowed-models}).
+     *     Default the review's model
+     * @param effort {@code low}, {@code medium}, {@code high}, {@code xhigh} or {@code max}. Default {@code medium}
+     * @param budgetUsd the most one reply may spend, positive. Default 2. A reply gets the lesser of this and what
+     *     remains under the PR head's cap
+     * @param maxDuration a reply's longest run time, positive, the Mac's sleep not counted. Default 5 minutes
+     */
+    public record Ask(
+            @Nullable String model,
+            @Nullable String effort,
+            @Nullable BigDecimal budgetUsd,
+            @Nullable Duration maxDuration) {
+
+        /** The user's choice (finding-threads, Decisions): replies at medium effort. */
+        public static final String DEFAULT_EFFORT = "medium";
+
+        /** The user's choice (finding-threads, Decisions): at most 2 USD per reply. */
+        public static final BigDecimal DEFAULT_BUDGET_USD = new BigDecimal("2");
+
+        /** A reply's longest run (finding-threads §2.1). */
+        public static final Duration DEFAULT_MAX_DURATION = Duration.ofMinutes(5);
+
+        public Ask {
+            notBlankIfSet(model, "skeptic.ask.model");
+            if (effort != null && !Review.EFFORTS.contains(effort)) {
+                throw new IllegalArgumentException(
+                        "skeptic.ask.effort must be low, medium, high, xhigh or max: " + effort);
+            }
+            if (budgetUsd != null && budgetUsd.signum() <= 0) {
+                throw new IllegalArgumentException("skeptic.ask.budget-usd must be positive: " + budgetUsd);
+            }
+            if (maxDuration != null && (maxDuration.isNegative() || maxDuration.isZero())) {
+                throw new IllegalArgumentException("skeptic.ask.max-duration must be positive: " + maxDuration);
+            }
+        }
+
+        static Ask none() {
+            return new Ask(null, null, null, null);
+        }
+
+        /** The reply's model: {@code skeptic.ask.model}, else the review's. */
+        public String model(Review review) {
+            return model != null ? model : review.modelOrDefault();
+        }
+
+        /** The reply's effort. */
+        public String effortOrDefault() {
+            return effort != null ? effort : DEFAULT_EFFORT;
+        }
+
+        /** The most one reply may spend. */
+        public BigDecimal budgetOrDefault() {
+            return budgetUsd != null ? budgetUsd : DEFAULT_BUDGET_USD;
+        }
+
+        /** A reply's longest run time. */
+        public Duration maxDurationOrDefault() {
+            return maxDuration != null ? maxDuration : DEFAULT_MAX_DURATION;
         }
     }
 

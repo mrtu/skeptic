@@ -1,9 +1,12 @@
 package dev.joao.skeptic.app.mcp;
 
+import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.mcp.ask.AskToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
@@ -19,7 +22,9 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>Response shapes and HTTP status codes follow the MCP Java SDK's {@code HttpServletMcpTransport}, which S3b
  * recorded working with the CLI. The caller is already authenticated: the {@link ReviewScope} comes from its token
- * and is the only scope any tool sees.
+ * and is the only scope any tool sees. An ask job's token (THR-5) is served its own {@link AskToolRegistry} through
+ * {@link #handleAsk}, bound to its {@link AskScope}: the same protocol over another tool set, so a review token never
+ * lists or calls an ask tool and an ask token never a submission tool.
  */
 @Slf4j
 public final class McpProtocol {
@@ -37,6 +42,76 @@ public final class McpProtocol {
 
     /** An HTTP answer: status and, unless 202, a JSON body. */
     public record Response(int status, Optional<JsonNode> body) {}
+
+    /** The tools one request is served, whichever kind of token it carries. */
+    interface Served {
+        /** The job whose token the request carries, for the per-token share of the call slots and the log. */
+        String job();
+
+        Set<String> listTools();
+
+        Optional<JsonNode> inputSchema(String tool);
+
+        Optional<JsonNode> outputSchema(String tool);
+
+        ToolResult call(String tool, JsonNode args);
+    }
+
+    /** A review's tools, every call with the review's scope. */
+    private record Review(ToolRegistry tools, ReviewScope scope) implements Served {
+        @Override
+        public String job() {
+            return scope.job().value();
+        }
+
+        @Override
+        public Set<String> listTools() {
+            return tools.listTools();
+        }
+
+        @Override
+        public Optional<JsonNode> inputSchema(String tool) {
+            return tools.getInputSchema(tool);
+        }
+
+        @Override
+        public Optional<JsonNode> outputSchema(String tool) {
+            return tools.getOutputSchema(tool);
+        }
+
+        @Override
+        public ToolResult call(String tool, JsonNode args) {
+            return tools.call(scope, tool, args);
+        }
+    }
+
+    /** An ask job's tools, bound to its scope, which the registry checks again on every call. */
+    private record Ask(AskToolRegistry tools, AskScope scope) implements Served {
+        @Override
+        public String job() {
+            return scope.job().value();
+        }
+
+        @Override
+        public Set<String> listTools() {
+            return tools.listTools();
+        }
+
+        @Override
+        public Optional<JsonNode> inputSchema(String tool) {
+            return tools.getInputSchema(tool);
+        }
+
+        @Override
+        public Optional<JsonNode> outputSchema(String tool) {
+            return tools.getOutputSchema(tool);
+        }
+
+        @Override
+        public ToolResult call(String tool, JsonNode args) {
+            return tools.call(scope, tool, args);
+        }
+    }
 
     private final Optional<ToolRegistry> registry;
     private final McpToolCatalog catalog;
@@ -64,6 +139,26 @@ public final class McpProtocol {
      * @param mcpName the {@code Mcp-Name} header, when sent. On {@code tools/call} it must name the body's tool
      */
     public Response handle(ReviewScope scope, byte[] body, Optional<String> mcpMethod, Optional<String> mcpName) {
+        return handle(registry.map(tools -> new Review(tools, scope)), body, mcpMethod, mcpName);
+    }
+
+    /**
+     * Handles one request of an ask job (THR-5): the same protocol, served the job's own registry.
+     *
+     * @param tools the job's registry, empty when the app lacks the ports to build it: every request then gets 503
+     */
+    public Response handleAsk(
+            AskScope scope,
+            Optional<AskToolRegistry> tools,
+            byte[] body,
+            Optional<String> mcpMethod,
+            Optional<String> mcpName) {
+        tools.ifPresent(t -> catalog.requireDescribed(t.listTools()));
+        return handle(tools.map(t -> new Ask(t, scope)), body, mcpMethod, mcpName);
+    }
+
+    private Response handle(
+            Optional<Served> served, byte[] body, Optional<String> mcpMethod, Optional<String> mcpName) {
         @Nullable JsonNode request;
         try {
             request = mapper.readTree(body);
@@ -100,15 +195,15 @@ public final class McpProtocol {
         if (params != null && !params.isObject()) {
             return error(400, id, INVALID_PARAMS, "params must be an object");
         }
-        if (registry.isEmpty()) {
+        if (served.isEmpty()) {
             return error(503, id, INTERNAL_ERROR, "Skeptic's tools are not available");
         }
-        ToolRegistry tools = registry.get();
+        Served tools = served.get();
 
         return switch (method) {
             case "server/discover" -> result(id, discover());
             case "tools/list" -> result(id, toolsList(tools));
-            case "tools/call" -> toolsCall(scope, tools, id, params, mcpName);
+            case "tools/call" -> toolsCall(tools, id, params, mcpName);
             case "ping" -> result(id, mapper.createObjectNode());
             case "initialize" ->
                 error(
@@ -130,17 +225,17 @@ public final class McpProtocol {
         return result;
     }
 
-    private ObjectNode toolsList(ToolRegistry tools) {
+    private ObjectNode toolsList(Served tools) {
         ObjectNode result = mapper.createObjectNode();
         ArrayNode list = result.putArray("tools");
-        catalog.describe(tools, mapper).forEach(list::add);
+        catalog.describe(tools.listTools(), tools::inputSchema, tools::outputSchema, mapper)
+                .forEach(list::add);
         result.put("ttlMs", 0);
         result.put("cacheScope", "private");
         return result;
     }
 
-    private Response toolsCall(
-            ReviewScope scope, ToolRegistry tools, JsonNode id, @Nullable JsonNode params, Optional<String> mcpName) {
+    private Response toolsCall(Served tools, JsonNode id, @Nullable JsonNode params, Optional<String> mcpName) {
         if (params == null) {
             return error(400, id, INVALID_PARAMS, "params.name must be a string");
         }
@@ -164,11 +259,11 @@ public final class McpProtocol {
         }
         JsonNode args = arguments;
         long started = System.nanoTime();
-        ToolResult outcome = runner.run(scope.job().value(), tool, () -> tools.call(scope, tool, args));
+        ToolResult outcome = runner.run(tools.job(), tool, () -> tools.call(tool, args));
         log.info(
                 "MCP {} for job {}: {} in {} ms",
                 tool,
-                scope.job().value(),
+                tools.job(),
                 outcome.error().map(ToolResult.ToolError::code).orElse("ok"),
                 (System.nanoTime() - started) / 1_000_000);
         return result(id, callResult(outcome));

@@ -4,9 +4,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.app.api.jobs.ApiProblems;
 import dev.joao.skeptic.app.api.prs.PrHeads;
 import dev.joao.skeptic.core.finding.FindingQuery;
+import dev.joao.skeptic.core.finding.FindingView;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
-import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.stream.Collectors;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,18 +37,21 @@ public class FindingsController {
     private final WorkspaceReviewFiles reviewFiles;
     private final ReviewFileLint lint;
     private final PendingEdits edits;
+    private final FindingExtras extras;
 
     public FindingsController(
             PrHeads heads,
             FindingQuery findings,
             WorkspaceReviewFiles reviewFiles,
             ReviewFileLint lint,
-            PendingEdits edits) {
+            PendingEdits edits,
+            FindingExtras extras) {
         this.heads = heads;
         this.findings = findings;
         this.reviewFiles = reviewFiles;
         this.lint = lint;
         this.edits = edits;
+        this.extras = extras;
     }
 
     /** The contract's review file: the raw Markdown, a little metadata, and whether edits can be exported. */
@@ -62,39 +64,27 @@ public class FindingsController {
     /** The lint verdict. {@code errors} quote the file and are untrusted. */
     public record LintJson(ReviewFileLint.Status status, List<String> errors) {}
 
-    /** Findings by severity, then file id, with their anchors, status and pending edits. */
+    /**
+     * Findings by severity, then file id, with their anchors, status, pending edits, the agent's proposals waiting and
+     * their thread's size.
+     */
     @GetMapping("/api/prs/{n}/findings")
     public List<FindingJson> findings(@PathVariable("n") String n) {
         PrNumber pr = heads.pr(n);
         Map<String, String> bodies = reviewFiles.bodies(pr);
-        Map<FindingKey, List<FindingJson.PendingEditJson>> pending = edits.pending(pr).stream()
-                .collect(Collectors.groupingBy(
-                        PendingEdit::finding,
-                        Collectors.mapping(FindingJson.PendingEditJson::of, Collectors.toList())));
-        // Newest first, so each finding keeps its newest few (F17-3)
-        Map<FindingKey, List<FindingJson.ClosedEditJson>> closed = edits.closed(pr).stream()
-                .collect(Collectors.groupingBy(
-                        c -> c.edit().finding(),
-                        Collectors.collectingAndThen(
-                                Collectors.mapping(FindingJson.ClosedEditJson::of, Collectors.toList()),
-                                list -> list.subList(0, Math.min(list.size(), FINDING_CLOSED_EDITS)))));
-        return findings.findings(pr).stream()
-                .map(view -> FindingJson.of(
-                        view,
-                        bodies,
-                        pending.getOrDefault(view.key(), List.of()),
-                        closed.getOrDefault(view.key(), List.of())))
+        List<FindingView> views = findings.findings(pr);
+        Map<FindingKey, FindingJson.Extras> extra =
+                extras.of(pr, views.stream().map(FindingView::key).toList());
+        return views.stream()
+                .map(view -> FindingJson.of(view, bodies, extra.getOrDefault(view.key(), FindingJson.Extras.NONE)))
                 .toList();
     }
 
+    /** The most closed edits a finding carries in {@code /findings}, the newest (F17-3). */
+    static final int FINDING_CLOSED_EDITS = FindingExtras.FINDING_CLOSED_EDITS;
+
     /** The most closed edits {@code /closed-edits} answers at once. */
     static final int CLOSED_EDITS_MAX = 500;
-
-    /**
-     * The most closed edits a finding carries in {@code /findings}, the newest (F17-3). The rest are in
-     * {@code /closed-edits}.
-     */
-    static final int FINDING_CLOSED_EDITS = 10;
 
     /**
      * The PR's edits that are no longer pending, the most recently closed first (wave M2c review, F13-2): the edits
@@ -114,7 +104,7 @@ public class FindingsController {
         return edits.closed(pr).stream()
                 .filter(c -> !lapsed || c.lapsed())
                 .limit(limit)
-                .map(FindingJson.ClosedEditJson::of)
+                .map(c -> FindingJson.ClosedEditJson.of(c, extras.reopenAs()))
                 .toList();
     }
 

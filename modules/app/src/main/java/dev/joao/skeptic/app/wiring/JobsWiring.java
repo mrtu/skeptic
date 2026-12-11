@@ -70,6 +70,7 @@ public class JobsWiring {
             "review-superseded",
             "review-file",
             "carry-outcome",
+            "ask-outcome",
             "review-log-entry",
             "since-last-review",
             "index-report");

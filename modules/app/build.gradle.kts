@@ -31,6 +31,8 @@ dependencies {
     testImplementation(libs.archunit)
     testImplementation(testFixtures(project(":core")))
     testImplementation(testFixtures(project(":store")))
+    // NoUnattributedEvents (THR-1) runs after every app test, by auto-detection (junit-platform.properties)
+    testImplementation(testFixtures(project(":findings")))
     testImplementation(libs.json.schema.validator)
 }
 

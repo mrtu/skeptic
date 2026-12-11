@@ -92,6 +92,9 @@ public final class SqliteThreads implements Threads {
                 ThreadMessage message = new ThreadMessage(
                         ids.next(), pr.get(), finding, author, body, attached, job, head, replyTo, clock.instant());
                 insert(jdbc, scope, message);
+                if (author.kind() == Author.Kind.SYSTEM && job.isPresent()) {
+                    attach(jdbc, job.get(), message.id());
+                }
                 return new PostOutcome.Posted(message);
             });
             if (o instanceof PostOutcome.Refused) {
@@ -156,6 +159,18 @@ public final class SqliteThreads implements Threads {
                 .param(m.createdAt().toString())
                 .update();
         scope.note(m.finding(), EventOperation.MESSAGE_POSTED, EventRefs.none().withMessage(m.id()));
+    }
+
+    /**
+     * Attaches the proposals of {@code job} that no message justifies yet to {@code message}: an ask that ended
+     * without a reply says so in a {@code SYSTEM} message, and its proposals hang from that message rather than from
+     * nothing (THR-5). Proposals the job's reply already carries are left alone.
+     */
+    static void attach(JdbcClient jdbc, JobId job, String message) {
+        jdbc.sql("""
+                        UPDATE pending_edit SET message = ?
+                        WHERE proposed_by_job = ? AND origin = 'AGENT_PROPOSAL' AND message IS NULL
+                        """).param(message).param(job.value()).update();
     }
 
     Optional<PrNumber> pr(FindingKey finding) {

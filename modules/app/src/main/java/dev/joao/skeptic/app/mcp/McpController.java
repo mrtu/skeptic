@@ -2,6 +2,7 @@ package dev.joao.skeptic.app.mcp;
 
 import dev.joao.skeptic.app.config.SkepticProperties;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.mcp.auth.TokenScope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.net.InetAddress;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
@@ -23,7 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>In order, every request must: come from a loopback address (403), carry one valid job token (401, the same
  * answer whatever was wrong with it), be a POST (405), have a JSON body (415) no larger than the limit (413). Only
- * then is the body parsed, and the token's {@link ReviewScope} is the only scope passed to tools. {@code
+ * then is the body parsed, and the token's scope is the only scope passed to tools: a review token's {@link
+ * ReviewScope} goes to the review's tools, an ask token's {@code AskScope} to that job's own registry from {@link
+ * AskRegistries} (THR-5), so neither kind reaches the other's tools. {@code
  * LoopbackOnlyFilter} has already checked {@code Host}, {@code Origin} and {@code Sec-Fetch-Site}, and
  * {@code SessionTokenFilter} leaves {@code /mcp} to this class.
  *
@@ -37,13 +41,19 @@ public class McpController {
 
     private final BearerAuthenticator authenticator;
     private final McpProtocol protocol;
+    private final AskRegistries asks;
     private final McpJson json;
     private final long maxRequestBytes;
 
     public McpController(
-            BearerAuthenticator authenticator, McpProtocol protocol, McpJson json, SkepticProperties properties) {
+            BearerAuthenticator authenticator,
+            McpProtocol protocol,
+            AskRegistries asks,
+            McpJson json,
+            SkepticProperties properties) {
         this.authenticator = authenticator;
         this.protocol = protocol;
+        this.asks = asks;
         this.json = json;
         this.maxRequestBytes = properties.mcp().maxRequestSize().toBytes();
     }
@@ -58,7 +68,7 @@ public class McpController {
         }
         BearerAuthenticator.Outcome outcome =
                 authenticator.authenticate(Collections.list(request.getHeaders("Authorization")));
-        if (outcome.scope().isEmpty()) {
+        if (outcome.resolved().isEmpty()) {
             log.warn(
                     "Refused {} {}: token {}",
                     request.getMethod(),
@@ -70,10 +80,22 @@ public class McpController {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
-        ReviewScope scope = outcome.scope().get();
+        TokenScope scope = outcome.resolved().get();
+        Function<byte[], McpProtocol.Response> answer = switch (scope) {
+            case TokenScope.Review review ->
+                body -> protocol.handle(
+                        review.scope(), body, header(request, "Mcp-Method"), header(request, "Mcp-Name"));
+            case TokenScope.Ask ask ->
+                body -> protocol.handleAsk(
+                        ask.scope(),
+                        asks.of(ask.scope()),
+                        body,
+                        header(request, "Mcp-Method"),
+                        header(request, "Mcp-Name"));
+        };
         MDC.put("job", scope.job().value());
         try {
-            serve(scope, request, response);
+            serve(answer, request, response);
         } catch (RuntimeException e) {
             log.error("MCP request failed", e);
             if (!response.isCommitted()) {
@@ -86,7 +108,9 @@ public class McpController {
         }
     }
 
-    private void serve(ReviewScope scope, HttpServletRequest request, HttpServletResponse response) throws IOException {
+    private void serve(
+            Function<byte[], McpProtocol.Response> protocol, HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
         if (!"POST".equals(request.getMethod())) {
             response.setHeader("Allow", "POST");
             response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
@@ -102,8 +126,7 @@ public class McpController {
             response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
             return;
         }
-        McpProtocol.Response answer =
-                protocol.handle(scope, body.get(), header(request, "Mcp-Method"), header(request, "Mcp-Name"));
+        McpProtocol.Response answer = protocol.apply(body.get());
         response.setStatus(answer.status());
         if (answer.body().isPresent()) {
             byte[] bytes = json.write(answer.body().get());

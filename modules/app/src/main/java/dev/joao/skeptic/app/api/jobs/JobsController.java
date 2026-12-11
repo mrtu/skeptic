@@ -18,6 +18,7 @@ import dev.joao.skeptic.jobs.Job;
 import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobQueue;
+import dev.joao.skeptic.jobs.JobRefusedException;
 import dev.joao.skeptic.jobs.StageResult;
 import dev.joao.skeptic.workflows.review.ReviewRuns;
 import dev.joao.skeptic.workflows.text.Credentials;
@@ -68,6 +69,7 @@ public class JobsController {
     private final CodeFacts code;
     private final ObjectProvider<ReviewRuns> runs;
     private final Optional<String> home;
+    private final ObjectProvider<AskSubmitter> asks;
 
     /**
      * The most {@code INDEX} jobs queued at once from this API (wave M3b review, N21-4): each runs an export and a
@@ -83,7 +85,8 @@ public class JobsController {
             PrSnapshots snapshots,
             PrHeads heads,
             CodeFacts code,
-            ObjectProvider<ReviewRuns> runs) {
+            ObjectProvider<ReviewRuns> runs,
+            ObjectProvider<AskSubmitter> asks) {
         this(
                 queue,
                 events,
@@ -92,7 +95,8 @@ public class JobsController {
                 heads,
                 code,
                 runs,
-                Optional.ofNullable(System.getProperty("user.home")).filter(h -> h.length() > 1));
+                Optional.ofNullable(System.getProperty("user.home")).filter(h -> h.length() > 1),
+                asks);
     }
 
     /** With no review runs: a review's detail sends no denials. */
@@ -123,6 +127,20 @@ public class JobsController {
             CodeFacts code,
             ObjectProvider<ReviewRuns> runs,
             Optional<String> home) {
+        this(queue, events, handlers, snapshots, heads, code, runs, home, noAsks());
+    }
+
+    private JobsController(
+            JobQueue queue,
+            JobEventStream events,
+            JobHandlers handlers,
+            PrSnapshots snapshots,
+            PrHeads heads,
+            CodeFacts code,
+            ObjectProvider<ReviewRuns> runs,
+            Optional<String> home,
+            ObjectProvider<AskSubmitter> asks) {
+        this.asks = asks;
         this.queue = queue;
         this.events = events;
         this.handlers = handlers;
@@ -131,6 +149,10 @@ public class JobsController {
         this.code = code;
         this.runs = runs;
         this.home = home;
+    }
+
+    private static ObjectProvider<AskSubmitter> noAsks() {
+        return new StaticListableBeanFactory().getBeanProvider(AskSubmitter.class);
     }
 
     /** Jobs, newest first. */
@@ -158,6 +180,17 @@ public class JobsController {
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<JobJson> create(@RequestBody NewJob body) {
+        AskSubmitter ask = asks.getIfAvailable();
+        if (body.type() == JobType.ASK && ask != null) {
+            // A reply costs money: the limits of a thread's Send, which pins it to the PR's latest synced head (THR-5)
+            NewJobs.toRequest(body, snapshots);
+            Enqueued enqueued = ask.submit(
+                    Optional.ofNullable(body.pr()),
+                    Optional.ofNullable(body.head()),
+                    NewJobs.canonical(body.params() == null ? Map.of() : body.params()));
+            return ResponseEntity.status(enqueued.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                    .body(JobJson.of(enqueued.job()));
+        }
         EnqueueRequest request = NewJobs.toRequest(body, snapshots);
         if (handlers.handler(request.type()).isEmpty()) {
             throw ApiProblems.noHandler(request.type());
@@ -166,7 +199,11 @@ public class JobsController {
         if (request.type() == JobType.INDEX) {
             enqueued = submitIndex(request);
         } else {
-            enqueued = queue.submit(request);
+            try {
+                enqueued = queue.submit(request);
+            } catch (JobRefusedException e) {
+                throw ApiProblems.coded(HttpStatus.CONFLICT, e.code(), String.valueOf(e.getMessage()));
+            }
         }
         HttpStatus status = enqueued.created() ? HttpStatus.ACCEPTED : HttpStatus.OK;
         return ResponseEntity.status(status).body(JobJson.of(enqueued.job()));
