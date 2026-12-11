@@ -2,6 +2,7 @@ import { getResponse, http, HttpResponse } from 'msw'
 import type { components } from '../api/schema'
 import { DIFF_MOCK_BASE, DIFF_MOCK_HEAD, DIFF_MOCK_PR, diffMockFindings } from './diff'
 import { FLOW, FLOW_ENTRIES, FLOW_MOCK_BASE, FLOW_MOCK_HEAD, flowHandlers } from './flow'
+import { mockPrDetail } from './prs'
 
 type Schemas = components['schemas']
 type Plan = Schemas['Plan']
@@ -11,10 +12,11 @@ type Story = Schemas['Story']
 type Anchor = Schemas['Anchor']
 
 /**
- * The plan of the workspace mock PR (UI-8), shaped as ANA-2 renders it and APP-7 serves it at `/api/prs/{n}/units`
+ * The plan of the workspace mock PR (UI-8), shaped as ANA-2 renders it and APP-8 serves it at `/api/prs/{n}/units`
  * (contracts/openapi.yaml `Plan`): units in risk order with their bundles, PR-wide signals, pending decisions and
  * Explain's stories. Its units sit on the lines of the workspace mock's findings, so the badges and jumps land in the
- * mock diff. Every other PR has no plan: 404, as the app answers "analysis has not run".
+ * mock diff. Each unit carries `findings` and `symbolsKnown` as the app sends them. The other PRs of `mocks/prs.ts`
+ * have no plan: 404 `PLAN_NOT_FOUND`, PR 18301 with its running ANALYSE job. Any other PR is 404 `PR_NOT_SYNCED`.
  *
  * The plan's symbols are the Flow mock's (`mocks/flow.ts`): at the workspace head the Flow view is answered from that
  * graph, so the Flow tab draws something real. One signal message and one tree label are hostile on purpose.
@@ -389,7 +391,66 @@ const unit5: ReviewUnit = {
   },
 }
 
-export const PLAN_UNITS: ReviewUnit[] = [unit1, unit2, unit3, unit4, unit5]
+type Finding = Schemas['Finding']
+
+/** The statuses the app counts as open when it joins findings to units: not yet written, open, regressed. */
+const OPEN_STATUSES = new Set<Finding['status']>(['DRAFT', 'OPEN', 'REGRESSED'])
+
+/** A unit's symbols and hunks as line spans, as the app reads them from the bundle (APP-8 `UnitFindings`). */
+function spans(unit: ReviewUnit) {
+  const out: { path: string; side: 'BASE' | 'HEAD'; start: number; end: number }[] = []
+  for (const s of unit.bundle?.symbols ?? []) {
+    if (s.startLine === undefined || s.endLine === undefined) continue
+    out.push({
+      path: s.path,
+      side: s.side === 'BASE' ? 'BASE' : 'HEAD',
+      start: s.startLine,
+      end: s.endLine,
+    })
+  }
+  for (const h of unit.bundle?.hunks ?? []) {
+    if (!h.path) continue
+    const head = h.headStart ?? 0
+    const base = h.baseStart ?? 0
+    out.push({ path: h.path, side: 'HEAD', start: head, end: head + (h.headCount ?? 0) - 1 })
+    out.push({ path: h.path, side: 'BASE', start: base, end: base + (h.baseCount ?? 0) - 1 })
+  }
+  return out.filter((x) => x.start >= 1 && x.end >= x.start)
+}
+
+/**
+ * `ReviewUnit.findings` as the app joins them: the open findings whose primary anchor (the first with role PRIMARY,
+ * none otherwise) overlaps one of the unit's symbols or hunks on the same side of the same file. The mock findings'
+ * anchors are already at the plan's head and merge-base, so nothing needs carrying.
+ */
+function joinedFindings(unit: ReviewUnit, findings: readonly Finding[]): string[] {
+  const unitSpans = spans(unit)
+  return findings
+    .filter((f) => OPEN_STATUSES.has(f.status))
+    .filter((f) => {
+      const a = f.anchors.find((x) => x.role === 'PRIMARY')
+      return (
+        a !== undefined &&
+        unitSpans.some(
+          (s) =>
+            s.path === a.path &&
+            s.side === a.side &&
+            a.lines.start <= s.end &&
+            a.lines.end >= s.start,
+        )
+      )
+    })
+    .map((f) => f.key)
+}
+
+/** U4 lists a Java file whose symbols the index did not know, so the app sends `symbolsKnown: false` for it. */
+const SYMBOLS_UNKNOWN = new Set(['U4'])
+
+export const PLAN_UNITS: ReviewUnit[] = [unit1, unit2, unit3, unit4, unit5].map((u) => ({
+  ...u,
+  findings: joinedFindings(u, diffMockFindings),
+  symbolsKnown: !SYMBOLS_UNKNOWN.has(u.id),
+}))
 
 export const PLAN_STORIES: Story[] = [
   {
@@ -539,15 +600,38 @@ export function bundleOf(id: string): UnitBundle {
   return PLAN_UNITS.find((u) => u.id === id)!.bundle!
 }
 
-/** The problem the app answers for a PR with no stored plan. */
-export function noPlan(pr: number) {
+/** The PR's latest ANALYSE job, as the app names it in a `PLAN_NOT_FOUND` problem. */
+export type AnalyseJobState = Schemas['AnalyseJobState']
+
+/** A PR of `mocks/prs.ts` whose analysis is running, so its missing plan names the job. */
+export const PLAN_ANALYSING_PR = 18301
+export const PLAN_ANALYSE_JOB: AnalyseJobState = {
+  id: '01JF7PLAN0000000000000ANA1',
+  status: 'RUNNING',
+  head: 'c5d0a6f1234567890abcdef1234567890abcdef3',
+}
+
+/**
+ * The problem the app answers when neither the head asked for nor an older synced head has a stored plan: 404
+ * `PLAN_NOT_FOUND`, with the PR's latest ANALYSE job in `analyse` when there is one.
+ */
+export function noPlan(pr: number, analyse?: AnalyseJobState, head = DIFF_MOCK_HEAD) {
   return HttpResponse.json(
     {
-      type: 'about:blank',
       title: 'Not Found',
       status: 404,
-      detail: `Analysis has not run for #${pr}`,
+      detail: `PR ${pr} has no plan at ${head.slice(0, 7)} or an older synced head`,
+      code: 'PLAN_NOT_FOUND',
+      ...(analyse ? { analyse } : {}),
     },
+    { status: 404, headers: { 'Content-Type': 'application/problem+json' } },
+  )
+}
+
+/** The problem the app answers for a PR never synced: 404 `PR_NOT_SYNCED`. */
+export function prNotSynced(pr: number | string) {
+  return HttpResponse.json(
+    { title: 'Not Found', status: 404, detail: `PR ${pr} is not synced`, code: 'PR_NOT_SYNCED' },
     { status: 404, headers: { 'Content-Type': 'application/problem+json' } },
   )
 }
@@ -584,7 +668,12 @@ async function graphAtWorkspaceHead(request: Request) {
 export const planHandlers = [
   http.get('/api/prs/:n/units', ({ params }) => {
     const pr = Number(params.n)
-    return pr === PLAN_MOCK_PR ? HttpResponse.json(PLAN_MOCK) : noPlan(pr)
+    if (pr === PLAN_MOCK_PR) return HttpResponse.json(PLAN_MOCK)
+    if (pr === PLAN_ANALYSING_PR) return noPlan(pr, PLAN_ANALYSE_JOB, PLAN_ANALYSE_JOB.head)
+    // The shared PR mocks' PRs are synced: no plan yet. Any other PR was never synced
+    return mockPrDetail(pr)
+      ? noPlan(pr, undefined, mockPrDetail(pr)!.head)
+      : prNotSynced(String(params.n))
   }),
   ...(['entry-paths', 'callers', 'callees', 'graph-diff'] as const).map((view) =>
     http.get(`/api/code/${DIFF_MOCK_HEAD}/${view}`, ({ request }) => graphAtWorkspaceHead(request)),

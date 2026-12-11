@@ -198,13 +198,20 @@ paths:
       tags: [prs]
       operationId: listReviewUnits
       summary: Review units in risk order (the plan)
+      description: >
+        The plan the analyse job stored for the head (the latest synced head by default). When that head has no plan
+        but an older synced head of the PR has one, the newest such plan is served with its own `head`, so a client
+        compares it with the head it asked for and shows the plan as behind. Each unit's `findings` are joined when
+        served, never stored. 404 with code PR_NOT_SYNCED for a PR never synced, PLAN_NOT_FOUND when no head up to
+        the one asked for has a plan (with the PR's latest ANALYSE job in `analyse`, when there is one), and a 404
+        without a code for a `head` that is not a synced head of the PR.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Plan' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '404': { $ref: '#/components/responses/PlanNotFound' }
 
   /api/prs/{n}/findings:
     parameters: [{ $ref: '#/components/parameters/PrNumber' }]
@@ -1601,6 +1608,19 @@ components:
                 required: [index]
                 properties:
                   index: { $ref: '#/components/schemas/IndexState' }
+    PlanNotFound:
+      description: >
+        No plan to serve (code PLAN_NOT_FOUND), with the PR's latest ANALYSE job in `analyse` when there is one, so a
+        client can say the analysis is queued, running or failed and why. PR_NOT_SYNCED for a PR never synced. A head
+        that is not a synced head of the PR is a 404 without a code
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  analyse: { $ref: '#/components/schemas/AnalyseJobState' }
     DraftConflict:
       description: >
         The draft was saved since it was read (code DRAFT_CONFLICT). `draft` holds the current draft, so the client can
@@ -1721,7 +1741,10 @@ components:
             id coming back, so a REOPEN edit cannot be exported with its id: undo it and add the finding again, with
             "Reopens <id>" in What. `errors` names the findings.
             INDEX_NOT_READY (409 from /api/code/{sha}/graph and /ids) - the commit's index is not `READY`, the
-            problem's `index` says which state it is in: index it with an INDEX job and ask again
+            problem's `index` says which state it is in: index it with an INDEX job and ask again.
+            PR_NOT_SYNCED (404 from /api/prs/{n}/units) - the PR was never synced.
+            PLAN_NOT_FOUND (404 from /api/prs/{n}/units) - neither the head asked for nor an older synced head of the
+            PR has a plan, the problem's `analyse` holds the PR's latest ANALYSE job when there is one
         errors:
           type: array
           items: { type: string }
@@ -2228,6 +2251,17 @@ components:
           items: { $ref: '#/components/schemas/SymbolId' }
         wraps: { type: integer, minimum: 0, description: 'For a CROSS_CUTTING node, how many entry points it applies to' }
         overlay: { type: boolean, description: 'An overlay flow holds the node. In a BOTH story, a node without it is not in the overlay' }
+    AnalyseJobState:
+      type: object
+      description: An ANALYSE job, as a missing plan names it
+      required: [id, status]
+      properties:
+        id: { $ref: '#/components/schemas/Ulid' }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        error:
+          type: string
+          description: 'The job''s `error`, as `<CODE>: <reason>`. Quotes files and tools, so untrusted'
     VerifierVerdict:
       type: object
       required: [findingId, verdict, rationale]
@@ -2253,6 +2287,19 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Signal' }
         bundle: { $ref: '#/components/schemas/UnitBundle' }
+        findings:
+          type: array
+          description: >-
+            Keys of the PR's open findings (DRAFT, OPEN, REGRESSED) whose primary anchor, carried to the plan's head
+            (a BASE anchor to its merge-base), overlaps one of the unit's symbols or hunks on the same side. Joined
+            when served, never stored. A finding whose anchor can't be carried to that head is in no unit. Always sent
+            by the app, optional only so older clients' fixtures still type-check
+          items: { $ref: '#/components/schemas/Ulid' }
+        symbolsKnown:
+          type: boolean
+          description: >-
+            False when the unit's changed symbols are unknown: the plan was built without an index on one side, or
+            the unit holds a Java file the index skipped, so it lists files rather than symbols. Always sent by the app
     UnitBundle:
       type: object
       description: >-

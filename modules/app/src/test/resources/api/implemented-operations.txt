@@ -33,6 +33,7 @@ GET /api/prs/{n}/review-file
 GET /api/prs/{n}/reviews
 GET /api/prs/{n}/since
 GET /api/prs/{n}/threads
+GET /api/prs/{n}/units
 GET /api/prs/{n}/viewed
 PATCH /api/findings/{key}
 POST /api/edits/{id}/accept
