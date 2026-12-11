@@ -267,7 +267,17 @@ export const prsHandlers = [
 
   http.get('/api/prs/:n', ({ params }) => {
     const detail = mockPrDetail(Number(params.n))
-    return detail ? HttpResponse.json(detail) : new HttpResponse(null, { status: 404 })
+    return detail
+      ? HttpResponse.json(detail)
+      : HttpResponse.json(
+          {
+            title: 'Not Found',
+            status: 404,
+            detail: `PR ${String(params.n)} is not synced`,
+            instance: `/api/prs/${String(params.n)}`,
+          },
+          { status: 404, headers: { 'Content-Type': 'application/problem+json' } },
+        )
   }),
 
   http.get('/api/prs/:n/files', () => {

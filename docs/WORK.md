@@ -63,14 +63,14 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | APP-4 | M3 | yes | done | 30ecc7d |  |
 | UI-4 | M3 |  | done | a469207 |  |
 | IDX-2 | M4 |  | done | ad1f233 |  |
-| GRF-2 | M4 |  | in-progress |  |  |
+| GRF-2 | M4 |  | done | f215243 |  |
 | ANA-1 | M4 |  | done | 5855216 |  |
-| ANA-2 | M4 |  | todo |  |  |
+| ANA-2 | M4 |  | in-progress |  |  |
 | ANA-3 | M4 |  | done | 6f41167 |  |
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-3 | M4 |  | in-progress |  | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
 | OVL-4 | M4 |  | in-progress |  | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
-| GRF-3 | M4 |  | todo |  | Graph and id export for the overlay builder (after GRF-2) |
+| GRF-3 | M4 |  | in-progress |  | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
 | OVL-2 | M4 | yes | todo |  |  |
 | FIX-1 | M1 | yes | merged | 9af7ff1 | Fable 2a GIT-2 and X2/X3: C-quoted and UTF-8 paths decoded, paths from `---`/`+++` and rename lines (no header guessing), hunks read by count, mapper catches only unknown commits, real goldens from `generate.sh`, exact property tests with a printed seed, binary files unmappable, diff cache, `ProcessSpec.maxOutputBytes` (64 MiB, `truncated()`), stdin on its own thread, grep `-z --max-count` streamed and killed at the limit with 4 KiB lines, `GitObjects.blobSize`, deleted files carry their removed lines. core 132, cli 103, git 121. Coordinator mutations (UTF-8 decoding, truncation flag) caught. Follow-up: exact renames have empty modes from real git |
@@ -105,7 +105,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
-| UX-12 | UX |  | in-progress |  | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
+| UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
 | UX-13 | UX |  | in-progress |  | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
 | THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | in-progress |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
@@ -199,3 +199,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Decided (user, 2026-12-11): Explain mode as designed in `docs/design/explain-mode.md` §3, with a new `FIX` hint kind (`submit_hint` kind `fix`, additive, no skill change). ANA-2 adds `Plan.stories`. A new UI-9 Explain package follows UI-5 and UI-8.
 - Decided (user, 2026-12-11): Explain centres on impacted flows as a call tree synced with the code and the diff, built from overlay flows when available (the index otherwise, merged when both exist), with an on-demand agent explanation per story and stage. See `docs/design/explain-mode.md` §7. A new AI-9 (explain job) package is added, ANA-2 gains story sources, and UI-9 gains the tree and sync.
 - Decided (user, 2026-12-11): the overlay format note accepted in full (`docs/design/overlay-format.md` Decisions). Skeptic's index is the source of truth for call edges, and the builder reads its export. GitNexus `call-graph.json` is retired for Java, regenerated from Skeptic's export. Builder changes are made by an agent on a local `repo-overlays` branch, never pushed. DESIGN §10's flow rule is relaxed to "every step and edge holds at the overlay commit". OVL-2 now depends on OVL-3.
+- GRF-2 follow-ups (2026-12-11): the dormant "MAIN only" coverage hints (`PathsHandler.coverage`, `EmptyReasons.coverage`) can go. Wrapper counts are per wrapper id, so overloads count separately. Coordinator fixed the shared `/api/prs/:n` mock to answer an unknown PR with the app's "not synced" problem (UX-12 request).

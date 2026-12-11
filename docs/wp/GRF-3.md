@@ -11,7 +11,7 @@ owns:
   - "contracts/CHANGELOG.md"
   - "bin/skeptic"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** the graph export of `docs/design/overlay-format.md` §4 (option B, chosen by the user). The overlay builder reads Skeptic's call graph and symbol ids instead of GitNexus.
