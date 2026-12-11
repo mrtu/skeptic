@@ -101,6 +101,49 @@ public final class AskRunRepository implements AskRuns {
                 .update();
     }
 
+    /** The runs still {@code RUNNING}, oldest first: at start-up, the runs the previous process never finished. */
+    public List<AskRun> running() {
+        return jdbc.sql("SELECT * FROM ask_run WHERE status = ? ORDER BY started_at, job_id")
+                .param(JobStatus.RUNNING.name())
+                .query(AskRunRepository::map)
+                .list();
+    }
+
+    /**
+     * What the jobs running on the PR head may still spend that the cost ledger does not hold yet (T4-4): every other
+     * ask run still {@code RUNNING} on the head its {@code budget_usd} less the cost it recorded, and every review run
+     * still {@code RUNNING} on it {@code reviewGrant} less the cost it recorded. Never below zero for any run.
+     *
+     * @param self the job asking, never counted
+     */
+    public BigDecimal reserved(JobId self, PrNumber pr, CommitSha head, BigDecimal reviewGrant) {
+        double asks = jdbc.sql("""
+                        SELECT COALESCE(SUM(MAX(budget_usd - cost_usd, 0)), 0) FROM ask_run
+                        WHERE pr = ? AND head_sha = ? AND status = ? AND job_id <> ?
+                        """)
+                .param(pr.value())
+                .param(head.hex())
+                .param(JobStatus.RUNNING.name())
+                .param(self.value())
+                .query(Double.class)
+                .single();
+        List<Double> reviews = jdbc.sql("""
+                        SELECT cost_usd FROM review_run WHERE pr = ? AND head_sha = ? AND status = ? AND job_id <> ?
+                        """)
+                .param(pr.value())
+                .param(head.hex())
+                .param(JobStatus.RUNNING.name())
+                .param(self.value())
+                .query(Double.class)
+                .list();
+        BigDecimal reserved = BigDecimal.valueOf(asks);
+        for (double spent : reviews) {
+            reserved =
+                    reserved.add(reviewGrant.subtract(BigDecimal.valueOf(spent)).max(BigDecimal.ZERO));
+        }
+        return reserved;
+    }
+
     @Override
     public Optional<AskRun> find(JobId job) {
         return jdbc.sql("SELECT * FROM ask_run WHERE job_id = ?")

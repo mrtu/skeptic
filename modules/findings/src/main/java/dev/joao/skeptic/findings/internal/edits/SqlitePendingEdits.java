@@ -54,8 +54,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Pending edits in the {@code pending_edit} table (V5). A check that reads git (the lines of an added finding) runs
@@ -66,6 +70,8 @@ public final class SqlitePendingEdits implements PendingEdits {
     static final String COLUMNS =
             "id, pr_number, finding_key, kind, payload_json, created_by, created_at, origin, proposed_by_job, message,"
                     + " rationale";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -428,7 +434,12 @@ public final class SqlitePendingEdits implements PendingEdits {
 
     @Override
     public EditOutcome propose(
-            FindingKey finding, EditPayload payload, String rationale, JobId job, Optional<String> message) {
+            FindingKey finding,
+            EditPayload payload,
+            String rationale,
+            JobId job,
+            Optional<String> message,
+            Optional<CommitSha> head) {
         List<String> problems = new ArrayList<>();
         String why = CleanText.clean(rationale).strip();
         if (why.isBlank()) {
@@ -443,8 +454,9 @@ public final class SqlitePendingEdits implements PendingEdits {
         }
         EditPayload p = Proposals.stripped(payload);
         Proposals.checkFields(p, problems);
-        EventSpec spec =
-                EventSpec.of(Actor.askJob(job), EventOperation.PROPOSAL_MADE).refs(EventRefs.job(job));
+        EventSpec spec = EventSpec.of(Actor.askJob(job), EventOperation.PROPOSAL_MADE)
+                .head(head)
+                .refs(EventRefs.job(job));
         return inTx(spec, history -> {
             Optional<Subject> found = subject(finding);
             if (found.isEmpty()) {
@@ -525,14 +537,14 @@ public final class SqlitePendingEdits implements PendingEdits {
                     .param(job.value())
                     .param(message.orElse(null))
                     .param(why)
-                    .param(Proposals.encode(basis))
+                    .param(encode(basis))
                     .update();
             return new EditOutcome.Recorded(edit);
         });
     }
 
     @Override
-    public EditOutcome accept(EditId proposal, String by, boolean confirmStale) {
+    public EditOutcome accept(EditId proposal, String by, boolean confirmStale, Optional<String> staleDigest) {
         List<String> problems = new ArrayList<>();
         checkBy(by, problems);
         if (!problems.isEmpty()) {
@@ -553,8 +565,12 @@ public final class SqlitePendingEdits implements PendingEdits {
                 return notFound(edit.finding());
             }
             Subject s = subject.get();
-            List<String> changed = Proposals.changedSince(w.basis(), basis(s), edit.kind());
-            if (!changed.isEmpty() && !confirmStale) {
+            List<String> changed = changedSince(w.basis(), basis(s), edit.kind());
+            boolean confirmed = confirmStale
+                    && staleDigest
+                            .map(d -> d.equals(PendingEdits.staleDigest(changed)))
+                            .orElse(true);
+            if (!changed.isEmpty() && !confirmed) {
                 return new EditOutcome.Refused(
                         Refusal.CONFLICT,
                         changed.stream()
@@ -710,6 +726,22 @@ public final class SqlitePendingEdits implements PendingEdits {
         return proposals("finding_key = ?", finding.value());
     }
 
+    @Override
+    public Optional<Proposal> proposal(EditId proposal) {
+        return proposals("id = ? AND origin = 'AGENT_PROPOSAL'", proposal.value()).stream()
+                .findFirst();
+    }
+
+    @Override
+    public int lapseProposals(JobId job, String reason) {
+        String why = CleanText.oneLine(reason);
+        Integer lapsed = tx.execute(status -> ProposalLapses.ofJob(jdbc, events, job, why, ids));
+        if (lapsed == null) {
+            throw new IllegalStateException("the transaction returned nothing");
+        }
+        return lapsed;
+    }
+
     private List<Proposal> proposals(String where, Object value) {
         List<Waiting> waiting = jdbc.sql("SELECT " + COLUMNS + ", state, basis_json FROM pending_edit WHERE " + where
                         + " AND state = 'PROPOSED' ORDER BY id")
@@ -722,7 +754,7 @@ public final class SqlitePendingEdits implements PendingEdits {
             Optional<Proposal.Basis> current =
                     now.computeIfAbsent(w.edit().finding(), k -> subject(k).map(this::basis));
             List<String> changed = current.map(
-                            c -> Proposals.changedSince(w.basis(), c, w.edit().kind()))
+                            c -> changedSince(w.basis(), c, w.edit().kind()))
                     .orElse(List.of("the finding is gone"));
             out.add(new Proposal(w.edit(), Proposals.kind(w.edit().payload()).orElseThrow(), w.basis(), changed));
         }
@@ -741,18 +773,86 @@ public final class SqlitePendingEdits implements PendingEdits {
     }
 
     private static Waiting waiting(ResultSet rs) throws SQLException {
-        return new Waiting(edit(rs), rs.getString("state"), Proposals.decode(rs.getString("basis_json")));
+        return new Waiting(edit(rs), rs.getString("state"), decode(rs.getString("basis_json")));
     }
 
-    /** The finding as a proposal is judged against: status, severity, its text's hash and its pending edits. */
+    /**
+     * The finding as a proposal is judged against: status, severity, its text's hash, its pending edits, its primary
+     * anchor and, for a draft, its title (T2-5).
+     */
     Proposal.Basis basis(Subject s) {
+        Optional<String> primary = jdbc.sql("""
+                        SELECT side, path, line_start, line_end, quoted_sha256 FROM finding_anchor
+                        WHERE finding_key = ? AND role = ? ORDER BY position LIMIT 1
+                        """)
+                .param(s.key().value())
+                .param(AnchorRole.PRIMARY.name())
+                // Not the commit: an anchor carried to a new head on the same lines and text has not moved
+                .query((rs, row) -> rs.getString("side") + " " + rs.getString("path") + ":" + rs.getInt("line_start")
+                        + "-" + rs.getInt("line_end") + " " + rs.getString("quoted_sha256"))
+                .optional();
+        Optional<String> title = s.draft()
+                ? jdbc.sql("SELECT title FROM finding WHERE key = ?")
+                        .param(s.key().value())
+                        .query(String.class)
+                        .optional()
+                : Optional.empty();
         return new Proposal.Basis(
                 s.status(),
                 s.severity(),
                 s.blockSha256(),
                 pending(s.key()).stream()
                         .map(e -> new Proposal.PendingRef(e.id(), e.kind()))
-                        .toList());
+                        .toList(),
+                primary,
+                title);
+    }
+
+    /** {@link Proposals#encode} with the primary anchor and the draft's title (T2-5). */
+    static String encode(Proposal.Basis basis) {
+        ObjectNode root = (ObjectNode) JSON.readTree(Proposals.encode(basis));
+        basis.primaryAnchor().ifPresent(a -> root.put("anchor", a));
+        basis.draftTitle().ifPresent(t -> root.put("title", t));
+        return JSON.writeValueAsString(root);
+    }
+
+    /** {@link Proposals#decode} with the primary anchor and the draft's title, empty in a basis stored before them. */
+    static Proposal.Basis decode(@Nullable String json) {
+        if (json == null) {
+            throw new IllegalStateException("a proposal has no basis");
+        }
+        Proposal.Basis basis = Proposals.decode(json);
+        JsonNode root = JSON.readTree(json);
+        return new Proposal.Basis(
+                basis.status(),
+                basis.severity(),
+                basis.blockSha256(),
+                basis.pending(),
+                text(root, "anchor"),
+                text(root, "title"));
+    }
+
+    private static Optional<String> text(JsonNode root, String field) {
+        JsonNode value = root.get(field);
+        return value == null || value.isNull() ? Optional.empty() : Optional.of(value.asString());
+    }
+
+    /**
+     * {@link Proposals#changedSince}, and a draft's title, and for a text or anchor proposal the primary anchor
+     * (finding-threads §3.2: stale when the anchors it named moved). A basis stored before the anchor and the title
+     * were kept has neither, and is not judged on them.
+     */
+    static List<String> changedSince(Proposal.Basis then, Proposal.Basis now, EditKind kind) {
+        List<String> out = new ArrayList<>(Proposals.changedSince(then, now, kind));
+        if (then.draftTitle().isPresent() && !then.draftTitle().equals(now.draftTitle())) {
+            out.add("its title changed");
+        }
+        if ((kind == EditKind.TEXT || kind == EditKind.ANCHOR)
+                && then.primaryAnchor().isPresent()
+                && !then.primaryAnchor().equals(now.primaryAnchor())) {
+            out.add("its primary anchor moved");
+        }
+        return out;
     }
 
     @Override

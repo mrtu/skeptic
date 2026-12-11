@@ -19,6 +19,7 @@ import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.FindingsModule;
+import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.thread.Author;
 import dev.joao.skeptic.findings.thread.Threads;
 import dev.joao.skeptic.jobs.JobFilter;
@@ -322,7 +323,79 @@ class ThreadsApiTest {
         assertThat(other.json().get("code").asString()).isEqualTo("INVALID_PARAMS");
     }
 
+    @Test
+    void anAskPostedToTheJobsApiIsPinnedToTheLatestHeadWhateverHeadItNames() {
+        seed(8111);
+        String key = key(8111, "8111-W1");
+        String message = postMessage(key, "{\"text\":\"note\",\"ask\":false}")
+                .json()
+                .get("message")
+                .get("id")
+                .asString();
+        // Another head, whose cap the budget check never read
+        String body = "{\"type\":\"ASK\",\"pr\":8111,\"head\":\"" + sha("base").hex()
+                + "\",\"params\":{\"target\":\"FINDING\",\"finding\":\"" + key + "\",\"message\":\"" + message + "\"}}";
+
+        Api.Response created = api().post("/api/jobs", "/api/jobs", body);
+
+        assertThat(created.status()).as(created.body()).isEqualTo(202);
+        assertThat(created.json().get("head").asString()).isEqualTo(sha("head").hex());
+        assertThat(queue.findById(JobId.of(created.json().get("id").asString()))
+                        .orElseThrow()
+                        .headSha())
+                .contains(sha("head").hex());
+    }
+
     // ------------------------------------------------------------------ proposals
+
+    @Test
+    void aStaleConfirmationIsBoundToTheDifferencesShown() {
+        seed(8112);
+        String key = key(8112, "8112-W1");
+        String severity = propose(8112, key, new ProposalSubmission.SeverityChange(Severity.NIT, WHY));
+        assertThat(api().patch("/api/findings/{key}", "/api/findings/" + key, "{\"severity\":\"BLOCKER\"}")
+                        .status())
+                .isEqualTo(200);
+        JsonNode shown = finding(8112, "8112-W1").get("proposals").get(0).get("staleChanges");
+        List<String> changes = new ArrayList<>();
+        shown.forEach(c -> changes.add(c.asString()));
+        String digest = PendingEdits.staleDigest(changes);
+
+        // The 409 carries the digest of the differences now, which are the ones shown
+        Api.Response refused =
+                api().post("/api/edits/{id}/accept", "/api/edits/" + severity + "/accept", "{\"confirmStale\":false}");
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat(refused.json().get("code").asString()).isEqualTo("PROPOSAL_STALE");
+        assertThat(refused.json().get(ProposalsController.STALE_DIGEST).asString())
+                .isEqualTo(digest);
+
+        // A digest of other differences is refused again, with the current one
+        String other = PendingEdits.staleDigest(List.of("its severity was warning, it is nit"));
+        Api.Response moved = api().post(
+                        "/api/edits/{id}/accept",
+                        "/api/edits/" + severity + "/accept",
+                        "{\"confirmStale\":true,\"staleDigest\":\"" + other + "\"}");
+        assertThat(moved.status()).as(moved.body()).isEqualTo(409);
+        assertThat(moved.json().get("code").asString()).isEqualTo("PROPOSAL_STALE");
+        assertThat(moved.json().get(ProposalsController.STALE_DIGEST).asString())
+                .isEqualTo(digest);
+        assertThat(finding(8112, "8112-W1").get("proposals")).hasSize(1);
+
+        // A malformed digest is a 400
+        assertThat(api().post(
+                                "/api/edits/{id}/accept",
+                                "/api/edits/" + severity + "/accept",
+                                "{\"confirmStale\":true,\"staleDigest\":\"ABC\"}")
+                        .status())
+                .isEqualTo(400);
+
+        Api.Response confirmed = api().post(
+                        "/api/edits/{id}/accept",
+                        "/api/edits/" + severity + "/accept",
+                        "{\"confirmStale\":true,\"staleDigest\":\"" + digest + "\"}");
+        assertThat(confirmed.status()).as(confirmed.body()).isEqualTo(200);
+        assertThat(confirmed.json().get("payload").get("severity").asString()).isEqualTo("NIT");
+    }
 
     @Test
     void acceptMakesTheProposalTheUsersPendingEditAndADecidedOneIsRefused() {

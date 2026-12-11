@@ -7,6 +7,7 @@ import dev.joao.skeptic.ai.canary.CliIdentity;
 import dev.joao.skeptic.ai.canary.PreflightLedger;
 import dev.joao.skeptic.ai.canary.PreflightResult;
 import dev.joao.skeptic.ai.runner.RunStatus;
+import dev.joao.skeptic.app.api.findings.AskRequests;
 import dev.joao.skeptic.app.api.jobs.Api;
 import dev.joao.skeptic.app.api.jobs.JobHandlers;
 import dev.joao.skeptic.cli.ProcessRunners;
@@ -55,6 +56,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -178,6 +180,9 @@ class AskEndToEndTest {
     @Autowired
     Clock clock;
 
+    @Autowired
+    AskRequests askRequests;
+
     @AfterAll
     static void stopRecorder() {
         PROXY.stop(0);
@@ -273,6 +278,36 @@ class AskEndToEndTest {
         assertThat(raw.contentType()).startsWith("application/json");
         assertThat(Files.readAllBytes(file)).isEqualTo(reviewBefore);
         assertThat(PROXIED.get()).as("requests through a proxy").isZero();
+    }
+
+    @Test
+    void theStartUpSealsTheAskRunsTheLastProcessLeftRunning() {
+        // A run of PR 9101 the previous process never finished, on a finding this test's PR does not share
+        String job = ids.next();
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        jdbc.sql("""
+                        INSERT INTO ask_run (job_id, pr, finding_key, message_id, head_sha, merge_base, run_dir, model,
+                            effort, budget_usd, status, started_at)
+                        VALUES (?, 9101, ?, ?, ?, ?, ?, 'claude-opus-5-5', 'medium', 2, 'RUNNING', ?)
+                        """)
+                .params(
+                        job,
+                        ids.next(),
+                        ids.next(),
+                        HEAD.hex(),
+                        MERGE_BASE.hex(),
+                        ROOT.resolve("runs").resolve(job).toString(),
+                        clock.instant().toString())
+                .update();
+
+        // What the context does once every bean exists, before the queue starts
+        askRequests.afterSingletonsInstantiated();
+
+        assertThat(jdbc.sql("SELECT status || ' ' || reason_code FROM ask_run WHERE job_id = ?")
+                        .param(job)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("INTERRUPTED APP_STOPPED");
     }
 
     private void scenario(String path) throws IOException {

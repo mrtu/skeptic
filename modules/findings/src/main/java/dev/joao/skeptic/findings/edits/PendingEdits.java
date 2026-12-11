@@ -1,9 +1,14 @@
 package dev.joao.skeptic.findings.edits;
 
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 
@@ -104,7 +109,22 @@ public interface PendingEdits {
      * @param message the agent's reply that justified it, when already known. The sink sets it when the job is sealed
      * @return the proposal recorded, or refused with fix-it reasons the agent can act on
      */
-    EditOutcome propose(FindingKey finding, EditPayload payload, String rationale, JobId job, Optional<String> message);
+    default EditOutcome propose(
+            FindingKey finding, EditPayload payload, String rationale, JobId job, Optional<String> message) {
+        return propose(finding, payload, rationale, job, message, Optional.empty());
+    }
+
+    /**
+     * {@link #propose(FindingKey, EditPayload, String, JobId, Optional)} at the PR head the job pinned, which its
+     * {@code PROPOSAL_MADE} event records (T1-4).
+     */
+    EditOutcome propose(
+            FindingKey finding,
+            EditPayload payload,
+            String rationale,
+            JobId job,
+            Optional<String> message,
+            Optional<CommitSha> head);
 
     /**
      * Accepts a proposal: it becomes an ordinary pending edit by {@code by}, with every rule of a user's edit. It
@@ -113,7 +133,47 @@ public interface PendingEdits {
      * EditOutcome#PROPOSAL_STALE} unless {@code confirmStale}. A reopen the user's linter cannot take under the same
      * id is refused with {@link EditOutcome#REOPEN_NEEDS_NEW_ID}.
      */
-    EditOutcome accept(EditId proposal, String by, boolean confirmStale);
+    default EditOutcome accept(EditId proposal, String by, boolean confirmStale) {
+        return accept(proposal, by, confirmStale, Optional.empty());
+    }
+
+    /**
+     * {@link #accept(EditId, String, boolean)}, with the {@link #staleDigest digest} of the differences the user was
+     * shown (C-1). With {@code confirmStale} and a digest, a proposal whose differences moved since they were shown is
+     * refused {@link EditOutcome#PROPOSAL_STALE} again, so a confirmation never covers a change the user did not see.
+     */
+    EditOutcome accept(EditId proposal, String by, boolean confirmStale, Optional<String> staleDigest);
+
+    /**
+     * The digest of a proposal's {@link Proposal#changedSince() differences}, as a client computes it from {@code
+     * staleChanges}: the lower-case hex SHA-256 of the differences in order, each followed by a line feed, in UTF-8.
+     * The digest of none is that of the empty string.
+     */
+    static String staleDigest(List<String> changes) {
+        StringBuilder joined = new StringBuilder();
+        for (String change : changes) {
+            joined.append(change).append('\n');
+        }
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(joined.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing", e);
+        }
+    }
+
+    /** One proposal still waiting for the user, with what changed since it was made. Empty for any other edit. */
+    Optional<Proposal> proposal(EditId proposal);
+
+    /**
+     * Lapses every proposal of an {@code ASK} job still waiting ({@code REPLACED} with {@code reason}, a {@code
+     * PROPOSAL_LAPSED} event by Skeptic per finding), so none of them can be accepted: for a job a safety check
+     * stopped, or one the app stopped mid-turn (T4-2, T4-5). Proposals already decided are left alone.
+     *
+     * @return how many proposals lapsed
+     */
+    int lapseProposals(JobId job, String reason);
 
     /** Rejects a proposal, keeping the reason the user gave. */
     EditOutcome reject(EditId proposal, String by, Optional<String> reason);

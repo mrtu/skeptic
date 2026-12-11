@@ -98,7 +98,7 @@ final class AskHarness implements AutoCloseable {
     final TestDatabase db = TestDatabase.create(JobsModule.SCHEMA, WorkflowsModule.SCHEMA, FindingsModule.SCHEMA);
     final RecordingJobEvents events = new RecordingJobEvents(clock);
     final InMemoryPrSnapshots snapshots = new InMemoryPrSnapshots();
-    final TokenIssuer tokens = TokenIssuers.inMemory();
+    final RecordingTokens tokens = new RecordingTokens(TokenIssuers.inMemory());
     final Map<JobId, Job> jobs = new ConcurrentHashMap<>();
     final Map<String, String> env = new HashMap<>();
     final ProcessRunner processes = ProcessRunners.jdk();
@@ -122,6 +122,8 @@ final class AskHarness implements AutoCloseable {
     Downtime downtime = Downtime.none();
     Duration maxDuration = AskSettings.DEFAULT_MAX_DURATION;
     BigDecimal budgetUsd = AskSettings.DEFAULT_BUDGET_USD;
+    /** What a review running on the PR head is reserved. */
+    BigDecimal reviewGrant = dev.joao.skeptic.workflows.review.ReviewSettings.DEFAULT_TYPE_BUDGET;
 
     AskHarness(Path temp) throws IOException {
         this.temp = temp;
@@ -352,7 +354,8 @@ final class AskHarness implements AutoCloseable {
                         events,
                         downtime,
                         db.dataSource(),
-                        clock));
+                        clock),
+                reviewGrant);
     }
 
     Path runDir(JobId job) {
@@ -377,5 +380,60 @@ final class AskHarness implements AutoCloseable {
     public void close() {
         mcp.close();
         db.close();
+    }
+
+    /** The in-memory issuer, recording how long each ask token was issued for. */
+    static final class RecordingTokens implements TokenIssuer {
+        private final TokenIssuer delegate;
+        final List<Duration> askValidities = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        RecordingTokens(TokenIssuer delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public dev.joao.skeptic.mcp.auth.BearerToken issue(
+                dev.joao.skeptic.core.finding.ReviewScope scope, Duration validity) {
+            return delegate.issue(scope, validity);
+        }
+
+        @Override
+        public Optional<dev.joao.skeptic.core.finding.ReviewScope> validate(
+                dev.joao.skeptic.mcp.auth.BearerToken token) {
+            return delegate.validate(token);
+        }
+
+        @Override
+        public void revoke(dev.joao.skeptic.mcp.auth.BearerToken token) {
+            delegate.revoke(token);
+        }
+
+        @Override
+        public void revokeAll(dev.joao.skeptic.core.finding.ReviewScope scope) {
+            delegate.revokeAll(scope);
+        }
+
+        @Override
+        public dev.joao.skeptic.mcp.auth.BearerToken issueAsk(
+                dev.joao.skeptic.core.finding.AskScope scope, Duration validity) {
+            askValidities.add(validity);
+            return delegate.issueAsk(scope, validity);
+        }
+
+        @Override
+        public Optional<dev.joao.skeptic.core.finding.AskScope> validateAsk(
+                dev.joao.skeptic.mcp.auth.BearerToken token) {
+            return delegate.validateAsk(token);
+        }
+
+        @Override
+        public Optional<dev.joao.skeptic.mcp.auth.TokenScope> resolve(dev.joao.skeptic.mcp.auth.BearerToken token) {
+            return delegate.resolve(token);
+        }
+
+        @Override
+        public void revokeAsk(dev.joao.skeptic.core.finding.AskScope scope) {
+            delegate.revokeAsk(scope);
+        }
     }
 }

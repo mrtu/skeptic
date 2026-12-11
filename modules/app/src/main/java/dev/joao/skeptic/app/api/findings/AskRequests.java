@@ -18,6 +18,7 @@ import dev.joao.skeptic.jobs.JobFilter;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.JobRefusedException;
+import dev.joao.skeptic.workflows.ask.AskHandler;
 import dev.joao.skeptic.workflows.ask.AskParams;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.ErrorResponseException;
@@ -42,7 +44,7 @@ import org.springframework.web.ErrorResponseException;
  * refusal is answered with the same codes.
  */
 @Component
-public class AskRequests implements AskSubmitter {
+public class AskRequests implements AskSubmitter, SmartInitializingSingleton {
     public static final String PREFLIGHT_NOT_PASSED = "PREFLIGHT_NOT_PASSED";
     public static final String BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED";
     public static final String INVALID_PARAMS = "INVALID_PARAMS";
@@ -103,7 +105,8 @@ public class AskRequests implements AskSubmitter {
 
     /**
      * An {@code ASK} posted to {@code POST /api/jobs}: the same limits but the post, the params checked and written as
-     * the thread's Send writes them, pinned to the PR's latest synced head unless the request named one.
+     * the thread's Send writes them, always pinned to the PR's latest synced head. A {@code head} the request names is
+     * ignored (T5-2): the budget is checked against the latest head's cap, so the job is charged there too.
      */
     @Override
     public synchronized Enqueued submit(Optional<Integer> pr, Optional<String> head, String params) {
@@ -120,8 +123,19 @@ public class AskRequests implements AskSubmitter {
         };
         PrNumber number = PrNumber.of(pr.get());
         check(number, ask.finding());
-        Optional<CommitSha> pinned = head.map(CommitSha::of).or(() -> head(number));
-        return submit(request(number, pinned, ask));
+        return submit(request(number, head(number), ask));
+    }
+
+    /**
+     * Seals the ask runs the previous process left running (T4-5), once every bean exists and before the queue starts
+     * (JobsWiring starts it with the context's lifecycle): no ask runs yet, so a running one is one that process left.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        handlers.handler(JobType.ASK)
+                .filter(AskHandler.class::isInstance)
+                .map(AskHandler.class::cast)
+                .ifPresent(AskHandler::sealLeftRuns);
     }
 
     private static EnqueueRequest request(PrNumber pr, Optional<CommitSha> head, AskParams params) {

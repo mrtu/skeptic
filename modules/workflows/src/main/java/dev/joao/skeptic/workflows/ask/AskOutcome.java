@@ -48,6 +48,17 @@ public record AskOutcome(JobStatus status, Optional<String> code, String reason)
      * the model's or the runner's text (finding-threads §1). Empty for a reply that succeeded. At most 500 code points.
      */
     public Optional<String> systemText() {
+        return systemText(false);
+    }
+
+    /**
+     * {@link #systemText()} for a turn whose reply may already be in the thread: an aborted turn that replied says so
+     * rather than "before it replied" (T4-2), and both say its proposals were withdrawn, since the handler lapses an
+     * aborted turn's proposals.
+     *
+     * @param replied whether the agent's reply was posted to the thread
+     */
+    public Optional<String> systemText(boolean replied) {
         String shown = code.filter(c -> CODE.matcher(c).matches()).orElse("UNKNOWN");
         return switch (status) {
             case SUCCEEDED, QUEUED, RUNNING -> Optional.empty();
@@ -57,8 +68,13 @@ public record AskOutcome(JobStatus status, Optional<String> code, String reason)
                                 ? NO_REPLY_TEXT
                                 : "The agent's reply failed (" + shown + "). Ask again to try once more.");
             case ABORTED ->
-                Optional.of("Skeptic stopped the agent before it replied (" + shown
-                        + "): a safety check of the run failed. Read anything it posted with care.");
+                Optional.of(
+                        replied
+                                ? "Skeptic stopped the agent after it replied (" + shown
+                                        + "): a safety check of the run failed. Anything it proposed was withdrawn."
+                                        + " Read its reply with care."
+                                : "Skeptic stopped the agent before it replied (" + shown
+                                        + "): a safety check of the run failed. Anything it proposed was withdrawn.");
             case BUDGET_EXCEEDED ->
                 Optional.of(
                         shown.equals("NO_BUDGET")

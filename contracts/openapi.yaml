@@ -639,8 +639,10 @@ paths:
         Every rule of a user's edit applies: one pending edit per kind, so accepting replaces the user's own pending
         edit of that kind (REPLACED), and a text proposal is applied over a pending text edit. A proposal whose
         finding changed since it was made (`stale`) needs `confirmStale: true`, else 409 PROPOSAL_STALE with the
-        differences in `errors`. 409 PROPOSAL_DECIDED for an edit that is not PROPOSED, HUMAN_PASS_UNSUPPORTED as for
-        any edit. 404 for an unknown id
+        differences in `errors` and their digest in `staleDigest`. With `confirmStale` send the `staleDigest` of the
+        differences the user was shown: when they moved since, the answer is PROPOSAL_STALE again, with the new ones.
+        409 PROPOSAL_DECIDED for an edit that is not PROPOSED, HUMAN_PASS_UNSUPPORTED as for any edit. 404 for an
+        unknown id
       security: [{ skepticSession: [] }]
       requestBody:
         required: false
@@ -1806,6 +1808,12 @@ components:
           description: >
             The job a refusal is about. With REVIEW_RESUMABLE, the review that can still be resumed: dismiss that job,
             not another stopped one
+        staleDigest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: >
+            With PROPOSAL_STALE, the digest of the differences as they stand now (see
+            `AcceptFindingProposal.staleDigest`): send it back with `confirmStale` once the user saw them
 
     Meta:
       type: object
@@ -2889,6 +2897,14 @@ components:
           type: boolean
           default: false
           description: Accept although the finding changed since the proposal was made
+        staleDigest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: >
+            With `confirmStale`, the digest of the differences the user was shown: the lower-case hex SHA-256 of the
+            proposal's `staleChanges` in order, each followed by a line feed, in UTF-8 (the `staleDigest` of the
+            PROPOSAL_STALE problem is the same value). When the differences moved since, the accept is refused
+            PROPOSAL_STALE again. Without it a confirmation covers whatever changed, as before
     RejectFindingProposal:
       type: object
       additionalProperties: false
@@ -3238,9 +3254,11 @@ components:
             ASK is the agent's reply on a finding thread (THR §2.1): `target` FINDING (any other 400
             `INVALID_PARAMS`), `finding` the finding's key and `message` the id of its thread's latest user message,
             all required. The message id is in the params hash, so two messages are two jobs. It runs on its own AI
-            lane beside a review, pinned to the PR's latest synced head, at `Meta.askModel` and `Meta.askEffort`. It
-            is enqueued by POST /api/findings/{key}/thread/messages with `ask: true`, which applies the limits (409
-            ASK_RUNNING, ASK_QUEUE_FULL, BUDGET_EXHAUSTED, PREFLIGHT_NOT_PASSED). Here the same limits apply.
+            lane beside a review, pinned to the PR's latest synced head, at `Meta.askModel` and `Meta.askEffort`. A
+            `head` in the request is ignored: an ASK is always pinned and charged to the latest synced head, whose cap
+            its budget is checked against. It is enqueued by POST /api/findings/{key}/thread/messages with `ask: true`,
+            which applies the limits (409 ASK_RUNNING, ASK_QUEUE_FULL, BUDGET_EXHAUSTED, PREFLIGHT_NOT_PASSED). Here
+            the same limits apply.
           additionalProperties: true
     Job:
       type: object

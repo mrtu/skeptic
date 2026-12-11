@@ -77,7 +77,6 @@ public final class SqliteAskSink implements AskSink {
     @Override
     public AskResult reply(AskScope scope, String text) {
         List<String> errors = new ArrayList<>();
-        refuseSealed(scope.job(), errors);
         String body = SqliteThreads.checkText(Author.agent(), text, errors);
         checkScope(scope, errors);
         if (errors.isEmpty()) {
@@ -88,39 +87,72 @@ public final class SqliteAskSink implements AskSink {
             return new AskResult.Rejected(errors);
         }
         String id = ids.next();
-        tx.executeWithoutResult(status -> jdbc.sql("""
-                        INSERT INTO ask_reply (job_id, id, pr_number, finding_key, text, head, reply_to, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT (job_id) DO UPDATE SET id = excluded.id, text = excluded.text,
-                            created_at = excluded.created_at
-                        """)
-                .param(scope.job().value())
-                .param(id)
-                .param(scope.pr().value())
-                .param(scope.finding().value())
-                .param(body)
-                .param(scope.head().hex())
-                .param(scope.message())
-                .param(clock.instant().toString())
-                .update());
-        return new AskResult.Accepted(id);
+        AskResult result = tx.execute(status -> {
+            // In the write's transaction (T2-7), so a seal that commits first always refuses the reply
+            List<String> sealed = new ArrayList<>();
+            refuseSealed(scope.job(), sealed);
+            if (!sealed.isEmpty()) {
+                return new AskResult.Rejected(sealed);
+            }
+            jdbc.sql("""
+                            INSERT INTO ask_reply (job_id, id, pr_number, finding_key, text, head, reply_to, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (job_id) DO UPDATE SET id = excluded.id, text = excluded.text,
+                                created_at = excluded.created_at
+                            """)
+                    .param(scope.job().value())
+                    .param(id)
+                    .param(scope.pr().value())
+                    .param(scope.finding().value())
+                    .param(body)
+                    .param(scope.head().hex())
+                    .param(scope.message())
+                    .param(clock.instant().toString())
+                    .update();
+            return new AskResult.Accepted(id);
+        });
+        if (result == null) {
+            throw new IllegalStateException("the transaction returned nothing");
+        }
+        return result;
     }
 
     @Override
     public AskResult propose(AskScope scope, ProposalSubmission proposal) {
         List<String> errors = new ArrayList<>();
-        refuseSealed(scope.job(), errors);
         checkScope(scope, errors);
         Optional<EditPayload> payload = payload(scope, proposal, errors);
         if (!errors.isEmpty() || payload.isEmpty()) {
             return new AskResult.Rejected(errors);
         }
-        EditOutcome outcome =
-                edits.propose(scope.finding(), payload.get(), proposal.rationale(), scope.job(), Optional.empty());
-        return switch (outcome) {
-            case EditOutcome.Recorded r -> new AskResult.Accepted(r.edit().id().value());
-            case EditOutcome.Refused r -> new AskResult.Rejected(r.reasons());
-        };
+        // The store's write joins this transaction, so the seal is checked where the proposal is stored (T2-7)
+        AskResult result = tx.execute(status -> {
+            List<String> sealed = new ArrayList<>();
+            refuseSealed(scope.job(), sealed);
+            if (!sealed.isEmpty()) {
+                return new AskResult.Rejected(sealed);
+            }
+            EditOutcome outcome = edits.propose(
+                    scope.finding(),
+                    payload.get(),
+                    proposal.rationale(),
+                    scope.job(),
+                    Optional.empty(),
+                    Optional.of(scope.head()));
+            return switch (outcome) {
+                case EditOutcome.Recorded r ->
+                    new AskResult.Accepted(r.edit().id().value());
+                case EditOutcome.Refused r -> {
+                    // The store marked the shared transaction for rollback: say so here, so it ends quietly
+                    status.setRollbackOnly();
+                    yield new AskResult.Rejected(r.reasons());
+                }
+            };
+        });
+        if (result == null) {
+            throw new IllegalStateException("the transaction returned nothing");
+        }
+        return result;
     }
 
     /** The edit a proposal would be, with the problems the edit cannot express added to {@code errors}. */
@@ -206,7 +238,13 @@ public final class SqliteAskSink implements AskSink {
     public SealedAsk seal(JobId job) {
         SealedAsk sealed = tx.execute(status -> {
             if (!isSealed(job)) {
+                // The head the job pinned, which its reply carries (T1-4)
+                Optional<CommitSha> head = jdbc.sql("SELECT head FROM ask_reply WHERE job_id = ?")
+                        .param(job.value())
+                        .query((rs, row) -> CommitSha.of(rs.getString("head")))
+                        .optional();
                 EventSpec spec = EventSpec.of(Actor.askJob(job), EventOperation.MESSAGE_POSTED)
+                        .head(head)
                         .refs(EventRefs.job(job));
                 events.within(spec, scope -> {
                     Optional<String> posted = post(job, scope);

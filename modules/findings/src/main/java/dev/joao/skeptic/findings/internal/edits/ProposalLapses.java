@@ -95,6 +95,34 @@ public final class ProposalLapses {
     }
 
     /**
+     * Lapses every proposal of {@code job} still {@code PROPOSED}, with {@code reason}, in one scope by Skeptic that
+     * names the job (T4-2, T4-5). Runs in the caller's transaction.
+     *
+     * @return how many lapsed
+     */
+    public static int ofJob(JdbcClient jdbc, EventScopes events, JobId job, String reason, UlidGenerator ids) {
+        List<Map.Entry<FindingKey, EditId>> waiting = jdbc.sql("""
+                        SELECT id, finding_key FROM pending_edit
+                        WHERE proposed_by_job = ? AND origin = 'AGENT_PROPOSAL' AND state = 'PROPOSED' ORDER BY id
+                        """)
+                .param(job.value())
+                .query((rs, row) ->
+                        Map.entry(FindingKey.of(rs.getString("finding_key")), EditId.of(rs.getString("id"))))
+                .list();
+        if (waiting.isEmpty()) {
+            return 0;
+        }
+        String now = Ulid.timestamp(ids.next()).toString();
+        EventSpec spec = EventSpec.of(Actor.system(), EventOperation.PROPOSAL_LAPSED)
+                .reason(reason)
+                .refs(EventRefs.job(job));
+        return events.within(spec, scope -> {
+            waiting.forEach(w -> lapse(jdbc, scope, w.getKey(), w.getValue(), reason, job.value(), now));
+            return waiting.size();
+        });
+    }
+
+    /**
      * Closes one proposal as lapsed, if it is still proposed, and says so in the scope's event of its finding. Runs in
      * the caller's transaction and scope.
      */

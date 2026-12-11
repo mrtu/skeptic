@@ -160,7 +160,7 @@ class AskHandlerTest {
         assertThat(outcome.status()).isEqualTo(JobStatus.FAILED);
         assertThat(outcome.code()).contains("NO_REPLY");
         assertThat(onlySystemMessage().text()).isEqualTo(AskOutcome.NO_REPLY_TEXT);
-        assertThat(context.cost()).isPresent();
+        assertThat(context.cost()).hasValueSatisfying(c -> assertThat(c).isEqualByComparingTo("0.04"));
         AskRuns.AskRun run = h.runs().find(lastJob()).orElseThrow();
         assertThat(run.status()).isEqualTo(JobStatus.FAILED);
         assertThat(run.reasonCode()).contains("NO_REPLY");
@@ -225,7 +225,9 @@ class AskHandlerTest {
 
         assertThat(outcome.status()).isEqualTo(JobStatus.CANCELLED);
         assertThat(onlySystemMessage().text()).isEqualTo("The reply was cancelled (CANCELLED).");
-        assertThat(context.cost()).isPresent();
+        // No result arrived: charged what the one assistant message streamed (T4-1)
+        assertThat(context.cost())
+                .hasValueSatisfying(c -> assertThat(c).isEqualByComparingTo(AskEndingsTest.ONE_MESSAGE));
         assertThat(h.runs().find(lastJob()).orElseThrow().status()).isEqualTo(JobStatus.CANCELLED);
     }
 
@@ -238,7 +240,8 @@ class AskHandlerTest {
 
         assertThat(outcome.status()).isEqualTo(JobStatus.INTERRUPTED);
         assertThat(onlySystemMessage().text()).contains("(INTERRUPTED)", "not resumed", "Ask again");
-        assertThat(context.cost()).isPresent();
+        assertThat(context.cost())
+                .hasValueSatisfying(c -> assertThat(c).isEqualByComparingTo(AskEndingsTest.ONE_MESSAGE));
     }
 
     @Test
@@ -252,7 +255,10 @@ class AskHandlerTest {
         assertThat(onlySystemMessage().text()).contains("(TIMED_OUT)");
     }
 
-    /** Cancels, or shuts down, once claude wrote its first trace line. */
+    /**
+     * Cancels, or shuts down, once claude wrote its first assistant message, which {@code ask-slow} follows with a
+     * minute's wait: the call has streamed exactly that message's usage.
+     */
     private void cancelOnceRunning(TestAskContext context, boolean shutdown) {
         Thread watcher = new Thread(() -> {
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
@@ -262,7 +268,7 @@ class AskHandlerTest {
                         .filter(Files::exists)
                         .findFirst();
                 try {
-                    if (trace.isPresent() && Files.size(trace.get()) > 0) {
+                    if (trace.isPresent() && Files.readString(trace.get()).contains("\"type\":\"assistant\"")) {
                         if (shutdown) {
                             context.shutDown();
                         } else {
@@ -351,13 +357,22 @@ class AskHandlerTest {
     }
 
     @Test
-    void aMessageThatIsNotTheLatestUserMessageIsRefused() throws Exception {
-        h.userMessage(finding, "A note posted after it.", Optional.empty());
+    void aMessageWithALaterQuestionAnsweredIsRefusedAndTheThreadIsTold() throws Exception {
+        String later = h.userMessage(finding, "A question asked after it.", Optional.empty());
+        h.threads.post(
+                finding,
+                Author.system(),
+                AskOutcome.NO_REPLY_TEXT,
+                Optional.empty(),
+                Optional.of(JobId.of(h.ids.next())),
+                Optional.of(AskHarness.HEAD),
+                Optional.of(later));
 
         AskOutcome outcome = ask("ask-reply", new TestAskContext());
 
         assertThat(outcome.code()).contains("NOT_LATEST_MESSAGE");
-        assertThat(answers()).isEmpty();
+        assertThat(answers()).hasSize(2);
+        assertThat(answers().getLast().replyTo()).contains(message);
         assertThat(h.calls()).isEmpty();
     }
 

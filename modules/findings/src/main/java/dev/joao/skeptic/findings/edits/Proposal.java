@@ -31,11 +31,25 @@ public record Proposal(PendingEdit edit, ProposalKind kind, Basis basis, List<St
      *
      * @param blockSha256 the hash of the finding's text as the review file last had it, empty for a finding never in it
      * @param pending the finding's pending edits then, oldest first
+     * @param primaryAnchor the finding's primary anchor then (side, path, lines and the quoted text's hash),
+     *     empty when it had none or for a basis stored before it was kept (T2-5)
+     * @param draftTitle a draft's title then: a draft has no block hash, so a resubmission that rewrites it shows here.
+     *     Empty for any other finding, and for a basis stored before it was kept
      */
     public record Basis(
-            FindingStatus status, Severity severity, Optional<String> blockSha256, List<PendingRef> pending) {
+            FindingStatus status,
+            Severity severity,
+            Optional<String> blockSha256,
+            List<PendingRef> pending,
+            Optional<String> primaryAnchor,
+            Optional<String> draftTitle) {
         public Basis {
             pending = List.copyOf(pending);
+        }
+
+        /** A basis without the primary anchor and the draft's title, as stored before they were kept. */
+        public Basis(FindingStatus status, Severity severity, Optional<String> blockSha256, List<PendingRef> pending) {
+            this(status, severity, blockSha256, pending, Optional.empty(), Optional.empty());
         }
     }
 
