@@ -479,3 +479,125 @@ describe('the queue', () => {
     ).toEqual({ 'needs-review': 1, stale: 3, reviewed: 1, all: 5 })
   })
 })
+
+describe('the Add PR box (UX-12)', () => {
+  const QUEUED = '01JEX0QUEUED0000000000000Q'
+  const HEAD = 'abcdef0123456789abcdef0123456789abcdef01'
+  let syncStatus: components['schemas']['JobStatus'] = 'SUCCEEDED'
+  let syncError: string | undefined
+
+  beforeEach(() => {
+    syncStatus = 'SUCCEEDED'
+    syncError = undefined
+    server.use(
+      // The sync the box posted, as the app sends its detail
+      http.get(`/api/jobs/${QUEUED}`, () =>
+        HttpResponse.json({
+          id: QUEUED,
+          type: 'SYNC',
+          pr: 18999,
+          head: HEAD,
+          status: syncStatus,
+          priority: 'user',
+          attempt: 1,
+          createdAt: '2026-12-10T10:00:00Z',
+          ...(syncError ? { error: syncError } : {}),
+          params: {},
+          stages: [],
+          permissionDenials: [],
+        }),
+      ),
+      http.get('/api/prs/:n/reviews', () => HttpResponse.json([])),
+    )
+  })
+
+  const box = () => screen.getByRole('textbox', { name: 'PR to add: number or GitHub URL' })
+  const add = () => screen.getByRole('form', { name: 'Add PR' })
+
+  it('"Sync and review" reads a GitHub URL, syncs, asks for the review and opens the PR', async () => {
+    const { router } = await mountQueue()
+    fireEvent.change(box(), { target: { value: `${GITHUB}/pull/18999/files` } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync and review/ }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Review #18999' })
+    expect(posted).toEqual([{ type: 'SYNC', pr: 18999 }])
+    fireEvent.change(within(dialog).getByLabelText('Effort'), { target: { value: 'low' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start review' }))
+    await waitFor(() =>
+      expect(posted).toEqual([
+        { type: 'SYNC', pr: 18999 },
+        { type: 'REVIEW', pr: 18999, params: { effort: 'low' } },
+      ]),
+    )
+    await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18999'))
+  })
+
+  it('"Sync only" syncs a number and opens the PR, with no review', async () => {
+    const { router } = await mountQueue()
+    fireEvent.change(box(), { target: { value: '#18999' } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync only/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18999'))
+    expect(posted).toEqual([{ type: 'SYNC', pr: 18999 }])
+  })
+
+  it('Enter in the box is "Sync and review", which still waits for the dialog', async () => {
+    await mountQueue()
+    fireEvent.change(box(), { target: { value: '18999' } })
+    fireEvent.submit(add())
+    expect(await screen.findByRole('dialog', { name: 'Review #18999' })).toBeInTheDocument()
+    expect(posted).toEqual([{ type: 'SYNC', pr: 18999 }])
+  })
+
+  it('says input that is not a PR is not one, and posts nothing', async () => {
+    await mountQueue()
+    fireEvent.change(box(), { target: { value: 'https://github.com/other/repo/pull/12' } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync only/ }))
+    expect(await within(add()).findByRole('alert')).toHaveTextContent('Not a PR')
+    expect(box()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.change(box(), { target: { value: 'review 18999' } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync and review/ }))
+    expect(within(add()).getByRole('alert')).toHaveTextContent('Not a PR')
+    expect(posted).toEqual([])
+  })
+
+  it('shows a failed sync’s error as text with a link to its job', async () => {
+    syncStatus = 'FAILED'
+    syncError = `GH_FAILED: ${HOSTILE}`
+    const { router } = await mountQueue()
+    fireEvent.change(box(), { target: { value: '18999' } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync and review/ }))
+    const alert = (await screen.findByText(/The sync of #18999 failed/)).closest('p')!
+    expect(alert.textContent).toContain(HOSTILE)
+    expectInert()
+    expect(within(alert).getByRole('link', { name: 'View job' })).toHaveAttribute(
+      'href',
+      `/jobs/${QUEUED}`,
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(router.state.location.pathname).toBe('/')
+    expect(posted).toEqual([{ type: 'SYNC', pr: 18999 }])
+  })
+
+  it('says so when the app refuses the sync', async () => {
+    server.use(
+      http.post('/api/jobs', () =>
+        HttpResponse.json(
+          { title: 'Bad Request', status: 400, detail: 'Unknown SYNC params: x' },
+          { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    await mountQueue()
+    fireEvent.change(box(), { target: { value: '18999' } })
+    fireEvent.click(within(add()).getByRole('button', { name: /Sync only/ }))
+    expect(
+      await screen.findByText('The app did not sync #18999: Unknown SYNC params: x'),
+    ).toBeInTheDocument()
+  })
+
+  it('a focuses the box', async () => {
+    await mountQueue()
+    press('a')
+    expect(box()).toHaveFocus()
+  })
+})

@@ -3,16 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { apiClient } from '../../api/client'
 import type { components, paths } from '../../api/schema'
-import {
-  Button,
-  Dialog,
-  EmptyState,
-  IconButton,
-  Tabs,
-  useGithubUrl,
-  useShortcut,
-  type TabItem,
-} from '../../ui'
+import { Button, Dialog, IconButton, Tabs, useGithubUrl, useShortcut, type TabItem } from '../../ui'
 import {
   SymbolPanel,
   trail,
@@ -40,6 +31,7 @@ import {
   type ReviewAt,
 } from './components/FindingsPane'
 import { Panes } from './components/Panes'
+import { isPrNumber, NotSyncedPr } from './NotSyncedPr'
 import { PrHeader } from './components/PrHeader'
 import { SelectionPicker } from './components/SelectionPicker'
 import { UnchangedFile } from './components/UnchangedFile'
@@ -101,15 +93,11 @@ export function PrWorkspace(props: PrWorkspaceProps) {
       })
       return data ?? null
     },
+    enabled: isPrNumber(number),
   })
   if (isLoading) return <p className="ws-loading">Loading the PR...</p>
-  if (!pr) {
-    return (
-      <EmptyState title={`PR #${number} not found`} icon="pull-request">
-        Skeptic has not synced this PR. Open it from the queue, or check its number.
-      </EmptyState>
-    )
-  }
+  // An unsynced PR answers 404 "not synced": the page offers to sync it, then to review it (UX-12)
+  if (!pr) return <NotSyncedPr number={number} />
   return <Workspace {...props} pr={pr} />
 }
 

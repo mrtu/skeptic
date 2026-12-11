@@ -32,6 +32,7 @@ import {
   type ReviewRun,
   type ReviewStatus,
 } from './api'
+import { AddPrBox } from './AddPrBox'
 import { CarryForwardDialog } from './CarryForwardDialog'
 import { JobDuration } from './JobDuration'
 import './jobs.css'
@@ -225,6 +226,7 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
   const [dialog, setDialog] = useState<DialogState>(undefined)
   const [notice, setNotice] = useState<Notice | undefined>(undefined)
   const rows = useRef(new Map<number, HTMLTableRowElement>())
+  const addRef = useRef<HTMLInputElement>(null)
 
   const all = useMemo(() => prs.data ?? [], [prs.data])
   const counts = useMemo(() => filterCounts(all), [all])
@@ -268,6 +270,11 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
         { onSuccess: queued(`Sync of #${pr.number} queued`), onError: failed },
       ),
     [enqueue, queued, failed],
+  )
+
+  const openNumber = useCallback(
+    (n: number) => void navigate({ to: '/prs/$number', params: { number: String(n) } }),
+    [navigate],
   )
 
   const openPr = useCallback(
@@ -392,6 +399,10 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     scope: 'queue',
     description: 'Primary action of the selected PR',
   })
+  useShortcut('a', () => addRef.current?.focus(), {
+    scope: 'queue',
+    description: 'Add a PR: sync it, then review it',
+  })
 
   const table = (
     <QueueTable
@@ -414,6 +425,7 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
     <div className="sk-queue">
       <div className="sk-page-head">
         <h1 className="sk-page-title">Queue</h1>
+        <AddPrBox inputRef={addRef} onSynced={openNumber} />
         {notice && (
           <p
             role={notice.error ? 'alert' : 'status'}
@@ -438,8 +450,8 @@ export function QueueScreen({ filter: controlled, onFilterChange }: QueueScreenP
         </p>
       ) : all.length === 0 ? (
         <EmptyState icon="pull-request" title="No PRs yet">
-          Open a PR by its number or URL in the header (press <Kbd keys="/" />
-          ). Skeptic syncs it and lists it here.
+          Add a PR by its number or URL above (press <Kbd keys="a" />
+          ). Skeptic syncs it, reviews it when you confirm, and lists it here.
         </EmptyState>
       ) : (
         <Tabs

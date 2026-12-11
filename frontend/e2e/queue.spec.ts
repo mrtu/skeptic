@@ -96,3 +96,53 @@ test('starts a review with context and watches its trace advance on the job page
   expect(await violations()).toEqual([])
   expect(serverErrors).toEqual([])
 })
+
+// UX-12: a PR added from the queue is synced first. A review, which costs money, waits for the dialog's confirm
+for (const theme of ['light', 'dark'] as const) {
+  test(`adds a PR from the queue in the ${theme} theme: sync and review, sync only`, async ({
+    page,
+  }) => {
+    const violations = await collectViolations(page)
+    const serverErrors = collectServerErrors(page)
+    // The service worker hides the bodies from Playwright: Vitest checks them, this counts the posts
+    let posted = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs') posted++
+    })
+    await page.emulateMedia({ colorScheme: theme })
+    await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await expect(row(page, 18304)).toBeVisible()
+
+    const add = page.getByRole('form', { name: 'Add PR' })
+    const box = add.getByRole('textbox', { name: 'PR to add: number or GitHub URL' })
+    await page.keyboard.press('a')
+    await expect(box).toBeFocused()
+    await box.fill('not a PR')
+    await add.getByRole('button', { name: /Sync only/ }).click()
+    await expect(add.getByRole('alert')).toContainText('Not a PR')
+    expect(posted).toBe(0)
+
+    await box.fill('https://github.com/netspringio/netspring/pull/18304/files')
+    await add.getByRole('button', { name: /Sync and review/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Review #18304' })
+    await expect(dialog).toBeVisible()
+    // The sync only: the review waits for the confirm
+    expect(posted).toBe(1)
+    await dialog.getByLabel('Effort').selectOption('low')
+    await dialog.getByRole('button', { name: 'Start review' }).click()
+    await expect(page).toHaveURL(/\/prs\/18304$/)
+    expect(posted).toBe(2)
+
+    await page.goto('/')
+    await expect(row(page, 18304)).toBeVisible()
+    await page.keyboard.press('a')
+    await page.keyboard.type('18303')
+    await add.getByRole('button', { name: /Sync only/ }).click()
+    await expect(page).toHaveURL(/\/prs\/18303$/)
+    expect(posted).toBe(3)
+
+    expect(await violations()).toEqual([])
+    expect(serverErrors).toEqual([])
+  })
+}
