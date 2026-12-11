@@ -1,4 +1,4 @@
-import { Button, useShortcut } from '../../ui'
+import { Button, SkepticMark, useShortcut } from '../../ui'
 import type { ClosedEdit, Finding, Job } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import {
@@ -9,7 +9,14 @@ import {
   type ReadOnlyReason,
   type Refusal,
 } from './hooks'
-import { describePendingEdit, findingsWithPending, pendingCount } from './pending'
+import {
+  describePendingEdit,
+  findingsWithPending,
+  ORIGIN_LABELS,
+  originCounts,
+  pendingCount,
+} from './pending'
+import { refusedReopens, useReaddAsNew } from './readd'
 import './edits.css'
 
 interface PendingEditsBarProps {
@@ -59,6 +66,8 @@ function refusalLine(refusal: Refusal): string {
       return 'The linter does not accept a human pass yet.'
     case 'EXPORT_REFUSED':
       return 'The export could not be built.'
+    case 'REOPEN_NEEDS_NEW_ID':
+      return 'The linter does not take a closed finding back with its id. Add it again as a new finding, which says what it reopens, then export.'
     default:
       return 'The export was refused.'
   }
@@ -123,6 +132,51 @@ export function LapsedEdits({
   )
 }
 
+/**
+ * Where the pending edits came from, when not all are the user's own (THR §3.1): "2 accepted from the agent, 1
+ * rollback". Proposals still waiting are never counted: they are not pending edits until accepted.
+ */
+function OriginSummary({ findings }: { findings: readonly Finding[] }) {
+  const counts = originCounts(findings)
+  const others = (['AGENT_PROPOSAL', 'ROLLBACK'] as const).filter((o) => counts[o] > 0)
+  if (others.length === 0) return null
+  const parts = others.map((o) => `${counts[o]} ${ORIGIN_LABELS[o]}`)
+  return (
+    <span className="pending-origins" data-origins={others.join(' ')}>
+      {others.includes('AGENT_PROPOSAL') && <SkepticMark size={12} tooltip={false} />}
+      {parts.join(', ')}
+    </span>
+  )
+}
+
+/** "Re-add as a new finding" for each finding whose reopen the linter refused (REOPEN_NEEDS_NEW_ID). */
+function ReaddButtons({
+  findings,
+  pr,
+  onDone,
+}: {
+  findings: readonly Finding[]
+  pr: number
+  onDone: () => void
+}) {
+  const readd = useReaddAsNew(pr)
+  return (
+    <div className="readd">
+      {findings.map((f) => (
+        <Button
+          key={f.key}
+          size="sm"
+          disabled={readd.isPending || f.anchors.length === 0}
+          onClick={() => readd.mutate(f, { onSuccess: onDone })}
+        >
+          Re-add {f.fileId ?? f.title} as a new finding
+        </Button>
+      ))}
+      <ErrorMessage error={readd.error} />
+    </div>
+  )
+}
+
 function Reasons({ label, errors }: { label: string; errors: string[] }) {
   if (errors.length === 0) return null
   return (
@@ -183,6 +237,7 @@ export function PendingEditsBar({
           ? 'No pending edits'
           : `${plural(count, 'pending edit', 'pending edits')} on ${plural(touched, 'finding', 'findings')}`}
       </span>
+      <OriginSummary findings={findings} />
 
       <Button
         size="sm"
@@ -221,6 +276,13 @@ export function PendingEditsBar({
               <div className="export-refusal-reason">{otherRefusal.reason}</div>
             )}
             <Reasons label="Reasons" errors={otherRefusal.errors} />
+            {otherRefusal.code === 'REOPEN_NEEDS_NEW_ID' && (
+              <ReaddButtons
+                findings={refusedReopens(findings, otherRefusal.errors)}
+                pr={pr}
+                onDone={() => mutation.reset()}
+              />
+            )}
             {otherRefusal.code === 'REVIEW_RESUMABLE' && (
               <Button
                 size="sm"

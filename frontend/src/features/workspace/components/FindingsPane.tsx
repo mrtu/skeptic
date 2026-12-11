@@ -1,10 +1,20 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { components } from '../../../api/schema'
-import { Button, EmptyState, Icon, Sha, SkepticMark } from '../../../ui'
+import {
+  Button,
+  EmptyState,
+  Icon,
+  isTextTarget,
+  Kbd,
+  Sha,
+  SkepticMark,
+  useShortcut,
+} from '../../../ui'
 import { HINT_LABELS } from '../../diff/components/ZoneList'
 import { FindingActions } from '../../edits'
-import { FindingPanel, FindingsList } from '../../review/components'
+import { FindingPanel } from '../../review/components'
 import { revealBidi } from '../../review/markdown'
+import { describeThread, FindingDetail, FindingRows } from '../../thread'
 
 type Schemas = components['schemas']
 type Finding = Schemas['Finding']
@@ -62,6 +72,31 @@ export interface FindingsPaneProps {
   onAdd?: () => void
   /** The findings are from an older head, or the previous run's. */
   reviewAt?: ReviewAt
+  /** The opened finding's Timeline tab (THR-7). */
+  timeline?: (finding: Finding) => { count?: number; content: ReactNode }
+}
+
+/** The shortcut scope of the Findings tab: `o` opens the selected finding, Escape goes back to the list. */
+export const FINDINGS_SCOPE = 'Findings'
+
+function MissedNotice({
+  missed,
+  onOpenUnchanged,
+}: {
+  missed: MissedJump
+  onOpenUnchanged: (anchor: Anchor) => void
+}) {
+  return (
+    <div className="finding-missed" role="status">
+      <Icon name="info" size={12} />
+      <span>{MISSED_TEXT[missed.reason]}</span>
+      {missed.anchor && (
+        <Button size="sm" variant="invisible" onClick={() => onOpenUnchanged(missed.anchor!)}>
+          Open the file
+        </Button>
+      )}
+    </div>
+  )
 }
 
 const MISSED_TEXT: Record<MissedJump['reason'], string> = {
@@ -100,9 +135,68 @@ export function FindingsPane({
   adding,
   onAdd,
   reviewAt,
+  timeline,
 }: FindingsPaneProps) {
+  // The selected finding, opened with its thread (THR §9). It follows the selection (`n`, `p`, a zone in the diff)
+  const [opened, setOpened] = useState(false)
+  const selected = findings.find((f) => f.key === selectedKey)
+  const open = opened && selected !== undefined
+  const pane = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    if (open === wasOpen.current) return
+    wasOpen.current = open
+    // Focus moves with the view: into the detail, and back to the finding's row
+    const target = open
+      ? pane.current?.querySelector<HTMLElement>('.thr-detail-bar button')
+      : pane.current?.querySelector<HTMLElement>('.finding-row.selected .finding-row-button')
+    target?.focus()
+  }, [open])
+  const openFinding = (key: string) => {
+    if (key !== selectedKey) onSelect(key)
+    setOpened(true)
+  }
+  useShortcut('o', () => setOpened(true), {
+    scope: FINDINGS_SCOPE,
+    description: 'Open the selected finding with its thread',
+    enabled: selected !== undefined && !open,
+  })
+  useShortcut(
+    'escape',
+    (event) => {
+      // In the reply box, the first Escape leaves it and the second goes back to the list
+      if (isTextTarget(event.target) && event.target instanceof HTMLElement) {
+        event.target.blur()
+        pane.current?.querySelector<HTMLElement>('.thr-detail-bar button')?.focus()
+        return
+      }
+      setOpened(false)
+    },
+    { scope: FINDINGS_SCOPE, description: 'Back to all findings', enabled: open },
+  )
+
+  if (open) {
+    return (
+      <div className="findings-pane" ref={pane} data-dimmed={reviewAt?.previous || undefined}>
+        <FindingDetail
+          pr={pr}
+          finding={selected}
+          onBack={() => setOpened(false)}
+          onAnchor={(anchor, index) => onAnchor(selected, anchor, index)}
+          blocked={editsBlocked}
+          timeline={timeline?.(selected)}
+          notice={
+            missed?.key === selected.key ? (
+              <MissedNotice missed={missed} onOpenUnchanged={onOpenUnchanged} />
+            ) : undefined
+          }
+        />
+      </div>
+    )
+  }
+
   return (
-    <div className="findings-pane" data-dimmed={reviewAt?.previous || undefined}>
+    <div className="findings-pane" ref={pane} data-dimmed={reviewAt?.previous || undefined}>
       <div className="pane-toolbar">
         <h2 className="pane-title">Findings</h2>
         {reviewAt && <ReviewAtLabel at={reviewAt} what="Findings" />}
@@ -124,27 +218,24 @@ export function FindingsPane({
           The review of this PR found nothing, or there is no review yet.
         </EmptyState>
       )}
-      <FindingsList
+      <FindingRows
         findings={findings}
         selectedKey={selectedKey}
         onSelectFinding={onSelect}
+        onOpenFinding={openFinding}
         renderDetail={(finding) => (
           <>
             {missed?.key === finding.key && (
-              <div className="finding-missed" role="status">
-                <Icon name="info" size={12} />
-                <span>{MISSED_TEXT[missed.reason]}</span>
-                {missed.anchor && (
-                  <Button
-                    size="sm"
-                    variant="invisible"
-                    onClick={() => onOpenUnchanged(missed.anchor!)}
-                  >
-                    Open the file
-                  </Button>
-                )}
-              </div>
+              <MissedNotice missed={missed} onOpenUnchanged={onOpenUnchanged} />
             )}
+            <div className="finding-open">
+              <Button size="sm" icon="comment-discussion" onClick={() => setOpened(true)}>
+                {(finding.threadSize ?? 0) > 0 || (finding.proposals?.length ?? 0) > 0
+                  ? `Open thread (${describeThread(finding)})`
+                  : 'Ask the agent'}
+              </Button>
+              <Kbd keys="o" />
+            </div>
             <FindingPanel
               finding={finding}
               showTitle={false}

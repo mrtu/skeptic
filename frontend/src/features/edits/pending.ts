@@ -1,17 +1,45 @@
 import type { Finding, PendingEdit } from './api'
 
+/**
+ * A finding's edits an export would write: its pending edits, never an agent's proposal still waiting (THR §3.1).
+ * The app serves proposals apart, in `Finding.proposals`, and an edit `PROPOSED` is left out here too.
+ */
+export function pendingOf(finding: Finding): PendingEdit[] {
+  return finding.pendingEdits.filter((e) => e.state !== 'PROPOSED')
+}
+
 /** The number of pending edits across the findings, which an export would write. */
 export function pendingCount(findings: readonly Finding[]): number {
-  return findings.reduce((sum, f) => sum + f.pendingEdits.length, 0)
+  return findings.reduce((sum, f) => sum + pendingOf(f).length, 0)
 }
 
 /** The findings that have at least one pending edit. */
 export function findingsWithPending(findings: readonly Finding[]): Finding[] {
-  return findings.filter((f) => f.pendingEdits.length > 0)
+  return findings.filter((f) => pendingOf(f).length > 0)
 }
 
 export function hasPending(finding: Finding, kind: PendingEdit['kind']): boolean {
-  return finding.pendingEdits.some((e) => e.kind === kind)
+  return pendingOf(finding).some((e) => e.kind === kind)
+}
+
+export type EditOrigin = NonNullable<PendingEdit['origin']>
+
+/** Who started an edit (THR §3.1): absent means the user. */
+export function originOf(edit: Pick<PendingEdit, 'origin'>): EditOrigin {
+  return edit.origin ?? 'USER'
+}
+
+export const ORIGIN_LABELS: Record<EditOrigin, string> = {
+  USER: 'yours',
+  AGENT_PROPOSAL: 'accepted from the agent',
+  ROLLBACK: 'rollback',
+}
+
+/** How many of the pending edits each origin started, for the pending bar. */
+export function originCounts(findings: readonly Finding[]): Record<EditOrigin, number> {
+  const counts: Record<EditOrigin, number> = { USER: 0, AGENT_PROPOSAL: 0, ROLLBACK: 0 }
+  for (const f of findings) for (const e of pendingOf(f)) counts[originOf(e)]++
+  return counts
 }
 
 // The contract types the payload as an empty object. Its fields depend on the kind and are checked here.
@@ -40,11 +68,15 @@ export function describePendingEdit(edit: Pick<PendingEdit, 'kind' | 'payload'>)
     }
     case 'text':
       return 'Title or text edited'
-    // THR contract: kinds an agent's proposal or a rollback makes. THR-6 words them with the edit's origin
-    case 'anchor':
-      return 'Moved'
-    case 'reopen':
-      return 'Reopened'
+    // Kinds an agent's proposal or a rollback makes: the origin is said beside them (THR §3.1)
+    case 'anchor': {
+      const where = field(edit.payload, 'where')
+      return where ? `Moved - ${where}` : 'Moved to another anchor'
+    }
+    case 'reopen': {
+      const reason = field(edit.payload, 'reason')
+      return reason ? `Reopened - ${reason}` : 'Reopened'
+    }
   }
 }
 

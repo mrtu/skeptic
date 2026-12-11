@@ -89,6 +89,15 @@ export async function listClosedEdits(
   return data
 }
 
+/** POST `/api/edits/{id}/undo`: undoes a pending edit. */
+export async function undoEdit(id: string): Promise<PendingEdit> {
+  const { data, error, response } = await apiClient.POST('/api/edits/{id}/undo', {
+    params: { path: { id } },
+  })
+  if (error !== undefined || !data) fail(response, error, 'The edit was not undone')
+  return data
+}
+
 /** POST `/api/jobs/{id}/dismiss`: ends a stopped job for good, so it can no longer be resumed (F13-5). */
 export async function dismissJob(id: string): Promise<Job> {
   const { data, error, response } = await apiClient.POST('/api/jobs/{id}/dismiss', {

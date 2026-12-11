@@ -88,6 +88,7 @@ export type RefusalCode =
   | 'EXPORT_REFUSED'
   | 'HUMAN_PASS_UNSUPPORTED'
   | 'REVIEW_RESUMABLE'
+  | 'REOPEN_NEEDS_NEW_ID'
 
 const REFUSAL_CODES = new Set<string>([
   'LINT_FAILED',
@@ -96,6 +97,7 @@ const REFUSAL_CODES = new Set<string>([
   'EXPORT_REFUSED',
   'HUMAN_PASS_UNSUPPORTED',
   'REVIEW_RESUMABLE',
+  'REOPEN_NEEDS_NEW_ID',
 ])
 
 /** An export refusal: its code when the app sent a known one, its detail and its reasons. Text is untrusted. */

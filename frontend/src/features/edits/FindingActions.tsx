@@ -1,10 +1,17 @@
 import { useState, type FormEvent } from 'react'
-import { Button } from '../../ui'
-import { SEVERITIES, type Finding, type Severity } from './api'
+import { Button, HumanMark, Icon, SkepticMark } from '../../ui'
+import { SEVERITIES, type Finding, type PendingEdit, type Severity } from './api'
 import { ErrorMessage } from './ErrorMessage'
 import { changed, fieldsOf, payload, problems, type FieldName, type SkillFields } from './fields'
 import { useEditFinding } from './hooks'
-import { canAccept, canVoid, describePendingEdit } from './pending'
+import {
+  canAccept,
+  canVoid,
+  describePendingEdit,
+  ORIGIN_LABELS,
+  originOf,
+  pendingOf,
+} from './pending'
 import { REASON_MAX } from './limits'
 import { LapsedEdits } from './PendingEditsBar'
 import { SkillFieldInputs } from './SkillFieldInputs'
@@ -116,14 +123,34 @@ export function FindingActions({ pr, finding, blocked }: FindingActionsProps) {
   )
 }
 
+/** Who started a pending edit: the user, the agent's proposal the user accepted, or a rollback (THR §3.1). */
+function OriginNote({ edit }: { edit: PendingEdit }) {
+  const origin = originOf(edit)
+  return (
+    <span className={`edit-origin edit-origin-${origin.toLowerCase()}`} data-origin={origin}>
+      {origin === 'AGENT_PROPOSAL' ? (
+        <SkepticMark size={12} detail={{ job: edit.proposedBy }} />
+      ) : origin === 'USER' ? (
+        <HumanMark size={12} tooltip={false} />
+      ) : (
+        <Icon name="history" size={12} />
+      )}
+      {ORIGIN_LABELS[origin]}
+    </span>
+  )
+}
+
 function PendingList({ finding }: { finding: Finding }) {
-  if (finding.pendingEdits.length === 0) return null
+  const pending = pendingOf(finding)
+  if (pending.length === 0) return null
   return (
     <div className="pending-edits">
       <strong>Pending until export</strong>
       <ul aria-label="Pending edits">
-        {finding.pendingEdits.map((e) => (
-          <li key={e.id}>{describePendingEdit(e)}</li>
+        {pending.map((e) => (
+          <li key={e.id}>
+            <span>{describePendingEdit(e)}</span> <OriginNote edit={e} />
+          </li>
         ))}
       </ul>
     </div>
