@@ -1,0 +1,569 @@
+/* The Flow view (UI-5). Tokens only: React Flow's own variables are mapped to them below, so both themes follow
+   the app. Positions are the only style attributes, set by React Flow from script. */
+
+.flow-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-ui);
+  line-height: var(--sk-leading);
+  color: var(--sk-fg);
+}
+
+.flow-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row-toolbar);
+  min-width: 0;
+}
+
+.flow-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-ui);
+  font-weight: var(--sk-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-header-spacer {
+  flex: 1;
+}
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-1) var(--sk-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.flow-legend-line {
+  display: inline-block;
+  width: var(--sk-space-4);
+  border-top: 2px solid var(--sk-fg-muted);
+}
+
+.flow-legend-added {
+  border-top-color: var(--sk-success);
+}
+
+.flow-legend-removed {
+  border-top-color: var(--sk-danger);
+}
+
+.flow-legend-name {
+  border-top-style: dashed;
+}
+
+.flow-legend-wraps {
+  border-top: 2px dotted var(--sk-done);
+}
+
+.flow-notes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-note {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-attention);
+  border-radius: var(--sk-radius);
+  background: var(--sk-attention-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-note-info {
+  border-color: var(--sk-border);
+  background: var(--sk-bg-subtle);
+}
+
+.flow-reasons {
+  margin: var(--sk-space-1) 0 0;
+  padding-left: var(--sk-space-4);
+  text-align: left;
+}
+
+.flow-error {
+  color: var(--sk-danger);
+}
+
+/* -------------------------------------------------------------- the canvas */
+
+.flow-canvas-slot {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  overflow: hidden;
+  background: var(--sk-bg);
+}
+
+.flow-canvas,
+.flow-canvas-loading {
+  position: absolute;
+  inset: 0;
+}
+
+.flow-canvas-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sk-fg-muted);
+}
+
+.flow-canvas .react-flow {
+  --xy-background-color-default: var(--sk-bg);
+  --xy-edge-stroke-default: var(--sk-fg-muted);
+  --xy-edge-stroke-selected-default: var(--sk-accent);
+  --xy-edge-stroke-width-default: 1.5;
+  --xy-node-color-default: var(--sk-fg);
+  --xy-node-border-default: none;
+  --xy-handle-background-color-default: var(--sk-border);
+  --xy-selection-background-color-default: var(--sk-accent-subtle);
+  --xy-selection-border-default: var(--sk-border-width) dotted var(--sk-accent);
+  background: var(--sk-bg);
+}
+
+.flow-canvas .react-flow__controls {
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  overflow: hidden;
+  box-shadow: var(--sk-shadow);
+}
+
+.flow-canvas .react-flow__controls-button {
+  border: none;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg);
+  cursor: pointer;
+}
+
+.flow-canvas .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.flow-canvas .react-flow__controls-button:hover {
+  background: var(--sk-bg-hover);
+}
+
+.flow-canvas .react-flow__controls-button:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: -2px;
+}
+
+/* Edges: green added, red removed, dashed by name, dotted for a wrapper */
+
+.flow-edge .react-flow__edge-path {
+  stroke: var(--sk-fg-muted);
+  stroke-width: 1.5;
+}
+
+.flow-edge-added .react-flow__edge-path {
+  stroke: var(--sk-success);
+  stroke-width: 2;
+}
+
+.flow-edge-removed .react-flow__edge-path {
+  stroke: var(--sk-danger);
+  stroke-width: 2;
+}
+
+.flow-edge-name .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
+
+.flow-edge-wraps .react-flow__edge-path {
+  stroke: var(--sk-done);
+  stroke-dasharray: 2 3;
+}
+
+.flow-edge .react-flow__edge-textbg {
+  fill: var(--sk-bg);
+}
+
+.flow-edge .react-flow__edge-text {
+  fill: var(--sk-fg-muted);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-edge-added .react-flow__edge-text {
+  fill: var(--sk-success);
+}
+
+.flow-edge-removed .react-flow__edge-text {
+  fill: var(--sk-danger);
+}
+
+/* Nodes: one size, coloured by change kind */
+
+.flow-node {
+  position: relative;
+  box-sizing: border-box;
+  width: 264px;
+  height: 56px;
+  /* React Flow leaves nodes it cannot select or drag without pointer events: these have buttons */
+  pointer-events: all;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-left-width: 3px;
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg);
+}
+
+.flow-change-added {
+  border-color: var(--sk-success);
+  background: var(--sk-success-subtle);
+}
+
+.flow-change-modified {
+  border-color: var(--sk-attention);
+  background: var(--sk-attention-subtle);
+}
+
+.flow-change-deleted {
+  border-color: var(--sk-danger);
+  background: var(--sk-danger-subtle);
+}
+
+.flow-node-entry {
+  border-left-color: var(--sk-accent);
+}
+
+.flow-node-cut {
+  border-left-color: var(--sk-done);
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.flow-node-run {
+  border-style: dashed;
+  background: var(--sk-bg);
+  color: var(--sk-fg-muted);
+}
+
+.flow-node-focus {
+  box-shadow: 0 0 0 2px var(--sk-accent);
+}
+
+.flow-node-selected {
+  box-shadow: 0 0 0 2px var(--sk-focus);
+}
+
+.flow-revealed .flow-node {
+  box-shadow:
+    0 0 0 2px var(--sk-focus),
+    0 0 0 6px var(--sk-accent-subtle);
+}
+
+.flow-node-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--sk-space-4);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-node-main:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 1px;
+  border-radius: var(--sk-radius);
+}
+
+.flow-node-kicker,
+.flow-node-sub {
+  overflow: hidden;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-node-label {
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  font-weight: var(--sk-weight-semibold);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-node-entry .flow-node-label {
+  font-family: var(--sk-font-ui);
+}
+
+.flow-node-badges {
+  position: absolute;
+  top: calc(-1 * var(--sk-space-2));
+  right: var(--sk-space-2);
+  display: inline-flex;
+  gap: var(--sk-space-1);
+}
+
+.flow-cut-badge {
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-done-subtle);
+  color: var(--sk-done);
+  font-size: var(--sk-text-meta);
+  font-weight: var(--sk-weight-semibold);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.flow-node-badges .sk-count-chips {
+  background: var(--sk-bg);
+  border-radius: var(--sk-radius-chip);
+}
+
+.flow-expand.sk-button {
+  position: absolute;
+  top: 50%;
+  width: var(--sk-control-sm);
+  min-width: var(--sk-control-sm);
+  height: var(--sk-control-sm);
+  padding: 0;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-bg);
+  transform: translateY(-50%);
+}
+
+.flow-expand-callers {
+  left: calc(var(--sk-control-sm) / -2);
+}
+
+.flow-expand-callees {
+  right: calc(var(--sk-control-sm) / -2);
+}
+
+.flow-handle.react-flow__handle {
+  width: 1px;
+  min-width: 1px;
+  height: 1px;
+  min-height: 1px;
+  border: none;
+  background: transparent;
+}
+
+/* -------------------------------------------------------------- the details and the paths */
+
+.flow-details {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  min-width: 0;
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border-muted);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.flow-details-id {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-details-where {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-paths {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  border: var(--sk-border-width) solid var(--sk-border-muted);
+  border-radius: var(--sk-radius);
+}
+
+.flow-paths > summary {
+  position: sticky;
+  top: 0;
+  padding: var(--sk-space-1) var(--sk-space-2);
+  background: var(--sk-bg-subtle);
+  font-weight: var(--sk-weight-semibold);
+  cursor: pointer;
+}
+
+.flow-path-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-path {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-row);
+  padding: 0 var(--sk-space-2);
+  border-top: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.flow-path-select {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--sk-space-1) 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-path-name,
+.flow-path-steps {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-path-steps {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-elsewhere {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-top: var(--sk-border-width) solid var(--sk-border-muted);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+/* -------------------------------------------------------------- record this path */
+
+.flow-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-3);
+}
+
+.flow-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+}
+
+.flow-field-label {
+  font-weight: var(--sk-weight-semibold);
+}
+
+.flow-field input,
+.flow-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-inset);
+  color: var(--sk-fg);
+  font: inherit;
+}
+
+.flow-field textarea {
+  min-height: 48px;
+  resize: vertical;
+}
+
+.flow-field input:focus-visible,
+.flow-field textarea:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: -1px;
+}
+
+.flow-field-hint {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.flow-field-over {
+  color: var(--sk-danger);
+}
+
+.flow-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.flow-step-symbol {
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-errors {
+  margin: 0;
+  padding: var(--sk-space-2) var(--sk-space-2) var(--sk-space-2) var(--sk-space-5);
+  border: var(--sk-border-width) solid var(--sk-danger);
+  border-radius: var(--sk-radius);
+  background: var(--sk-danger-subtle);
+  color: var(--sk-fg);
+}
+
+.flow-recorded {
+  color: var(--sk-success);
+}
+
+/* -------------------------------------------------------------- the standalone route */
+
+.flow-route {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--sk-row-header));
+  margin: calc(-1 * var(--sk-space-4));
+  padding: var(--sk-space-3) var(--sk-space-4);
+  box-sizing: border-box;
+}

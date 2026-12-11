@@ -10,6 +10,7 @@ export const MOCK_META: components['schemas']['Meta'] = {
   version: '0.1.0-dev',
   features: {
     'example-feature': true,
+    impact: true,
   },
   reviewModels: ['opus', 'sonnet'],
   reviewEfforts: ['high', 'low', 'medium', 'xhigh', 'max'],

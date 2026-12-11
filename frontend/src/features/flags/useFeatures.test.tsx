@@ -33,6 +33,7 @@ describe('useFeatures', () => {
 
     expect(result.current.data).toEqual({
       'example-feature': true,
+      impact: true,
     })
   })
 })

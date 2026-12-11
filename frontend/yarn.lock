@@ -1507,7 +1507,7 @@
   resolved "https://registry.yarnpkg.com/@vitest/spy/-/spy-5.1.2.tgz#8b072c4c9981e180d67ea19edb234cc535362384"
   integrity sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==
 
-"@xyflow/react@^12.4.0":
+"@xyflow/react@12.12.1":
   version "12.12.1"
   resolved "https://registry.yarnpkg.com/@xyflow/react/-/react-12.12.1.tgz#2ac44b451729da76d32b678140b9932fc75d0674"
   integrity sha512-g41OHmP+GL5wDBQKpgYt8AF6RlB4CrABtiStXhCMqdItK6gPdSpsuDk8V0YtdyvIvMPTjDJvkuLkz0JbSYu5Cw==
@@ -2087,6 +2087,11 @@ electron-to-chromium@^1.5.486:
   version "1.5.501"
   resolved "https://registry.yarnpkg.com/electron-to-chromium/-/electron-to-chromium-1.5.501.tgz#2560702fa9b4df469e33393821dfe72d703f0571"
   integrity sha512-UVcdnFm1UW3UZBBL/Nsi7mLqdxGqUbzW0rO0WsdEqwJr4vnFWrs93MBig2neS0TnQ5MUCwg3y91FhM/+oZE4hg==
+
+elkjs@0.13.0:
+  version "0.13.0"
+  resolved "https://registry.yarnpkg.com/elkjs/-/elkjs-0.13.0.tgz#37b3196b9400c8230555f49bc19ffcbea9ef44df"
+  integrity sha512-Zzpft223EqD9qpNLI3W+e0sxB0Vzhzu66pg8qfq703Kc5OE8QSgxvcPYvZt/Aw2mw7hiTi3vLmk8lvnAvxglsA==
 
 emoji-regex@^8.0.0:
   version "8.0.0"
