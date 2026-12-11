@@ -18,7 +18,7 @@ owns:
   - "contracts/openapi.yaml"
   - "contracts/CHANGELOG.md"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** GitHub review threads keep the commit and side they were written on, so their refs are real and they move or go stale correctly (REF-1's undelivered item). The user approved a skill change on 2026-12-11, with a backup in `skill-backups/code-review.2026-12-11.threads.bak`. `pr_context.sh --json` now prints these on each `review_threads` row:

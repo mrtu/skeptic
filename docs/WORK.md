@@ -110,7 +110,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-34 | THR | yes | done | 94b163ef | THR review: reopen and rollback text and anchors (T2-1 to T2-4, T2-6), one checked inverse-edit writer, history guards (T1-1 to T1-3, T5-1) |
 | FIX-35 | THR |  | done | 0a02311b | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
 | FIX-36 | UX |  | deferred |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
-| FIX-37 | REF |  | todo |  | GitHub threads keep their commit and side (skill change user-approved 2026-12-11), so thread refs move or go stale correctly. After REF-1 |
+| FIX-37 | REF |  | in-progress |  | GitHub threads keep their commit and side (skill change user-approved 2026-12-11), so thread refs move or go stale correctly. After REF-1 |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
@@ -229,7 +229,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Decided (user, 2026-12-11): the code locator and the annotation model live in the backend (`core` value types, one annotations API) and are mapped to the frontend. The design note is updated to recommend this.
 - Direction (user, 2026-12-11): code-flow points render as notes on methods and calls, with agent-written notes (for example "when x is true") attached to symbols and call edges. All of them are call-graph annotations in the same model.
 | REF-0 | REF |  | done | 42c1a2de | Code locator and annotations, phase 1a: `core.model.CodeRef`, `core.annotation`, shared vectors, the OpenAPI schemas and endpoints, a 40-file mock |
-| REF-1 | REF |  | in-progress |  | Annotation providers over the existing stores, re-mapping, the symbol endpoint, thread commit kept at sync |
+| REF-1 | REF |  | done | de384eaa | Annotation providers over the existing stores, re-mapping, the symbol endpoint, thread commit kept at sync |
 | REF-2 | REF |  | in-progress |  | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
 | REF-3 | REF |  | todo |  | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
 | REF-4 | REF |  | todo |  | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
