@@ -103,7 +103,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-28 | UX | yes | done | 17fa3ed | Fable UXb frontend: pre-post check on the parser's structure (U10-1 high), invisible characters and mentions, queue selection by PR, whole-run counts, Meta review choices, far-file jumps, page keyed by PR, CSP collectors |
 | FIX-29 | UX | yes | done | deef9ab | Fable UXb app and workflows: unclosed fences (F25-1), drafts after edits (F25-2), run counts and denials in JobDetail, grouped finding counts, lastRun, carry date, bounded commit records, status never offering a refused action |
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
-| FIX-31 | UX | yes | in-progress |  | User, 18381: the PR body was never stored (the parser hard-codes it empty, and the skill JSON now has it), and a finding reveal gives up after 4 s on large files |
+| FIX-31 | UX | yes | done | 9565c8f9 | User, 18381: the PR body was never stored (the parser hard-codes it empty, and the skill JSON now has it), and a finding reveal gives up after 4 s on large files |
 | FIX-32 | THR |  | in-progress |  | Flaky `QueueDowntimeTest` resume run time (20 min against 15), 1 in 3 when awake |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
@@ -113,7 +113,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | THR-2 | THR | yes | done | b012f7f | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | done | 2e44a23 | The ASK handler for finding replies, cost cap, system messages |
-| THR-5 | THR | yes | in-progress |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
+| THR-5 | THR | yes | done | d7910e3e | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
 | THR-6 | THR | yes | done | d0fee01 | Frontend: finding detail, thread, composer, proposal cards |
 | THR-7 | THR |  | in-progress |  | Frontend: timeline, Activity tab, Revert to here |
 | THR-8 | THR | yes | deferred |  | Whole-file restore from export backups (if wanted) |
@@ -127,13 +127,13 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-8 | UX | yes | done | 51e24a2 |  |
 | UX-9 | UX | yes | done | c82e785 |  |
 | UX-10 | UX | yes | done | 7988608 |  |
-| WF-5 | M4 |  | in-progress |  |  |
+| WF-5 | M4 |  | done | 608f7211 |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
 | APP-8 | M4 |  | in-progress |  | Serve the stored plan: `/api/prs/{n}/units` with the older-head fallback, `PLAN_NOT_FOUND`, finding keys and `symbolsKnown` per unit (split from APP-7) |
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
-| UI-8 | M4 |  | in-progress |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-8 | M4 |  | done | 79242736 | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-9 | M4 |  | todo |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
 
 ## M1 exit
@@ -211,3 +211,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - GRF-3 (2026-12-11): `extends`, `implements` and `returnType` aren't in the export, since the index doesn't store them. Netspring validation waits for a reinstall.
 - ANA-2 (2026-12-11): the path tie-break needs a test that fails without it. The `wraps` term lets a wrapper unit dominate the risk order (577 in the fixture), which the user may want capped. WF-5 and APP-7 must serialise ids, paths and SHAs as plain strings.
 - Skill change (user-approved, 2026-12-11): `pr_context.sh --json` prints `body`. Backup in `~/.claude-optz/skill-backups/code-review.2026-12-11.body.bak`.
+- THR-5 follow-ups (2026-12-11): switch `ExportLintSkillTest` to `ProcessRunners.jdk()`, sweep ask runs left RUNNING after a crash at start-up, check THR-6's mocks against the real error codes (THR-7). FIX-31: Monaco's own hidden unchanged regions aren't expanded by a reveal (`FocusedDiff.tsx`). WF-5: cross-checks need their own fact kinds, tier 2 facts have no owner, and overlay flows don't reach `PlanInput.overlayFlows` yet.
