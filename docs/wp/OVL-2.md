@@ -1,7 +1,7 @@
 ---
 id: OVL-2
 milestone: M4
-depends: [OVL-1, GIT-2, CLI-1]
+depends: [OVL-1, GIT-2, CLI-1, OVL-3]
 module: overlay
 owns:
   - "modules/overlay/src/*/java/dev/joao/skeptic/overlay/propose/**"

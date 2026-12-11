@@ -241,3 +241,10 @@ Nothing breaks mid-way: every phase reads the previous phase's files, and the bu
 6. **Finding kinds.** Adopt the overlay's eight kinds in Skeptic's contract (recommended), or map Skeptic's five onto them at import?
 7. **`global-index.yaml`.** Leave the two hand-written files alone and read only their questions (recommended), or retire them into the modules' `meta.json`?
 8. **Call graph (§4).** Skeptic's index as the only Java edge source, with the builder reading its export (B, recommended), or keep GitNexus `call-graph.json` beside it (A or C)? If B, retire `call-graph.json` for every module or only for Java ones?
+
+## Decisions (user, 2026-12-11)
+
+- **P1 to P6:** accepted in full, with the recommendations to questions 1 to 7. Skeptic computes ids and the builder writes them. Flows go in `flows.json`. Skeptic reads the checkout. Flow proposals from the index need a user click. `overlay changed` re-checks flows. Skeptic adopts the overlay's eight finding kinds. The two `global-index.yaml` files stay as they are.
+- **Call graph (Q8): option B.** Skeptic's index is the source of truth for edges, and the overlay carries the meaning. The GitNexus-derived `call-graph.json` is retired, but the overlay tooling must still provide a call graph properly. The builder generates `call-graph.json` from Skeptic's export for Java modules, so existing consumers keep working with correct edges. Non-Java modules keep GitNexus as their source until Skeptic indexes them.
+- **Builder changes:** made by an agent on a local branch of `repo-overlays`, never pushed. The user reviews and merges.
+- **DESIGN §10's flow rule:** now "every step and edge holds at the overlay commit".
