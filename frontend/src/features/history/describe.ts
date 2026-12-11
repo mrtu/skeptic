@@ -1,0 +1,271 @@
+import { severityLabel } from '../../ui'
+import { STATUS } from '../review/components'
+import type {
+  Actor,
+  ActorKind,
+  EventOperation,
+  FindingEvent,
+  FindingSnapshot,
+  RollbackStep,
+} from './api'
+
+/**
+ * A finding's history in words (THR §4). Every string an event carries (its reason, the snapshots' text, the log
+ * entry) is untrusted: what is built here is plain strings, and callers render them as text nodes.
+ */
+
+export const OPERATION_LABELS: Record<EventOperation, string> = {
+  CREATED: 'Created',
+  MERGED: 'Changed by a review',
+  REANCHORED: 'Anchor moved',
+  CARRIED_FORWARD: 'Carried forward',
+  EDIT_MADE: 'Edit made',
+  EDIT_UNDONE: 'Edit undone',
+  EDIT_REPLACED: 'Edit replaced',
+  EXPORTED: 'Exported to the review file',
+  LAPSED: 'Edit lapsed',
+  ID_ASSIGNED: 'Id assigned',
+  DRAFT_DISCARDED: 'Draft discarded',
+  MESSAGE_POSTED: 'Message posted',
+  PROPOSAL_MADE: 'Proposal made',
+  PROPOSAL_ACCEPTED: 'Proposal accepted',
+  PROPOSAL_REJECTED: 'Proposal rejected',
+  PROPOSAL_LAPSED: 'Proposal lapsed',
+  ROLLBACK_REQUESTED: 'Rollback requested',
+  FILE_RESTORED: 'Review file restored',
+  CHANGED: 'Changed outside any recorded operation',
+}
+
+/** The actor kinds in words, for the filters and the marks' names. */
+export const ACTOR_LABELS: Record<ActorKind, string> = {
+  USER: 'You',
+  ASK_JOB: 'Agent replies',
+  REVIEW_JOB: 'Reviews',
+  EXPORT_JOB: 'Exports',
+  CARRY_JOB: 'Carry forwards',
+  SYSTEM: 'Skeptic',
+  UNATTRIBUTED: 'Unattributed',
+}
+
+/** Who acted, by kind of mark (UX §1.5): the agent's jobs, the user, Skeptic itself, or nobody recorded. */
+export type ActorMarkKind = 'agent' | 'user' | 'system' | 'unattributed'
+
+export function markOf(kind: ActorKind): ActorMarkKind {
+  switch (kind) {
+    case 'ASK_JOB':
+    case 'REVIEW_JOB':
+      return 'agent'
+    case 'USER':
+      return 'user'
+    case 'EXPORT_JOB':
+    case 'CARRY_JOB':
+    case 'SYSTEM':
+      return 'system'
+    case 'UNATTRIBUTED':
+      return 'unattributed'
+  }
+}
+
+const JOB_WORDS: Partial<Record<ActorKind, string>> = {
+  ASK_JOB: 'reply',
+  REVIEW_JOB: 'review',
+  EXPORT_JOB: 'export',
+  CARRY_JOB: 'carry forward',
+}
+
+/** Whether the actor is one of Skeptic's jobs, whose id is a job id. */
+export function isJobActor(kind: ActorKind): boolean {
+  return kind in JOB_WORDS
+}
+
+/** The job an event came from: its own reference, else the job that acted. */
+export function jobOf(event: Pick<FindingEvent, 'actor' | 'refs'>): string | undefined {
+  if (event.refs.job) return event.refs.job
+  return isJobActor(event.actor.kind) ? event.actor.id : undefined
+}
+
+/** A short form of a job id, as the timeline names it: the first eight characters. */
+export function shortId(id: string): string {
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id
+}
+
+/** "you", "review 01JE0REV…", "Skeptic", "unattributed change": who acted, in a few words. */
+export function actorLabel(actor: Actor): string {
+  switch (actor.kind) {
+    case 'USER':
+      return actor.id && actor.id !== 'you' ? actor.id : 'you'
+    case 'SYSTEM':
+      return 'Skeptic'
+    case 'UNATTRIBUTED':
+      return 'unattributed change'
+    default: {
+      const word = JOB_WORDS[actor.kind] ?? 'job'
+      return actor.id ? `${word} ${shortId(actor.id)}` : word
+    }
+  }
+}
+
+/** What the actor's mark says in its tooltip and accessible name. */
+export function actorTitle(actor: Actor): string {
+  switch (actor.kind) {
+    case 'USER':
+      return 'Done by you'
+    case 'ASK_JOB':
+      return `The agent, in a reply${actor.id ? ` (job ${actor.id})` : ''}`
+    case 'REVIEW_JOB':
+      return `The agent, in a review${actor.id ? ` (job ${actor.id})` : ''}`
+    case 'EXPORT_JOB':
+      return `Skeptic, exporting edits${actor.id ? ` (job ${actor.id})` : ''}`
+    case 'CARRY_JOB':
+      return `Skeptic, carrying the review forward${actor.id ? ` (job ${actor.id})` : ''}`
+    case 'SYSTEM':
+      return 'Skeptic itself'
+    case 'UNATTRIBUTED':
+      return 'Changed outside any recorded operation: nobody is recorded as having made it'
+  }
+}
+
+export interface FieldDelta {
+  /** The field's key, for tests and styling. */
+  field: string
+  label: string
+  before?: string
+  after?: string
+  /** Text compared word by word, or a value shown before → after. */
+  text: boolean
+}
+
+const TEXT_FIELDS = [
+  ['title', 'Title'],
+  ['where', 'Where'],
+  ['what', 'What'],
+  ['failure', 'Failure'],
+  ['rule', 'Rule'],
+] as const
+
+/** `path:12-14 at a1b2c3d (moved)`: a snapshot's primary anchor in one line. */
+export function anchorText(anchor: NonNullable<FindingSnapshot['anchor']>): string {
+  const { start, end } = anchor.lines
+  const lines = start === end ? `${start}` : `${start}-${end}`
+  const state =
+    anchor.state && anchor.state !== 'UNCHANGED' ? ` (${anchor.state.toLowerCase()})` : ''
+  return `${anchor.path}:${lines} at ${anchor.commit.slice(0, 7)}${state}`
+}
+
+function statusText(status: FindingSnapshot['status']): string {
+  const words = STATUS[status] ?? status
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * The fields an event changed, before against after. A side the event does not have (a creation, a backfilled
+ * event, a discarded draft) leaves `before` or `after` out, and then every field the other side has is listed.
+ */
+export function snapshotDiff(
+  before: FindingSnapshot | undefined,
+  after: FindingSnapshot | undefined,
+): FieldDelta[] {
+  if (!before && !after) return []
+  const out: FieldDelta[] = []
+  const push = (
+    field: string,
+    label: string,
+    b: string | undefined,
+    a: string | undefined,
+    text: boolean,
+  ) => {
+    if (before && after && b === a) return
+    if (b === undefined && a === undefined) return
+    out.push({
+      field,
+      label,
+      ...(b !== undefined ? { before: b } : {}),
+      ...(a !== undefined ? { after: a } : {}),
+      text,
+    })
+  }
+  push(
+    'status',
+    'Status',
+    before && statusText(before.status),
+    after && statusText(after.status),
+    false,
+  )
+  push(
+    'severity',
+    'Severity',
+    before && severityLabel(before.severity),
+    after && severityLabel(after.severity),
+    false,
+  )
+  push('fileId', 'Id', before?.fileId, after?.fileId, false)
+  for (const [field, label] of TEXT_FIELDS)
+    push(field, label, before?.[field], after?.[field], true)
+  push(
+    'anchor',
+    'Anchor',
+    before?.anchor && anchorText(before.anchor),
+    after?.anchor && anchorText(after.anchor),
+    false,
+  )
+  return out
+}
+
+/** Whether an event's snapshots say its text was cut to fit. */
+export function truncated(event: Pick<FindingEvent, 'before' | 'after'>): boolean {
+  return Boolean(event.before?.truncated || event.after?.truncated)
+}
+
+export interface EventGroup {
+  /** The job the events came from, or undefined for events with none (the user's, Skeptic's). */
+  job?: string
+  actor: Actor
+  events: FindingEvent[]
+}
+
+/**
+ * Events grouped by job (THR §4.3): neighbours from one job and one actor share a group, in the order given (newest
+ * first). An event with no job is a group of its own, so the time line keeps its order, and the user's message that
+ * started a reply stays apart from the reply, each with its own actor.
+ */
+export function groupByJob(events: readonly FindingEvent[]): EventGroup[] {
+  const groups: EventGroup[] = []
+  for (const event of events) {
+    const job = jobOf(event)
+    const last = groups[groups.length - 1]
+    const sameActor = last?.actor.kind === event.actor.kind && last?.actor.id === event.actor.id
+    if (job !== undefined && last?.job === job && sameActor) last.events.push(event)
+    else groups.push({ ...(job !== undefined ? { job } : {}), actor: event.actor, events: [event] })
+  }
+  return groups
+}
+
+/** The ROLLBACK_REQUESTED events among these, by the event each reverted to. */
+export function rollbacksByTarget(events: readonly FindingEvent[]): Map<string, FindingEvent[]> {
+  const out = new Map<string, FindingEvent[]>()
+  for (const e of events) {
+    const target = e.operation === 'ROLLBACK_REQUESTED' ? e.refs.rollbackOf : undefined
+    if (target) out.set(target, [...(out.get(target) ?? []), e])
+  }
+  return out
+}
+
+function payloadString(step: Pick<RollbackStep, 'payload'>, name: string): string | undefined {
+  const value = (step.payload as Record<string, unknown> | undefined)?.[name]
+  return typeof value === 'string' ? value : undefined
+}
+
+/** A rollback step's payload string field, untrusted. */
+export function stepField(step: Pick<RollbackStep, 'payload'>, name: string): string | undefined {
+  return payloadString(step, name)
+}
+
+/** "a reopen under the same id", "a reopen with a new id": how a REOPEN step will be exported (THR §3.3). */
+export function reopenText(step: Pick<RollbackStep, 'payload'>): string {
+  const as = payloadString(step, 'reopenAs')
+  return as === 'NEW_ID'
+    ? 'Reopened as a new finding: the linter does not take a closed id back'
+    : as === 'SAME_ID'
+      ? 'Reopened under the same id'
+      : 'Reopened'
+}

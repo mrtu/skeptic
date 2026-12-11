@@ -33,6 +33,8 @@ src/
     edits/        Human edits of findings, the pending-edits bar and its export (`e`)
     findings/     `FindingsList`, the findings grouped by severity: a row slot (`renderRowEnd`), Enter to open
     flags/        Feature flag hook and component
+    history/      A finding's timeline and the PR's Activity tab (THR §5-7): events by actor with field diffs,
+                  paging, filters, and rollback through inverse pending edits with a preview
     jobs/         The queue, the jobs list and page, the live trace, the review and carry-forward dialogs
     rereview/     The PR page with re-reviews (UX §3, §4): the freshness bar, "Since review" and Agent tabs
     review/       Shared review pieces: `markdown/` holds SafeMarkdown and the parser the pre-post check reads
@@ -138,7 +140,7 @@ Severity: Blocker `danger`, Warning `attention`, Suggestion `accent`, Nit `fg-mu
 and never over a global one, so a conflict throws and the screen's test catches it. Keys typed in inputs, text
 areas, editable content, Monaco, CodeMirror and open menus are ignored, Escape excepted, and none run while a modal
 dialog is open. `?` lists every registered shortcut. Global: `?`, `g q`, `g j`, `/`, `⇧D`. PR page: `j`, `k`, `n`,
-`p` (they replace the URL, so Back leaves the page), `v`, `t`, `[`, `]`, `1` to `5` for the right-pane tabs, `r`, `e`.
+`p` (they replace the URL, so Back leaves the page), `v`, `t`, `[`, `]`, `1` to `6` for the right-pane tabs, `r`, `e`.
 
 ## Adding Features
 

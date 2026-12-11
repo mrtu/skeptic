@@ -21,6 +21,7 @@ import { buildTree, filesInTreeOrder } from '../diff/model/tree'
 import { findingSummaryByPath } from '../diff/model/zones'
 import { AddFindingForm, PendingEditsBar, type ReadOnlyReason, type Selection } from '../edits'
 import { useEditsBlocked } from '../flags/useFeatures'
+import { ACTIVITY_TAB, useActivityTab } from '../history'
 import { inDisplayOrder, ReviewFile } from '../review/components'
 import { openCounts } from '../review/counts'
 import { SafeMarkdown } from '../review/markdown'
@@ -485,6 +486,16 @@ function Workspace({
     />
   ) : null
 
+  const activityTab = useActivityTab({
+    pr: number,
+    findings: findings.data ?? [],
+    ...(editsBlocked !== undefined ? { blocked: editsBlocked } : {}),
+    scope: SCOPE,
+    onShow: () => {
+      if (layout.rightCollapsed) setLayout({ rightCollapsed: false })
+      setTab(ACTIVITY_TAB)
+    },
+  })
   const tabs: TabItem[] = [
     {
       id: 'findings',
@@ -553,6 +564,8 @@ function Workspace({
       ),
     },
   ]
+  // The PR's time line (THR-7): the sixth tab, `6`
+  tabs.push(activityTab)
   const tabIds = tabs.map((t) => t.id)
   const selectTabAt = (index: number) => () => {
     const id = tabIds[index]

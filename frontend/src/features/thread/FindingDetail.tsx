@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   Badge,
   Button,
-  EmptyState,
   Icon,
   Kbd,
   OriginMark,
@@ -12,6 +11,8 @@ import {
   type TabItem,
 } from '../../ui'
 import { FindingActions } from '../edits'
+import { useFindingEvents } from '../history/hooks'
+import { Timeline } from '../history/Timeline'
 import { ErrorMessage } from '../edits/ErrorMessage'
 import { describePendingEdit } from '../edits/pending'
 import { FindingPanel, STATUS } from '../review/components'
@@ -35,8 +36,12 @@ export interface FindingDetailProps {
   onAnchor?: (anchor: Anchor, index: number) => void
   /** Set when the app takes no edits: proposals cannot be accepted, and this says why. */
   blocked?: string
-  /** The Timeline tab's content and count: THR-7 fills it. */
+  /** The Timeline tab's content and count, in place of the finding's own history (THR-7). */
   timeline?: { count?: number; content: ReactNode }
+  /** The tab shown first: the thread unless set (the Activity view opens the timeline). */
+  initialTab?: DetailTab
+  /** Where "back" goes, in words: "All findings" unless set. */
+  backLabel?: string
   /** Shown above the tabs: why the finding could not be shown in the diff. */
   notice?: ReactNode
   /** For tests: how often the thread is read again while a reply runs. */
@@ -143,12 +148,17 @@ export function FindingDetail({
   onAnchor,
   blocked,
   timeline,
+  initialTab = 'thread',
+  backLabel = 'All findings',
   notice,
   pollMs,
 }: FindingDetailProps) {
   const thread = useThread(finding.key, pollMs)
   const head = useCurrentHead(pr)
-  const [tab, setTab] = useState<DetailTab>('thread')
+  const events = useFindingEvents(finding.key)
+  const [tab, setTab] = useState<DetailTab>(initialTab)
+  const [textOpen, setTextOpen] = useState(false)
+  const findingText = useRef<HTMLDetailsElement>(null)
   const [focusMessage, setFocusMessage] = useState<string>()
   const primary = primaryOf(finding)
   const edited = finding.pendingEdits.length > 0
@@ -165,6 +175,22 @@ export function FindingDetail({
     setTab('thread')
     setFocusMessage(id)
   }
+  /** An edit the timeline names: a proposal on the Proposals tab, any other with the finding's edits. */
+  const showEdit = (id: string) => {
+    const proposal =
+      (thread.data?.proposals ?? finding.proposals ?? []).some((p) => p.id === id) ||
+      [...finding.pendingEdits, ...(finding.closedEdits ?? [])].some(
+        (e) => e.id === id && e.origin === 'AGENT_PROPOSAL',
+      )
+    if (proposal) {
+      setTab('proposals')
+      return
+    }
+    setTextOpen(true)
+    setTimeout(() => findingText.current?.scrollIntoView?.({ block: 'start' }))
+  }
+  const loadedEvents = events.data?.pages.flat().length
+  const eventCount = events.hasNextPage ? undefined : loadedEvents
 
   const messages = thread.data?.messages.length ?? finding.threadSize ?? 0
   const waiting = thread.data?.proposals.length ?? finding.proposals?.length ?? 0
@@ -218,11 +244,22 @@ export function FindingDetail({
     {
       id: 'timeline',
       label: 'Timeline',
-      ...(timeline?.count !== undefined ? { count: timeline.count } : {}),
+      ...(timeline
+        ? timeline.count !== undefined
+          ? { count: timeline.count }
+          : {}
+        : eventCount !== undefined
+          ? { count: eventCount }
+          : {}),
       content: timeline?.content ?? (
-        <EmptyState title="No timeline yet" compact icon="history">
-          The finding's history, with each change and who made it, comes in a later version.
-        </EmptyState>
+        <Timeline
+          pr={pr}
+          findingKey={finding.key}
+          finding={finding}
+          onShowMessage={showMessage}
+          onShowEdit={showEdit}
+          blocked={blocked}
+        />
       ),
     },
   ]
@@ -235,7 +272,7 @@ export function FindingDetail({
     >
       <div className="thr-detail-bar">
         <Button size="sm" variant="invisible" icon="arrow-left" onClick={onBack}>
-          All findings
+          {backLabel}
         </Button>
         <span className="thr-meta thr-detail-esc">
           <Kbd keys="escape" />
@@ -273,7 +310,12 @@ export function FindingDetail({
         </div>
       </header>
       {notice}
-      <details className="thr-detail-finding">
+      <details
+        className="thr-detail-finding"
+        ref={findingText}
+        open={textOpen}
+        onToggle={(event) => setTextOpen(event.currentTarget.open)}
+      >
         <summary>
           <Icon name="chevron-right" size={12} className="thr-chevron" />
           Finding text, anchors and edits

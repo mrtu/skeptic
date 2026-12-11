@@ -1,0 +1,450 @@
+/* A finding's timeline, the PR's activity and the rollback preview (THR §4.3, §5.1). Compact, tokens only. */
+
+.hist-timeline,
+.hist-activity {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--sk-text-ui);
+}
+
+.hist-timeline {
+  padding: var(--sk-space-2) var(--sk-space-3);
+}
+
+/* ---- Groups of events by job, and the events */
+.hist-groups,
+.hist-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hist-group {
+  position: relative;
+  padding: var(--sk-space-1) 0 var(--sk-space-2);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.hist-group:last-child {
+  border-bottom: 0;
+}
+
+.hist-group-head {
+  display: flex;
+  align-items: center;
+  min-height: var(--sk-control-sm);
+  font-size: var(--sk-text-meta);
+  font-weight: 600;
+}
+
+.hist-group .hist-events {
+  margin-left: 7px;
+  padding-left: var(--sk-space-3);
+  border-left: 2px solid var(--sk-border-muted);
+}
+
+.hist-group[data-actor='ASK_JOB'] .hist-events,
+.hist-group[data-actor='REVIEW_JOB'] .hist-events {
+  border-left-color: var(--sk-done-subtle);
+}
+
+.hist-event {
+  padding: var(--sk-space-1) 0;
+  border-radius: var(--sk-radius-chip);
+  outline: none;
+}
+
+.hist-activity .hist-event {
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.hist-event:focus-visible {
+  box-shadow: 0 0 0 2px var(--sk-focus);
+}
+
+.hist-event.hist-flash {
+  background: var(--sk-accent-subtle);
+}
+
+.hist-event-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  min-width: 0;
+}
+
+.hist-event-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-0) var(--sk-space-2);
+  min-height: var(--sk-control-sm);
+}
+
+.hist-time {
+  flex: none;
+  min-width: 52px;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-op {
+  font-weight: 600;
+}
+
+.hist-head {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-revert {
+  margin-left: auto;
+}
+
+.hist-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-0);
+  color: var(--sk-attention);
+  font-size: var(--sk-text-meta);
+}
+
+/* ---- Who acted */
+.hist-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-width: 0;
+}
+
+.hist-mark {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hist-mark-user {
+  color: var(--sk-fg);
+}
+
+.hist-mark-system {
+  color: var(--sk-fg-muted);
+}
+
+.hist-mark-unattributed {
+  color: var(--sk-attention);
+}
+
+.hist-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sk-accent);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hist-link:hover {
+  text-decoration: underline;
+}
+
+.hist-finding {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  overflow-wrap: anywhere;
+}
+
+/* ---- The change, the reason and the references */
+.hist-change {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sk-space-0) var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-field {
+  display: contents;
+}
+
+.hist-step .hist-field,
+.hist-plan-section .hist-severity {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-field-name {
+  color: var(--sk-fg-muted);
+}
+
+.hist-field-diff {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sk-space-0);
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hist-field-diff del {
+  background: var(--sk-diff-del-bg);
+  color: var(--sk-fg);
+  text-decoration: line-through;
+}
+
+.hist-field-diff ins {
+  background: var(--sk-diff-add-bg);
+  color: var(--sk-fg);
+  text-decoration: none;
+}
+
+.hist-gone {
+  color: var(--sk-fg-muted);
+}
+
+.hist-reason,
+.hist-note,
+.hist-refs {
+  margin: 0;
+  font-size: var(--sk-text-meta);
+  overflow-wrap: anywhere;
+}
+
+.hist-note {
+  color: var(--sk-fg-muted);
+}
+
+.hist-note svg,
+.hist-warning svg {
+  vertical-align: text-bottom;
+}
+
+.hist-backfilled {
+  font-style: italic;
+}
+
+.hist-refs {
+  color: var(--sk-fg-muted);
+}
+
+.hist-ref {
+  color: var(--sk-fg-muted);
+}
+
+.hist-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--sk-space-2);
+}
+
+.hist-empty {
+  margin: var(--sk-space-2) 0;
+  color: var(--sk-fg-muted);
+}
+
+.hist-done {
+  margin-bottom: var(--sk-space-2);
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-success);
+  border-radius: var(--sk-radius);
+  background: var(--sk-success-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-done p,
+.hist-done ul {
+  margin: 0;
+}
+
+.hist-done ul {
+  padding-left: var(--sk-space-4);
+}
+
+.hist-origin {
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-inset);
+  color: var(--sk-fg-muted);
+}
+
+/* ---- The Activity tab: filters, runs */
+.hist-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  padding: var(--sk-space-1) var(--sk-space-3) var(--sk-space-2);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.hist-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.hist-filter-label {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-chip {
+  height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-bg);
+  color: var(--sk-fg);
+  font: inherit;
+  font-size: var(--sk-text-meta);
+  cursor: pointer;
+}
+
+.hist-chip:hover {
+  background: var(--sk-bg-hover);
+}
+
+.hist-chip[aria-pressed='true'] {
+  border-color: var(--sk-accent);
+  background: var(--sk-accent-subtle);
+  color: var(--sk-accent);
+}
+
+.hist-ops {
+  position: relative;
+  font-size: var(--sk-text-meta);
+}
+
+.hist-ops > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+.hist-ops > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hist-ops-list {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: max-content;
+  gap: var(--sk-space-0);
+  max-height: 320px;
+  overflow-y: auto;
+  margin: var(--sk-space-1) 0 0;
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-overlay-bg);
+  box-shadow: var(--sk-shadow);
+}
+
+.hist-op-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  white-space: nowrap;
+}
+
+.hist-spacer {
+  flex: 1;
+}
+
+.hist-run-context {
+  margin: 0;
+  padding-left: var(--sk-space-2);
+  border-left: 2px solid var(--sk-border);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hist-gone-note {
+  padding: var(--sk-space-2) var(--sk-space-3) 0;
+}
+
+/* ---- The rollback preview */
+.hist-plan-target,
+.hist-plan-changed {
+  margin: 0 0 var(--sk-space-3);
+}
+
+.hist-plan-changed {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-attention);
+  border-radius: var(--sk-radius);
+  background: var(--sk-attention-subtle);
+}
+
+.hist-plan-section {
+  margin-bottom: var(--sk-space-3);
+}
+
+.hist-plan-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: 0 0 var(--sk-space-1);
+  font-size: var(--sk-text-ui);
+  font-weight: 600;
+}
+
+.hist-approx .hist-plan-heading {
+  color: var(--sk-attention);
+}
+
+.hist-plan-steps,
+.hist-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin: 0;
+  padding-left: var(--sk-space-4);
+}
+
+.hist-plan-list {
+  gap: var(--sk-space-1);
+  font-size: var(--sk-text-meta);
+}
+
+.hist-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+}
+
+.hist-step-title {
+  font-weight: 600;
+}
+
+.hist-step-detail {
+  color: var(--sk-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.hist-plan-sha {
+  margin-right: auto;
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+}

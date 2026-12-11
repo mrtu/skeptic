@@ -3,7 +3,18 @@
  * the right pane's tab. Back and forward walk it, and a link to it opens the same place.
  */
 
-export const RIGHT_TABS = ['findings', 'review', 'since', 'agent', 'flow', 'symbol'] as const
+/**
+ * The right pane's tabs. `activity` is the PR's time line (THR-7), opened with `6` whatever tabs come before it.
+ */
+export const RIGHT_TABS = [
+  'findings',
+  'review',
+  'since',
+  'agent',
+  'flow',
+  'symbol',
+  'activity',
+] as const
 export type RightTab = (typeof RIGHT_TABS)[number]
 
 export interface WorkspaceSearch {
