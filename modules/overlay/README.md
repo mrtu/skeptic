@@ -106,10 +106,48 @@ Only the first load makes a query wait. A reload runs in the one query that foun
 
 `<dir>` is empty for the root module, whose `meta.json` is `<checkout>/.ai/meta.json`. Every file but `meta.json` may be missing. Unknown keys are ignored, among them `members`, `fileOverviews`, `flows`, `inbound`, `internal`, `layers` and the rest of `global-index.yaml`. `call-graph.json`, `tracking.yaml`, `index.<p>.json` and journals are never read. `fixtures/overlay` is a synthetic example over `fixtures/minispring`.
 
+## Proposals (`propose`, OVL-2)
+
+Overlay write-back proposals (DESIGN §10, §12), validated and stored. Nothing here writes to the overlay, to `repo-overlays` or runs the overlay CLI: WF-6 applies approved proposals and imports queued findings.
+
+| Type | What it is |
+|---|---|
+| `Proposals` | The store and the `ProposalSink` the MCP overlay tools call. Built by `OverlayModule.proposals(dataSource, sources, clock, ids)` |
+| `ProposalSources` | What validation reads: the reader, the checkout path, `GitObjects` and `LineMapper` of the main clone, `CodeFacts`, the `CheckoutHead`, and `ProposalLimits` |
+| `CheckoutHead` | The overlay checkout's head, the commit every check runs at (overlay format §1.7: CLI writes are checked against it, not `overlayCommit()`). `CheckoutHead.of(checkout)` reads `.git/HEAD` and its ref as bounded files |
+| `ProposalContext` | The PR and job a proposal comes from. Cited lines are in PR-base (or head) numbering |
+| `Validation` | `problems`, `notRun`, `conflicts`, the `normalized` JSON WF-6 applies, and what the UI shows (`shown`). `ok()` only when every check ran and passed and every conflict is replaced |
+| `StoredProposal`, `ProposalStatus` | A learn, flow or flag proposal: `proposed`, `approved`, `applied` (with the `repo-overlays` commit) or `rejected` |
+| `QueuedFinding`, `FindingOutStatus` | An overlay finding waiting for the end of its job: `queued`, `imported` (with the overlay's id) or `skipped` |
+| `ProposalChange` | The answer to edit, approve, reject, replace or mark applied: `Changed`, `NotFound` or `Refused` with the reason |
+
+### How proposals are taken
+
+- **Rejected and not stored** when a rule is broken, so the agent fixes it from the reasons. Every field is checked: types, lengths, unknown keys, and every text one plain line that could be a command argument (no leading `-`, line break, NUL, control or invisible format character).
+- **Stored for the user** when the only issue is a conflict (an existing question, flow or flag), or checks that could not run. The user sees both and may choose replace.
+- **Findings** queue per job, at most 10 (`ProposalLimits.findingsPerJob`), with no two of a job on one symbol or with the same evidence. A duplicate of an open overlay finding is rejected: findings land without approval, so there is no replace. `queuedFindings(job)` validates each again before WF-6 imports it.
+- **Approve** validates again and needs `ok`: an index built since runs the symbol checks then. **Edit** validates again, clears the replace choice and sends an approved proposal back to proposed. **Replace** needs a conflict. Applied and rejected are final. A change is written only when the row is still at the version validated.
+
+### Rules (DESIGN §10 at the checkout head)
+
+| Kind | Payload | Rules |
+|---|---|---|
+| Finding | `overlay_finding`: `module`, `kind`, `severity`, `summary`, `evidence[]` {`path`, `line`, `side`, `note`}, optional `introduced` | `introduced` is `pre-existing`. Kinds are `OverlayFinding.KINDS`. Summary 1 to 300 characters. Every evidence line in the module, at the PR base (a `HEAD` line must be one the PR did not change), mapped by `LineMapper` unchanged and with the same text to the checkout head. No open overlay finding, still valid there, on the same symbol (the innermost named declaration around an evidence line, through the index). Normalised: `/`-prefixed evidence in overlay numbering, and `symbols` (P5) |
+| Learn | `module`, `question`, `files[]` | 1 to 10 distinct files, each at the checkout head and in the module (the longest scope path prefix). The module's same question (case, spacing and `?` aside) is a conflict |
+| Flow | version 1 (overlay format P4): `module`, `name`, optional `description`, `question` and `id`, `entry` {`id`, optional `kind`}, `steps[]` {`id`, `edge`, optional `via`, `note`, `line`, `endLine`, `file`} | The entry is an index entry point (of `kind`, when given) in the module. Each step resolves in the index, `file` (when given) is its file, and its `edge` says how the one before it (the entry, for the first) reaches it: `call`, `dispatch` (a call to a method the step overrides), `ref` (a method reference or lambda), `via` (through the wrapper `via`) or `skip` (within 8 calls). Only resolved references confirm an edge. Cited lines map unchanged from the PR base into the step's span and are rewritten in overlay numbering. Notes up to 200 characters. `id` is `FL-` and 12 hex digits of sha1 over module, entry and step ids, and a given one must match. The module's flow with the same id (`flows.json`) or question (`meta.json` `flows` or `flows.json`) is a conflict. Provenance (`at`, `by`) is Skeptic's, never the payload's |
+| Flag | `overlay_flag`: `module`, `symbol` (an id), `note` | The note's first `file:line` or `file:a-b` (repository path with `/`, else as written or under the module's scope) exists at the checkout head, in the module, within the file. The symbol is in the index and joins through it to exactly one entry of the module, whose `name` is what `overlay flag` takes. The entry's contract and logic, the evidence and its lines are in `shown`. The same note on that entry is a conflict |
+
+Without a readable checkout head, or with a head missing from the main clone, the checks that read it are `notRun`. Without an index at the head, the symbol, edge and duplicate checks are `notRun`. Both run again on approve.
+
+## Command lines (`apply`, OVL-2)
+
+`OverlayCommands` builds every command WF-6 runs, from configured absolute paths (`OverlayPaths`: `overlay`, `g_commit`, `git`, `repo-overlays`, `OVERLAY_CHECKOUT_BASE`), as `ProcessSpec`s in `repo-overlays`. It runs nothing. `overlay status|learn|flow|flag|findings import|push netspring`, `git -C <repo-overlays> status --porcelain`, `git -C <repo-overlays> add -- <paths written>` and `g_commit -m <message>`, with `commitMessage` and `pass` for the findings import's `skeptic-pr<N>-<date>`. Every value from a proposal is one argument and is refused (`UnsafeArgumentException`) before any spec exists when it could be read as an option or splits a line. Git is never asked to push. The version 1 `overlay flow` arguments (`--name`, `--entry`, `--id-steps`, `--replace`) follow the builder branch `skeptic-format-v1`, not merged yet, so WF-6 checks them against it.
+
 ## How to test
 
 - `CI=true ./gradlew :overlay:check`.
 - `OverlayReaderFixtureTest` states what a reader answers over a temporary copy of `fixtures/overlay`. `OverlayQueryContract` (core test fixtures) runs against `InMemoryOverlay` and the reader, with its cases that name the old fixture switched off in `OverlayReaderContractTest` until the coordinator moves them to the new names.
 - `OverlayReaderTest` covers each §1.7 fix, the join with and without an index, overloads, findings by evidence lines, staleness with `InMemoryGit`, reload and walks on `MutableClock`, malformed and oversized files, cut notes and links out of the checkout. Tests change only their temporary copy.
 - `OverlayFindingKindsTest` checks that the `overlay_finding` MCP tool takes `OverlayFinding.KINDS`.
+- Proposals run over `ProposalWorld`, a synthetic checkout, `InMemoryGit` (overlay, PR base and head commits) and `InMemoryCodeFacts`. `FindingValidatorTest`, `LearnValidatorTest`, `FlowValidatorTest` and `FlagValidatorTest` pass and fail each rule. `SqliteProposalsTest` covers the store's status rules, re-validation, replace and the finding queue. `ProposalSinkContract` (core test fixtures) runs against `InMemoryProposals` and the store. `InjectionTest` and `OverlayCommandsTest` show hostile text reaching a command only as one argument or not at all.
 - Nothing needs the network, git, an index or the real overlay, except `OverlayReaderLiveTest`, tagged `live`: `./gradlew :overlay:liveTest` reads `~/IdeaProjects/repo-overlays` and the netspring checkout read only (`SKEPTIC_OVERLAY_REPOS` and `SKEPTIC_OVERLAY_CHECKOUT` point elsewhere).
