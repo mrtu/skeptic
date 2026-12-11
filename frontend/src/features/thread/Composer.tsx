@@ -3,6 +3,7 @@ import { Button, formatCost, Icon, Tooltip, useMeta } from '../../ui'
 import { MarkdownField } from '../draft'
 import { ErrorMessage } from '../edits/ErrorMessage'
 import { problemCode, type Thread } from './api'
+import { useDraft } from './drafts'
 import { usePostMessage } from './hooks'
 import {
   codePoints,
@@ -39,8 +40,11 @@ const COUNT_FROM = 0.9
 export function Composer({ pr, findingKey, thread }: ComposerProps) {
   const meta = useMeta()
   const post = usePostMessage(pr, findingKey)
-  const [text, setText] = useState('')
-  const [context, setContext] = useState<string | undefined>(undefined)
+  // The draft is the finding's, kept outside the box: it survives a tab, Escape and another finding (T6-3)
+  const [draft, setDraft] = useDraft(findingKey)
+  const { text, context } = draft
+  const setText = (value: string) => setDraft({ text: value })
+  const setContext = (value: string | undefined) => setDraft({ context: value })
   const [refusal, setRefusal] = useState<PostRefusal>()
   const contextId = useId()
   const hintId = useId()
@@ -66,11 +70,8 @@ export function Composer({ pr, findingKey, thread }: ComposerProps) {
     post.mutate(
       { text, ask, ...(attached !== undefined ? { context: attached } : {}) },
       {
-        onSuccess: () => {
-          setText('')
-          setContext(undefined)
-          setRefusal(undefined)
-        },
+        // The hook forgets the sent draft, even when the box is gone by the time the app answers
+        onSuccess: () => setRefusal(undefined),
         onError: (error) => {
           const code = problemCode(error)
           if (isPostRefusal(code)) setRefusal(code)

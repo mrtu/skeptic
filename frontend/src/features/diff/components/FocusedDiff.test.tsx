@@ -22,6 +22,7 @@ interface FakeZone {
   afterLineNumber: number
   heightInPx: number
   domNode: HTMLElement
+  showInHiddenAreas?: boolean
 }
 
 /** Records the view zones the component adds to each side of the diff editor. */
@@ -186,6 +187,12 @@ describe('FocusedDiff', () => {
     // An unchanged height does not lay the zone out again
     ManualResizeObserver.callbacks.forEach((callback) => callback())
     expect(modified().layouts).toEqual([id])
+  })
+
+  it('shows its zones in hidden unchanged regions, so a finding far from a change has a place (F31-1)', async () => {
+    renderFile(0)
+    await waitFor(() => expect(modified().zones.size).toBeGreaterThan(0))
+    for (const zone of modified().zones.values()) expect(zone.showInHiddenAreas).toBe(true)
   })
 
   it('removes its zones when it unmounts', async () => {

@@ -1,3 +1,4 @@
+import { revealInvisible } from '../review/markdown/text'
 import type { Finding, PendingEdit } from './api'
 
 /**
@@ -42,15 +43,16 @@ export function originCounts(findings: readonly Finding[]): Record<EditOrigin, n
   return counts
 }
 
-// The contract types the payload as an empty object. Its fields depend on the kind and are checked here.
+// The contract types the payload as an empty object. Its fields depend on the kind and are checked here. Its text is
+// untrusted: every invisible character is shown as a marker, so a reason with U+202E cannot reorder its line (T6-8)
 function field(payload: PendingEdit['payload'], name: string): string | undefined {
   const value = (payload as Record<string, unknown> | undefined)?.[name]
-  return typeof value === 'string' ? value : undefined
+  return typeof value === 'string' ? revealInvisible(value) : undefined
 }
 
 /**
- * A short plain-text label for a pending edit. The payload comes from the app and is untrusted, so the label
- * is only ever rendered as a text node.
+ * A short plain-text label for a pending edit. The payload comes from the app and is untrusted, so its text has
+ * every invisible character shown as a marker, and the label is only ever rendered as a text node.
  */
 export function describePendingEdit(edit: Pick<PendingEdit, 'kind' | 'payload'>): string {
   switch (edit.kind) {

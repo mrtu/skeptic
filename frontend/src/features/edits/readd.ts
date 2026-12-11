@@ -1,6 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { addFinding, undoEdit, type EditError, type Finding, type NewFinding } from './api'
-import { fieldsOf, whereOf } from './fields'
+import { activityKey, eventsKey } from '../history/keys'
+import {
+  addFinding,
+  undoEdit,
+  type EditError,
+  type Finding,
+  type NewFinding,
+  type PendingEdit,
+} from './api'
+import { FIELD_NAMES, fieldsOf, whereOf, type SkillFields } from './fields'
 import { LINE_MAX, TITLE_MAX } from './limits'
 import { pendingOf } from './pending'
 
@@ -21,12 +29,24 @@ function line(text: string, max: number): string {
   return [...one].length > max ? [...one].slice(0, max - 1).join('') + '…' : one
 }
 
+function textOf(payload: PendingEdit['payload'] | undefined): Partial<SkillFields> {
+  const record = (payload ?? {}) as Record<string, unknown>
+  const out: Partial<SkillFields> = {}
+  for (const name of FIELD_NAMES) {
+    const value = record[name]
+    if (typeof value === 'string' && value !== '') out[name] = value
+  }
+  return out
+}
+
 /**
  * The finding as a new one (THR §3.3): its stored text, its primary anchor, and "Reopens <id>" in What, which the
- * contract's REOPEN_NEEDS_NEW_ID asks for. A field the block lacks names the finding it reopens.
+ * contract's REOPEN_NEEDS_NEW_ID asks for. The text comes from the reopen's payload, which carries the stored text
+ * the app keeps for a closed finding: a closed finding has no body to read it from (wave THR review, T6-2). Without
+ * one, the finding's body, and a field neither has names the finding it reopens.
  */
-export function readdedAs(finding: Finding): NewFinding {
-  const fields = fieldsOf(finding.title, finding.body)
+export function readdedAs(finding: Finding, reopen?: Pick<PendingEdit, 'payload'>): NewFinding {
+  const fields = { ...fieldsOf(finding.title, finding.body), ...textOf(reopen?.payload) }
   const id = finding.fileId ?? finding.key
   const primary = finding.anchors.find((a) => a.role === 'PRIMARY') ?? finding.anchors[0]
   const fallback = `As in ${id}`
@@ -57,13 +77,15 @@ export function useReaddAsNew(pr: number) {
   return useMutation<Finding, EditError | Error, Finding>({
     mutationFn: async (finding) => {
       const reopen = reopenOf(finding)
-      const added = await addFinding(pr, readdedAs(finding))
+      const added = await addFinding(pr, readdedAs(finding, reopen))
       if (reopen) await undoEdit(reopen.id)
       return added
     },
-    onSettled: () => {
+    onSettled: (_added, _error, finding) => {
       void client.invalidateQueries({ queryKey: ['findings', pr] })
       void client.invalidateQueries({ queryKey: ['pr', pr] })
+      void client.invalidateQueries({ queryKey: eventsKey(finding.key) })
+      void client.invalidateQueries({ queryKey: activityKey(pr) })
     },
   })
 }

@@ -41,6 +41,8 @@ vi.mock('../../review/markdown', async (importOriginal) => {
 
 // How long the stand-in editor takes to add its view zones. Zero adds none, as before FIX-31
 const editorDelay = vi.hoisted(() => ({ ms: 0 }))
+// How long the stand-in's zones have no box, as Monaco's in a hidden region: -1 never gets one (F31-1)
+const editorUnboxed = vi.hoisted(() => ({ ms: 0 }))
 
 // Monaco cannot run in happy-dom. The Playwright smoke covers the real editor. With a delay, the stand-in adds its
 // view zones late, as Monaco does on a cold chunk or a large file
@@ -51,9 +53,15 @@ vi.mock('./FocusedDiff', async () => {
   return {
     default: function FocusedDiffStandIn({ diff, mode, zones }: FocusedDiffProps) {
       const [shown, setShown] = useState(false)
+      const [unboxed, setUnboxed] = useState(editorUnboxed.ms !== 0)
       useEffect(() => {
         if (editorDelay.ms === 0) return
         const timer = setTimeout(() => setShown(true), editorDelay.ms)
+        return () => clearTimeout(timer)
+      }, [])
+      useEffect(() => {
+        if (editorUnboxed.ms <= 0) return
+        const timer = setTimeout(() => setUnboxed(false), editorUnboxed.ms)
         return () => clearTimeout(timer)
       }, [])
       return (
@@ -61,7 +69,11 @@ vi.mock('./FocusedDiff', async () => {
           {zones.bySlot.size} zone lines
           {shown &&
             editorZones(zones.bySlot, mode, diff.hunks).map((zone) => (
-              <div key={zone.key} className="diff-zone-host">
+              <div
+                key={zone.key}
+                className="diff-zone-host"
+                style={unboxed ? { display: 'none', height: '0px' } : undefined}
+              >
                 <ZoneList items={zone.items} />
               </div>
             ))}
@@ -96,6 +108,7 @@ afterEach(async () => {
   FakeIntersectionObserver.reset()
   vi.unstubAllGlobals()
   editorDelay.ms = 0
+  editorUnboxed.ms = 0
   seen.clear()
   sanitised.length = 0
 })
@@ -906,6 +919,158 @@ describe('pane sync (P9)', () => {
     await waitFor(() => expect(rowWithText(card(0), context(12)).row).toHaveClass('flash'))
     vi.restoreAllMocks()
   })
+
+  it('reveals lines that have no zone, such as a proposal’s evidence, by the lines (T6-4)', async () => {
+    const scrolled: Element[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this)
+    })
+    const onRevealMissed = vi.fn()
+    const anchor = diffMockFindings[0].anchors[0]
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          onRevealMissed={onRevealMissed}
+          reveal={{
+            path: anchor.path,
+            lines: { side: anchor.side, start: anchor.lines.end, end: anchor.lines.end },
+            nonce: 9,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    const { row } = rowWithText(card(0), addedLine(0, anchor.lines.end))
+    await waitFor(() => expect(row).toHaveClass('flash'))
+    await waitFor(() => expect(scrolled).toContain(row))
+    expect(onRevealMissed).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
+  it("ends a jump still waiting for its file at the user's own input: no pull back, no miss (F31-2)", async () => {
+    editorDelay.ms = 1500
+    const scrolled: Element[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this)
+    })
+    const onRevealMissed = vi.fn()
+    const blocker = diffMockFindings[0]
+    const anchor = blocker.anchors[0]
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          onRevealMissed={onRevealMissed}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: anchor.path,
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
+            focus: true,
+            nonce: 10,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByTestId('focused-diff')
+    // The user scrolls away while the editor is still laying out its zones
+    fireEvent.wheel(document.querySelector<HTMLElement>('.diff-workspace')!, { deltaY: 800 })
+    const zone = () =>
+      card(0).querySelector<HTMLElement>(`.diff-zone-host [data-zone="finding:${blocker.key}:0"]`)
+    await waitFor(() => expect(zone()).not.toBeNull(), { timeout: 5000 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(scrolled).not.toContain(zone())
+    expect(onRevealMissed).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  }, 15_000)
+
+  it('does not land on an editor zone with no box: it waits for one, and says when none comes (F31-1)', async () => {
+    editorDelay.ms = 10
+    editorUnboxed.ms = 600
+    const scrolled: Element[] = []
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      scrolled.push(this)
+    })
+    const onRevealMissed = vi.fn()
+    const blocker = diffMockFindings[0]
+    const anchor = blocker.anchors[0]
+    const jump = (nonce: number) => (
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          onRevealMissed={onRevealMissed}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: anchor.path,
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
+            focus: true,
+            nonce,
+          }}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(jump(11))
+    const zone = () =>
+      card(0).querySelector<HTMLElement>(`.diff-zone-host [data-zone="finding:${blocker.key}:0"]`)
+    await waitFor(() => expect(zone()).not.toBeNull())
+    // No box yet: not landed
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(scrolled).not.toContain(zone())
+    // Its box comes: landed
+    await waitFor(() => expect(scrolled).toContain(zone()), { timeout: 3000 })
+    expect(onRevealMissed).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  }, 15_000)
+
+  it('says an editor zone that never gets a box could not be shown (F31-1)', async () => {
+    editorDelay.ms = 10
+    editorUnboxed.ms = -1
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const onRevealMissed = vi.fn()
+    const blocker = diffMockFindings[0]
+    const anchor = blocker.anchors[0]
+    const { rerender } = setup()
+    await waitForDiff(0)
+    rerender(
+      <QueryClientProvider client={client!}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          onRevealMissed={onRevealMissed}
+          selectedFindingKey={blocker.key}
+          reveal={{
+            path: anchor.path,
+            zone: `finding:${blocker.key}:0`,
+            lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
+            focus: true,
+            nonce: 12,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(onRevealMissed).toHaveBeenCalled(), { timeout: 6000 })
+    vi.restoreAllMocks()
+  }, 15_000)
 
   it('says when a jump cannot land, for a file not in the diff', async () => {
     const onRevealMissed = vi.fn()

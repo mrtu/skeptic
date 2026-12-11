@@ -7,7 +7,7 @@ import { B1_CREATED, B1_KEY, B1_ROLLBACK, MOCK_PR_EVENTS, W1_KEY } from '../../m
 import { liveFinding, THREAD_FINDING_KEY } from '../../mocks/findings'
 import { TooltipProvider } from '../../ui'
 import type { FindingEvent } from './api'
-import { OPERATION_LABELS, snapshotDiff } from './describe'
+import { editDeltas, OPERATION_LABELS, snapshotDiff } from './describe'
 import { EventBody } from './Event'
 import { useHistoryServer } from './test-utils'
 import { Timeline } from './Timeline'
@@ -128,7 +128,13 @@ describe('the timeline', () => {
       const fields = [...container.querySelectorAll<HTMLElement>('[data-field]')].map(
         (f) => f.dataset.field,
       )
-      expect(fields).toEqual(snapshotDiff(event.before, event.after).map((d) => d.field))
+      // The snapshots' changes, or, on an edit event whose snapshots are equal, what its edit does
+      const stored = snapshotDiff(event.before, event.after).map((d) => d.field)
+      const edited =
+        stored.length === 0 && event.edit
+          ? editDeltas(event.edit, event.before).map((d) => d.field)
+          : []
+      expect(fields).toEqual([...stored, ...edited])
       unmount()
     }
     // And the mock history has them all
@@ -207,5 +213,34 @@ describe('the timeline', () => {
     ).map((e) => e.id)
     expect(new Set(offered)).toEqual(new Set(revertible))
     expect(offered).not.toContain('01JF5Q7A00000000000000EV06')
+  })
+
+  it('says what an edit did on real data, where the snapshots are equal (T7-2)', async () => {
+    const { unmount } = renderTimeline(W1_KEY)
+    let list = await timeline()
+    const severity = list.querySelector<HTMLElement>(
+      'li[data-event-id="01JF5Q7A0000000000000W1E05"]',
+    )!
+    expect(severity).toHaveTextContent('Edit made')
+    expect(severity).toHaveTextContent('Severity to NIT')
+    const field = severity.querySelector<HTMLElement>('[data-field="severity"]')!
+    expect(field.querySelector('del')).toHaveTextContent('Warning')
+    expect(field.querySelector('ins')).toHaveTextContent('Nit')
+    unmount()
+
+    renderTimeline(B1_KEY)
+    list = await timeline()
+    const voided = list.querySelector<HTMLElement>(
+      'li[data-event-id="01JF5Q7A0000000000000B1E02"]',
+    )!
+    expect(voided).toHaveTextContent('Voided - Parameterised further down')
+    expect(voided.querySelector('[data-field="status"] ins')).toHaveTextContent('Voided')
+    const undone = list.querySelector<HTMLElement>(
+      'li[data-event-id="01JF5Q7A0000000000000B1E04"]',
+    )!
+    expect(undone).toHaveTextContent('Undone: Voided - Parameterised in QueryRunner')
+    const rollback = list.querySelector<HTMLElement>(`li[data-event-id="${B1_ROLLBACK}"]`)!
+    expect(rollback).toHaveTextContent('(rollback)')
+    expect(rollback.querySelector('[data-field="status"] ins')).toHaveTextContent('Open')
   })
 })

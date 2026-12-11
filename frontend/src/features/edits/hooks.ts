@@ -15,6 +15,7 @@ import {
   type JobDetail,
   type NewFinding,
 } from './api'
+import { activityKey, FINDING_EVENTS } from '../history/keys'
 
 /** The query key the PR route uses for `/api/prs/{n}/findings`. Edits update it in place. */
 export function findingsKey(pr: number) {
@@ -39,10 +40,13 @@ function replaceFinding(client: QueryClient, pr: number, updated: Finding) {
 
 /**
  * What a change of the PR's findings makes stale: the findings, and the PR itself and the queue, whose finding
- * counts the header and the rows show (wave UXb review, U8-5).
+ * counts the header and the rows show (wave UXb review, U8-5), and the history, where every edit, undo and export is
+ * an event (wave THR review, T7-4).
  */
 function findingsChanged(client: QueryClient, pr: number) {
   void client.invalidateQueries({ queryKey: findingsKey(pr) })
+  void client.invalidateQueries({ queryKey: [FINDING_EVENTS] })
+  void client.invalidateQueries({ queryKey: activityKey(pr) })
   void client.invalidateQueries({ queryKey: ['pr', pr] })
   void client.invalidateQueries({ queryKey: ['prs'] })
 }

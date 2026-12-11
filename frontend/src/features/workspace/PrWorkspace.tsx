@@ -85,6 +85,15 @@ function readOnlyReason(file: ReviewFileJson | null | undefined): ReadOnlyReason
   }
 }
 
+/**
+ * The zone a jump to a finding's anchor lands on: the finding's zone of that anchor. An anchor that is not one of the
+ * finding's (`index` -1: a proposal's evidence, a move's target) has no zone, so the diff reveals its lines (wave THR
+ * review, T6-4), rather than missing a zone that does not exist.
+ */
+export function revealZone(key: string | undefined, index: number): string | undefined {
+  return key && index >= 0 ? `finding:${key}:${index}` : undefined
+}
+
 /** The PR page (UX §1.1): loads the PR, then the workspace. */
 export function PrWorkspace(props: PrWorkspaceProps) {
   const { number } = props
@@ -209,7 +218,7 @@ function Workspace({
       select(anchor.path)
       setReveal({
         path: anchor.path,
-        zone: zone ?? (key ? `finding:${key}:${index}` : undefined),
+        zone: zone ?? revealZone(key, index),
         lines: { side: anchor.side, start: anchor.lines.start, end: anchor.lines.end },
         nonce: ++nonce.current,
       })

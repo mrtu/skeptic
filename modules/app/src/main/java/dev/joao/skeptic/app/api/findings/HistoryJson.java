@@ -11,7 +11,12 @@ import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditId;
+import dev.joao.skeptic.findings.edits.EditOrigin;
+import dev.joao.skeptic.findings.edits.EditPayload;
+import dev.joao.skeptic.findings.edits.PendingEdit;
+import dev.joao.skeptic.findings.edits.Proposal;
 import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.events.EventRefs;
@@ -19,6 +24,7 @@ import dev.joao.skeptic.findings.events.FindingEvent;
 import dev.joao.skeptic.findings.events.FindingSnapshot;
 import dev.joao.skeptic.findings.rollback.RollbackPlan;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,7 +66,14 @@ public final class HistoryJson {
             Optional<String> logEntry,
             Optional<String> rollbackOf) {}
 
-    /** The contract's {@code FindingEvent}. Reason and snapshots are untrusted. */
+    /**
+     * The contract's {@code FindingEvent}. Reason, snapshots and the edit's payload are untrusted.
+     *
+     * @param edit the edit {@code refs.edit} names, with what it does: a pending edit changes no stored field, so on
+     *     an edit event the snapshots alone cannot say what the edit did (wave THR review, T7-2)
+     * @param revertible the event changed the finding's state as the user sees it: its stored fields, or what its
+     *     pending edits do. An event that only swapped pending edits for ones that do the same is not
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record EventJson(
             String id,
@@ -75,7 +88,40 @@ public final class HistoryJson {
             Optional<SnapshotJson> after,
             RefsJson refs,
             boolean backfilled,
-            boolean revertible) {}
+            boolean revertible,
+            Optional<EditJson> edit) {}
+
+    /**
+     * The edit an event names: its kind, its payload as {@code PendingEdit.payload} has it, and who started it.
+     * Pending, closed or a proposal still waiting.
+     */
+    public record EditJson(String id, String kind, Map<String, Object> payload, EditOrigin origin) {}
+
+    /** The edits an event may name, by id: a finding's or a PR's, pending, closed and proposed. */
+    public static final class Edits {
+        private final Map<EditId, PendingEdit> byId = new HashMap<>();
+        private final ReopenAs reopenAs;
+
+        public Edits(List<PendingEdit> pending, List<ClosedEdit> closed, List<Proposal> proposals, ReopenAs reopenAs) {
+            this.reopenAs = reopenAs;
+            pending.forEach(e -> byId.put(e.id(), e));
+            closed.forEach(c -> byId.putIfAbsent(c.edit().id(), c.edit()));
+            proposals.forEach(p -> byId.putIfAbsent(p.edit().id(), p.edit()));
+        }
+
+        Optional<PendingEdit> of(EditId id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        Optional<EditJson> json(Optional<EditId> id) {
+            return id.flatMap(this::of)
+                    .map(e -> new EditJson(
+                            e.id().value(),
+                            FindingJson.editKind(e),
+                            FindingJson.PendingEditJson.payload(e.payload(), reopenAs),
+                            e.origin()));
+        }
+    }
 
     /** The contract's {@code ActivityItem}: a finding's event or one of the PR's review runs. */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
@@ -95,7 +141,7 @@ public final class HistoryJson {
     /** The contract's {@code RollbackApplied}. */
     public record AppliedJson(String event, List<FindingJson.PendingEditJson> edits) {}
 
-    static EventJson event(FindingEvent e) {
+    static EventJson event(FindingEvent e, Edits edits) {
         return new EventJson(
                 e.id(),
                 e.finding().value(),
@@ -109,7 +155,57 @@ public final class HistoryJson {
                 e.after().map(HistoryJson::snapshot),
                 refs(e.refs()),
                 e.backfilled(),
-                e.revertible());
+                revertible(e, edits),
+                edits.json(e.refs().edit()));
+    }
+
+    /**
+     * Whether "Revert to here" means something: the event changed the stored fields, or what the finding's pending
+     * edits do, which a rollback takes as part of its state. The store does not change when an edit is made, undone,
+     * replaced or accepted, so on those events only the pending edits tell (wave THR review, T7-2). A pending edit not
+     * found is taken as a change.
+     */
+    static boolean revertible(FindingEvent e, Edits edits) {
+        if (!e.revertible() || e.before().isEmpty() || e.after().isEmpty()) {
+            return e.revertible();
+        }
+        FindingSnapshot before = e.before().get();
+        FindingSnapshot after = e.after().get();
+        if (!stored(before).equals(stored(after))) {
+            return true;
+        }
+        Optional<Map<EditPayload, Long>> then = doing(before, edits);
+        Optional<Map<EditPayload, Long>> now = doing(after, edits);
+        return then.isEmpty() || now.isEmpty() || !then.get().equals(now.get());
+    }
+
+    /** A snapshot's stored fields, without its pending edits. */
+    private static FindingSnapshot stored(FindingSnapshot s) {
+        return new FindingSnapshot(
+                s.status(),
+                s.severity(),
+                s.fileId(),
+                s.origin(),
+                s.title(),
+                s.where(),
+                s.what(),
+                s.failure(),
+                s.rule(),
+                s.anchor(),
+                s.truncated());
+    }
+
+    /** What a snapshot's pending edits do, counted, or empty when one of them is not found. */
+    private static Optional<Map<EditPayload, Long>> doing(FindingSnapshot s, Edits edits) {
+        Map<EditPayload, Long> out = new HashMap<>();
+        for (EditId id : s.pendingEdits().orElse(List.of())) {
+            Optional<PendingEdit> edit = edits.of(id);
+            if (edit.isEmpty()) {
+                return Optional.empty();
+            }
+            out.merge(edit.get().payload(), 1L, Long::sum);
+        }
+        return Optional.of(out);
     }
 
     static SnapshotJson snapshot(FindingSnapshot s) {

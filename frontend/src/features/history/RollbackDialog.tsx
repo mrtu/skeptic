@@ -39,7 +39,18 @@ export interface RollbackDialogProps {
   /** The event to revert to, or undefined when the dialog is closed. */
   target: FindingEvent | undefined
   onClose: () => void
-  onApplied: (applied: RollbackApplied) => void
+  /** The edits the rollback added, and how many pending edits it undid. */
+  onApplied: (applied: RollbackApplied, undone: number) => void
+}
+
+/** "Add 2 pending edits", "Undo 1 pending edit", "Add 1 pending edit and undo 2": what Confirm does, in words. */
+export function confirmLabel(plan: Pick<RollbackPlan, 'edits'>): string {
+  const added = plan.edits.filter((s) => s.action === 'CREATE').length
+  const undone = plan.edits.filter((s) => s.action === 'UNDO').length
+  const edits = (n: number) => `${n} pending ${n === 1 ? 'edit' : 'edits'}`
+  if (added > 0 && undone > 0) return `Add ${edits(added)} and undo ${undone}`
+  if (undone > 0) return `Undo ${edits(undone)}`
+  return `Add ${edits(added)}`
 }
 
 function isSeverity(value: unknown): value is Severity {
@@ -52,7 +63,8 @@ function stepDeltas(step: RollbackStep, finding: Finding): FieldDelta[] {
   const out: FieldDelta[] = []
   for (const name of FIELD_NAMES) {
     const after = stepField(step, name)
-    if (after !== undefined) {
+    // A reopen writes the whole stored text back: only what differs from now is put back (T7-5)
+    if (after !== undefined && after !== now[name]) {
       out.push({ field: name, label: FIELD_LABELS[name], before: now[name], after, text: true })
     }
   }
@@ -179,9 +191,10 @@ export function RollbackDialog({ pr, finding, target, onClose, onApplied }: Roll
     preview.reset()
     if (targetId === undefined) return
     preview.mutate(targetId, { onSuccess: setPlan })
-    // A new target starts the dialog over: the hooks' own functions are stable
+    // A new target, or another finding handed in (Back, `n`), starts the dialog over: a plan is never confirmed
+    // against a finding it was not made for (T7-1). The hooks' own functions are stable
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetId])
+  }, [targetId, finding.key])
 
   const confirm = () => {
     if (!plan || !target) return
@@ -189,7 +202,7 @@ export function RollbackDialog({ pr, finding, target, onClose, onApplied }: Roll
       { to: target.id, planSha256: plan.planSha256 },
       {
         onSuccess: (applied) => {
-          onApplied(applied)
+          onApplied(applied, plan.edits.filter((s) => s.action === 'UNDO').length)
           onClose()
         },
         onError: (error) => {
@@ -224,9 +237,7 @@ export function RollbackDialog({ pr, finding, target, onClose, onApplied }: Roll
           )}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={!plan || empty || apply.isPending} onClick={confirm}>
-            {plan && !empty
-              ? `Add ${plan.edits.length} pending ${plan.edits.length === 1 ? 'edit' : 'edits'}`
-              : 'Confirm'}
+            {plan && !empty ? confirmLabel(plan) : 'Confirm'}
           </Button>
         </>
       }
@@ -260,7 +271,11 @@ export function RollbackDialog({ pr, finding, target, onClose, onApplied }: Roll
             <h3 className="hist-plan-heading">
               Inverse edits <span className="sk-counter">{plan.edits.length}</span>
             </h3>
-            {empty ? (
+            {empty && plan.approximations.length > 0 ? (
+              <p className="hist-empty">
+                No edit can take the finding back to that state: see what is not exact below.
+              </p>
+            ) : empty ? (
               <p className="hist-empty">Nothing to revert: the finding is as that event left it.</p>
             ) : (
               <ol className="hist-plan-steps">

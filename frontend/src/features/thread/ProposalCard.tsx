@@ -6,7 +6,7 @@ import { ErrorMessage } from '../edits/ErrorMessage'
 import { describePendingEdit } from '../edits/pending'
 import { revealInvisible, SafeMarkdown } from '../review/markdown'
 import { problemCode, type Finding, type PendingEdit } from './api'
-import { useAcceptProposal, useRejectProposal } from './hooks'
+import { useAcceptProposal, useReaddProposal, useRejectProposal } from './hooks'
 import { REJECT_REASON_MAX } from './limits'
 import {
   checkProposal,
@@ -30,10 +30,12 @@ export interface ProposalCardProps {
   onAnchor?: (anchor: EvidenceAnchor) => void
   /** In the Proposals tab: shows the reply that made the proposal. */
   onShowMessage?: (id: string) => void
-  /** Set when the app takes no edits: accepting is off, and this says why. */
+  /**
+   * Set when the app takes no edits: accepting is off, and this says why. Rejecting stays, as the app's reject has
+   * no such rule. A read-only thread (200 messages) changes neither: it takes no message, its proposals are still
+   * decided (wave THR review, T6-7).
+   */
   blocked?: string
-  /** The thread is read-only (a discarded draft's): nothing can be decided. */
-  readOnly?: boolean
 }
 
 /** `path:12-14`, every invisible character shown. */
@@ -235,19 +237,19 @@ export function ProposalCard({
   onAnchor,
   onShowMessage,
   blocked,
-  readOnly = false,
 }: ProposalCardProps) {
   const accept = useAcceptProposal(pr, finding.key)
   const reject = useRejectProposal(pr, finding.key)
+  const readd = useReaddProposal(pr, finding)
   const [confirming, setConfirming] = useState<Confirming>()
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const replaces = replacedBy(proposal, finding)
   const checked = checkProposal(proposal)
-  const busy = accept.isPending || reject.isPending
+  const busy = accept.isPending || reject.isPending || readd.isPending
   const title = summary(proposal)
   const stale = proposal.stale === true
-  const off = blocked !== undefined || readOnly
+  const off = blocked !== undefined
 
   const send = (confirmStale: boolean) =>
     accept.mutate(
@@ -284,6 +286,9 @@ export function ProposalCard({
   }
 
   const decided = problemCode(accept.error ?? reject.error) === 'PROPOSAL_DECIDED'
+  // The accept said the linter takes no closed id back: the way out is a new finding (T6-2)
+  const needsNewId = problemCode(accept.error) === 'REOPEN_NEEDS_NEW_ID'
+  const id = finding.fileId ?? finding.key
 
   return (
     <article
@@ -330,6 +335,12 @@ export function ProposalCard({
       )}
 
       <Flags checked={checked} />
+
+      {off && (
+        <p className="thr-replaces" role="note">
+          {blocked}
+        </p>
+      )}
 
       {replaces && !off && (
         <p className="thr-replaces">
@@ -378,17 +389,15 @@ export function ProposalCard({
             </button>
           )}
           <span className="thr-spacer" />
+          <Button size="sm" disabled={busy} onClick={() => setRejecting(true)}>
+            Reject…
+          </Button>
           {!off && (
-            <>
-              <Button size="sm" disabled={busy} onClick={() => setRejecting(true)}>
-                Reject…
+            <Tooltip content="It becomes your pending edit, exported with the others">
+              <Button size="sm" variant="primary" disabled={busy} onClick={onAccept}>
+                {stale ? 'Accept…' : 'Accept'}
               </Button>
-              <Tooltip content="It becomes your pending edit, exported with the others">
-                <Button size="sm" variant="primary" disabled={busy} onClick={onAccept}>
-                  {stale ? 'Accept…' : 'Accept'}
-                </Button>
-              </Tooltip>
-            </>
+            </Tooltip>
           )}
         </footer>
       )}
@@ -397,6 +406,23 @@ export function ProposalCard({
         <p role="alert" className="thr-error">
           This proposal was already decided. The thread shows where it stands now.
         </p>
+      ) : needsNewId ? (
+        <div role="alert" className="thr-error thr-readd">
+          <p>
+            The skill’s linter does not take {revealInvisible(id)} back under its id. Add it again
+            as a new finding instead: its What starts “Reopens {revealInvisible(id)}.”, and this
+            proposal is closed.
+          </p>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || off || finding.anchors.length === 0}
+            onClick={() => readd.mutate(proposal)}
+          >
+            Re-add as a new finding
+          </Button>
+          <ErrorMessage error={readd.error} />
+        </div>
       ) : (
         <>
           <ErrorMessage error={accept.error} />

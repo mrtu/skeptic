@@ -3,6 +3,7 @@ import { STATUS } from '../review/components'
 import type {
   Actor,
   ActorKind,
+  EventEdit,
   EventOperation,
   FindingEvent,
   FindingSnapshot,
@@ -92,8 +93,9 @@ export function shortId(id: string): string {
 /** "you", "review 01JE0REV…", "Skeptic", "unattributed change": who acted, in a few words. */
 export function actorLabel(actor: Actor): string {
   switch (actor.kind) {
+    // One user: the app names them `user`, so the id is no name to show (wave THR review, T7-3)
     case 'USER':
-      return actor.id && actor.id !== 'you' ? actor.id : 'you'
+      return 'you'
     case 'SYSTEM':
       return 'Skeptic'
     case 'UNATTRIBUTED':
@@ -209,6 +211,109 @@ export function snapshotDiff(
     false,
   )
   return out
+}
+
+function payloadOf(edit: Pick<EventEdit, 'payload'>): Record<string, unknown> {
+  return (edit.payload ?? {}) as Record<string, unknown>
+}
+
+function isSeverity(value: unknown): value is FindingSnapshot['severity'] {
+  return value === 'BLOCKER' || value === 'WARNING' || value === 'SUGGESTION' || value === 'NIT'
+}
+
+/**
+ * What an edit does, as field changes against the finding as the event found it (wave THR review, T7-2): a pending
+ * edit changes no stored field, so an edit event's snapshots are equal, and only its edit says "severity Warning →
+ * Nit". Payload text is untrusted: plain strings, rendered as text nodes.
+ */
+export function editDeltas(
+  edit: Pick<EventEdit, 'kind' | 'payload'>,
+  before?: FindingSnapshot,
+): FieldDelta[] {
+  const payload = payloadOf(edit)
+  const out: FieldDelta[] = []
+  const text = (field: (typeof TEXT_FIELDS)[number][0], label: string) => {
+    const after = payload[field]
+    if (typeof after !== 'string' || after === before?.[field]) return
+    out.push({
+      field,
+      label,
+      ...(before?.[field] !== undefined ? { before: before[field] } : {}),
+      after,
+      text: true,
+    })
+  }
+  const status = (after: FindingSnapshot['status']) => {
+    out.push({
+      field: 'status',
+      label: 'Status',
+      ...(before ? { before: statusText(before.status) } : {}),
+      after: statusText(after),
+      text: false,
+    })
+  }
+  switch (edit.kind) {
+    case 'severity': {
+      const from = isSeverity(payload.from) ? payload.from : before?.severity
+      if (isSeverity(payload.severity)) {
+        out.push({
+          field: 'severity',
+          label: 'Severity',
+          ...(from ? { before: severityLabel(from) } : {}),
+          after: severityLabel(payload.severity),
+          text: false,
+        })
+      }
+      break
+    }
+    case 'void':
+      status('VOIDED')
+      break
+    case 'reopen':
+      status('OPEN')
+      break
+    case 'accept':
+      status('OPEN')
+      for (const [field, label] of TEXT_FIELDS) text(field, label)
+      break
+    case 'add':
+      if (isSeverity(payload.severity)) {
+        out.push({
+          field: 'severity',
+          label: 'Severity',
+          after: severityLabel(payload.severity),
+          text: false,
+        })
+      }
+      for (const [field, label] of TEXT_FIELDS) text(field, label)
+      break
+    case 'text':
+    case 'anchor': {
+      for (const [field, label] of TEXT_FIELDS) text(field, label)
+      const anchor = payload.anchor as Parameters<typeof anchorText>[0] | undefined
+      if (anchor && typeof anchor.path === 'string' && typeof anchor.lines?.start === 'number') {
+        out.push({
+          field: 'anchor',
+          label: 'Anchor',
+          ...(before?.anchor ? { before: anchorText(before.anchor) } : {}),
+          after: anchorText(anchor),
+          text: false,
+        })
+      }
+      break
+    }
+  }
+  return out
+}
+
+/** What the event did with its edit, before the edit in words: "Undone: ", "Rejected: "... */
+export const EDIT_VERBS: Partial<Record<EventOperation, string>> = {
+  EDIT_UNDONE: 'Undone',
+  LAPSED: 'Lapsed',
+  PROPOSAL_MADE: 'Proposed',
+  PROPOSAL_REJECTED: 'Rejected',
+  PROPOSAL_LAPSED: 'Lapsed',
+  EXPORTED: 'Exported',
 }
 
 /** Whether an event's snapshots say its text was cut to fit. */

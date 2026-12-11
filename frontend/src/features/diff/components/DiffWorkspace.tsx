@@ -97,6 +97,27 @@ function cardOf(root: ParentNode | null, path: string): HTMLElement | undefined 
   )
 }
 
+/** The user's own input in the diff, which ends a jump still waiting for its file (wave THR review, F31-2). */
+const USER_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+
+/** How long a jump waits for an editor zone it found to get a box, revealing its lines meanwhile (F31-1). */
+const NO_BOX_MS = 3000
+
+/**
+ * Whether a zone has a box on screen. Monaco keeps a view zone's node with `display: none` and no height while its
+ * line is in a hidden unchanged region or outside what the editor renders: such a zone is no landing (wave THR
+ * review, F31-1).
+ */
+function boxed(zone: HTMLElement): boolean {
+  const host = zone.closest<HTMLElement>('.diff-zone-host')
+  return !host || (host.style.display !== 'none' && host.style.height !== '0px')
+}
+
+/** The first of the lines a jump flashes, once the card shows them. */
+function flashedIn(card: HTMLElement): HTMLElement | undefined {
+  return card.querySelector<HTMLElement>('.light-diff-line.flash') ?? undefined
+}
+
 function zoneIn(card: HTMLElement, zone: string): HTMLElement | undefined {
   return [...card.querySelectorAll<HTMLElement>('[data-zone]')].find(
     (el) => el.dataset.zone === zone,
@@ -210,24 +231,42 @@ export function DiffWorkspace({
     setOpened({
       path: reveal.path,
       nonce: reveal.nonce,
-      ...(reveal.zone && reveal.lines ? { lines: reveal.lines } : {}),
+      ...(reveal.lines ? { lines: reveal.lines } : {}),
     })
     if (reveal.focus && card.dataset.binary !== 'true') setFocusedPath(reveal.path)
     card.scrollIntoView?.({ block: 'start' })
-    if (!reveal.zone) {
+    if (!reveal.zone && !reveal.lines) {
       card.querySelector<HTMLElement>('.file-diff-header')?.focus({ preventScroll: true })
       return settleOn(root.current, card)
     }
     // To a zone: keep the card in view while it mounts, and look for the zone each time the card says it has laid
-    // its zones out. Only a card laid out without the zone, or one stuck past the safety time, is a miss (FIX-31)
+    // its zones out. Only a card laid out without the zone, or one stuck past the safety time, is a miss (FIX-31).
+    // Lines with no zone (a proposal's evidence, a move's target) are flashed and looked for the same way, and a card
+    // that shows them nowhere still shows the file, which is no miss (wave THR review, T6-4)
     const zone = reveal.zone
+    const byLines = zone === undefined
     let stopSettle = settleOn(root.current, card)
     let flashTimer: ReturnType<typeof setTimeout> | undefined
     let done = false
+    const container = root.current
+    // The user's own wheel, key or press in the diff ends the wait: the diff never pulls the pane back, nor says
+    // "could not be shown" a minute later (F31-2)
+    const userMoved = () => {
+      if (done) return
+      finish()
+      stopSettle()
+      if (byLines) fade()
+    }
+    // The flash ends a moment after the lines are shown, or the jump ends
+    const fade = () => {
+      flashTimer = setTimeout(() => setFlash(undefined), FLASH_MS)
+    }
     const finish = () => {
       done = true
       card.removeEventListener(FILE_READY_EVENT, look)
+      for (const type of USER_INPUT) container?.removeEventListener(type, userMoved)
       clearTimeout(safety)
+      clearTimeout(retry)
     }
     const land = (found: HTMLElement) => {
       finish()
@@ -235,31 +274,52 @@ export function DiffWorkspace({
       found.scrollIntoView?.({ block: 'center' })
       // The files above may still grow: the zone is kept in view until they settle, as a file is
       stopSettle = settleOn(root.current, found, 'center')
-      if (reveal.lines) {
+      if (reveal.lines && !byLines)
         setFlash({ path: reveal.path, ...reveal.lines, nonce: reveal.nonce })
-        flashTimer = setTimeout(() => setFlash(undefined), FLASH_MS)
-      }
+      if (reveal.lines) fade()
     }
     const miss = () => {
       finish()
-      missed.current?.(reveal)
+      if (byLines) fade()
+      else missed.current?.(reveal)
     }
+    // Lines with no zone are found by their flash, which marks them from the start
+    if (byLines && reveal.lines)
+      setFlash({ path: reveal.path, ...reveal.lines, nonce: reveal.nonce })
+    const target = () => (zone === undefined ? flashedIn(card!) : zoneIn(card!, zone))
+    // A zone found with no box: the editor is asked to show its lines, and the zone is looked at again until it has
+    // one, or the wait is over and the jump says it could not show it
+    let unboxedSince: number | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
     function look() {
       if (done) return
-      const found = zoneIn(card!, zone)
+      const found = target()
+      if (found && !boxed(found)) {
+        if (unboxedSince === undefined) {
+          unboxedSince = Date.now()
+          if (reveal!.lines)
+            setFlash({ path: reveal!.path, ...reveal!.lines, nonce: reveal!.nonce })
+        }
+        if (Date.now() - unboxedSince > NO_BOX_MS) miss()
+        else retry = setTimeout(look, 100)
+        return
+      }
       if (found) land(found)
-      // Read after this render's state lands: the card opens and pins the lines in the same commit
+      // Read after this render's state lands: the card opens and pins the lines in the same commit. Lines with no
+      // zone are no miss: the file is shown, and the flash may land with a later layout
       else if (
+        !byLines &&
         card!.dataset.ready === 'true' &&
         card!.dataset.revealNonce === String(reveal!.nonce)
       )
         miss()
     }
     card.addEventListener(FILE_READY_EVENT, look)
+    for (const type of USER_INPUT) container?.addEventListener(type, userMoved, { passive: true })
     const safety = setTimeout(() => {
       if (done) return
-      const found = zoneIn(card, zone)
-      if (found) land(found)
+      const found = target()
+      if (found && boxed(found)) land(found)
       else miss()
     }, ZONE_SAFETY_MS)
     // The card may be laid out already, and then fires no event: look once this jump's open has rendered

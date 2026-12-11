@@ -2,11 +2,14 @@
 // approximations and what is not reverted, Confirm with the plan's hash, the plan that moved, and the edits pending
 // with origin rollback in the pending bar. Every mutation carries the session token
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 import { FIXED_EVENT, S1_CREATED } from '../../mocks/activity'
 import { liveFinding, STALE_FINDING_KEY, THREAD_FINDING_KEY } from '../../mocks/findings'
 import { TooltipProvider } from '../../ui'
 import { PendingEditsBar } from '../edits'
+import type { Finding, FindingEvent } from './api'
+import { RollbackDialog } from './RollbackDialog'
 import { FindingDetail } from '../thread'
 import { renderWithClient, useHistoryServer, WithFindings } from './test-utils'
 
@@ -159,5 +162,83 @@ describe('Revert to here', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(rollbacks().map((r) => r.body)).toEqual([{ to: CREATED, preview: true }])
     expect(liveFinding(THREAD_FINDING_KEY)!.pendingEdits).toEqual([])
+  })
+})
+
+describe('the rollback dialog belongs to one finding (T7-1)', () => {
+  it("never confirms one finding's plan on another: a finding handed in plans again", async () => {
+    const event: FindingEvent = mock().events.find((e) => e.id === CREATED)!
+    function Dialogs() {
+      const [which, setWhich] = useState(THREAD_FINDING_KEY)
+      return (
+        <WithFindings pr={PR}>
+          {(all: Finding[]) => {
+            const finding = all.find((f) => f.key === which)
+            return finding ? (
+              <RollbackDialog
+                pr={PR}
+                finding={finding}
+                target={event}
+                onClose={() => setWhich(STALE_FINDING_KEY)}
+                onApplied={() => {}}
+              />
+            ) : null
+          }}
+        </WithFindings>
+      )
+    }
+    renderWithClient(<Dialogs />)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('button', { name: 'Add 1 pending edit' })
+
+    // Back, or `n`, hands the open dialog another finding (here through its Cancel, which the test wires to it)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(rollbacks().map((r) => r.path)).toContain(
+        `/api/findings/${STALE_FINDING_KEY}/rollback`,
+      ),
+    )
+    const confirm = within(screen.getByRole('dialog')).getAllByRole('button').at(-1)!
+    fireEvent.click(confirm)
+    // Nothing applied anywhere with the first finding's plan
+    expect(rollbacks().filter((r) => (r.body as { planSha256?: string }).planSha256)).toEqual([])
+    expect(rollbacks()[1]).toMatchObject({
+      path: `/api/findings/${STALE_FINDING_KEY}/rollback`,
+      body: { to: CREATED, preview: true },
+    })
+  })
+
+  it("never shows one finding's rollback on the next one's timeline", async () => {
+    function Detail() {
+      const [which, setWhich] = useState(THREAD_FINDING_KEY)
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setWhich(STALE_FINDING_KEY)}>
+            Next finding
+          </button>
+          <WithFindings pr={PR}>
+            {(all: Finding[]) => {
+              const finding = all.find((f) => f.key === which)
+              return finding ? (
+                <FindingDetail pr={PR} finding={finding} onBack={() => {}} initialTab="timeline" />
+              ) : null
+            }}
+          </WithFindings>
+        </TooltipProvider>
+      )
+    }
+    renderWithClient(<Detail />)
+    const dialog = await revert(CREATED)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 pending edit' }))
+    expect(await screen.findByText(/Rollback requested: 1 pending edit added/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next finding' }))
+    await waitFor(() =>
+      expect(document.querySelector('.thr-detail')).toHaveAttribute(
+        'data-finding-key',
+        STALE_FINDING_KEY,
+      ),
+    )
+    expect(screen.queryByText(/Rollback requested: 1 pending edit added/)).toBeNull()
   })
 })

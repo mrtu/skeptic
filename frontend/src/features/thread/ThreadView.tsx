@@ -46,7 +46,8 @@ function Author({ message }: { message: ThreadMessage }) {
       return (
         <>
           <HumanMark size={14} />
-          <span className="thr-msg-name">{revealInvisible(message.by ?? 'you')}</span>
+          {/* One local user, whom the app records as `user`: "you", whatever the id (T7-3) */}
+          <span className="thr-msg-name">you</span>
         </>
       )
     case 'AGENT': {
@@ -159,7 +160,6 @@ function MessageItem({ message, props }: { message: ThreadMessage; props: Thread
                       proposal={decision.edit}
                       onAnchor={onAnchor}
                       blocked={blocked}
-                      readOnly={thread.readOnly}
                     />
                   </li>
                 )

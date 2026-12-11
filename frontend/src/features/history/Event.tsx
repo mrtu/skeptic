@@ -2,10 +2,13 @@ import type { ReactNode } from 'react'
 import { Button, Icon, RelativeTime, Sha, SkepticMark, Tooltip, useGithubUrl } from '../../ui'
 import { revealInvisible } from '../review/markdown'
 import { textDiff } from '../thread/textDiff'
-import type { Actor, FindingEvent } from './api'
+import { describePendingEdit, ORIGIN_LABELS, originOf } from '../edits/pending'
+import type { Actor, EventEdit, FindingEvent } from './api'
 import {
   actorLabel,
   actorTitle,
+  EDIT_VERBS,
+  editDeltas,
   isJobActor,
   jobOf,
   markOf,
@@ -129,6 +132,35 @@ export function FieldDeltas({ deltas, label }: { deltas: readonly FieldDelta[]; 
       {deltas.map((d) => (
         <FieldDeltaView key={d.field} delta={d} />
       ))}
+    </div>
+  )
+}
+
+/**
+ * The edit an event names, in words and as the fields it changes, which the snapshots of an edit event cannot show
+ * (wave THR review, T7-2). Its payload is untrusted: text nodes only, invisible characters shown.
+ */
+function EditLine({
+  event,
+  edit,
+  showDeltas,
+}: {
+  event: FindingEvent
+  edit: EventEdit
+  showDeltas: boolean
+}) {
+  const verb = EDIT_VERBS[event.operation]
+  const origin = originOf(edit)
+  return (
+    <div className="hist-edit" data-kind={edit.kind} data-origin={origin}>
+      <p className="hist-note">
+        {verb ? `${verb}: ` : ''}
+        {describePendingEdit(edit)}
+        {origin !== 'USER' && <span className="hist-origin"> ({ORIGIN_LABELS[origin]})</span>}
+      </p>
+      {showDeltas && (
+        <FieldDeltas deltas={editDeltas(edit, event.before)} label="What the edit does" />
+      )}
     </div>
   )
 }
@@ -258,6 +290,7 @@ export function EventBody({
         </p>
       )}
       <FieldDeltas deltas={deltas} label="What changed" />
+      {event.edit && <EditLine event={event} edit={event.edit} showDeltas={deltas.length === 0} />}
       {truncated(event) && (
         <p className="hist-note">Some text was cut to keep this record small.</p>
       )}

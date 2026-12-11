@@ -5,7 +5,20 @@ import { liveFinding, MOCK_FINDING_EVENTS, STALE_FINDING_KEY, THREAD_FINDING_KEY
 
 type Schemas = components['schemas']
 type Finding = Schemas['Finding']
-type FindingEvent = Schemas['FindingEvent']
+type PendingEditOrigin = NonNullable<Schemas['PendingEdit']['origin']>
+/**
+ * The contract's event with the edit `refs.edit` names, as the app's HistoryJson serves it (wave THR review, T7-2): a
+ * pending edit changes no stored field, so an edit event's `before` and `after` are equal, and only `edit` says what
+ * it did.
+ */
+type FindingEvent = Schemas['FindingEvent'] & {
+  edit?: {
+    id: string
+    kind: Schemas['PendingEdit']['kind']
+    payload: Schemas['PendingEdit']['payload']
+    origin: PendingEditOrigin
+  }
+}
 type FindingSnapshot = Schemas['FindingSnapshot']
 type ActivityItem = Schemas['ActivityItem']
 type ReviewRun = Schemas['ReviewRun']
@@ -79,6 +92,16 @@ const B1_ANCHOR = {
   lines: { start: 45, end: 48 },
 }
 
+/** The edit an event names, as the app serves it beside `refs.edit`. */
+function edit(
+  tag: string,
+  kind: Schemas['PendingEdit']['kind'],
+  payload: Record<string, unknown>,
+  origin: PendingEditOrigin = 'USER',
+) {
+  return { refs: { edit: id(tag) }, edit: { id: id(tag), kind, payload, origin } }
+}
+
 function ev(
   finding: string,
   tag: string,
@@ -142,10 +165,15 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(W1_KEY, 'W1E02', '2026-12-04T08:30:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_MADE',
-    reason: 'Accept the draft',
-    refs: { edit: id('W1ED1') },
+    ...edit('W1ED1', 'accept', {
+      title: W1.title,
+      where: '`ExperimentHandler.java:98`',
+      what: 'The handler validates the name but not the variants.',
+      failure: 'An experiment without variants is saved.',
+      rule: 'Correctness - validation',
+    }),
     before: snap({ status: 'DRAFT', severity: 'WARNING', origin: 'SUBMISSION', title: W1.title }),
     after: snap({ status: 'DRAFT', severity: 'WARNING', origin: 'SUBMISSION', title: W1.title }),
     revertible: true,
@@ -157,6 +185,7 @@ const MORE_EVENTS: FindingEvent[] = [
     before: snap({ status: 'DRAFT', severity: 'WARNING', origin: 'SUBMISSION', title: W1.title }),
     after: snap({ status: 'OPEN', severity: 'WARNING', origin: 'SUBMISSION', title: W1.title }),
     refs: { job: EXPORT_JOB, edit: id('W1ED1'), logEntry: '2026-12-04 human pass' },
+    edit: edit('W1ED1', 'accept', { title: W1.title }).edit,
     revertible: true,
   }),
   ev(W1_KEY, 'W1E04', '2026-12-04T09:00:00Z', {
@@ -169,20 +198,22 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(W1_KEY, 'W1E05', '2026-12-04T09:00:30Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_MADE',
-    reason: 'Severity to Nit',
-    refs: { edit: id('W1ED2') },
+    ...edit('W1ED2', 'severity', { from: 'WARNING', severity: 'NIT' }),
     before: snap({ status: 'OPEN', severity: 'WARNING', origin: 'SUBMISSION', ...W1 }),
     after: snap({ status: 'OPEN', severity: 'WARNING', origin: 'SUBMISSION', ...W1 }),
+    revertible: true,
   }),
   ev(W1_KEY, 'W1E06', '2026-12-04T10:01:00Z', {
     actor: { kind: 'EXPORT_JOB', id: EXPORT_JOB },
     operation: 'LAPSED',
     reason: '18287-W1 is no longer in the Findings section and the log closes it',
     refs: { job: EXPORT_JOB, edit: id('W1ED2') },
+    edit: edit('W1ED2', 'severity', { from: 'WARNING', severity: 'NIT' }).edit,
     before: snap({ status: 'OPEN', severity: 'WARNING', origin: 'SUBMISSION', ...W1 }),
     after: snap({ status: 'OPEN', severity: 'WARNING', origin: 'SUBMISSION', ...W1 }),
+    revertible: true,
   }),
   ev(W1_KEY, 'W1E07', '2026-12-09T12:00:00Z', {
     actor: { kind: 'CARRY_JOB', id: CARRY_JOB },
@@ -240,23 +271,59 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(B1_KEY, 'B1E02', '2026-12-10T10:00:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_MADE',
-    reason: 'Void: parameterised further down',
-    refs: { edit: id('B1ED1') },
+    reason: 'Parameterised further down',
+    ...edit('B1ED1', 'void', { reason: 'Parameterised further down' }),
+    before: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
     revertible: true,
   }),
   ev(B1_KEY, 'B1E03', '2026-12-10T10:05:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_REPLACED',
-    reason: 'Void: parameterised in QueryRunner',
-    refs: { edit: id('B1ED2') },
+    reason: 'Parameterised in QueryRunner',
+    ...edit('B1ED2', 'void', { reason: 'Parameterised in QueryRunner' }),
+    before: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
     revertible: true,
   }),
   ev(B1_KEY, 'B1E04', '2026-12-10T10:10:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_UNDONE',
-    refs: { edit: id('B1ED2') },
+    ...edit('B1ED2', 'void', { reason: 'Parameterised in QueryRunner' }),
+    before: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated into the SQL.',
+    }),
     revertible: true,
   }),
   ev(B1_KEY, 'B1E05', '2026-12-10T11:00:00Z', {
@@ -277,10 +344,22 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(B1_KEY, 'B1E06', '2026-12-10T12:00:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'EDIT_MADE',
-    reason: 'Void: the input is validated in the handler',
-    refs: { edit: id('B1ED3') },
+    reason: 'The input is validated in the handler',
+    ...edit('B1ED3', 'void', { reason: 'The input is validated in the handler' }),
+    before: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated directly into the SQL query.',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'BLOCKER',
+      ...B1,
+      what: 'User input is concatenated directly into the SQL query.',
+    }),
     revertible: true,
   }),
   ev(B1_KEY, 'B1E07', '2026-12-10T12:30:00Z', {
@@ -290,16 +369,26 @@ const MORE_EVENTS: FindingEvent[] = [
     before: snap({ status: 'OPEN', severity: 'BLOCKER', ...B1 }),
     after: snap({ status: 'VOIDED', severity: 'BLOCKER', ...B1 }),
     refs: { job: EXPORT_JOB, edit: id('B1ED3') },
+    edit: edit('B1ED3', 'void', { reason: 'The input is validated in the handler' }).edit,
     revertible: true,
   }),
   ev(B1_KEY, 'B1E08', '2026-12-10T13:00:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'ROLLBACK_REQUESTED',
-    reason: 'Reverted to its state after Created',
     head: HEAD,
     before: snap({ status: 'VOIDED', severity: 'BLOCKER', ...B1 }),
     after: snap({ status: 'VOIDED', severity: 'BLOCKER', ...B1 }),
     refs: { rollbackOf: B1_CREATED, edit: id('B1ED4') },
+    edit: edit(
+      'B1ED4',
+      'reopen',
+      {
+        title: B1.title,
+        reason: 'Reverted to the state of event ' + id('B1E01'),
+        reopenAs: 'SAME_ID',
+      },
+      'ROLLBACK',
+    ).edit,
     revertible: true,
   }),
   ev(B1_KEY, 'B1E09', '2026-12-10T13:30:00Z', {
@@ -310,6 +399,16 @@ const MORE_EVENTS: FindingEvent[] = [
     before: snap({ status: 'VOIDED', severity: 'BLOCKER', ...B1 }),
     after: snap({ status: 'OPEN', severity: 'BLOCKER', ...B1 }),
     refs: { job: EXPORT_JOB, edit: id('B1ED4') },
+    edit: edit(
+      'B1ED4',
+      'reopen',
+      {
+        title: B1.title,
+        reason: 'Reverted to the state of event ' + id('B1E01'),
+        reopenAs: 'SAME_ID',
+      },
+      'ROLLBACK',
+    ).edit,
     revertible: true,
   }),
 
@@ -328,7 +427,7 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(S, 'S1E02', '2026-12-11T09:00:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'MESSAGE_POSTED',
     head: OLD_HEAD,
     refs: { message: '01JF5Q7A000000000000000MS4', job: STALE_ASK_JOB },
@@ -369,21 +468,57 @@ const MORE_EVENTS: FindingEvent[] = [
     revertible: true,
   }),
   ev(S, 'S1E06', '2026-12-11T09:20:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'PROPOSAL_REJECTED',
     reason: HOSTILE_REASON,
-    refs: { edit: id('S1ED1') },
+    ...edit('S1ED1', 'severity', { from: 'SUGGESTION', severity: 'NIT' }, 'AGENT_PROPOSAL'),
+    before: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
   }),
   ev(S, 'S1E07', '2026-12-11T09:21:00Z', {
     actor: { kind: 'SYSTEM' },
     operation: 'PROPOSAL_LAPSED',
     reason: 'The review file was replaced',
-    refs: { edit: id('S1ED2') },
+    ...edit('S1ED2', 'text', { title: 'Name the retry limit' }, 'AGENT_PROPOSAL'),
+    before: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
   }),
   ev(S, 'S1E08', '2026-12-11T09:22:00Z', {
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'PROPOSAL_ACCEPTED',
-    refs: { edit: id('S1ED3') },
+    ...edit('S1ED3', 'severity', { from: 'SUGGESTION', severity: 'NIT' }, 'AGENT_PROPOSAL'),
+    before: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
+    after: snap({
+      status: 'OPEN',
+      severity: 'SUGGESTION',
+      fileId: '18287-S1',
+      title: 'Name the retry constant',
+    }),
     revertible: true,
   }),
   ev(S, 'S1E09', '2026-12-11T09:25:00Z', {
@@ -588,7 +723,9 @@ async function planOf(target: FindingEvent, finding: Finding): Promise<RollbackP
       edits.push({
         action: 'CREATE',
         kind: 'reopen',
+        // As the app's: the stored text written back, the reason, and how it is exported
         payload: {
+          ...fieldsOf(finding.title, finding.body),
           reason: `Reverted to its state of ${target.at.slice(0, 10)}`,
           reopenAs: 'SAME_ID',
         },
@@ -658,7 +795,7 @@ function applyPlan(
         finding: finding.key,
         state: 'UNDONE',
         lapsed: false,
-        closedBy: 'you',
+        closedBy: 'user',
         closedAt: new Date().toISOString(),
       })
       continue
@@ -669,7 +806,7 @@ function applyPlan(
       id: newId('RB'),
       kind: step.kind,
       payload: step.payload ?? {},
-      by: 'you',
+      by: 'user',
       createdAt: new Date().toISOString(),
       state: 'PENDING',
       origin: 'ROLLBACK',
@@ -683,13 +820,23 @@ function applyPlan(
     finding: finding.key,
     pr: PR,
     at: new Date().toISOString(),
-    actor: { kind: 'USER', id: 'you' },
+    actor: { kind: 'USER', id: 'user' },
     operation: 'ROLLBACK_REQUESTED',
     reason: `Reverted to its state of ${target.at.slice(0, 16).replace('T', ' ')}`,
     head: HEAD,
     before,
     after: snapshotOf(finding),
     refs: { rollbackOf: target.id, ...(created[0] ? { edit: created[0].id } : {}) },
+    ...(created[0]
+      ? {
+          edit: {
+            id: created[0].id,
+            kind: created[0].kind,
+            payload: created[0].payload,
+            origin: 'ROLLBACK' as const,
+          },
+        }
+      : {}),
     backfilled: false,
     revertible: true,
   }

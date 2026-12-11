@@ -100,9 +100,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`/prs/${PR}`)
     await expect(page.getByRole('region', { name: 'Pending edits' })).toBeVisible()
-    // The tab is mounted by the workspace (PrWorkspace.tsx, the coordinator's wiring of `useActivityTab`)
+    // The workspace mounts the Activity tab: never skipped (wave THR review, T7-6)
     const tab = page.getByRole('tab', { name: 'Activity' })
-    test.skip((await tab.count()) === 0, 'The workspace does not mount the Activity tab yet')
+    await expect(tab).toBeVisible()
 
     // The Activity tab, with `6`: every finding's events and the review runs, filtered, a row opens its finding
     await page.keyboard.press('6')

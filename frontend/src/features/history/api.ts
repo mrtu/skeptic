@@ -3,7 +3,19 @@ import type { components } from '../../api/schema'
 import { EditError } from '../edits'
 
 type Schemas = components['schemas']
-export type FindingEvent = Schemas['FindingEvent']
+export type PendingEdit = Schemas['PendingEdit']
+/**
+ * The edit an event names (`refs.edit`), as the app's HistoryJson serves it beside the contract's fields (wave THR
+ * review, T7-2): a pending edit changes no stored field, so only this says what an edit event did. Payload is
+ * untrusted. Not yet in `contracts/openapi.yaml`: the coordinator adds it.
+ */
+export interface EventEdit {
+  id: string
+  kind: PendingEdit['kind']
+  payload: PendingEdit['payload']
+  origin: NonNullable<PendingEdit['origin']>
+}
+export type FindingEvent = Schemas['FindingEvent'] & { edit?: EventEdit }
 export type FindingSnapshot = Schemas['FindingSnapshot']
 export type Actor = Schemas['Actor']
 export type ActorKind = Schemas['ActorKind']
@@ -15,7 +27,6 @@ export type RollbackPlan = Schemas['RollbackPlan']
 export type RollbackStep = Schemas['RollbackStep']
 export type RollbackApplied = Schemas['RollbackApplied']
 export type Finding = Schemas['Finding']
-export type PendingEdit = Schemas['PendingEdit']
 export type Problem = Schemas['Problem']
 
 /** Every actor kind and operation the contract knows, in the order the filters list them. */

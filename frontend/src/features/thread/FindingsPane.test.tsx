@@ -8,7 +8,7 @@ import { FindingsPane } from '../workspace/components/FindingsPane'
 import { renderWithClient, useThreadServer, WithFindings } from './test-utils'
 
 const PR = 18287
-const { mock } = useThreadServer()
+const { mock, configure } = useThreadServer()
 
 function Pane() {
   const [selected, setSelected] = useState<string>()
@@ -164,6 +164,25 @@ describe('the findings list with threads', () => {
       expect(
         document.querySelector('.cm-content[aria-label="Message to the agent"]'),
       ).toHaveAttribute('contenteditable', 'true'),
+    )
+  })
+
+  it('a reply that ends after "All findings" still updates the row: its count and its dot (T6-6)', async () => {
+    configure({ running: true, runningReads: 1 })
+    renderWithClient(<Pane />)
+    await screen.findByText('Missing org scope on save')
+    fireEvent.click(
+      within(row(THREAD_FINDING_KEY)).getByRole('button', { name: /Open the thread/ }),
+    )
+    await screen.findByRole('listitem', { name: 'The agent is replying' })
+    fireEvent.click(screen.getByRole('button', { name: 'All findings' }))
+    expect(detail()).toBeNull()
+    await waitFor(
+      () =>
+        expect(
+          within(row(THREAD_FINDING_KEY)).getByRole('button', { name: /Open the thread/ }),
+        ).toHaveAccessibleName('Open the thread: 4 messages, 2 proposals waiting'),
+      { timeout: 4000 },
     )
   })
 })

@@ -40,25 +40,41 @@ export function useGoToEvent() {
   return { list, goTo }
 }
 
-/** What a rollback just added, with its origin, until the time line is left. */
-export function RollbackDone({ applied }: { applied: RollbackApplied }) {
+/** What a rollback just did, in words: "2 pending edits added", "1 pending edit undone", or both. */
+export function rollbackDoneText(added: number, undone: number): string {
+  const edits = (n: number) => `${n} pending ${n === 1 ? 'edit' : 'edits'}`
+  if (added > 0 && undone > 0) return `${edits(added)} added and ${undone} undone`
+  if (undone > 0) return `${edits(undone)} undone`
+  return `${edits(added)} added`
+}
+
+/** What a rollback just added, with its origin, and what it undid, until the time line is left. */
+export function RollbackDone({
+  applied,
+  undone = 0,
+}: {
+  applied: RollbackApplied
+  undone?: number
+}) {
   const n = applied.edits.length
   return (
     <div className="hist-done" role="status">
       <p>
-        Rollback requested: {n} pending {n === 1 ? 'edit' : 'edits'} added. Export them like any
-        edit, or undo them.
+        Rollback requested: {rollbackDoneText(n, undone)}.
+        {n > 0 ? ' Export them like any edit, or undo them.' : ''}
       </p>
-      <ul aria-label="Edits the rollback added">
-        {applied.edits.map((e) => (
-          <li key={e.id}>
-            {revealInvisible(describePendingEdit(e))}{' '}
-            <span className="hist-origin" data-origin={originOf(e)}>
-              {ORIGIN_LABELS[originOf(e)]}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {n > 0 && (
+        <ul aria-label="Edits the rollback added">
+          {applied.edits.map((e) => (
+            <li key={e.id}>
+              {revealInvisible(describePendingEdit(e))}{' '}
+              <span className="hist-origin" data-origin={originOf(e)}>
+                {ORIGIN_LABELS[originOf(e)]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -81,7 +97,7 @@ export function Timeline({
   const events = useFindingEvents(findingKey, limit)
   const { list, goTo } = useGoToEvent()
   const [target, setTarget] = useState<FindingEvent>()
-  const [applied, setApplied] = useState<RollbackApplied>()
+  const [applied, setApplied] = useState<{ applied: RollbackApplied; undone: number }>()
 
   if (events.isError && !events.data) return <ErrorMessage error={events.error} />
   if (!events.data) {
@@ -104,7 +120,7 @@ export function Timeline({
 
   return (
     <div className="hist-timeline" ref={list}>
-      {applied && <RollbackDone applied={applied} />}
+      {applied && <RollbackDone applied={applied.applied} undone={applied.undone} />}
       {blocked !== undefined && finding && <p className="hist-note">{blocked}</p>}
       <ol className="hist-groups" aria-label="Timeline">
         {groups.map((group) => (
@@ -159,7 +175,7 @@ export function Timeline({
           finding={finding}
           target={target}
           onClose={() => setTarget(undefined)}
-          onApplied={setApplied}
+          onApplied={(done, undone) => setApplied({ applied: done, undone })}
         />
       )}
     </div>

@@ -14,7 +14,7 @@ import { HINT_LABELS } from '../../diff/components/ZoneList'
 import { FindingActions } from '../../edits'
 import { FindingPanel } from '../../review/components'
 import { revealBidi } from '../../review/markdown'
-import { describeThread, FindingDetail, FindingRows } from '../../thread'
+import { describeThread, FindingDetail, FindingRows, useReplyEnds } from '../../thread'
 
 type Schemas = components['schemas']
 type Finding = Schemas['Finding']
@@ -137,8 +137,14 @@ export function FindingsPane({
   reviewAt,
   timeline,
 }: FindingsPaneProps) {
-  // The selected finding, opened with its thread (THR §9). It follows the selection (`n`, `p`, a zone in the diff)
+  // The selected finding, opened with its thread (THR §9). It follows the selection (`n`, `p`, a zone in the diff),
+  // and `FindingDetail` starts over for each finding, so nothing typed for one is sent to another (T6-1)
   const [opened, setOpened] = useState(false)
+  // A reply that ends while its thread is closed still updates the list's counts and dots (T6-6)
+  useReplyEnds(
+    pr,
+    findings.map((f) => f.key),
+  )
   const selected = findings.find((f) => f.key === selectedKey)
   const open = opened && selected !== undefined
   const pane = useRef<HTMLDivElement>(null)

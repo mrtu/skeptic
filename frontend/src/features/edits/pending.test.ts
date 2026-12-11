@@ -57,4 +57,16 @@ describe('pending edits', () => {
     expect(canVoid(finding({ status: 'VOIDED' }))).toBe(false)
     expect(canVoid(finding({ status: 'OPEN', pendingEdits: [edit('void')] }))).toBe(false)
   })
+
+  it('shows every invisible character of the untrusted reason and where as a marker (T6-8)', () => {
+    expect(describePendingEdit(edit('void', { reason: 'cba\u202Eabc' }))).toBe(
+      'Voided - cba⟨U+202E⟩abc',
+    )
+    expect(describePendingEdit(edit('reopen', { reason: 'x\u200By' }))).toBe(
+      'Reopened - x⟨U+200B⟩y',
+    )
+    expect(describePendingEdit(edit('anchor', { where: '`a.ts:1`\u2066' }))).toBe(
+      'Moved - `a.ts:1`⟨U+2066⟩',
+    )
+  })
 })

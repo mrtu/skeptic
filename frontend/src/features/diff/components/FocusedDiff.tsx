@@ -118,6 +118,9 @@ export default function FocusedDiff({
         heightInPx: 48,
         domNode,
         suppressMouseDown: true,
+        // A finding far from a change sits in a hidden unchanged region: its zone is shown there all the same, so
+        // a jump to it lands on something (wave THR review, F31-1)
+        showInHiddenAreas: true,
       }
       let id = ''
       target.changeViewZones((accessor) => {

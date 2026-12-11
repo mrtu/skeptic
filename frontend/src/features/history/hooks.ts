@@ -16,19 +16,14 @@ import {
   type RollbackApplied,
   type RollbackPlan,
 } from './api'
+import { activityKey, eventsKey } from './keys'
 
 /** A page of a finding's history: the contract's default. */
 export const EVENTS_PAGE = 50
 /** A page of the PR's activity: the contract's default. */
 export const ACTIVITY_PAGE = 100
 
-export function eventsKey(key: string) {
-  return ['finding-events', key] as const
-}
-
-export function activityKey(pr: number) {
-  return ['pr-activity', pr] as const
-}
+export { activityKey, eventsKey }
 
 /**
  * The finding's events, newest first, a page at a time. The next page is the events older than the last one shown,

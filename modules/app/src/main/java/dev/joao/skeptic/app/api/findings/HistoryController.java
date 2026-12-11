@@ -13,6 +13,7 @@ import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.id.Ulid;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.findings.edits.PendingEdits;
 import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.events.FindingEvent;
@@ -33,8 +34,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -73,6 +76,7 @@ public class HistoryController {
     private final JobQueue queue;
     private final HumanPassGate gate;
     private final FindingExtras extras;
+    private final PendingEdits edits;
 
     public HistoryController(
             FindingQuery findings,
@@ -82,7 +86,8 @@ public class HistoryController {
             ReviewStatuses statuses,
             JobQueue queue,
             HumanPassGate gate,
-            FindingExtras extras) {
+            FindingExtras extras,
+            PendingEdits edits) {
         this.findings = findings;
         this.events = events;
         this.rollbacks = rollbacks;
@@ -91,6 +96,7 @@ public class HistoryController {
         this.queue = queue;
         this.gate = gate;
         this.extras = extras;
+        this.edits = edits;
     }
 
     /** The finding's events, newest first, paged by event id. A discarded draft's history stays readable. */
@@ -112,7 +118,9 @@ public class HistoryController {
                 && events.of(finding, Optional.empty(), 1).isEmpty()) {
             throw ApiProblems.notFound("No finding " + key);
         }
-        return page.stream().map(HistoryJson::event).toList();
+        HistoryJson.Edits named = new HistoryJson.Edits(
+                edits.pending(finding), edits.closed(finding), edits.proposals(finding), extras.reopenAs());
+        return page.stream().map(e -> HistoryJson.event(e, named)).toList();
     }
 
     /**
@@ -162,10 +170,13 @@ public class HistoryController {
             eventsBefore = Optional.of(batch.getLast().id());
         }
         if (withRuns) {
-            for (ReviewRunJson run : runs(pr)) {
+            List<ReviewRunJson> runs = runs(pr);
+            List<String> keys = runKeys(runs);
+            for (int i = 0; i < runs.size(); i++) {
+                ReviewRunJson run = runs.get(i);
                 Instant at = at(run);
                 long millis = at.toEpochMilli();
-                String id = runKey(run);
+                String id = keys.get(i);
                 if (cursor.isEmpty() || cursor.get().before(millis, true, id)) {
                     items.add(new Item(millis, true, id, at, Optional.empty(), Optional.of(run)));
                 }
@@ -174,6 +185,8 @@ public class HistoryController {
         items.sort(ORDER);
         boolean more = items.size() > limit;
         List<Item> page = items.subList(0, Math.min(limit, items.size()));
+        HistoryJson.Edits named =
+                new HistoryJson.Edits(edits.pending(pr), edits.closed(pr), edits.proposals(pr), extras.reopenAs());
         Optional<String> next = more
                 ? Optional.of(new ActivityCursor(
                                 page.getLast().millis(),
@@ -186,7 +199,7 @@ public class HistoryController {
                         .map(i -> new ActivityItemJson(
                                 i.run() ? "REVIEW_RUN" : "EVENT",
                                 i.at(),
-                                i.event().map(HistoryJson::event),
+                                i.event().map(e -> HistoryJson.event(e, named)),
                                 i.review()))
                         .toList(),
                 next);
@@ -230,12 +243,31 @@ public class HistoryController {
         }
     }
 
-    /** A run's key in the order: its job, else a hash of its log entry. */
-    static String runKey(ReviewRunJson run) {
-        if (run.job().isPresent()) {
-            return run.job().get();
+    /**
+     * Each run's key in the order: its job, else a hash of its log entry with the entry's ordinal among the log-only
+     * runs of the same kind, day and head, counted oldest first (wave THR review, T5-3). Two human passes on one day at
+     * one head get two keys, so a page boundary between them skips neither, and a newer entry leaves older keys as
+     * they were.
+     *
+     * @param runs newest first, as the review history lists them
+     */
+    static List<String> runKeys(List<ReviewRunJson> runs) {
+        Map<String, Integer> seen = new HashMap<>();
+        String[] keys = new String[runs.size()];
+        for (int i = runs.size() - 1; i >= 0; i--) {
+            ReviewRunJson run = runs.get(i);
+            if (run.job().isPresent()) {
+                keys[i] = run.job().get();
+            } else {
+                String entry = run.kind() + "|" + run.date() + "|" + run.head().orElse("");
+                int ordinal = seen.merge(entry, 1, Integer::sum) - 1;
+                keys[i] = logKey(entry + "|" + ordinal);
+            }
         }
-        String entry = run.kind() + "|" + run.date() + "|" + run.head().orElse("");
+        return List.of(keys);
+    }
+
+    private static String logKey(String entry) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(entry.getBytes(StandardCharsets.UTF_8));
             return "log-" + HexFormat.of().formatHex(hash, 0, 12);

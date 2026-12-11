@@ -46,6 +46,11 @@ export interface ThreadMockOptions {
   reopen?: boolean
   /** The main thread finding has a reply running when the page opens. */
   running?: boolean
+  /**
+   * The main thread finding is fixed, and the agent proposes reopening it: the linter cannot take its id back, so
+   * the accept answers REOPEN_NEEDS_NEW_ID, as the app's does.
+   */
+  reopenProposal?: boolean
 }
 
 export type AskRefusal =
@@ -70,6 +75,23 @@ const HEAD = 'a3b79471234567890abcdef1234567890abcdef1'
 const TEXT_MAX = 4000
 const CONTEXT_MAX = 16000
 const THREAD_MAX = 200
+/** The app's thread takes a user's message only with room left for its answer: read-only from 199 messages. */
+const THREAD_FULL_AT = THREAD_MAX - 1
+
+/** The main thread finding's stored text, which the app keeps for a closed finding and a reopen writes back. */
+const STORED_TEXT = {
+  title: 'Missing org scope on save',
+  where: '`ExperimentService.java:204`',
+  what: "`save` writes without checking the caller's org.",
+  failure: 'A user of one org overwrites another org’s experiment.',
+  rule: 'Security - tenancy',
+}
+
+/** A finding the review closed, as the app serves it: the review file has no block for it, so it has no body. */
+function close(finding: Finding) {
+  finding.status = 'FIXED'
+  delete finding.body
+}
 
 function problem(status: number, title: string, detail: string, code?: string, errors?: string[]) {
   const body: Problem = { type: 'about:blank', title, status, detail }
@@ -170,11 +192,26 @@ function sse(job: JobDetail, ended: boolean): ReadableStream<Uint8Array> {
         )
       }
       if (ended) {
-        controller.enqueue(encoder.encode(`event: end\ndata: ${JSON.stringify(job)}\n\n`))
+        // As the app's JobEventsController: the ending event above, then the job's status, then `end`
+        const status = JSON.stringify(jobOf(job))
+        controller.enqueue(encoder.encode(`event: job\ndata: ${status}\n\n`))
+        controller.enqueue(encoder.encode(`event: end\ndata: ${status}\n\n`))
         controller.close()
       }
     },
   })
+}
+
+/** The job's ending, as the app stores it among its events: `succeeded`, `cancelled`... */
+function ending(job: JobDetail): JobEvent {
+  const events = job.recentEvents ?? []
+  return {
+    job: job.id,
+    sequence: (events[events.length - 1]?.sequence ?? 0) + 1,
+    at: job.finishedAt ?? now(),
+    type: job.status.toLowerCase().replace(/_/g, '-'),
+    summary: `Job ${job.status.toLowerCase().replace(/_/g, ' ')}`,
+  }
 }
 
 function jobOf(detail: JobDetail): Job {
@@ -199,19 +236,20 @@ function seed(options: ThreadMockOptions): ThreadMockState {
       id: '01JF5Q7A000000000000000ED9',
       kind: 'severity',
       payload: { from: 'WARNING', severity: 'SUGGESTION' },
-      by: 'you',
+      by: 'user',
       createdAt: '2026-12-11T10:30:00Z',
       state: 'PENDING',
       origin: 'USER',
     })
   }
   if (options.reopen) {
-    finding.status = 'FIXED'
+    close(finding)
     finding.pendingEdits.push({
       id: '01JF5Q7A000000000000000ED8',
       kind: 'reopen',
-      payload: { reason: 'The fix only covers one caller', reopenAs: 'SAME_ID' },
-      by: 'you',
+      // As the app writes an accepted reopen: the stored text it writes back, the reason and how it is exported
+      payload: { ...STORED_TEXT, reason: 'The fix only covers one caller', reopenAs: 'SAME_ID' },
+      by: 'user',
       createdAt: '2026-12-11T10:45:00Z',
       state: 'PENDING',
       origin: 'AGENT_PROPOSAL',
@@ -219,6 +257,24 @@ function seed(options: ThreadMockOptions): ThreadMockState {
       message: '01JF5Q7A000000000000000MS2',
       proposedBy: '01JF5Q7A00000000000000ASK1',
     })
+  }
+  if (options.reopenProposal) {
+    close(finding)
+    const proposal: PendingEdit = {
+      id: '01JF5Q7A000000000000000ED7',
+      kind: 'reopen',
+      payload: { ...STORED_TEXT, reason: 'The fix only covers one caller', reopenAs: 'NEW_ID' },
+      by: 'agent',
+      createdAt: '2026-12-11T10:45:00Z',
+      state: 'PROPOSED',
+      origin: 'AGENT_PROPOSAL',
+      rationale: 'The second caller still saves without the org.',
+      message: '01JF5Q7A000000000000000MS2',
+      proposedBy: '01JF5Q7A00000000000000ASK1',
+      stale: false,
+    }
+    main.proposals = [proposal]
+    finding.proposals = [proposal]
   }
   if (options.running) {
     const last = main.messages.findLast((m) => m.author === 'USER')!
@@ -272,6 +328,7 @@ function finish(state: ThreadMockState, id: string) {
   entry.job.finishedAt = now()
   entry.job.costUsd = message.costUsd
   entry.job.recentEvents = events(entry.job, 3)
+  entry.job.recentEvents.push(ending(entry.job))
 }
 
 /** The proposal with this id, its thread and its finding, whatever its state. */
@@ -303,7 +360,7 @@ function closed(edit: PendingEdit, finding: Finding, state: ClosedEdit['state'])
     finding: finding.key,
     state,
     lapsed: false,
-    closedBy: 'you',
+    closedBy: 'user',
     closedAt: now(),
   }
 }
@@ -356,6 +413,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
       }
       const finding = liveFinding(thread.finding)
       if (finding) finding.threadSize = thread.messages.length
+      if (thread.messages.length >= THREAD_FULL_AT) thread.readOnly = true
       return HttpResponse.json(thread)
     }),
 
@@ -381,7 +439,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
           `text 1 to ${TEXT_MAX} code points, context at most ${CONTEXT_MAX}, ask required`,
         ])
       }
-      if (thread.readOnly || thread.messages.length >= THREAD_MAX) {
+      if (thread.readOnly || thread.messages.length >= THREAD_FULL_AT) {
         return problem(409, 'Conflict', REFUSALS.THREAD_FULL, 'THREAD_FULL')
       }
       if (body.ask) {
@@ -398,7 +456,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
         id: newId('01JF5Q7AMSG'),
         finding: key,
         author: 'USER',
-        by: 'you',
+        by: 'user',
         text: body.text,
         head: HEAD,
         createdAt: now(),
@@ -443,9 +501,20 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
           proposal.staleChanges ?? [],
         )
       }
+      const reopenAs = (proposal.payload as { reopenAs?: string }).reopenAs
+      if (proposal.kind === 'reopen' && reopenAs === 'NEW_ID') {
+        const fileId = finding.fileId ?? finding.key
+        return problem(
+          409,
+          'Conflict',
+          "The skill's linter does not accept a closed finding's id coming back",
+          'REOPEN_NEEDS_NEW_ID',
+          [`${fileId}: add the finding again with "Reopens ${fileId}." leading its What`],
+        )
+      }
       withoutProposal(thread, finding, id)
       const { stale: _stale, staleChanges: _changes, ...rest } = proposal
-      const accepted: PendingEdit = { ...rest, state: 'PENDING', by: 'you' }
+      const accepted: PendingEdit = { ...rest, state: 'PENDING', by: 'user' }
       const same = finding.pendingEdits.find((e) => e.kind === proposal.kind)
       if (same && proposal.kind === 'text') {
         // A text proposal is applied over the pending text edit
@@ -511,6 +580,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
         entry.job.status = 'CANCELLED'
         entry.job.finishedAt = now()
         entry.job.costUsd = 0.03
+        entry.job.recentEvents = [...(entry.job.recentEvents ?? []), ending(entry.job)]
         const thread = state.threads.get(entry.finding)!
         delete thread.running
         thread.messages.push({
@@ -556,7 +626,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
       return HttpResponse.json(edit)
     }),
     post('/api/prs/:n/findings', async ({ params, request }) => {
-      if (!options.reopen) return undefined
+      if (!options.reopen && !options.reopenProposal) return undefined
       if (!(await authorised(request, `/api/prs/${params.n}/findings`))) return forbidden()
       const body = (await request.json()) as NewFinding
       const key = newId('01JF5Q7AADD')
@@ -592,7 +662,7 @@ export function createThreadHandlers(options: ThreadMockOptions = {}) {
                 lines: body.anchor.lines,
               },
             },
-            by: 'you',
+            by: 'user',
             createdAt: now(),
             state: 'PENDING',
             origin: 'USER',

@@ -44,7 +44,9 @@ describe('the history in words', () => {
 
   it('names the actor', () => {
     expect(actorLabel({ kind: 'USER', id: 'you' })).toBe('you')
-    expect(actorLabel({ kind: 'USER', id: 'joao' })).toBe('joao')
+    // The app names the user `user` (T7-3): the one user is "you" whatever the id
+    expect(actorLabel({ kind: 'USER', id: 'user' })).toBe('you')
+    expect(actorLabel({ kind: 'USER', id: 'joao' })).toBe('you')
     expect(actorLabel({ kind: 'ASK_JOB', id: '01JF5Q7A00000000000000ASK1' })).toBe(
       'reply 01JF5Q7A…',
     )

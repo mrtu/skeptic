@@ -77,13 +77,38 @@ describe('the thread', () => {
     )
   })
 
-  it('says a full thread is read-only and offers no composer', async () => {
+  it('says a full thread is read-only and offers no composer, its proposals still decided (T6-7)', async () => {
     configure({ full: true })
     open()
     await messages()
     expect(screen.getByText(/^This thread is read-only/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull()
+    // The app's accept and reject have no thread-size rule
+    const card = screen.getAllByRole('article', { name: /severity Warning → Nit/ })[0]
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: 'Reject…' })).toBeEnabled()
+  })
+
+  it('keeps Reject when edits are blocked, and says why Accept is off (T6-7)', async () => {
+    renderWithClient(
+      <WithFindings pr={PR}>
+        {(findings) => (
+          <FindingDetail
+            pr={PR}
+            finding={findings.find((f) => f.key === THREAD_FINDING_KEY)!}
+            onBack={() => {}}
+            blocked="The review file is being written by an export"
+          />
+        )}
+      </WithFindings>,
+    )
+    await messages()
+    const card = screen.getAllByRole('article', { name: /severity Warning → Nit/ })[0]
+    expect(within(card).queryByRole('button', { name: 'Accept' })).toBeNull()
+    expect(card).toHaveTextContent('The review file is being written by an export')
+    fireEvent.click(within(card).getByRole('button', { name: 'Reject…' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(lastMutation().path).toMatch(/\/reject$/))
   })
 })
 

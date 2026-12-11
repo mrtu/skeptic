@@ -5,12 +5,14 @@ import { setupServer } from 'msw/node'
 import type { ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest'
 import { apiClient, forgetSessionToken } from '../../api/client'
+import { createActivityHandlers } from '../../mocks/activity'
 import { findingsHandlers } from '../../mocks/findings'
 import { MOCK_META } from '../../mocks/meta'
 import { prsHandlers } from '../../mocks/prs'
 import { sessionHandlers } from '../../mocks/session'
 import { createThreadHandlers, type ThreadMockOptions } from '../../mocks/threads'
 import type { Finding } from './api'
+import { forgetDrafts } from './drafts'
 
 /** `/api/meta` with the reply settings the contract adds (THR §10). */
 export const ASK_META = {
@@ -33,6 +35,8 @@ export function useThreadServer() {
     current = createThreadHandlers(options)
     server.use(
       ...current.handlers,
+      // The opened finding reads its history too
+      ...createActivityHandlers().handlers,
       http.get('/api/meta', () => HttpResponse.json(ASK_META)),
       ...sessionHandlers,
       ...prsHandlers,
@@ -43,6 +47,7 @@ export function useThreadServer() {
   beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
   beforeEach(() => {
     forgetSessionToken()
+    forgetDrafts()
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
     configure({})

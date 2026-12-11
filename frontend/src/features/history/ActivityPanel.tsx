@@ -243,7 +243,7 @@ function OpenedFinding({
         This finding is no longer in the PR’s findings, as a discarded draft is not. Its history
         stays, read-only.
       </p>
-      <Timeline pr={pr} findingKey={findingKey} />
+      <Timeline key={findingKey} pr={pr} findingKey={findingKey} />
     </section>
   )
 }

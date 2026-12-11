@@ -125,7 +125,6 @@ function Proposals({
                 onAnchor={onAnchor}
                 onShowMessage={onShowMessage}
                 blocked={blocked}
-                readOnly={thread.readOnly}
               />
             </li>
           ))}
@@ -140,8 +139,16 @@ function Proposals({
  * A finding in the Findings tab, opened (THR §9): its header with the anchor as a link into the diff, then the
  * conversation with the agent, the proposals waiting and the timeline. Opened from the list with a click, Enter or
  * `o`, closed with Escape or "All findings".
+ *
+ * Keyed by the finding: when the selection moves (`n`, `p`, a zone in the diff, Back), everything typed or opened
+ * here (an edit form, a void reason, a reject reason, the rollback dialog, the tab) starts over for the new finding
+ * and never acts on it with the old one's state (wave THR review, T6-1, T7-1). The reply's draft is kept per finding.
  */
-export function FindingDetail({
+export function FindingDetail(props: FindingDetailProps) {
+  return <OneFinding key={props.finding.key} {...props} />
+}
+
+function OneFinding({
   pr,
   finding,
   onBack,

@@ -2,4 +2,4 @@
 export { FindingDetail, type DetailTab, type FindingDetailProps } from './FindingDetail'
 export { FindingRows, ThreadMark, describeThread, type FindingRowsProps } from './FindingRows'
 export { ProposalCard, type ProposalCardProps } from './ProposalCard'
-export { threadKey, useThread } from './hooks'
+export { threadKey, useReplyEnds, useThread } from './hooks'
