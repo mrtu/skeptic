@@ -13,6 +13,7 @@ owns:
   - "frontend/yarn.lock"
   - "frontend/src/mocks/handlers.ts"
   - "frontend/src/mocks/meta.ts"
+  - "frontend/src/features/flags/useFeatures.test.tsx"
 sec: true
 status: ready
 ---
