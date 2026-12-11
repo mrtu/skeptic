@@ -22,6 +22,10 @@ owns:
   - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/internal/submit/Overlay*.java"
   - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/**/Overlay*.java"
   - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/StoreWiring.java"
+  - "modules/app/src/main/java/dev/joao/skeptic/app/wiring/McpWiring.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/mcp/McpWiringTest.java"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/**/SubmitInputHardeningTest.java"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/**/SubmitSchemaConformanceTest.java"
 sec: true
 status: ready
 ---
