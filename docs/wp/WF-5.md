@@ -19,7 +19,7 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/McpPlan*.java"
   - "fixtures/workflows/analyse/**"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** the `analyse` job (DESIGN §5.1, §6): after a sync, once the base and head are indexed, compute changes, impact, signals, units, risk and the tier 3 and 4 facts in idempotent stages, store the plan, and serve it to the agent through the `plan`, `unit` and `overlay` MCP tools.

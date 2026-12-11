@@ -65,7 +65,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | IDX-2 | M4 |  | done | ad1f233 |  |
 | GRF-2 | M4 |  | done | f215243 |  |
 | ANA-1 | M4 |  | done | 5855216 |  |
-| ANA-2 | M4 |  | in-progress |  |  |
+| ANA-2 | M4 |  | done | 2cd1637 |  |
 | ANA-3 | M4 |  | done | 6f41167 |  |
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-3 | M4 |  | done | 0405345 | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
@@ -125,12 +125,12 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-8 | UX | yes | done | 51e24a2 |  |
 | UX-9 | UX | yes | done | c82e785 |  |
 | UX-10 | UX | yes | done | 7988608 |  |
-| WF-5 | M4 |  | todo |  |  |
+| WF-5 | M4 |  | in-progress |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
-| UI-8 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-8 | M4 |  | in-progress |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-9 | M4 |  | todo |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
 
 ## M1 exit
