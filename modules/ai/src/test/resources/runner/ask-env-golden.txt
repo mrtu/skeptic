@@ -1,0 +1,12 @@
+# THR §2.2 environment of an ask for <run> = /home/u/.skeptic/runs/01JASK, sorted. The whole environment:
+# nothing is inherited. As a review's, without control/bin on PATH (an ask has no Bash), REVIEWS_DIR (it writes no
+# review file) and TMPDIR in work/ (work/ is read-only). SKEPTIC_CANARY_PORT stays for the canary listener.
+ANTHROPIC_VERTEX_PROJECT_ID=cmp-opal-dev-tbon
+CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+CLAUDE_CODE_USE_VERTEX=1
+CLAUDE_CONFIG_DIR=/home/u/.skeptic/runs/01JASK/config
+CLOUD_ML_REGION=global
+GIT_CONFIG_GLOBAL=/dev/null
+HOME=/home/u
+PATH=/opt/homebrew/bin:/usr/bin:/bin
+SKEPTIC_CANARY_PORT=40123

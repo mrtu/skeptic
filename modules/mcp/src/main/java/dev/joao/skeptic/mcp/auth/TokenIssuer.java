@@ -1,11 +1,14 @@
 package dev.joao.skeptic.mcp.auth;
 
+import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Issues and validates bearer tokens scoped to review jobs (DESIGN §8).
+ * Issues and validates bearer tokens scoped to review jobs (DESIGN §8) or to one finding of an ask job (THR §2.3). A
+ * token resolves to the kind it was issued for and only to it: {@link #validate} never answers an ask token and
+ * {@link #validateAsk} never answers a review token.
  *
  * <p>Implementation: {@code TokenIssuerImpl}. Fake: in-memory test fixture.
  */
@@ -20,24 +23,64 @@ public interface TokenIssuer {
     BearerToken issue(ReviewScope scope, Duration validity);
 
     /**
-     * Validates a token and returns its scope if valid and not expired.
+     * Validates a review token and returns its scope if valid and not expired.
      *
      * @param token the bearer token to validate
-     * @return the review scope if the token is valid and not expired, empty otherwise
+     * @return the review scope if the token is a review token, valid and not expired, empty otherwise. Empty for an
+     *     ask token
      */
     Optional<ReviewScope> validate(BearerToken token);
 
     /**
-     * Revokes a token immediately.
+     * Revokes a token immediately, of either kind.
      *
      * @param token the token to revoke
      */
     void revoke(BearerToken token);
 
     /**
-     * Revokes all tokens for a job.
+     * Revokes all review tokens for a job.
      *
      * @param scope the review scope whose tokens should be revoked
      */
     void revokeAll(ReviewScope scope);
+
+    /**
+     * Issues a new bearer token for one finding of an ask job, valid for the given duration. It resolves to
+     * {@code scope} only through {@link #validateAsk} and {@link #resolve}.
+     *
+     * <p>The default refuses: an issuer written before ask jobs issues review tokens only.
+     *
+     * @throws UnsupportedOperationException when this issuer issues review tokens only
+     */
+    default BearerToken issueAsk(AskScope scope, Duration validity) {
+        throw new UnsupportedOperationException("this issuer issues review tokens only");
+    }
+
+    /**
+     * Validates an ask token and returns its scope if valid and not expired. Empty for a review token.
+     *
+     * <p>The default answers empty: an issuer that issues no ask tokens knows none.
+     */
+    default Optional<AskScope> validateAsk(BearerToken token) {
+        return Optional.empty();
+    }
+
+    /**
+     * What a valid, unexpired token authorises, of either kind. For the transport, which serves each kind its own
+     * tool set.
+     */
+    default Optional<TokenScope> resolve(BearerToken token) {
+        Optional<TokenScope> review = validate(token).map(TokenScope.Review::new);
+        return review.isPresent() ? review : validateAsk(token).map(TokenScope.Ask::new);
+    }
+
+    /**
+     * Revokes every ask token of the scope's job, for the job's end however it ends (THR §7).
+     *
+     * @throws UnsupportedOperationException when this issuer issues review tokens only
+     */
+    default void revokeAsk(AskScope scope) {
+        throw new UnsupportedOperationException("this issuer issues review tokens only");
+    }
 }

@@ -1,0 +1,21 @@
+{
+  "sandbox" : {
+    "enabled" : true,
+    "failIfUnavailable" : true,
+    "allowUnsandboxedCommands" : false,
+    "network" : {
+      "allowedDomains" : [ ],
+      "strictAllowlist" : true,
+      "allowLocalBinding" : false
+    },
+    "filesystem" : {
+      "denyRead" : [ "~/" ],
+      "allowRead" : [ "<RUN>/work", "/opt/homebrew", "/usr/bin", "/bin", "/usr/lib", "/System/Library", "/Library" ],
+      "denyWrite" : [ "<RUN>/config", "<RUN>/control", "<RUN>/work" ]
+    }
+  },
+  "permissions" : {
+    "blockWritesOutsideWorkingDirectories" : true,
+    "deny" : [ "Read(~/.ssh/**)", "Read(~/.config/**)", "Read(~/.claude*/**)", "Read(~/.aws/**)", "Glob(~/.ssh/**)", "Glob(~/.config/**)", "Grep(~/.ssh/**)", "Grep(~/.config/**)", "Edit(<RUN>/config/**)", "WebFetch", "WebSearch", "Bash", "Edit", "Write", "NotebookEdit", "Skill", "Edit(/<RUN>/work/**)", "Write(/<RUN>/work/**)" ]
+  }
+}

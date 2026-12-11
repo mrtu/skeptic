@@ -41,6 +41,21 @@ public final class StartupAssertions {
             mcpTools = mcpTools.map(Set::copyOf);
             builtinTools = Set.copyOf(builtinTools);
         }
+
+        /** The built-in tools of an ask (THR §2.2), and its only ones. */
+        public static final Set<String> ASK_BUILTIN_TOOLS = Set.of("Read", "Grep", "Glob");
+
+        /**
+         * What an ask's {@code system/init} must show (THR §2.2): built-in tools exactly {@code Read}, {@code Grep}
+         * and {@code Glob}, the {@code skeptic} server connected with exactly {@code mcpTools}, no other server, no
+         * skill required, and the model and permission mode of the request. An ask checks no skill expansion.
+         *
+         * @param mcpTools the ask's tool set, as {@code mcp__skeptic__<name>}
+         */
+        public static Expected ask(Set<String> mcpTools, String model, String permissionMode) {
+            return new Expected(
+                    Optional.empty(), "skeptic", Optional.of(mcpTools), true, ASK_BUILTIN_TOOLS, model, permissionMode);
+        }
     }
 
     /**

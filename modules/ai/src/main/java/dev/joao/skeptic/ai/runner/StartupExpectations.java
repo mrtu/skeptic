@@ -49,6 +49,15 @@ public record StartupExpectations(Optional<String> skill, Optional<String> skill
                 Optional.of(Invocations.SKILL), skillVersion, Optional.of(new Mcp(MCP_SERVER, mcpTools, true)));
     }
 
+    /**
+     * An ask (THR §2.2): no skill, and the {@code skeptic} server connected with exactly {@code mcpTools}, the ask's
+     * tool set as {@code mcp__skeptic__<name>}. The built-in tools are checked against {@link Invocations#ASK_TOOLS}.
+     */
+    public static StartupExpectations ask(List<String> mcpTools) {
+        return new StartupExpectations(
+                Optional.empty(), Optional.empty(), Optional.of(new Mcp(MCP_SERVER, mcpTools, true)));
+    }
+
     /** Only the model, permission mode and tool surface are checked. */
     public static StartupExpectations none() {
         return new StartupExpectations(Optional.empty(), Optional.empty(), Optional.empty());

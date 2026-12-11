@@ -1,0 +1,36 @@
+# THR §2.2 argv of an ask, one argument per line, written by hand for <run> = /home/u/.skeptic/runs/01JASK,
+# the review's model at medium effort, budget 2 USD (the user's decisions of 2026-12-10).
+# No Bash, no Edit, no Write, no Skill: Read, Grep and Glob on //<run>/work/** only, and the skeptic server.
+# The only --add-dir is <run>/work, which is also the working directory. The prompt is fixed.
+/usr/local/bin/claude
+-p
+Answer the user's latest message in `context/thread.md` about the finding in `context/finding.md`
+--model
+claude-opus-5-5
+--effort
+medium
+--output-format
+stream-json
+--verbose
+--settings
+/home/u/.skeptic/runs/01JASK/control/settings.json
+--setting-sources
+user
+--mcp-config
+/home/u/.skeptic/runs/01JASK/control/mcp.json
+--strict-mcp-config
+--permission-mode
+dontAsk
+--tools
+Read,Grep,Glob
+--allowedTools
+Read(//home/u/.skeptic/runs/01JASK/work/**)
+Glob(//home/u/.skeptic/runs/01JASK/work/**)
+Grep(//home/u/.skeptic/runs/01JASK/work/**)
+mcp__skeptic
+--add-dir
+/home/u/.skeptic/runs/01JASK/work
+--append-system-prompt-file
+/home/u/.skeptic/runs/01JASK/control/addendum.md
+--max-budget-usd
+2

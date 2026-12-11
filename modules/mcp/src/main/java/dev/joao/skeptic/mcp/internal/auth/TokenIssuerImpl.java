@@ -1,8 +1,10 @@
 package dev.joao.skeptic.mcp.internal.auth;
 
+import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
+import dev.joao.skeptic.mcp.auth.TokenScope;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Arrays;
@@ -14,6 +16,9 @@ import java.util.function.LongSupplier;
 
 /**
  * Token issuer that stores SHA-256 hashes of tokens, never the raw tokens. Constant-time lookup via hash table.
+ *
+ * <p>Each token is stored with the one {@link TokenScope} it was issued for, a review's or an ask's, so a token
+ * resolves to one kind only (THR §2.3).
  *
  * <p>Validity is measured on a monotonic source in nanoseconds, the one the runner measures a run's maximum duration
  * on ({@code System.nanoTime()} in the app), not on the wall clock (X4-1). On macOS that source stops while the Mac
@@ -33,6 +38,15 @@ public final class TokenIssuerImpl implements TokenIssuer {
 
     @Override
     public BearerToken issue(ReviewScope scope, Duration validity) {
+        return store(new TokenScope.Review(scope), validity);
+    }
+
+    @Override
+    public BearerToken issueAsk(AskScope scope, Duration validity) {
+        return store(new TokenScope.Ask(scope), validity);
+    }
+
+    private BearerToken store(TokenScope scope, Duration validity) {
         byte[] tokenBytes = new byte[32]; // 256 bits
         random.nextBytes(tokenBytes);
         String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
@@ -46,6 +60,16 @@ public final class TokenIssuerImpl implements TokenIssuer {
 
     @Override
     public Optional<ReviewScope> validate(BearerToken token) {
+        return resolve(token).filter(TokenScope.Review.class::isInstance).map(s -> ((TokenScope.Review) s).scope());
+    }
+
+    @Override
+    public Optional<AskScope> validateAsk(BearerToken token) {
+        return resolve(token).filter(TokenScope.Ask.class::isInstance).map(s -> ((TokenScope.Ask) s).scope());
+    }
+
+    @Override
+    public Optional<TokenScope> resolve(BearerToken token) {
         TokenHash hash = new TokenHash(token.hash());
         TokenEntry entry = tokens.get(hash);
 
@@ -71,7 +95,16 @@ public final class TokenIssuerImpl implements TokenIssuer {
 
     @Override
     public void revokeAll(ReviewScope scope) {
-        tokens.entrySet().removeIf(e -> e.getValue().scope.job().equals(scope.job()));
+        tokens.entrySet()
+                .removeIf(e -> e.getValue().scope instanceof TokenScope.Review r
+                        && r.scope().job().equals(scope.job()));
+    }
+
+    @Override
+    public void revokeAsk(AskScope scope) {
+        tokens.entrySet()
+                .removeIf(e -> e.getValue().scope instanceof TokenScope.Ask a
+                        && a.scope().job().equals(scope.job()));
     }
 
     /** The validity in nanoseconds, {@link Long#MAX_VALUE} for one too long to count in a {@code long}. */
@@ -102,8 +135,9 @@ public final class TokenIssuerImpl implements TokenIssuer {
     }
 
     /**
+     * @param scope what the token authorises, of one kind
      * @param issuedAt the monotonic source's reading at issue
      * @param validity how many nanoseconds after {@code issuedAt} the token is still accepted
      */
-    private record TokenEntry(ReviewScope scope, long issuedAt, long validity) {}
+    private record TokenEntry(TokenScope scope, long issuedAt, long validity) {}
 }

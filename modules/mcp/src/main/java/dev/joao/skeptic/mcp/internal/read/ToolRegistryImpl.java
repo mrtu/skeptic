@@ -101,7 +101,7 @@ public final class ToolRegistryImpl implements ToolRegistry {
      * validator ignores as an unknown keyword. Keys are field paths ({@code side}, {@code anchor.side},
      * {@code anchors[].side}), or {@code oneOf} naming fields of which exactly one must be present. Rules:
      * {@code allowedValues}, {@code pattern}, {@code minimum}, {@code maximum}, {@code minLength},
-     * {@code maxLength}, {@code minItems}, {@code maxItems}. An unknown rule fails closed.
+     * {@code maxLength}, {@code minItems}, {@code maxItems}, {@code minProperties}. An unknown rule fails closed.
      */
     public static Optional<String> validateCustomConstraints(JsonNode inputSchema, JsonNode args) {
         JsonNode validation = inputSchema.path("validation");
@@ -177,6 +177,8 @@ public final class ToolRegistryImpl implements ToolRegistry {
                         && value.asString().codePointCount(0, value.asString().length()) <= limit.asInt();
             case "minItems" -> value.isArray() && value.size() >= limit.asInt();
             case "maxItems" -> value.isArray() && value.size() <= limit.asInt();
+            // propose_text's fields: at least one (THR contract)
+            case "minProperties" -> value.isObject() && value.size() >= limit.asInt();
             default -> false;
         };
     }

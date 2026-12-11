@@ -10,7 +10,7 @@ MCP tool handlers and token scoping (DESIGN §8). The transport lives in `app`.
 
 ### Authentication (`mcp.auth`)
 - `BearerToken` - 256-bit bearer token, base64url-encoded, never logged
-- `TokenIssuer` - issues and validates tokens scoped to review jobs
+- `TokenIssuer` - issues and validates tokens scoped to review jobs (`issue`, `validate`, `revokeAll`) or to one finding of an ask job (`issueAsk`, `validateAsk`, `revokeAsk`, THR-3). A token resolves to a `ReviewScope` or an `AskScope`, never both: `validate` never answers an ask token, `validateAsk` never a review token, and `resolve` gives a `TokenScope.Review` or `TokenScope.Ask` for the transport to route by. `revokeAll` and `revokeAsk` each revoke their own kind only. The ask methods default to refusing (`UnsupportedOperationException`) and knowing no ask token, so an issuer written before THR-3 keeps compiling and fails closed
 - Implementation stores SHA-256 hashes, never raw tokens
 - Constant-time lookup, expiry support, revocation
 
@@ -89,3 +89,14 @@ All tools:
 - **`definition` just after a name:** the id comes from `CodeIntel.target`, which follows the end-of-name rule, so a caret just after a library method's name answers it with the reference's confidence, never `not_found` (F22-6).
 - **`paths_to_entry_points` order:** entry points that are not tests come first, each group shortest first, so the output budget, which drops items from the end, never drops a `main` behind hundreds of tests (F22-7).
 - **`tests_for`** checks the interrupt for every reference it follows, so a timed-out call stops there and gives its reader back.
+
+## Ask tools (THR-3)
+
+The tools of an agent's turn on one finding (`docs/design/finding-threads.md` §2.3). `ask.AskTools.createRegistry(scope, sink, sources, mapper, outputBudgetBytes)` returns an `AskToolRegistry` bound to one `AskScope`, built once per ask job.
+
+- **Tool set:** `AskTools.TOOLS`, 25 tools: the read and navigation tools a review has (`AskTools.READ_TOOLS`, all but `plan`, `unit` and `overlay`) and `AskTools.ASK_ONLY_TOOLS`, `thread_reply` and the six `propose_*` (the contract's tools of kind `ask`). No `submit_*`, no `overlay_*`. The set is checked against the contract when the registry is built, and against the `system/init` of fake-claude's `ask-*` scenarios in the tests.
+- **Bound scope:** the registry's handlers are closed over its `AskScope`. `call(scope, tool, args)` with any other scope answers `forbidden` and reaches no handler, so a router that looked up the wrong registry fails closed. The read and navigation tools get `AskScope.readScope()`: the same PR and commits, no previous ids. An unknown tool name is `tool_not_found` with the name JSON-quoted.
+- **No pointing elsewhere:** no ask tool's input schema has a property that could name a finding, PR, commit or job, at any depth, and every object refuses unlisted properties (`AskSchemaTest`). A `finding` argument is `invalid_input` before any handler.
+- **Handlers** (`internal.submit.AskHandlers`) write only to the `AskSink`. `thread_reply` passes the text as given, the sink stores it (control characters aside) and the result is `{status, id}`, never an echo. `propose_evidence` and `propose_anchor` check each anchor as `submit_finding` does (`AnchorChecker`, the role fixed by the tool: `RELATED` evidence, a `PRIMARY` new anchor): the side's commit from the scope (BASE is the merge-base), the exact quoted lines, no binary file, nothing over 2 MiB, paths JSON-quoted in messages. The primary-in-diff rule of `submit_finding` does not apply, since a proposal has no `introduced` (a finding may be pre-existing). One `DiffCache` per registry. An anchor that does not check is a `rejected` result and never reaches the sink. A sink refusal is a successful call with `status: "rejected"` and the sink's own fix-it text, so the sink's caps (five proposals, one per kind) and rules (field markers, other PRs' ids, void only when open, reopen only when closed) reach the agent word for word.
+- **Validation block:** `ToolRegistryImpl` gains `minProperties` (`propose_text`'s `fields`). A reply over 4,000 code points is `validation_error`.
+- **What the transport does (THR-5):** resolve the bearer token with `TokenIssuer.resolve`, send a `TokenScope.Review` to the review registry and a `TokenScope.Ask` to that job's `AskToolRegistry`, list tools and schemas from the registry it routes to, and revoke with `revokeAsk` when the job ends.

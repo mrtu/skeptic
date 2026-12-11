@@ -1,5 +1,6 @@
 package dev.joao.skeptic.ai.rundir;
 
+import dev.joao.skeptic.ai.internal.rundir.AskDirectoryBuilderImpl;
 import dev.joao.skeptic.ai.internal.rundir.RunDirectoryBuilders;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,6 +12,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 /** Public entry point for creating a {@link RunDirectoryBuilder}, for wiring in other modules. */
@@ -82,6 +84,34 @@ public final class RunDirectories {
     public static RunDirectoryBuilder builder(InputStream settingsSchema, InputStream mcpTools, String writingStyle)
             throws IOException {
         return RunDirectoryBuilders.create(settingsSchema, mcpTools, writingStyle);
+    }
+
+    /**
+     * Creates the builder of an ask's run directory (THR §2.2), with the review's settings template narrowed and
+     * validated against the given schema, and the ask's tools from the given contract.
+     *
+     * @param settingsSchema the Claude settings JSON schema, for example {@link #settingsSchema()}
+     * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
+     * @param writingStyle the Writing Style section for the addendum, or an empty string
+     * @throws IOException if the schema, contract or bundled templates cannot be read
+     */
+    public static AskDirectoryBuilder askBuilder(InputStream settingsSchema, InputStream mcpTools, String writingStyle)
+            throws IOException {
+        return AskDirectoryBuilderImpl.create(settingsSchema, mcpTools, writingStyle);
+    }
+
+    /**
+     * The MCP tools an ask is served (THR §2.3), as {@code system/init} lists them ({@code mcp__skeptic__<name>}), in
+     * contract order: every {@code read} tool but {@code plan}, {@code unit} and {@code overlay}, and every {@code ask}
+     * tool. For {@code StartupExpectations.ask}.
+     *
+     * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
+     * @throws IOException if the contract cannot be read
+     */
+    public static List<String> askMcpTools(InputStream mcpTools) throws IOException {
+        return AskDirectoryBuilderImpl.askTools(mcpTools).stream()
+                .map(name -> "mcp__skeptic__" + name)
+                .toList();
     }
 
     /**

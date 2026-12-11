@@ -40,6 +40,20 @@ final class AnchorChecker {
      * @return the anchor when it resolves, otherwise empty with the reasons added to {@code errors}
      */
     Optional<AnchorInput> anchor(String label, JsonNode node, List<String> errors) {
+        return anchor(label, node, Optional.empty(), errors);
+    }
+
+    /**
+     * Parses and resolves one anchor object whose role is not an argument but given by the tool: a proposal's
+     * evidence is {@code RELATED} and its new anchor {@code PRIMARY} (THR §2.3). Side, path, lines and quoted text
+     * are checked exactly as for {@code submit_finding}.
+     */
+    Optional<AnchorInput> anchor(String label, JsonNode node, AnchorRole role, List<String> errors) {
+        return anchor(label, node, Optional.of(role), errors);
+    }
+
+    private Optional<AnchorInput> anchor(
+            String label, JsonNode node, Optional<AnchorRole> fixedRole, List<String> errors) {
         int before = errors.size();
         Optional<Side> side = side(Args.required(node, "side"));
         if (side.isEmpty()) {
@@ -52,7 +66,7 @@ final class AnchorChecker {
                         + " prints it, e.g. src/main/java/Foo.java"));
         OptionalInt start = lineArg(label, node, "start", errors);
         OptionalInt end = lineArg(label, node, "end", errors);
-        Optional<AnchorRole> role = role(Args.required(node, "role"));
+        Optional<AnchorRole> role = fixedRole.isPresent() ? fixedRole : role(Args.required(node, "role"));
         if (role.isEmpty()) {
             errors.add(label + ": role " + Args.quote(Args.required(node, "role")) + " is not primary or related");
         }

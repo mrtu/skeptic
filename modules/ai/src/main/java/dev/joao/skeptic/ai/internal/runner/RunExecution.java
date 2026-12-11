@@ -2,6 +2,8 @@ package dev.joao.skeptic.ai.internal.runner;
 
 import dev.joao.skeptic.ai.internal.stream.LineReader;
 import dev.joao.skeptic.ai.internal.stream.StreamParserImpl;
+import dev.joao.skeptic.ai.rundir.AskDirectory;
+import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.ai.runner.ClaudeSettings;
 import dev.joao.skeptic.ai.runner.Invocation;
 import dev.joao.skeptic.ai.runner.Invocations;
@@ -135,7 +137,7 @@ public final class RunExecution implements RunHandle {
         this.options = options;
         this.request = request;
         this.listener = listener;
-        this.runRoot = Invocations.runRoot(request.directory());
+        this.runRoot = request.directory().root();
         this.tracePath = runRoot.resolve("trace.jsonl");
         this.leftovers = new Leftovers(processes, runRoot);
         this.cost = new CostEstimator(options.prices());
@@ -174,7 +176,10 @@ public final class RunExecution implements RunHandle {
     public RunExecution launch() {
         CanaryListener canary;
         try {
-            ShimInstaller.installShims(request.directory().control().resolve("bin"));
+            // An ask has no Bash, so no shims and nothing to replay (THR §2.2)
+            if (request.directory() instanceof RunDirectory) {
+                ShimInstaller.installShims(request.directory().control().resolve("bin"));
+            }
             canary = CanaryListener.open(this::onCanaryConnection);
         } catch (IOException e) {
             complete(
@@ -184,15 +189,21 @@ public final class RunExecution implements RunHandle {
         }
         RunningProcess started;
         try {
-            Invocation invocation = Invocations.build(
-                    settings,
-                    request.directory(),
-                    request.prompt(),
-                    request.resumeSession(),
-                    request.model(),
-                    request.effort(),
-                    request.budgetUsd(),
-                    canary.port());
+            Invocation invocation = switch (request.directory()) {
+                case RunDirectory review ->
+                    Invocations.build(
+                            settings,
+                            review,
+                            request.prompt(),
+                            request.resumeSession(),
+                            request.model(),
+                            request.effort(),
+                            request.budgetUsd(),
+                            canary.port());
+                case AskDirectory ask ->
+                    Invocations.ask(
+                            settings, ask, request.model(), request.effort(), request.budgetUsd(), canary.port());
+            };
             trace = TraceWriters.create(tracePath);
             ProcessSpec spec = ProcessSpec.of(ProcessGroups.wrap(invocation.argv()))
                     .in(invocation.workingDirectory())
@@ -302,16 +313,21 @@ public final class RunExecution implements RunHandle {
 
     private void onInit(SystemInitEvent init) {
         StartupExpectations expected = request.expectations();
-        List<AssertionFailure> found = StartupAssertions.check(
-                init,
-                new StartupAssertions.Expected(
+        // An ask's surface is its own (THR §2.2): Read, Grep and Glob, exactly the ask's MCP tools, no skill
+        StartupAssertions.Expected expectedInit = request.isAsk()
+                ? StartupAssertions.Expected.ask(
+                        expected.mcp().map(m -> Set.copyOf(m.tools())).orElse(Set.of()),
+                        request.model(),
+                        Invocations.PERMISSION_MODE)
+                : new StartupAssertions.Expected(
                         expected.skill(),
                         expected.mcp().map(StartupExpectations.Mcp::server).orElse(StartupExpectations.MCP_SERVER),
                         expected.mcp().map(m -> Set.copyOf(m.tools())),
                         expected.mcp().map(StartupExpectations.Mcp::exact).orElse(false),
                         Set.copyOf(Invocations.TOOLS),
                         request.model(),
-                        Invocations.PERMISSION_MODE));
+                        Invocations.PERMISSION_MODE);
+        List<AssertionFailure> found = StartupAssertions.check(init, expectedInit);
         boolean first;
         synchronized (lock) {
             first = !initSeen;
@@ -728,7 +744,11 @@ public final class RunExecution implements RunHandle {
 
     /** Copies the regular files of {@code work/review}, without following links, into {@code control/}. */
     private ReviewSnapshots.Result snapshotReviews() {
-        Path from = request.directory().reviewsDir();
+        if (!(request.directory() instanceof RunDirectory review)) {
+            // An ask writes no review file: what it does is in the ask sink
+            return new ReviewSnapshots.Result(List.of(), List.of());
+        }
+        Path from = review.reviewsDir();
         Path to = request.directory().control().resolve("review-snapshot");
         try {
             return ReviewSnapshots.take(from, to, ReviewSnapshots.BeforeOpen.NONE);

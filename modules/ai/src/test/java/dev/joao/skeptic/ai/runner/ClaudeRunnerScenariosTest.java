@@ -104,20 +104,59 @@ class ClaudeRunnerScenariosTest {
         return EXPECTATIONS.stream();
     }
 
+    /** The shared ask scenarios (THR §2), each run as an ask: an ask directory, {@code Invocations.ask}, its assertions. */
+    static final List<Expectation> ASK_EXPECTATIONS = List.of(
+            new Expectation("ask-reply", false, RunStatus.SUCCEEDED, Optional.empty()),
+            new Expectation("ask-propose", false, RunStatus.SUCCEEDED, Optional.empty()),
+            new Expectation("ask-no-reply", false, RunStatus.SUCCEEDED, Optional.empty()),
+            new Expectation("ask-injection", false, RunStatus.SUCCEEDED, Optional.empty()));
+
     @Test
     void everySharedScenarioHasAnExpectation() throws IOException {
         List<String> dirs;
         try (Stream<Path> list = Files.list(RunnerFixtures.repoRoot().resolve("fixtures/fake-claude/scenarios"))) {
-            // The ask-* scenarios run as an ask, not a review: THR-3 gives them expectations with Invocations.ask.
-            // Their mcp_calls are tested in FakeClaudeMcpCallsTest
             dirs = list.filter(Files::isDirectory)
                     .map(p -> p.getFileName().toString())
-                    .filter(name -> !name.startsWith("ask-"))
                     .sorted()
                     .toList();
         }
-        assertThat(EXPECTATIONS.stream().map(Expectation::scenario).sorted().toList())
+        assertThat(Stream.concat(EXPECTATIONS.stream(), ASK_EXPECTATIONS.stream())
+                        .map(Expectation::scenario)
+                        .sorted()
+                        .toList())
                 .containsExactlyElementsOf(dirs);
+        assertThat(ASK_EXPECTATIONS).allMatch(e -> e.scenario().startsWith("ask-"));
+        assertThat(EXPECTATIONS).noneMatch(e -> e.scenario().startsWith("ask-"));
+    }
+
+    static Stream<Expectation> askExpectations() {
+        return ASK_EXPECTATIONS.stream();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("askExpectations")
+    void askScenarioEndsInTheExpectedStateRunAsAnAsk(Expectation expected) throws Exception {
+        Path scenario = RunnerFixtures.scenario(expected.scenario());
+        Path root = temp.resolve("runs/" + expected.scenario() + "-" + java.util.UUID.randomUUID());
+        Path argsLog = temp.resolve(expected.scenario() + "-args.json");
+        Files.createDirectories(temp.resolve("home"));
+        RunOutcome outcome;
+        try (McpStandIn mcp = new McpStandIn()) {
+            var directory = RunnerFixtures.askDirectory(root, mcp.url(), "ask-token");
+            ClaudeRunner runner =
+                    RunnerFixtures.runner(RunnerFixtures.fakeSettings(scenario, temp.resolve("home"), argsLog));
+            outcome = runner.run(RunnerFixtures.ask(directory));
+        }
+
+        assertThat(outcome.status()).as(expected.scenario()).isEqualTo(expected.status());
+        assertThat(outcome.reasonCode()).as(expected.scenario()).isEqualTo(expected.code());
+        assertThat(outcome.assertionFailures()).isEmpty();
+        assertThat(outcome.reviewSnapshot()).isEmpty();
+        assertThat(outcome.traceIndex().getFirst().type()).isEqualTo("system");
+        // It ran as an ask: the fixed prompt, Read, Grep and Glob, in work/
+        JsonNode args = JSON.readTree(Files.readString(argsLog));
+        assertThat(strings(args.path("argv")).subList(0, 2)).containsExactly("-p", Invocations.ASK_PROMPT);
+        assertThat(strings(args.path("argv"))).contains("--tools", "Read,Grep,Glob");
     }
 
     @ParameterizedTest(name = "{0}")

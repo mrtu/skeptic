@@ -1,5 +1,9 @@
 package dev.joao.skeptic.ai.runner;
 
+import dev.joao.skeptic.ai.rundir.AskDirectory;
+import dev.joao.skeptic.ai.rundir.AskDirectoryResult;
+import dev.joao.skeptic.ai.rundir.AskFixtures;
+import dev.joao.skeptic.ai.rundir.AskSpec;
 import dev.joao.skeptic.ai.rundir.RunDirectories;
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.ai.rundir.RunDirectoryResult;
@@ -110,5 +114,44 @@ public final class RunnerFixtures {
 
     public static StartupExpectations reviewExpectations() {
         return StartupExpectations.review(Optional.of(SKILL_VERSION), MCP_TOOLS);
+    }
+
+    /** An ask's run directory built with THR-3's builder over the fixture finding, its MCP endpoint at {@code url}. */
+    public static AskDirectory askDirectory(Path runRoot, String mcpUrl, String token) throws IOException {
+        InMemoryGit git = AskFixtures.git();
+        Files.createDirectories(runRoot.getParent());
+        AskSpec fixture = AskFixtures.spec(runRoot, git, runRoot.resolveSibling(runRoot.getFileName() + "-review.md"));
+        AskSpec spec = new AskSpec(
+                fixture.pr(),
+                fixture.head(),
+                fixture.base(),
+                runRoot,
+                mcpUrl,
+                token,
+                fixture.finding(),
+                fixture.thread(),
+                fixture.reviewFile());
+        AskDirectoryResult result = AskFixtures.builder().build(spec, git);
+        if (result instanceof AskDirectoryResult.Valid valid) {
+            return valid.directory();
+        }
+        throw new IllegalStateException("ask directory invalid: " + result);
+    }
+
+    /** The ask's MCP tools from the contract, as {@code system/init} lists them. */
+    public static List<String> askMcpTools() throws IOException {
+        try (InputStream tools = Files.newInputStream(repoRoot().resolve("contracts/mcp-tools.json"))) {
+            return RunDirectories.askMcpTools(tools);
+        }
+    }
+
+    /** An ask at the review's model, medium effort, at most 2 USD (the user's decisions of 2026-12-10). */
+    public static RunRequest ask(AskDirectory directory) {
+        try {
+            return RunRequest.ask(
+                    directory, MODEL, "medium", new java.math.BigDecimal("2"), StartupExpectations.ask(askMcpTools()));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 }

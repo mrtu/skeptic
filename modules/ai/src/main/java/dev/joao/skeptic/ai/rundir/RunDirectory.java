@@ -26,7 +26,8 @@ public record RunDirectory(
         Path mcpConfigFile,
         Path addendumFile,
         Path reviewsDir,
-        String skillSha256) {
+        String skillSha256)
+        implements RunWorkspace {
     public RunDirectory {
         if (!repo.isAbsolute()) {
             throw new IllegalArgumentException("repo must be absolute: " + repo);
@@ -52,5 +53,15 @@ public record RunDirectory(
         if (!reviewsDir.isAbsolute()) {
             throw new IllegalArgumentException("reviewsDir must be absolute: " + reviewsDir);
         }
+    }
+
+    /** The parent of {@code repo/}, {@code work/}, {@code config/} and {@code control/}. */
+    @Override
+    public Path root() {
+        Path parent = repo.getParent();
+        if (parent == null) {
+            throw new IllegalStateException("repo has no parent: " + repo);
+        }
+        return parent;
     }
 }

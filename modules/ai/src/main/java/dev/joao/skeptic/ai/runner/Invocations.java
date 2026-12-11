@@ -1,5 +1,6 @@
 package dev.joao.skeptic.ai.runner;
 
+import dev.joao.skeptic.ai.rundir.AskDirectory;
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.core.model.PrNumber;
 import java.math.BigDecimal;
@@ -147,6 +148,76 @@ public final class Invocations {
             throw new IllegalStateException("run root must be absolute: " + run);
         }
         return new Invocation(argv, repo, env);
+    }
+
+    /** The built-in tools of an ask (THR §2.2): read-only, in {@code work/} only. No Bash, no write, no skill. */
+    public static final List<String> ASK_TOOLS = List.of("Read", "Grep", "Glob");
+
+    /** The fixed prompt of an ask (THR §2.2). Every variable text is in {@code context/}, which the addendum calls data. */
+    public static final String ASK_PROMPT =
+            "Answer the user's latest message in `context/thread.md` about the finding in `context/finding.md`";
+
+    /**
+     * An agent's turn on one finding (THR §2.2): {@link #ASK_PROMPT}, {@code --tools Read,Grep,Glob}, each allowed on
+     * {@code //<run>/work/**} only, the {@code skeptic} MCP server, {@code --add-dir <run>/work} and nothing else,
+     * working directory {@code <run>/work}. No shims on {@code PATH}, no {@code REVIEWS_DIR}, no {@code TMPDIR} in
+     * the run. Always a fresh session: an ask never resumes.
+     */
+    public static Invocation ask(
+            ClaudeSettings settings,
+            AskDirectory directory,
+            String model,
+            String effort,
+            BigDecimal budgetUsd,
+            int canaryPort) {
+        requireToken("model", model);
+        requireToken("effort", effort);
+        if (budgetUsd.signum() <= 0) {
+            throw new IllegalArgumentException("budget must be positive: " + budgetUsd);
+        }
+        if (canaryPort < 1 || canaryPort > 65535) {
+            throw new IllegalArgumentException("canary port out of range: " + canaryPort);
+        }
+        Path work = directory.work();
+
+        List<String> argv = new ArrayList<>();
+        argv.add(settings.claudeExecutable().toString());
+        argv.add("-p");
+        argv.add(ASK_PROMPT);
+        argv.addAll(List.of("--model", model, "--effort", effort));
+        argv.addAll(List.of("--output-format", "stream-json", "--verbose"));
+        argv.addAll(List.of("--settings", directory.settingsFile().toString(), "--setting-sources", "user"));
+        argv.addAll(List.of("--mcp-config", directory.mcpConfigFile().toString(), "--strict-mcp-config"));
+        argv.addAll(List.of("--permission-mode", PERMISSION_MODE));
+        argv.addAll(List.of("--tools", String.join(",", ASK_TOOLS)));
+        argv.add("--allowedTools");
+        argv.add(rule("Read", work));
+        argv.add(rule("Glob", work));
+        argv.add(rule("Grep", work));
+        argv.add("mcp__skeptic");
+        argv.addAll(List.of("--add-dir", work.toString()));
+        argv.addAll(
+                List.of("--append-system-prompt-file", directory.addendumFile().toString()));
+        argv.addAll(List.of("--max-budget-usd", budgetUsd.stripTrailingZeros().toPlainString()));
+
+        Map<String, String> env = new LinkedHashMap<>(settings.extraEnvironment());
+        env.put("CLAUDE_CONFIG_DIR", directory.config().toString());
+        env.put("CLAUDE_CODE_USE_VERTEX", "1");
+        env.put("ANTHROPIC_VERTEX_PROJECT_ID", settings.vertexProject());
+        env.put("CLOUD_ML_REGION", settings.vertexRegion());
+        env.put("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
+        // As a review's without the shims: claude's own Grep may look for rg there
+        env.put("PATH", "/opt/homebrew/bin:/usr/bin:/bin");
+        env.put("GIT_CONFIG_GLOBAL", "/dev/null");
+        env.put("HOME", settings.home().toString());
+        env.put("SKEPTIC_CANARY_PORT", Integer.toString(canaryPort));
+
+        for (String arg : argv) {
+            if (arg.startsWith("~") || arg.contains("(~")) {
+                throw new IllegalStateException("argv must not use ~: " + arg);
+            }
+        }
+        return new Invocation(argv, work, env);
     }
 
     /** {@code Tool(//abs/path/**)}: the documented form of an absolute path in a permission rule. */
