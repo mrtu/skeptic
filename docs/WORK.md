@@ -70,7 +70,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-3 | M4 |  | done | 0405345 | Phase 0: the reader reads the real overlay (module walk, status keys, entries, scope paths), fixture rebuilt, the overlay finding kinds |
 | OVL-4 | M4 |  | done | repo-overlays skeptic-format-v1 | Phase 1, in repo-overlays on a local branch: rev stamps, finding symbols, flag evidence, flows.json, the flow check, `overlay ids`, call-graph.json from Skeptic's export |
-| OVL-5 | M4 |  | in-progress |  | Overlay creation and refresh guidance teaches the new format (ids, flows.json, rev, symbols, evidence, Skeptic's graph for Java), on local branches in repo-overlays and netspring-extra |
+| OVL-5 | M4 |  | done | repo-overlays a421b5b, netspring-extra ff9b8c6 | Overlay creation and refresh guidance teaches the new format (ids, flows.json, rev, symbols, evidence, Skeptic's graph for Java), on local branches in repo-overlays and netspring-extra |
 | GRF-3 | M4 |  | done | dee100e | Graph and id export for the overlay builder (after GRF-2) |
 | AI-9 | M4 |  | todo |  | The Explain job: an on-demand agent explanation of each flow and stage, $5 default cap, out of date on push or overlay change |
 | OVL-2 | M4 | yes | in-progress |  |  |
@@ -213,3 +213,5 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - ANA-2 (2026-12-11): the path tie-break needs a test that fails without it. The `wraps` term lets a wrapper unit dominate the risk order (577 in the fixture), which the user may want capped. WF-5 and APP-7 must serialise ids, paths and SHAs as plain strings.
 - Skill change (user-approved, 2026-12-11): `pr_context.sh --json` prints `body`. Backup in `~/.claude-optz/skill-backups/code-review.2026-12-11.body.bak`.
 - THR-5 follow-ups (2026-12-11): switch `ExportLintSkillTest` to `ProcessRunners.jdk()`, sweep ask runs left RUNNING after a crash at start-up, check THR-6's mocks against the real error codes (THR-7). FIX-31: Monaco's own hidden unchanged regions aren't expanded by a reveal (`FocusedDiff.tsx`). WF-5: cross-checks need their own fact kinds, tier 2 facts have no owner, and overlay flows don't reach `PlanInput.overlayFlows` yet.
+- OVL-5 (2026-12-11): guidance on `skeptic-format-v1` (`repo-overlays`) and `skeptic-overlay-guidance` (`netspring-extra`, only the three `_repo_overlays` files committed, the user's 514 other changes untouched, a backup in `_repo_overlays/.skeptic-backup-2026-12-11/`). For the user on merge: copy the updated `OVERLAY_CREATION_GUIDE.md` to the canonical folder, run `tools/sync_guidance.py` (48 briefs to update), merge the netspring-extra branch so `test_docs.py` passes. Gap: `packet.py` parts carry no ids or flows.
+- APP-8 follow-ups: UI-8 to use `unit.findings`, `symbolsKnown` and the 404's `code` and `analyse`, dropping its own matching. Make the two fields required once UI-8's fixtures send them.
