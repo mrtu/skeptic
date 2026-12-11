@@ -4634,7 +4634,7 @@ components:
           items: { $ref: '#/components/schemas/AnnotationKind' }
         state:
           type: string
-          enum: [OK, OFF, NOT_RUN, FAILED]
+          enum: [OK, 'OFF', NOT_RUN, FAILED]
           description: '`OFF` turned off in the configuration, `NOT_RUN` nothing to read at this head yet, `FAILED` reading failed'
         detail: { type: string, maxLength: 300, description: 'Why, when not `OK`' }
     AnnotationPage:

@@ -10,6 +10,7 @@ GET /api/code/{sha}/hover
 GET /api/code/{sha}/ids
 GET /api/code/{sha}/overrides
 GET /api/code/{sha}/references
+GET /api/code/{sha}/symbol
 GET /api/code/{sha}/tree
 GET /api/findings/{key}/events
 GET /api/findings/{key}/thread
@@ -24,6 +25,7 @@ GET /api/overlay/proposals
 GET /api/prs
 GET /api/prs/{n}
 GET /api/prs/{n}/activity
+GET /api/prs/{n}/annotations
 GET /api/prs/{n}/closed-edits
 GET /api/prs/{n}/diff
 GET /api/prs/{n}/draft
