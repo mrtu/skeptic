@@ -28,6 +28,8 @@ owns:
   - "contracts/mcp-tools.json"
   - "contracts/CHANGELOG.md"
   - "fixtures/review-files/**"
+  - "modules/findings/src/test/java/dev/joao/skeptic/findings/events/BackfillTest.java"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/submit/UntrustedTextTest.java"
 sec: true
 status: ready
 ---
