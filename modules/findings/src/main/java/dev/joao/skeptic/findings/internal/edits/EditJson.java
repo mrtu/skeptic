@@ -1,5 +1,7 @@
 package dev.joao.skeptic.findings.internal.edits;
 
+import dev.joao.skeptic.core.model.Anchor;
+import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.Introduced;
 import dev.joao.skeptic.core.model.LineRange;
@@ -10,18 +12,21 @@ import dev.joao.skeptic.findings.edits.EditKind;
 import dev.joao.skeptic.findings.edits.EditPayload;
 import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.HumanFinding;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /** An {@link EditPayload} as stored JSON, with explicit fields so the stored form doesn't follow the records. */
-final class EditJson {
+public final class EditJson {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private EditJson() {}
 
-    static String encode(EditPayload payload) {
+    public static String encode(EditPayload payload) {
         ObjectNode root = JSON.createObjectNode();
         switch (payload) {
             case EditPayload.Add add -> {
@@ -35,7 +40,10 @@ final class EditJson {
                 root.put("start", f.location().lines().start());
                 root.put("end", f.location().lines().end());
             }
-            case EditPayload.Accept accept -> put(root, accept.text());
+            case EditPayload.Accept accept -> {
+                put(root, accept.text());
+                accept.reopens().ifPresent(v -> root.put("reopens", v));
+            }
             case EditPayload.VoidFinding v -> root.put("reason", v.reason());
             case EditPayload.SeverityChange s -> {
                 root.put("from", s.from().name());
@@ -47,12 +55,25 @@ final class EditJson {
                 t.what().ifPresent(v -> root.put("what", v));
                 t.failure().ifPresent(v -> root.put("failure", v));
                 t.rule().ifPresent(v -> root.put("rule", v));
+                if (!t.anchors().isEmpty()) {
+                    ArrayNode anchors = root.putArray("anchors");
+                    for (Anchor a : t.anchors()) {
+                        ObjectNode n = anchors.addObject();
+                        n.put("commit", a.commit().hex());
+                        n.put("path", a.path().value());
+                        n.put("side", a.side().name());
+                        n.put("start", a.lines().start());
+                        n.put("end", a.lines().end());
+                        n.put("sha256", a.quotedSha256());
+                        n.put("role", a.role().name());
+                    }
+                }
             }
         }
         return JSON.writeValueAsString(root);
     }
 
-    static EditPayload decode(EditKind kind, String json) {
+    public static EditPayload decode(EditKind kind, String json) {
         JsonNode root = JSON.readTree(json);
         return switch (kind) {
             case ADD ->
@@ -67,19 +88,39 @@ final class EditJson {
                                 LineRange.of(
                                         root.get("start").asInt(),
                                         root.get("end").asInt()))));
-            case ACCEPT -> new EditPayload.Accept(findingText(root));
+            case ACCEPT, REOPEN -> new EditPayload.Accept(findingText(root), optional(root, "reopens"));
             case VOID -> new EditPayload.VoidFinding(text(root, "reason"));
             case SEVERITY ->
                 new EditPayload.SeverityChange(
                         Severity.valueOf(text(root, "from")), Severity.valueOf(text(root, "to")));
-            case TEXT ->
+            case TEXT, ANCHOR ->
                 new EditPayload.Text(
                         optional(root, "title"),
                         optional(root, "where"),
                         optional(root, "what"),
                         optional(root, "failure"),
-                        optional(root, "rule"));
+                        optional(root, "rule"),
+                        anchors(root));
         };
+    }
+
+    private static List<Anchor> anchors(JsonNode root) {
+        List<Anchor> out = new ArrayList<>();
+        JsonNode anchors = root.get("anchors");
+        if (anchors == null) {
+            return out;
+        }
+        for (JsonNode n : anchors) {
+            out.add(new Anchor(
+                    CommitSha.of(text(n, "commit")),
+                    RepoPath.of(text(n, "path")),
+                    Side.valueOf(text(n, "side")),
+                    LineRange.of(n.get("start").asInt(), n.get("end").asInt()),
+                    text(n, "sha256"),
+                    AnchorRole.valueOf(text(n, "role")),
+                    false));
+        }
+        return out;
     }
 
     private static void put(ObjectNode root, FindingText text) {

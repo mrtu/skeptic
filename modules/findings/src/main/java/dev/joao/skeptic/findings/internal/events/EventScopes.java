@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
+import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.events.EventRefs;
@@ -219,9 +220,12 @@ public final class EventScopes {
         }
         Optional<JsonNode> findingNow = findingRow(key);
         List<JsonNode> anchorsNow = anchorRows(key);
-        Optional<FindingSnapshot> after = SnapshotJson.of(findingNow, anchorsNow);
-        Optional<FindingSnapshot> before =
-                SnapshotJson.of(earlier(findingNow, "finding", net), anchorsBefore(anchorsNow, net));
+        List<String> pendingNow = pendingIds(key);
+        Optional<FindingSnapshot> after = SnapshotJson.of(findingNow, anchorsNow, Optional.of(editIds(pendingNow)));
+        Optional<FindingSnapshot> before = SnapshotJson.of(
+                earlier(findingNow, "finding", net),
+                anchorsBefore(anchorsNow, net),
+                Optional.of(editIds(pendingBefore(pendingNow, net))));
         Optional<Integer> pr = findingNow
                 .or(() -> earlier(findingNow, "finding", net))
                 .map(row -> row.path("pr_number").asInt())
@@ -300,6 +304,38 @@ public final class EventScopes {
             }
         }
         return now;
+    }
+
+    /** The ids of the finding's pending edits now, oldest first. */
+    private List<String> pendingIds(FindingKey key) {
+        return jdbc.sql("SELECT id FROM pending_edit WHERE finding_key = ? AND state = 'PENDING' ORDER BY id")
+                .param(key.value())
+                .query(String.class)
+                .list();
+    }
+
+    /** The finding's pending edits as they were when the scope opened: each changed row's first state decides. */
+    private static List<String> pendingBefore(List<String> now, Map<String, Net> net) {
+        java.util.TreeSet<String> ids = new java.util.TreeSet<>(now);
+        net.forEach((identity, n) -> {
+            if (n.table().equals("pending_edit")) {
+                // identity() ends each column with a bar: "pending_edit|<id>|"
+                String id = identity.substring("pending_edit|".length(), identity.length() - 1);
+                boolean pending = n.first()
+                        .map(row -> "PENDING".equals(row.path("state").asString("")))
+                        .orElse(false);
+                if (pending) {
+                    ids.add(id);
+                } else {
+                    ids.remove(id);
+                }
+            }
+        });
+        return List.copyOf(ids);
+    }
+
+    private static List<EditId> editIds(List<String> ids) {
+        return ids.stream().filter(Ulid::isValid).map(EditId::of).toList();
     }
 
     /** The finding's anchors as they were when the scope opened: the current rows with every change undone. */

@@ -30,6 +30,7 @@ import dev.joao.skeptic.findings.anchors.WhereAnchors;
 import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.events.EventRefs;
+import dev.joao.skeptic.findings.internal.edits.ProposalLapses;
 import dev.joao.skeptic.findings.internal.events.EventScope;
 import dev.joao.skeptic.findings.internal.events.EventScopes;
 import dev.joao.skeptic.findings.internal.events.EventSpec;
@@ -126,6 +127,7 @@ public final class FindingMergerImpl implements FindingMerger {
                 .head(file.metadata().flatMap(FindingMergerImpl::heads).map(Heads::head))
                 .refs(refs);
         return tx.execute(status -> events.within(spec, history -> {
+            Map<FindingKey, FindingStatus> statusBefore = ProposalLapses.statuses(jdbc, pr);
             List<Stored> stored = jdbc
                     .sql("""
                             SELECT submission_json, head_sha, merge_base FROM finding_submission
@@ -310,6 +312,11 @@ public final class FindingMergerImpl implements FindingMerger {
                         .param(initial.name())
                         .param(inFile ? wheres.get(merged.fileId()) : null)
                         .update();
+                Finding inTheFile = fileFindings.get(merged.fileId());
+                if (inFile && inTheFile != null) {
+                    // The text a reopen writes back and a proposal's basis hashes (THR-2)
+                    FileText.store(jdbc, merged.key().value(), inTheFile);
+                }
                 Stored submitted = byId.get(merged.fileId());
                 if (submitted != null
                         && submitted.head().isPresent()
@@ -344,6 +351,10 @@ public final class FindingMergerImpl implements FindingMerger {
             }
 
             closeFindingsThatLeft(history, pr, file, fileFindings.keySet());
+
+            // A proposal whose finding this merge closed lapses, a reopen excepted, and a reopen of a finding it
+            // opened again lapses too (THR-2). A merge that only changed the finding leaves its proposals stale
+            ProposalLapses.afterMerge(jdbc, events, pr, statusBefore, actor, job, ids);
 
             // The job's dispositions count from now on: latestDispositions reads merged ones only (F9-4)
             jdbc.sql("UPDATE disposition SET merged = 1 WHERE job_id = ?")

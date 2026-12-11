@@ -110,7 +110,10 @@ class ExportHistoryTest {
         assertThat(made.actor()).isEqualTo(Actor.user("joao"));
         assertThat(made.reason()).contains("Strings are fine here");
         assertThat(made.refs().edit()).contains(voided.id());
-        assertThat(made.before()).isEqualTo(made.after());
+        // The store is as it was: only the edits pending changed (THR-2 keeps them in the snapshot)
+        assertThat(made.before().orElseThrow().pendingEdits()).contains(java.util.List.of());
+        assertThat(made.after().orElseThrow().pendingEdits()).contains(java.util.List.of(voided.id()));
+        assertThat(made.before().map(b -> b.status())).isEqualTo(made.after().map(a -> a.status()));
 
         JobId job = f.job();
         export(job);

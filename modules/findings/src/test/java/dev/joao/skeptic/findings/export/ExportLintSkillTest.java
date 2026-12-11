@@ -108,7 +108,7 @@ class ExportLintSkillTest {
      * A local adapter until {@code findings} has {@code cli} as a test dependency (requested in the FIN-3 report):
      * runs an argument array with no shell, as {@code ProcessRunners.jdk()} would. Test code only.
      */
-    private static final class JdkProcessRunner implements ProcessRunner {
+    static final class JdkProcessRunner implements ProcessRunner {
         @Override
         public ProcessResult run(ProcessSpec spec) {
             long started = System.nanoTime();

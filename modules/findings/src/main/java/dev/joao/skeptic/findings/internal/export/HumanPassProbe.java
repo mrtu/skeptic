@@ -108,7 +108,21 @@ public final class HumanPassProbe implements LinterProbe {
     /** How long an {@code UNKNOWN} answer is kept before the linter is probed again (F13-4). */
     public static final Duration UNKNOWN_KEPT = Duration.ofMinutes(1);
 
+    /**
+     * What one probe lints: a base file the linter must pass, then a candidate written by the editor an export uses,
+     * against the base as the previous file.
+     *
+     * @param what what the candidate tries, for the answers' words, such as "a human pass entry"
+     * @param later why the linter may reject it, for a rejection's words
+     */
+    record Case(String base, java.util.function.Supplier<byte[]> candidate, String what, String later) {}
+
+    /** The {@code human pass} probe (W-1). */
+    static final Case HUMAN_PASS =
+            new Case(BASE, HumanPassProbe::humanPassFile, "a human pass entry", "skill edit 2 adds it");
+
     private final ExportLint lint;
+    private final Case probing;
     private final Path script;
     private final Optional<Path> scripts;
     private final Clock clock;
@@ -139,7 +153,13 @@ public final class HumanPassProbe implements LinterProbe {
      * {@code UNKNOWN} answer kept for {@link #UNKNOWN_KEPT}.
      */
     public HumanPassProbe(ExportLint lint, Path skillDir, Clock clock, Executor executor) {
+        this(HUMAN_PASS, lint, skillDir, clock, executor);
+    }
+
+    /** The probe of {@code probing}, as the app shares one: keyed on the skill's scripts, run on {@code executor}. */
+    HumanPassProbe(Case probing, ExportLint lint, Path skillDir, Clock clock, Executor executor) {
         this(
+                probing,
                 lint,
                 skillDir.resolve("scripts").resolve("review_lint.py"),
                 Optional.of(skillDir.resolve("scripts")),
@@ -155,6 +175,18 @@ public final class HumanPassProbe implements LinterProbe {
             Clock clock,
             Executor executor,
             Duration unknownKept) {
+        this(HUMAN_PASS, lint, script, scripts, clock, executor, unknownKept);
+    }
+
+    private HumanPassProbe(
+            Case probing,
+            ExportLint lint,
+            Path script,
+            Optional<Path> scripts,
+            Clock clock,
+            Executor executor,
+            Duration unknownKept) {
+        this.probing = probing;
         this.lint = lint;
         this.script = script;
         this.scripts = scripts;
@@ -224,7 +256,8 @@ public final class HumanPassProbe implements LinterProbe {
                     .filter(p -> p.scriptSha256().equals(key))
                     .orElseGet(() -> new HumanPass(
                             Support.UNKNOWN,
-                            "the linter is being probed for whether it accepts a human pass entry, ask again shortly",
+                            "the linter is being probed for whether it accepts " + probing.what() + ", ask again"
+                                    + " shortly",
                             key));
         }
     }
@@ -291,19 +324,19 @@ public final class HumanPassProbe implements LinterProbe {
             throw new UncheckedIOException(e);
         }
         try {
-            Path previous = write(dir.resolve("previous.md"), BASE.getBytes(StandardCharsets.UTF_8));
+            Path previous = write(dir.resolve("previous.md"), probing.base().getBytes(StandardCharsets.UTF_8));
             LintResult base = lint.lint(previous, PR, SKILL, Optional.empty());
             if (base.outcome() != LintResult.Outcome.PASSED) {
                 return new HumanPass(
                         Support.UNKNOWN,
-                        "the linter did not pass the probe's file without a human pass entry, so the probe proves"
-                                + " nothing: " + base.rawOutput(),
+                        "the linter did not pass the probe's file without " + probing.what()
+                                + ", so the probe proves nothing: " + base.rawOutput(),
                         hash);
             }
-            Path file = write(dir.resolve(NAME), humanPassFile());
+            Path file = write(dir.resolve(NAME), probing.candidate().get());
             LintResult pass = lint.lint(file, PR, SKILL, Optional.of(previous));
             return switch (pass.outcome()) {
-                case PASSED -> new HumanPass(Support.ACCEPTED, "the linter accepts a human pass entry", hash);
+                case PASSED -> new HumanPass(Support.ACCEPTED, "the linter accepts " + probing.what(), hash);
                 case FAILED -> {
                     List<String> errors = pass.violations().stream()
                             .filter(LintViolation::isError)
@@ -311,7 +344,7 @@ public final class HumanPassProbe implements LinterProbe {
                             .toList();
                     yield new HumanPass(
                             Support.REJECTED,
-                            "the linter rejects a human pass entry (skill edit 2 adds it): "
+                            "the linter rejects " + probing.what() + " (" + probing.later() + "): "
                                     + String.join("; ", errors),
                             hash,
                             errors);

@@ -114,6 +114,27 @@ public final class AnchorRows {
         }
     }
 
+    /** A finding's anchors as stored, in order. */
+    public static List<Stored> read(JdbcClient jdbc, FindingKey key) {
+        return jdbc.sql("""
+                        SELECT commit_sha, path, side, line_start, line_end, quoted_sha256, role, derived, status
+                        FROM finding_anchor WHERE finding_key = ? ORDER BY position
+                        """)
+                .param(key.value())
+                .query((rs, row) -> new Stored(
+                        new Anchor(
+                                CommitSha.of(rs.getString("commit_sha")),
+                                dev.joao.skeptic.core.model.RepoPath.of(rs.getString("path")),
+                                Side.valueOf(rs.getString("side")),
+                                dev.joao.skeptic.core.model.LineRange.of(
+                                        rs.getInt("line_start"), rs.getInt("line_end")),
+                                rs.getString("quoted_sha256"),
+                                dev.joao.skeptic.core.model.AnchorRole.valueOf(rs.getString("role")),
+                                rs.getBoolean("derived")),
+                        Optional.ofNullable(rs.getString("status")).map(AnchorStatus::valueOf)))
+                .list();
+    }
+
     /** What a re-review did to each of a finding's anchors, in anchor order. Empty for one as stated. */
     public static List<Optional<AnchorStatus>> statuses(JdbcClient jdbc, FindingKey key) {
         return jdbc.sql("SELECT status FROM finding_anchor WHERE finding_key = ? ORDER BY position")

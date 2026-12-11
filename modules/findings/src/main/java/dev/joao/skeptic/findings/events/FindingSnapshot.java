@@ -9,18 +9,23 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.edits.EditId;
+import java.util.List;
 import java.util.Optional;
 
 /**
  * A finding's state before or after an event (OpenAPI {@code FindingSnapshot}), as the store holds it, at most 16 KiB
  * as JSON. Text quotes the review file and the agent, so it is untrusted.
  *
- * <p>The store keeps a finding's title and the {@code Where} its last merge or export wrote, not its {@code What},
- * {@code Failure} or {@code Rule}, which live in the review file: those three are empty until the store keeps them.
+ * <p>The store keeps a finding's title and the {@code Where} its last merge or export wrote, and since THR-2 its
+ * {@code What}, {@code Failure} and {@code Rule} as the review file last had them in the Findings section: those three
+ * are empty for a finding never there, and in a snapshot from before THR-2.
  *
  * @param where the {@code Where} the last merge or export stored ({@code finding.merged_where})
  * @param anchor the primary anchor, empty for a finding with none
  * @param truncated some text was cut to keep the snapshot within 16 KiB
+ * @param pendingEdits the ids of the finding's pending edits then, oldest first, which a rollback reads as part of its
+ *     state (THR-2). Empty when unknown: a snapshot from before THR-2
  */
 public record FindingSnapshot(
         FindingStatus status,
@@ -33,15 +38,50 @@ public record FindingSnapshot(
         Optional<String> failure,
         Optional<String> rule,
         Optional<SnapshotAnchor> anchor,
-        boolean truncated) {
+        boolean truncated,
+        Optional<List<EditId>> pendingEdits) {
+
+    public FindingSnapshot {
+        pendingEdits = pendingEdits.map(List::copyOf);
+    }
+
+    /** A snapshot that does not say which edits were pending. */
+    public FindingSnapshot(
+            FindingStatus status,
+            Severity severity,
+            Optional<FindingFileId> fileId,
+            FindingOrigin origin,
+            String title,
+            Optional<String> where,
+            Optional<String> what,
+            Optional<String> failure,
+            Optional<String> rule,
+            Optional<SnapshotAnchor> anchor,
+            boolean truncated) {
+        this(status, severity, fileId, origin, title, where, what, failure, rule, anchor, truncated, Optional.empty());
+    }
 
     /**
      * The primary anchor.
      *
      * @param state what a re-review did to it, empty for an anchor as stated or placed at its own head
+     * @param quotedSha256 the hash of the lines it quoted, which a rollback restores the anchor with (THR-2). Empty in
+     *     a snapshot from before THR-2
      */
     public record SnapshotAnchor(
-            CommitSha commit, RepoPath path, Side side, LineRange lines, Optional<AnchorStatus> state) {}
+            CommitSha commit,
+            RepoPath path,
+            Side side,
+            LineRange lines,
+            Optional<AnchorStatus> state,
+            Optional<String> quotedSha256) {
+
+        /** An anchor whose quoted lines' hash is not known. */
+        public SnapshotAnchor(
+                CommitSha commit, RepoPath path, Side side, LineRange lines, Optional<AnchorStatus> state) {
+            this(commit, path, side, lines, state, Optional.empty());
+        }
+    }
 
     /** The same state but for the primary anchor. */
     public boolean sameButAnchor(FindingSnapshot other) {
@@ -50,6 +90,17 @@ public record FindingSnapshot(
 
     private FindingSnapshot withoutAnchor() {
         return new FindingSnapshot(
-                status, severity, fileId, origin, title, where, what, failure, rule, Optional.empty(), truncated);
+                status,
+                severity,
+                fileId,
+                origin,
+                title,
+                where,
+                what,
+                failure,
+                rule,
+                Optional.empty(),
+                truncated,
+                pendingEdits);
     }
 }

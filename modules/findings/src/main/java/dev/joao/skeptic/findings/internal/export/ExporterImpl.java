@@ -3,6 +3,8 @@ package dev.joao.skeptic.findings.internal.export;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
+import dev.joao.skeptic.core.model.Anchor;
+import dev.joao.skeptic.core.model.AnchorRole;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
@@ -10,8 +12,11 @@ import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.findings.Promoter;
 import dev.joao.skeptic.findings.edits.ClosedEdit;
 import dev.joao.skeptic.findings.edits.EditId;
+import dev.joao.skeptic.findings.edits.EditKind;
+import dev.joao.skeptic.findings.edits.EditOutcome;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.edits.Proposal;
 import dev.joao.skeptic.findings.events.Actor;
 import dev.joao.skeptic.findings.events.EventOperation;
 import dev.joao.skeptic.findings.events.EventRefs;
@@ -20,8 +25,14 @@ import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.ExportRequest;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.export.Exporter;
+import dev.joao.skeptic.findings.export.LinterProbe;
+import dev.joao.skeptic.findings.export.ReopenProbe;
+import dev.joao.skeptic.findings.internal.AnchorRows;
+import dev.joao.skeptic.findings.internal.FileText;
+import dev.joao.skeptic.findings.internal.edits.ProposalLapses;
 import dev.joao.skeptic.findings.internal.events.EventScopes;
 import dev.joao.skeptic.findings.internal.events.EventSpec;
+import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ParseResult;
@@ -63,7 +74,9 @@ public final class ExporterImpl implements Exporter {
     private final Clock clock;
     private final PrLocks locks;
     private final EventScopes events;
+    private final ReopenProbe reopen;
 
+    /** An exporter that writes no reopen under its old id: no linter was probed for one. */
     public ExporterImpl(
             JdbcClient jdbc,
             TransactionTemplate tx,
@@ -72,6 +85,20 @@ public final class ExporterImpl implements Exporter {
             Promoter promoter,
             Clock clock,
             PrLocks locks) {
+        this(jdbc, tx, edits, lint, promoter, clock, locks, ReopenProbe.refusing());
+    }
+
+    /** An exporter that writes a reopen under its old id when {@code reopen} says the linter takes it (THR-2). */
+    public ExporterImpl(
+            JdbcClient jdbc,
+            TransactionTemplate tx,
+            PendingEdits edits,
+            ExportLint lint,
+            Promoter promoter,
+            Clock clock,
+            PrLocks locks,
+            ReopenProbe reopen) {
+        this.reopen = reopen;
         this.jdbc = jdbc;
         this.tx = tx;
         this.edits = edits;
@@ -199,12 +226,20 @@ public final class ExporterImpl implements Exporter {
         // Edits of findings the file has closed lapse, whatever the rest of the export does (W-2), but only once the
         // file as it is lints: a file cut short or half written closes nothing (F13-1)
         List<ExportResult.Lapsed> lapsed = ExportPass.lapsed(file.file(), pending, subjects);
+        // The agent's proposals of findings the file has closed since they were made lapse as edits do, a reopen
+        // excepted. One made of a finding already closed is kept for the reopen it waits for (THR-2)
+        List<PendingEdit> proposed = edits.proposals(pr).stream()
+                .filter(p -> !ProposalLapses.closed(p.basis().status()))
+                .map(Proposal::edit)
+                .toList();
+
+        List<ExportResult.Lapsed> lapsedProposals = ExportPass.lapsed(file.file(), proposed, subjects(proposed));
         Set<EditId> gone = lapsed.stream().map(ExportResult.Lapsed::edit).collect(Collectors.toSet());
         List<PendingEdit> rest =
                 pending.stream().filter(e -> !gone.contains(e.id())).toList();
         LocalDate today = LocalDate.now(clock);
         ExportPass.Outcome outcome = ExportPass.build(file.file(), rest, subjects, today, request.kind());
-        if (lapsed.isEmpty() && outcome instanceof ExportPass.Nothing(int waiting)) {
+        if (lapsed.isEmpty() && lapsedProposals.isEmpty() && outcome instanceof ExportPass.Nothing(int waiting)) {
             return new ExportResult.NothingPending(waiting);
         }
         Path dir = tempDir();
@@ -213,11 +248,17 @@ public final class ExporterImpl implements Exporter {
             if (refused.isPresent()) {
                 return refused.get();
             }
-            if (!lapsed.isEmpty()) {
-                lapse(lapsed, request, actor);
+            if (!lapsed.isEmpty() || !lapsedProposals.isEmpty()) {
+                lapse(lapsed, lapsedProposals, request, actor);
             }
             if (outcome instanceof ExportPass.Nothing(int waiting)) {
                 return new ExportResult.NothingPending(waiting, lapsed);
+            }
+            if (outcome instanceof ExportPass.Built && rest.stream().anyMatch(e -> e.kind() == EditKind.REOPEN)) {
+                Optional<String> cannot = reopenRefused();
+                if (cannot.isPresent()) {
+                    return new ExportResult.Refused(List.of(cannot.get()));
+                }
             }
             if (outcome instanceof ExportPass.Refused(List<String> reasons)) {
                 return new ExportResult.Refused(reasons);
@@ -305,10 +346,39 @@ public final class ExporterImpl implements Exporter {
         storeChanges(request, built);
     }
 
+    /**
+     * Why a reopen under its old id cannot be exported now, prefixed with {@link EditOutcome#REOPEN_NEEDS_NEW_ID} when
+     * the linter refuses a closed id coming back (THR-2). Empty when it can.
+     */
+    private Optional<String> reopenRefused() {
+        LinterProbe.HumanPass sameId = reopen.sameId(REOPEN_PROBE_WAIT);
+        return switch (sameId.support()) {
+            case ACCEPTED -> Optional.empty();
+            case REJECTED ->
+                Optional.of(EditOutcome.REOPEN_NEEDS_NEW_ID + ": the linter does not accept a closed id coming back"
+                        + " into the Findings section, so a reopen cannot be exported: undo it and add the finding"
+                        + " again with a new id (" + sameId.detail() + ")");
+            case UNKNOWN ->
+                Optional.of("whether the linter accepts a reopened id is not known yet (" + sameId.detail()
+                        + "), so nothing was written: export again shortly");
+        };
+    }
+
+    /** How long an export waits for the reopen probe: it runs as a job, which can wait. */
+    private static final java.time.Duration REOPEN_PROBE_WAIT = java.time.Duration.ofSeconds(30);
+
     /** Stores what the built file changed for its findings. Runs in a transaction. */
     private void storeChanges(ExportRequest request, ExportPass.Built built) {
+        Map<FindingFileId, Finding> inFile = new LinkedHashMap<>();
+        built.file().buildView().findings().forEach(f -> inFile.put(f.id(), f));
         for (ExportPass.Change c : built.changes()) {
             store(request, c);
+            Finding now = inFile.get(c.fileId());
+            if (now != null) {
+                // The text a later reopen writes back and a proposal's basis hashes
+                FileText.store(jdbc, c.key().value(), now);
+            }
+            anchors(c);
         }
         // E-2: an added or accepted finding keeps the anchor it was stated with while its Where is the one written
         // here. The next merge carries a stored anchor whose Where is unchanged, rather than reading the Where again
@@ -317,13 +387,37 @@ public final class ExporterImpl implements Exporter {
         built.file().buildView().findings().forEach(f -> f.where().ifPresent(w -> written.put(f.id(), w)));
         for (ExportPass.Change c : built.changes()) {
             String where = written.get(c.fileId());
-            if (c.inserted() && where != null) {
+            if ((c.inserted() || c.reopened() || c.moveTo().isPresent()) && where != null) {
                 jdbc.sql("UPDATE finding SET merged_where = ? WHERE key = ?")
                         .param(where)
                         .param(c.key().value())
                         .update();
             }
         }
+    }
+
+    /**
+     * The anchors an export's change states (THR-2): an anchor edit's primary anchor in place of the one the finding
+     * had, as E-2 keeps an added finding's, and evidence appended as related anchors. Runs in a transaction.
+     */
+    private void anchors(ExportPass.Change c) {
+        if (c.moveTo().isEmpty() && c.evidence().isEmpty()) {
+            return;
+        }
+        List<AnchorRows.Stored> had = AnchorRows.read(jdbc, c.key());
+        List<AnchorRows.Stored> now = new ArrayList<>();
+        c.moveTo().ifPresent(a -> now.add(new AnchorRows.Stored(a, Optional.empty())));
+        for (AnchorRows.Stored s : had) {
+            if (c.moveTo().isEmpty() || s.anchor().role() != AnchorRole.PRIMARY) {
+                now.add(s);
+            }
+        }
+        for (Anchor a : c.evidence()) {
+            if (now.stream().noneMatch(s -> s.anchor().equals(a))) {
+                now.add(new AnchorRows.Stored(a, Optional.empty()));
+            }
+        }
+        AnchorRows.replaceAnchors(jdbc, c.key(), now);
     }
 
     private void recordAttempt(ExportRequest request, ExportPass.Built built, byte[] staged, byte[] previous) {
@@ -511,7 +605,17 @@ public final class ExporterImpl implements Exporter {
             FindingFileId given = ids.get(c.key());
             if (given != null) {
                 changes.add(new ExportPass.Change(
-                        c.key(), given, true, c.status(), c.severity(), c.title(), c.logged(), c.rationale()));
+                        c.key(),
+                        given,
+                        true,
+                        c.status(),
+                        c.severity(),
+                        c.title(),
+                        c.logged(),
+                        c.rationale(),
+                        c.reopened(),
+                        c.moveTo(),
+                        c.evidence()));
             }
         }
         Map<FindingKey, FindingFileId> newIds = new LinkedHashMap<>();
@@ -587,11 +691,29 @@ public final class ExporterImpl implements Exporter {
         return EventSpec.of(actor, EventOperation.EXPORTED).refs(EventRefs.job(request.job()));
     }
 
-    /** Closes lapsed edits as {@code REPLACED} by the export's job, with the reason (W-2). */
-    private void lapse(List<ExportResult.Lapsed> lapsed, ExportRequest request, Actor actor) {
+    /**
+     * Closes lapsed edits as {@code REPLACED} by the export's job, with the reason (W-2), and lapsed proposals the same
+     * way (THR-2).
+     */
+    private void lapse(
+            List<ExportResult.Lapsed> lapsed, List<ExportResult.Lapsed> proposals, ExportRequest request, Actor actor) {
         EventSpec spec = EventSpec.of(actor, EventOperation.LAPSED).refs(EventRefs.job(request.job()));
         tx.executeWithoutResult(status -> events.within(spec, history -> {
             String now = clock.instant().toString();
+            for (ExportResult.Lapsed l : proposals) {
+                jdbc.sql("SELECT finding_key FROM pending_edit WHERE id = ?")
+                        .param(l.edit().value())
+                        .query((rs, row) -> FindingKey.of(rs.getString(1)))
+                        .optional()
+                        .ifPresent(finding -> ProposalLapses.lapse(
+                                jdbc,
+                                history,
+                                finding,
+                                l.edit(),
+                                l.reason().replace("so this edit lapsed", "so this proposal lapsed"),
+                                request.job().value(),
+                                now));
+            }
             for (ExportResult.Lapsed l : lapsed) {
                 jdbc.sql("SELECT finding_key FROM pending_edit WHERE id = ?")
                         .param(l.edit().value())
@@ -669,7 +791,10 @@ public final class ExporterImpl implements Exporter {
             if (out.containsKey(e.finding())) {
                 continue;
             }
-            jdbc.sql("SELECT file_id, status, origin, current_severity, title FROM finding WHERE key = ?")
+            jdbc.sql("""
+                            SELECT file_id, status, origin, current_severity, title, file_text_json FROM finding
+                            WHERE key = ?
+                            """)
                     .param(e.finding().value())
                     .query((rs, row) -> new ExportPass.Subject(
                             e.finding(),
@@ -677,7 +802,8 @@ public final class ExporterImpl implements Exporter {
                             FindingStatus.valueOf(rs.getString("status")),
                             rs.getString("origin"),
                             Severity.valueOf(rs.getString("current_severity")),
-                            rs.getString("title")))
+                            rs.getString("title"),
+                            FileText.raised(rs.getString("file_text_json"))))
                     .optional()
                     .ifPresent(s -> out.put(e.finding(), s));
         }

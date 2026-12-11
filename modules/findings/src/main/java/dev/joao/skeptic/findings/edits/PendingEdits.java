@@ -1,9 +1,11 @@
 package dev.joao.skeptic.findings.edits;
 
+import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The user's edits of findings (DESIGN §7.8). Each edit is stored as pending, with who made it and when, until an
@@ -76,4 +78,63 @@ public interface PendingEdits {
 
     /** The closed edits of one finding, the most recently closed first. */
     List<ClosedEdit> closed(FindingKey finding);
+
+    // THR-2: the agent's proposals (finding-threads §3)
+
+    /** Who a proposal is by until the user accepts it. */
+    String AGENT = "agent";
+
+    /** The longest rationale of a proposal, and of a rejection's reason. */
+    int RATIONALE_MAX = 1_000;
+
+    /** The most proposals one {@code ASK} job may make, one of each {@code ProposalKind}. */
+    int MAX_PROPOSALS_PER_JOB = 5;
+
+    /**
+     * Stores the agent's proposal as an edit in the state {@code PROPOSED}, which changes nothing until the user accepts
+     * it. It meets every rule a user's edit of its kind meets, with the same reasons, and more: a rationale, at most
+     * {@link #MAX_PROPOSALS_PER_JOB} per job and one of each kind, a void only of an open finding and a reopen only of
+     * a closed one whose text Skeptic kept. Text, severity and anchor proposals may be made of a closed finding: they
+     * are accepted once it is reopened. A reopen's text is the stored one, whatever the payload carries.
+     *
+     * @param payload what it changes: {@code VOID}, {@code SEVERITY}, {@code TEXT} (with {@code RELATED} anchors for
+     *     evidence), {@code ANCHOR} or {@code REOPEN}
+     * @param rationale why, untrusted, line breaks kept
+     * @param job the {@code ASK} job
+     * @param message the agent's reply that justified it, when already known. The sink sets it when the job is sealed
+     * @return the proposal recorded, or refused with fix-it reasons the agent can act on
+     */
+    EditOutcome propose(FindingKey finding, EditPayload payload, String rationale, JobId job, Optional<String> message);
+
+    /**
+     * Accepts a proposal: it becomes an ordinary pending edit by {@code by}, with every rule of a user's edit. It
+     * replaces the user's pending edit of its kind ({@code REPLACED}), a text or anchor proposal over it with {@code
+     * Text.over}. A proposal whose finding changed since is refused {@code CONFLICT} with code {@link
+     * EditOutcome#PROPOSAL_STALE} unless {@code confirmStale}. A reopen the user's linter cannot take under the same
+     * id is refused with {@link EditOutcome#REOPEN_NEEDS_NEW_ID}.
+     */
+    EditOutcome accept(EditId proposal, String by, boolean confirmStale);
+
+    /** Rejects a proposal, keeping the reason the user gave. */
+    EditOutcome reject(EditId proposal, String by, Optional<String> reason);
+
+    /** The PR's proposals still waiting for the user, oldest first, each with what changed since. */
+    List<Proposal> proposals(PrNumber pr);
+
+    /** The finding's proposals still waiting for the user, oldest first. */
+    List<Proposal> proposals(FindingKey finding);
+
+    /**
+     * The finding's text as the review file last had it in the Findings section, which a reopen writes back. Empty for
+     * a finding Skeptic never saw there (one closed before its first merge, a draft).
+     */
+    Optional<FindingText> storedText(FindingKey finding);
+
+    /**
+     * The finding the client offers to add when a reopen needs a new id ({@link EditOutcome#REOPEN_NEEDS_NEW_ID},
+     * finding-threads §3.3): the closed finding's stored text with "Reopens &lt;id&gt;." leading its {@code What}, at
+     * its primary anchor. Pass it to {@link #add} once the user confirms. Empty for a finding that is not closed, or has
+     * no stored text, file id or primary anchor.
+     */
+    Optional<HumanFinding> reopenAsNew(FindingKey closed);
 }

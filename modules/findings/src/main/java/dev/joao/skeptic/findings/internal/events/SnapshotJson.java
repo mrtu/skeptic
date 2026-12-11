@@ -9,7 +9,9 @@ import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.findings.anchors.AnchorStatus;
+import dev.joao.skeptic.findings.edits.EditId;
 import dev.joao.skeptic.findings.events.FindingSnapshot;
+import dev.joao.skeptic.findings.internal.FileText;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
@@ -23,7 +25,7 @@ import tools.jackson.databind.node.ObjectNode;
  * A {@link FindingSnapshot} from the rows the triggers capture, and as {@code finding_event.before_json} or {@code
  * after_json}: explicit fields, at most {@link #MAX_BYTES}.
  */
-final class SnapshotJson {
+public final class SnapshotJson {
     /** The most a snapshot takes as JSON (finding-threads §4.2). */
     static final int MAX_BYTES = 16 * 1024;
 
@@ -37,7 +39,14 @@ final class SnapshotJson {
      * @param finding the {@code finding} row, empty when there is none
      */
     static Optional<FindingSnapshot> of(Optional<JsonNode> finding, List<JsonNode> anchors) {
+        return of(finding, anchors, Optional.empty());
+    }
+
+    /** {@link #of(Optional, List)}, with the ids of the edits pending at the time, when known. */
+    static Optional<FindingSnapshot> of(
+            Optional<JsonNode> finding, List<JsonNode> anchors, Optional<List<EditId>> pending) {
         return finding.map(row -> {
+            Optional<String> text = text(row, "file_text_json");
             Optional<JsonNode> primary = anchors.stream()
                     .filter(a -> "PRIMARY".equals(text(a, "role").orElse("")))
                     .min(Comparator.comparingInt(a -> a.path("position").asInt()));
@@ -50,11 +59,12 @@ final class SnapshotJson {
                     SqliteFindings.origin(text(row, "origin").orElseThrow()),
                     text(row, "title").orElse(""),
                     text(row, "merged_where"),
-                    Optional.empty(),
-                    Optional.empty(),
-                    Optional.empty(),
+                    text.flatMap(t -> FileText.field(t, "what")),
+                    text.flatMap(t -> FileText.field(t, "failure")),
+                    text.flatMap(t -> FileText.field(t, "rule")),
                     primary.map(SnapshotJson::anchor),
-                    truncated);
+                    truncated,
+                    pending);
         });
     }
 
@@ -64,7 +74,8 @@ final class SnapshotJson {
                 RepoPath.of(text(a, "path").orElseThrow()),
                 Side.valueOf(text(a, "side").orElseThrow()),
                 LineRange.of(a.path("line_start").asInt(), a.path("line_end").asInt()),
-                text(a, "status").map(AnchorStatus::valueOf));
+                text(a, "status").map(AnchorStatus::valueOf),
+                text(a, "quoted_sha256"));
     }
 
     /** The snapshot as stored, cut until it fits {@link #MAX_BYTES}. */
@@ -97,8 +108,10 @@ final class SnapshotJson {
                                 RepoPath.of(cut(a.path().value(), Math.max(limit, 64))),
                                 a.side(),
                                 a.lines(),
-                                a.state())),
-                true);
+                                a.state(),
+                                a.quotedSha256())),
+                true,
+                s.pendingEdits());
     }
 
     /** At most {@code limit} code points. */
@@ -128,14 +141,19 @@ final class SnapshotJson {
             n.put("start", a.lines().start());
             n.put("end", a.lines().end());
             a.state().ifPresent(st -> n.put("state", st.name()));
+            a.quotedSha256().ifPresent(h -> n.put("sha256", h));
         });
         if (s.truncated()) {
             root.put("truncated", true);
         }
+        s.pendingEdits().ifPresent(ids -> {
+            var pending = root.putArray("pending");
+            ids.forEach(id -> pending.add(id.value()));
+        });
         return JSON.writeValueAsString(root);
     }
 
-    static FindingSnapshot decode(String json) {
+    public static FindingSnapshot decode(String json) {
         JsonNode root = JSON.readTree(json);
         return new FindingSnapshot(
                 FindingStatus.valueOf(text(root, "status").orElseThrow()),
@@ -148,7 +166,18 @@ final class SnapshotJson {
                 text(root, "failure"),
                 text(root, "rule"),
                 root.has("anchor") ? Optional.of(storedAnchor(root.get("anchor"))) : Optional.empty(),
-                root.path("truncated").asBoolean(false));
+                root.path("truncated").asBoolean(false),
+                pending(root));
+    }
+
+    private static Optional<List<EditId>> pending(JsonNode root) {
+        JsonNode pending = root.get("pending");
+        if (pending == null || !pending.isArray()) {
+            return Optional.empty();
+        }
+        List<EditId> ids = new java.util.ArrayList<>();
+        pending.forEach(n -> ids.add(EditId.of(n.asString())));
+        return Optional.of(ids);
     }
 
     private static FindingSnapshot.SnapshotAnchor storedAnchor(JsonNode a) {
@@ -157,7 +186,8 @@ final class SnapshotJson {
                 RepoPath.of(text(a, "path").orElseThrow()),
                 Side.valueOf(text(a, "side").orElseThrow()),
                 LineRange.of(a.path("start").asInt(), a.path("end").asInt()),
-                text(a, "state").map(AnchorStatus::valueOf));
+                text(a, "state").map(AnchorStatus::valueOf),
+                text(a, "sha256"));
     }
 
     /** The field as text, empty when absent or null. */

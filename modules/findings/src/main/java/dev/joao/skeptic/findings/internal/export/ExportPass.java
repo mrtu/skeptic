@@ -1,12 +1,14 @@
 package dev.joao.skeptic.findings.internal.export;
 
 import dev.joao.skeptic.core.finding.FindingStatus;
+import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.Disposition;
 import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.findings.edits.EditId;
+import dev.joao.skeptic.findings.edits.EditKind;
 import dev.joao.skeptic.findings.edits.EditPayload;
 import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.PendingEdit;
@@ -18,7 +20,9 @@ import dev.joao.skeptic.reviewfile.FindingBlock;
 import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFile;
+import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
+import dev.joao.skeptic.reviewfile.ReviewFileWriter;
 import dev.joao.skeptic.reviewfile.edit.EditResult;
 import dev.joao.skeptic.reviewfile.edit.InsertedFinding;
 import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
@@ -27,6 +31,7 @@ import dev.joao.skeptic.reviewfile.edit.NewFinding;
 import dev.joao.skeptic.reviewfile.edit.NewLogEntry;
 import dev.joao.skeptic.reviewfile.edit.ReviewFileEditor;
 import dev.joao.skeptic.reviewfile.edit.Verdict;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,16 +50,38 @@ final class ExportPass {
 
     private ExportPass() {}
 
-    /** A finding with pending edits, as the store has it. */
+    /**
+     * A finding with pending edits, as the store has it.
+     *
+     * @param raised the {@code Raised} date the review file last gave it, which a reopen writes back
+     */
     record Subject(
             FindingKey key,
             Optional<FindingFileId> fileId,
             FindingStatus status,
             String origin,
             Severity severity,
-            String title) {
+            String title,
+            Optional<LocalDate> raised) {
+        Subject(
+                FindingKey key,
+                Optional<FindingFileId> fileId,
+                FindingStatus status,
+                String origin,
+                Severity severity,
+                String title) {
+            this(key, fileId, status, origin, severity, title, Optional.empty());
+        }
+
         boolean inFile() {
             return fileId.isPresent() && (status == FindingStatus.OPEN || status == FindingStatus.REGRESSED);
+        }
+
+        boolean closed() {
+            return fileId.isPresent()
+                    && (status == FindingStatus.FIXED
+                            || status == FindingStatus.NOT_RELEVANT
+                            || status == FindingStatus.VOIDED);
         }
     }
 
@@ -73,7 +100,27 @@ final class ExportPass {
             Severity severity,
             String title,
             Disposition logged,
-            String rationale) {}
+            String rationale,
+            boolean reopened,
+            Optional<Anchor> moveTo,
+            List<Anchor> evidence) {
+        Change {
+            evidence = List.copyOf(evidence);
+        }
+
+        /** A change that moves no anchor and reopens nothing. */
+        Change(
+                FindingKey key,
+                FindingFileId fileId,
+                boolean inserted,
+                FindingStatus status,
+                Severity severity,
+                String title,
+                Disposition logged,
+                String rationale) {
+            this(key, fileId, inserted, status, severity, title, logged, rationale, false, Optional.empty(), List.of());
+        }
+    }
 
     sealed interface Outcome {}
 
@@ -94,7 +141,22 @@ final class ExportPass {
             Optional<EditPayload.Accept> accept,
             Optional<EditPayload.VoidFinding> voided,
             Optional<EditPayload.SeverityChange> severity,
-            Optional<EditPayload.Text> text) {
+            Optional<EditPayload.Text> text,
+            Optional<EditPayload.Text> anchor,
+            Optional<EditPayload.Accept> reopen) {
+
+        Folded(Subject subject) {
+            this(
+                    subject,
+                    List.of(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty());
+        }
 
         Severity effectiveSeverity() {
             return severity.map(EditPayload.SeverityChange::to).orElse(subject.severity());
@@ -102,7 +164,26 @@ final class ExportPass {
 
         boolean exportable() {
             return subject.inFile()
-                    || (subject.status() == FindingStatus.DRAFT && (add.isPresent() || accept.isPresent()));
+                    || (subject.status() == FindingStatus.DRAFT && (add.isPresent() || accept.isPresent()))
+                    || reopening();
+        }
+
+        /** A closed finding the export writes back under its own id (THR-2). */
+        boolean reopening() {
+            return subject.closed() && reopen.isPresent();
+        }
+
+        /** The {@code Where} the export writes: an anchor edit's, else a text edit's. */
+        Optional<String> where() {
+            return anchor.flatMap(EditPayload.Text::where).or(() -> text.flatMap(EditPayload.Text::where));
+        }
+
+        Optional<Anchor> moveTo() {
+            return anchor.flatMap(EditPayload.Text::primary);
+        }
+
+        List<Anchor> evidence() {
+            return text.map(EditPayload.Text::anchors).orElse(List.of());
         }
     }
 
@@ -124,12 +205,32 @@ final class ExportPass {
         }
         List<LogEntry> log = file.buildView().logEntries();
         List<ExportResult.Lapsed> out = new ArrayList<>();
+        // A finding with a reopen pending keeps its other edits: the reopen writes them back with it (THR-2)
+        Set<FindingKey> reopening = new HashSet<>();
+        for (PendingEdit e : pending) {
+            if (e.kind() == EditKind.REOPEN) {
+                reopening.add(e.finding());
+            }
+        }
         for (PendingEdit e : pending) {
             Subject s = subjects.get(e.finding());
             if (s == null || s.status() == FindingStatus.DRAFT || s.fileId().isEmpty()) {
                 continue;
             }
             FindingFileId id = s.fileId().get();
+            if (e.kind() != EditKind.REOPEN && reopening.contains(e.finding()) && !inFindings.contains(id)) {
+                continue;
+            }
+            if (e.kind() == EditKind.REOPEN) {
+                // A reopen is what a closed finding takes: it lapses only once the file has it open again
+                if (inFindings.contains(id)) {
+                    out.add(new ExportResult.Lapsed(
+                            e.id(),
+                            id + " is open again in the Findings section of the review file, so this reopen"
+                                    + " lapsed"));
+                }
+                continue;
+            }
             if (inFindings.contains(id)) {
                 continue;
             }
@@ -165,16 +266,7 @@ final class ExportPass {
                 waiting++;
                 continue;
             }
-            Folded f = byKey.getOrDefault(
-                    e.finding(),
-                    new Folded(
-                            s,
-                            List.of(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty()));
+            Folded f = byKey.getOrDefault(e.finding(), new Folded(s));
             List<EditId> ids = new ArrayList<>(f.ids());
             ids.add(e.id());
             byKey.put(e.finding(), fold(f, ids, e.payload()));
@@ -214,28 +306,40 @@ final class ExportPass {
             return new Refused(problems);
         }
 
-        // 1. Text edits of findings in the file, unless they are voided
+        // 1. Text and anchor edits of findings in the file, unless they are voided
         ReviewFile edited = file;
         for (Folded f : exportable) {
-            if (!f.subject().inFile() || f.voided().isPresent() || f.text().isEmpty()) {
+            if (!f.subject().inFile()
+                    || f.voided().isPresent()
+                    || (f.text().isEmpty() && f.anchor().isEmpty())) {
                 continue;
             }
-            EditPayload.Text t = f.text().get();
+            Optional<EditPayload.Text> t = f.text();
             Map<String, String> fields = new LinkedHashMap<>();
-            t.where().ifPresent(v -> fields.put("Where", v));
-            t.what().ifPresent(v -> fields.put("What", v));
-            t.failure().ifPresent(v -> fields.put("Failure", v));
-            t.rule().ifPresent(v -> fields.put("Rule", v));
+            f.where().ifPresent(v -> fields.put("Where", v));
+            t.flatMap(EditPayload.Text::what).ifPresent(v -> fields.put("What", v));
+            t.flatMap(EditPayload.Text::failure).ifPresent(v -> fields.put("Failure", v));
+            t.flatMap(EditPayload.Text::rule).ifPresent(v -> fields.put("Rule", v));
+            Optional<String> title = t.flatMap(EditPayload.Text::title);
+            if (fields.isEmpty() && title.isEmpty()) {
+                continue;
+            }
             edited = apply(
-                    FieldEditor.replace(edited, f.subject().fileId().orElseThrow(), t.title(), fields),
-                    edited,
-                    problems);
+                    FieldEditor.replace(edited, f.subject().fileId().orElseThrow(), title, fields), edited, problems);
         }
 
-        // 2. Added and accepted findings, with the next free id for their letter, in the order the user made them
+        // 2a. Reopened findings, written back under their own ids (THR-2): inserted as a new finding would be, in the
+        // section of their severity, then given back the id the log already knows
+        for (Folded f : exportable) {
+            if (f.reopening()) {
+                edited = reopen(edited, f, today, problems);
+            }
+        }
+
+        // 2b. Added and accepted findings, with the next free id for their letter, in the order the user made them
         Map<FindingKey, FindingFileId> newIds = new LinkedHashMap<>();
         for (Folded f : exportable) {
-            if (f.subject().inFile()) {
+            if (f.subject().inFile() || f.reopening()) {
                 continue;
             }
             Optional<NewFinding> finding = newFinding(f, today, problems);
@@ -268,7 +372,7 @@ final class ExportPass {
         // 4. One log entry, with a row for every id in the file (R022)
         Map<FindingFileId, Folded> byId = new LinkedHashMap<>();
         for (Folded f : exportable) {
-            Optional<FindingFileId> id = f.subject().inFile()
+            Optional<FindingFileId> id = f.subject().inFile() || f.reopening()
                     ? f.subject().fileId()
                     : Optional.ofNullable(newIds.get(f.subject().key()));
             id.ifPresent(i -> byId.put(i, f));
@@ -296,7 +400,30 @@ final class ExportPass {
                     .flatMap(EditPayload.Text::title)
                     .or(() -> f.add().map(a -> a.finding().text().title()))
                     .or(() -> f.accept().map(a -> a.text().title()))
+                    .or(() -> f.reopen().map(a -> a.text().title()).filter(t -> !t.isBlank()))
                     .orElse(f.subject().title());
+            if (f.reopening()) {
+                String rationale = "Reopened by the reviewer: "
+                        + oneCell(f.reopen().orElseThrow().reopens().orElseThrow());
+                boolean changesSeverity = f.effectiveSeverity() != f.subject().severity();
+                rows.add(
+                        changesSeverity
+                                ? LogRow.severityChange(id, Disposition.OPEN, f.effectiveSeverity(), rationale)
+                                : LogRow.of(id, Disposition.OPEN, rationale));
+                changes.add(new Change(
+                        f.subject().key(),
+                        id,
+                        false,
+                        FindingStatus.OPEN,
+                        f.effectiveSeverity(),
+                        title,
+                        Disposition.OPEN,
+                        rationale,
+                        true,
+                        f.moveTo(),
+                        f.evidence()));
+                continue;
+            }
             if (f.voided().isPresent()) {
                 String rationale =
                         "Voided by the reviewer: " + oneCell(f.voided().get().reason());
@@ -325,7 +452,10 @@ final class ExportPass {
                         f.effectiveSeverity(),
                         title,
                         Disposition.OPEN,
-                        rationale));
+                        rationale,
+                        false,
+                        f.moveTo(),
+                        f.evidence()));
                 continue;
             }
             Finding inFile = inFindings.get(id);
@@ -338,7 +468,9 @@ final class ExportPass {
             // As the view reads it, from the Severity line and the newer log rows (N12-3)
             Severity current = inFile.severity();
             boolean changesSeverity = f.severity().isPresent() && f.effectiveSeverity() != current;
-            String rationale = f.text().isPresent() ? "Text edited by the reviewer" : "Changed by the reviewer";
+            String rationale = f.text().isPresent()
+                    ? "Text edited by the reviewer"
+                    : f.anchor().isPresent() ? "Moved by the reviewer" : "Changed by the reviewer";
             rows.add(
                     changesSeverity
                             ? LogRow.severityChange(id, disposition, f.effectiveSeverity(), rationale)
@@ -351,7 +483,10 @@ final class ExportPass {
                     changesSeverity ? f.effectiveSeverity() : current,
                     title,
                     disposition,
-                    rationale));
+                    rationale,
+                    false,
+                    f.moveTo(),
+                    f.evidence()));
         }
 
         Optional<CommitSha> head = sha(metadata.get().reviewedAtHead());
@@ -393,13 +528,73 @@ final class ExportPass {
     private static Folded fold(Folded f, List<EditId> ids, EditPayload payload) {
         return switch (payload) {
             case EditPayload.Add a ->
-                new Folded(f.subject(), ids, Optional.of(a), f.accept(), f.voided(), f.severity(), f.text());
+                new Folded(
+                        f.subject(),
+                        ids,
+                        Optional.of(a),
+                        f.accept(),
+                        f.voided(),
+                        f.severity(),
+                        f.text(),
+                        f.anchor(),
+                        f.reopen());
+            case EditPayload.Accept a
+            when a.reopens().isPresent() ->
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        f.accept(),
+                        f.voided(),
+                        f.severity(),
+                        f.text(),
+                        f.anchor(),
+                        Optional.of(a));
             case EditPayload.Accept a ->
-                new Folded(f.subject(), ids, f.add(), Optional.of(a), f.voided(), f.severity(), f.text());
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        Optional.of(a),
+                        f.voided(),
+                        f.severity(),
+                        f.text(),
+                        f.anchor(),
+                        f.reopen());
             case EditPayload.VoidFinding v ->
-                new Folded(f.subject(), ids, f.add(), f.accept(), Optional.of(v), f.severity(), f.text());
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        f.accept(),
+                        Optional.of(v),
+                        f.severity(),
+                        f.text(),
+                        f.anchor(),
+                        f.reopen());
             case EditPayload.SeverityChange s ->
-                new Folded(f.subject(), ids, f.add(), f.accept(), f.voided(), Optional.of(s), f.text());
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        f.accept(),
+                        f.voided(),
+                        Optional.of(s),
+                        f.text(),
+                        f.anchor(),
+                        f.reopen());
+            case EditPayload.Text t
+            when t.kind() == EditKind.ANCHOR ->
+                new Folded(
+                        f.subject(),
+                        ids,
+                        f.add(),
+                        f.accept(),
+                        f.voided(),
+                        f.severity(),
+                        f.text(),
+                        Optional.of(f.anchor().map(t::over).orElse(t)),
+                        f.reopen());
             case EditPayload.Text t ->
                 new Folded(
                         f.subject(),
@@ -408,8 +603,51 @@ final class ExportPass {
                         f.accept(),
                         f.voided(),
                         f.severity(),
-                        Optional.of(f.text().map(t::over).orElse(t)));
+                        Optional.of(f.text().map(t::over).orElse(t)),
+                        f.anchor(),
+                        f.reopen());
         };
+    }
+
+    /**
+     * Writes a closed finding back into the Findings section under its own id: inserted from its stored text, its text
+     * and anchor edits applied, at the end of the section of its severity, then given back its id, which no other
+     * block has. {@code Status: Open}, and the log row says "Reopened by the reviewer".
+     */
+    private static ReviewFile reopen(ReviewFile file, Folded f, LocalDate today, List<String> problems) {
+        FindingFileId id = f.subject().fileId().orElseThrow();
+        FindingText t = f.reopen().orElseThrow().text();
+        Optional<EditPayload.Text> edit = f.text();
+        NewFinding finding = new NewFinding(
+                f.subject().severity(),
+                edit.flatMap(EditPayload.Text::title)
+                        .orElse(t.title().isBlank() ? f.subject().title() : t.title()),
+                f.where().orElse(t.where()),
+                f.subject().raised().orElse(today),
+                edit.flatMap(EditPayload.Text::what).orElse(t.what()),
+                edit.flatMap(EditPayload.Text::failure).or(t::failure),
+                edit.flatMap(EditPayload.Text::rule).orElse(t.rule()));
+        EditResult<InsertedFinding> inserted = ReviewFileEditor.insertFinding(file, finding);
+        if (!(inserted instanceof EditResult.Applied<InsertedFinding>(InsertedFinding value))) {
+            problems.addAll(inserted.reasons());
+            return file;
+        }
+        String text = new String(ReviewFileWriter.create().write(value.file()), StandardCharsets.UTF_8);
+        String placeholder = "##### " + value.id() + " - ";
+        int at = text.indexOf(placeholder);
+        if (at < 0 || text.indexOf(placeholder, at + 1) >= 0) {
+            problems.add("the reopened " + id + " could not be given back its id");
+            return file;
+        }
+        String back = text.substring(0, at) + "##### " + id + " - " + text.substring(at + placeholder.length());
+        Optional<ReviewFile> parsed = ReviewFileParser.create()
+                .parse(back.getBytes(StandardCharsets.UTF_8))
+                .file();
+        if (parsed.isEmpty()) {
+            problems.add("the review file with " + id + " reopened does not parse");
+            return file;
+        }
+        return parsed.get();
     }
 
     /** The finding an added or accepted draft is written as, its text edits applied. */
@@ -425,7 +663,7 @@ final class ExportPass {
         return Optional.of(new NewFinding(
                 f.effectiveSeverity(),
                 edit.flatMap(EditPayload.Text::title).orElse(t.title()),
-                edit.flatMap(EditPayload.Text::where).orElse(t.where()),
+                f.where().orElse(t.where()),
                 today,
                 edit.flatMap(EditPayload.Text::what).orElse(t.what()),
                 edit.flatMap(EditPayload.Text::failure).or(t::failure),
@@ -481,12 +719,21 @@ final class ExportPass {
                 .filter(f ->
                         f.subject().inFile() && f.voided().isEmpty() && f.text().isPresent())
                 .count();
+        long moved = exportable.stream()
+                .filter(f -> f.subject().inFile()
+                        && f.voided().isEmpty()
+                        && f.anchor().isPresent())
+                .count();
+        long reopened = exportable.stream().filter(Folded::reopening).count();
         List<String> parts = new ArrayList<>();
         part(parts, added, "finding added", "findings added");
         part(parts, accepted, "draft accepted", "drafts accepted");
         part(parts, voided, "finding voided", "findings voided");
         part(parts, severity, "severity changed", "severities changed");
         part(parts, text, "finding's text edited", "findings' text edited");
+        part(parts, moved, "finding moved", "findings moved");
+        part(parts, reopened, "finding reopened", "findings reopened");
+
         return "Edits the reviewer made in Skeptic: " + String.join(", ", parts)
                 + ". No code was reviewed in this pass.";
     }

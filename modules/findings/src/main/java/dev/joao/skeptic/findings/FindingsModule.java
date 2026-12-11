@@ -1,5 +1,6 @@
 package dev.joao.skeptic.findings;
 
+import dev.joao.skeptic.core.finding.AskSink;
 import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
@@ -17,17 +18,24 @@ import dev.joao.skeptic.findings.events.FindingEvents;
 import dev.joao.skeptic.findings.export.ExportLint;
 import dev.joao.skeptic.findings.export.Exporter;
 import dev.joao.skeptic.findings.export.LinterProbe;
+import dev.joao.skeptic.findings.export.ReopenProbe;
 import dev.joao.skeptic.findings.internal.AnchorRows;
 import dev.joao.skeptic.findings.internal.FindingMergerImpl;
 import dev.joao.skeptic.findings.internal.PromoterImpl;
 import dev.joao.skeptic.findings.internal.SqliteFindings;
 import dev.joao.skeptic.findings.internal.draft.SqliteReviewDrafts;
 import dev.joao.skeptic.findings.internal.edits.SqlitePendingEdits;
+import dev.joao.skeptic.findings.internal.edits.SqliteRollbacks;
 import dev.joao.skeptic.findings.internal.events.EventScopes;
 import dev.joao.skeptic.findings.internal.events.SqliteFindingEvents;
 import dev.joao.skeptic.findings.internal.export.ExporterImpl;
 import dev.joao.skeptic.findings.internal.export.HumanPassProbe;
 import dev.joao.skeptic.findings.internal.export.PrLocks;
+import dev.joao.skeptic.findings.internal.export.ReopenLintProbe;
+import dev.joao.skeptic.findings.internal.thread.SqliteAskSink;
+import dev.joao.skeptic.findings.internal.thread.SqliteThreads;
+import dev.joao.skeptic.findings.rollback.Rollbacks;
+import dev.joao.skeptic.findings.thread.Threads;
 import dev.joao.skeptic.store.ModuleSchema;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -101,14 +109,68 @@ public final class FindingsModule {
                 Optional.of(anchors));
     }
 
-    /** The user's pending edits of findings (DESIGN §7.8). {@code git} reads the lines of an added finding. */
+    /**
+     * The user's pending edits of findings (DESIGN §7.8) and the agent's proposals (THR-2). {@code git} reads the lines
+     * of an added finding. A reopen is refused {@code REOPEN_NEEDS_NEW_ID}, as no linter was probed: the app should
+     * pass its {@link #reopenProbe} to {@link #pendingEdits(DataSource, GitObjects, UlidGenerator, Clock,
+     * ReopenProbe)}.
+     */
     public static PendingEdits pendingEdits(DataSource dataSource, GitObjects git, UlidGenerator ids, Clock clock) {
+        return pendingEdits(dataSource, git, ids, clock, ReopenProbe.refusing());
+    }
+
+    /** The pending edits and proposals, a reopen under its own id accepted when {@code reopen} says the linter takes it. */
+    public static PendingEdits pendingEdits(
+            DataSource dataSource, GitObjects git, UlidGenerator ids, Clock clock, ReopenProbe reopen) {
         return new SqlitePendingEdits(
                 JdbcClient.create(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
                 git,
                 ids,
+                clock,
+                reopen);
+    }
+
+    /**
+     * The conversation on each finding (THR-2, finding-threads §1). Every post writes a {@code MESSAGE_POSTED} event.
+     */
+    public static Threads threads(DataSource dataSource, UlidGenerator ids, Clock clock) {
+        return new SqliteThreads(
+                JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                ids,
                 clock);
+    }
+
+    /**
+     * The {@code AskSink} an {@code ASK} job's MCP tools write to (THR-2, finding-threads §2.3): its reply goes to the
+     * finding's thread when the job is sealed, its proposals are {@code edits}' proposals.
+     */
+    public static AskSink askSink(DataSource dataSource, PendingEdits edits, UlidGenerator ids, Clock clock) {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        return new SqliteAskSink(jdbc, tx, edits, new SqliteThreads(jdbc, tx, ids, clock), ids, clock);
+    }
+
+    /**
+     * "Revert to here" (THR-2, finding-threads §5.1): plans and applies the pending edits that bring a finding back to
+     * an earlier event's state. {@code reopen} decides whether a closed finding can come back under its id.
+     */
+    public static Rollbacks rollbacks(
+            DataSource dataSource, GitObjects git, UlidGenerator ids, Clock clock, ReopenProbe reopen) {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        return new SqliteRollbacks(jdbc, tx, new SqlitePendingEdits(jdbc, tx, git, ids, clock, reopen), ids, reopen);
+    }
+
+    /**
+     * Whether {@code lint} accepts a closed finding's id coming back into the Findings section (THR-2, finding-threads
+     * §3.3), probed as {@link #linterProbe(ExportLint, Path, Clock, java.util.concurrent.Executor)} probes the human
+     * pass: once per content of {@code skillDir/scripts}, on {@code executor}. Share one per app.
+     */
+    public static ReopenProbe reopenProbe(
+            ExportLint lint, Path skillDir, Clock clock, java.util.concurrent.Executor executor) {
+        return new ReopenLintProbe(lint, skillDir, clock, executor);
     }
 
     /**
@@ -125,6 +187,20 @@ public final class FindingsModule {
      */
     public static Exporter exporter(
             DataSource dataSource, PendingEdits edits, ExportLint lint, Clock clock, Promoter promoter) {
+        return exporter(dataSource, edits, lint, clock, promoter, ReopenProbe.refusing());
+    }
+
+    /**
+     * The exporter, which writes a reopen back under the finding's own id when {@code reopen} says the linter takes it,
+     * and otherwise refuses it with {@code REOPEN_NEEDS_NEW_ID} (THR-2).
+     */
+    public static Exporter exporter(
+            DataSource dataSource,
+            PendingEdits edits,
+            ExportLint lint,
+            Clock clock,
+            Promoter promoter,
+            ReopenProbe reopen) {
         return new ExporterImpl(
                 JdbcClient.create(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
@@ -132,7 +208,8 @@ public final class FindingsModule {
                 lint,
                 promoter,
                 clock,
-                new PrLocks());
+                new PrLocks(),
+                reopen);
     }
 
     /**

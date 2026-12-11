@@ -18,7 +18,8 @@ class EventCoverageTest {
     static final Map<String, String> ALLOWED = Map.of(
             "finding_event", "the log itself, append-only by its own triggers",
             "finding_change", "what the triggers capture, folded into finding_event by the scope that made it",
-            "review_draft", "the GitHub draft the user prepares is generated from findings, not finding state");
+            "review_draft", "the GitHub draft the user prepares is generated from findings, not finding state",
+            "ask_reply", "an ASK job's reply until the job is sealed, posted to thread_message then, with its event");
 
     @Test
     void everyTableWithAFindingKeyHasTheHistoryTriggers() {
@@ -30,7 +31,8 @@ class EventCoverageTest {
                             "finding_flow",
                             "pending_edit",
                             "disposition",
-                            "finding_submission");
+                            "finding_submission",
+                            "thread_message");
             assertThat(EventCoverage.uncovered(db.dataSource(), ALLOWED)).isEmpty();
         }
     }

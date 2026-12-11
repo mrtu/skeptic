@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * Checks of the text a user types, before it is stored (wave M2a review, X-1, X-3, R3-4, R3-5). Every value is written
  * into the review file as one line, so it must read back as exactly that value.
  */
-final class HumanText {
+public final class HumanText {
     // review_lint.py ID_RE: every id-shaped token in the file needs a row in the newest log entry (R022)
     private static final Pattern FILE_ID = Pattern.compile("\\b(\\d{3,6})-[BWSN]\\d+\\b");
     private static final Pattern LINE_BREAK = Pattern.compile("\\R");
@@ -33,8 +33,9 @@ final class HumanText {
             problems.add(name + " is blank");
             return;
         }
-        if (value.length() > max) {
-            problems.add(name + " is longer than " + max + " characters");
+        int length = value.codePointCount(0, value.length());
+        if (length > max) {
+            problems.add(name + " is longer than " + max + " characters: it has " + length);
         }
         if (LINE_BREAK.matcher(value).find()) {
             problems.add(name + " must be one line");
