@@ -9,7 +9,7 @@ owns:
   - "fixtures/workflows/**"
   - "fixtures/jobs/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** the agent's turn as a job (`docs/design/finding-threads.md` §2, §8): the `ASK` handler for a finding (prepare the context, run `claude` through the ask run directory, seal the reply and proposals, write system messages for every other ending), charged to the PR head's cost cap, on a second AI lane so a reply never waits for a review. Runs an agent over untrusted text, so it is security-sensitive.
