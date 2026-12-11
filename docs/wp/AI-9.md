@@ -29,6 +29,7 @@ owns:
   - "fixtures/app/explain-claude/**"
   - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/auth/**"
   - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/auth/**"
+  - "modules/mcp/src/main/java/dev/joao/skeptic/mcp/internal/auth/**"
   - "modules/app/src/*/java/dev/joao/skeptic/app/mcp/**"
   - "modules/ai/src/*/java/dev/joao/skeptic/ai/**"
   - "modules/ai/src/main/resources/**"
