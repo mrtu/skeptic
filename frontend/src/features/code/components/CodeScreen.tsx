@@ -14,6 +14,8 @@ import type { CodePosition } from '../types'
 import { useFollow } from '../useFollow'
 import { IndexNotice } from './IndexNotice'
 import { SymbolPanel, type PanelFocus } from './SymbolPanel'
+import { CodeRefResolverContext } from '../../refs'
+import { useTrailResolver } from '../useTrailResolver'
 import { TrailBar } from './TrailBar'
 
 // Monaco and its workers load with these lazy chunks, not with the entry bundle (U3-2)
@@ -142,6 +144,8 @@ export function CodeScreen({
     },
     [store, onNavigate],
   )
+  // Every reference on this screen goes to its place through the trail (REF-2)
+  const refResolver = useTrailResolver(go, base)
   const goToTrailEntry = useCallback(
     (entry: TrailEntry) => {
       setReveal((n) => n + 1)
@@ -217,53 +221,55 @@ export function CodeScreen({
   }
 
   return (
-    <div className="code-screen">
-      <header className="code-header">
-        <Icon name="file" size={16} className="code-header-icon" />
-        <Tooltip content={revealBidi(path)}>
-          <h1 className="code-path">{revealBidi(path)}</h1>
-        </Tooltip>
-        <span className="code-sha">
-          at <Sha sha={sha} githubUrl={githubUrl} />
-        </span>
-        <span className="code-header-spacer" />
-        {base && (
-          <Button
-            size="sm"
-            icon={comparing ? 'arrow-left' : 'code'}
-            aria-pressed={comparing}
-            onClick={() => setComparing(!comparing)}
-          >
-            {comparing ? 'Back to the file' : `Compare with base ${shortSha(base)}`}
-          </Button>
-        )}
-      </header>
-      <TrailBar store={store} onGo={goToTrailEntry} />
-      <Panes
-        layout={layout}
-        onLayout={setLayout}
-        leftLabel="Files"
-        left={
-          <div className="files-pane">
-            <div className="pane-toolbar">
-              <h2 className="pane-title">Files</h2>
+    <CodeRefResolverContext.Provider value={refResolver}>
+      <div className="code-screen">
+        <header className="code-header">
+          <Icon name="file" size={16} className="code-header-icon" />
+          <Tooltip content={revealBidi(path)}>
+            <h1 className="code-path">{revealBidi(path)}</h1>
+          </Tooltip>
+          <span className="code-sha">
+            at <Sha sha={sha} githubUrl={githubUrl} />
+          </span>
+          <span className="code-header-spacer" />
+          {base && (
+            <Button
+              size="sm"
+              icon={comparing ? 'arrow-left' : 'code'}
+              aria-pressed={comparing}
+              onClick={() => setComparing(!comparing)}
+            >
+              {comparing ? 'Back to the file' : `Compare with base ${shortSha(base)}`}
+            </Button>
+          )}
+        </header>
+        <TrailBar store={store} onGo={goToTrailEntry} />
+        <Panes
+          layout={layout}
+          onLayout={setLayout}
+          leftLabel="Files"
+          left={
+            <div className="files-pane">
+              <div className="pane-toolbar">
+                <h2 className="pane-title">Files</h2>
+              </div>
+              <div className="repo-tree-scroll">
+                <RepoTree
+                  sha={sha}
+                  selectedPath={path}
+                  label="Files"
+                  onOpen={(row) => {
+                    if (row.path !== path) go({ sha, path: row.path })
+                  }}
+                />
+              </div>
             </div>
-            <div className="repo-tree-scroll">
-              <RepoTree
-                sha={sha}
-                selectedPath={path}
-                label="Files"
-                onOpen={(row) => {
-                  if (row.path !== path) go({ sha, path: row.path })
-                }}
-              />
-            </div>
-          </div>
-        }
-        centre={<div className="code-main">{main}</div>}
-        rightLabel="Code details"
-        right={<SymbolPanel target={target} focus={focus} onNavigate={go} />}
-      />
-    </div>
+          }
+          centre={<div className="code-main">{main}</div>}
+          rightLabel="Code details"
+          right={<SymbolPanel target={target} focus={focus} />}
+        />
+      </div>
+    </CodeRefResolverContext.Provider>
   )
 }

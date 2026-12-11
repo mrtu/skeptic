@@ -1,3 +1,4 @@
+import { linesText } from '../refs/label'
 import type { components } from '../../api/schema'
 
 type Schemas = components['schemas']
@@ -20,11 +21,6 @@ export const EVENTS: readonly { id: DraftEvent; label: string; hint: string }[] 
 
 export function eventLabel(event: DraftEvent): string {
   return EVENTS.find((e) => e.id === event)?.label ?? event
-}
-
-/** `path:12` or `path:12-14`, the way the comments and "Copy all" name a line comment. */
-export function lineLabel(lines: LineRange): string {
-  return lines.end > lines.start ? `${lines.start}-${lines.end}` : `${lines.start}`
 }
 
 /**
@@ -257,7 +253,7 @@ export function regeneratePlan(draft: ReviewDraft): RegeneratePlan {
   rebuilt.push('The event, when it is the agent’s')
   for (const [path, comments] of byFileAndLine(draft.comments)) {
     for (const c of comments) {
-      const name = `${path}:${lineLabel(c.lines)}`
+      const name = `${path}:${linesText(c.lines)}`
       if (c.origin === 'AGENT') rebuilt.push(name)
       else kept.push(`${name} (${c.origin === 'HUMAN' ? 'yours' : 'edited by you'})`)
     }
@@ -275,7 +271,7 @@ export function describeRegeneration(
     if (id === 'event') return 'the event'
     const comment =
       result.draft.comments.find((c) => c.id === id) ?? before.comments.find((c) => c.id === id)
-    return comment ? `${comment.path}:${lineLabel(comment.lines)}` : 'a comment'
+    return comment ? `${comment.path}:${linesText(comment.lines)}` : 'a comment'
   }
   const kept = new Set(result.kept ?? [])
   return {
@@ -301,7 +297,7 @@ export function movedTo(draft: ReviewDraft, head: string): ReviewDraft {
 export function intoSummary(draft: ReviewDraft, id: string, saved: ReviewDraft): ReviewDraft {
   const comment = draft.comments.find((c) => c.id === id)
   if (!comment) return draft
-  const section = `**${codeSpan(`${comment.path}:${lineLabel(comment.lines)}`)}**\n\n${comment.body.trim()}`
+  const section = `**${codeSpan(`${comment.path}:${linesText(comment.lines)}`)}**\n\n${comment.body.trim()}`
   const body = draft.body.trim() === '' ? section : `${draft.body.trimEnd()}\n\n${section}`
   return removeComment(setBody(draft, body, saved), id)
 }

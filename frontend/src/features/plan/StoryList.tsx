@@ -34,6 +34,8 @@ export interface StoryListProps {
   selectedSymbol?: string
   onUnit: (unit: string) => void
   onSymbol: (symbol: string, unit: string | undefined) => void
+  /** The plan's head, which the call trees' symbols are at. */
+  head?: string
 }
 
 /**
@@ -48,6 +50,7 @@ export function StoryList({
   selectedSymbol,
   onUnit,
   onSymbol,
+  head,
 }: StoryListProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   if (stories.length === 0) {
@@ -145,6 +148,7 @@ export function StoryList({
                   story={story}
                   selectedSymbol={selectedSymbol}
                   onSymbol={onSymbol}
+                  {...(head ? { head } : {})}
                   showOverlay={story.source === 'BOTH'}
                 />
                 {(story.files ?? []).length > 0 && (

@@ -1,3 +1,4 @@
+import { linesText } from '../refs/label'
 import { useMemo, useState } from 'react'
 import type { components } from '../../api/schema'
 import {
@@ -14,7 +15,7 @@ import {
 } from '../../ui'
 import { usePrFiles } from '../diff/api'
 import { SafeMarkdown, revealBidi } from '../review/markdown'
-import { useWorkspaceJump } from '../workspace'
+import { linesRef, usePrCommits } from '../refs'
 import { AddComment, shownOrigin } from './AddComment'
 import { DraftError, useDraft, useRegenerateDraft, useSaveDraft } from './api'
 import { applyFix, needsLook, type CheckFix, type CheckItem } from './check'
@@ -35,7 +36,6 @@ import {
   EVENTS,
   eventLabel,
   intoSummary,
-  lineLabel,
   localChanges,
   lostComments,
   movedTo,
@@ -95,7 +95,7 @@ function checkFor(draft: ReviewDraft, request: CheckRequest): PartResult[] {
 function partsOf(draft: ReviewDraft, scope: CheckRequest['scope']): CheckedPart[] {
   const body: CheckedPart = { id: BODY, name: 'Summary', text: draft.body }
   const comments = byFileAndLine(draft.comments).flatMap(([, list]) =>
-    list.map((c) => ({ id: c.id, name: `${c.path}:${lineLabel(c.lines)}`, text: c.body })),
+    list.map((c) => ({ id: c.id, name: `${c.path}:${linesText(c.lines)}`, text: c.body })),
   )
   if (scope === 'all') return [body, ...comments]
   if (scope === BODY) return [body]
@@ -172,7 +172,7 @@ function DraftEditor({
   const save = useSaveDraft(pr)
   const regenerate = useRegenerateDraft(pr)
   const files = usePrFiles(pr, local.head)
-  const jump = useWorkspaceJump()
+  const commits = usePrCommits(pr)
   const [adding, setAdding] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
   const [check, setCheck] = useState<CheckRequest>()
@@ -288,7 +288,7 @@ function DraftEditor({
     after: 'The review is copied as one comment, with a path:line heading for each line comment.',
   }
   const commentRequest = (comment: DraftComment): CheckRequest => ({
-    title: `Check the comment on ${comment.path}:${lineLabel(comment.lines)}`,
+    title: `Check the comment on ${comment.path}:${linesText(comment.lines)}`,
     scope: comment.id,
     copyLabel: 'Copy comment',
     text: (draft) => draft.comments.find((c) => c.id === comment.id)?.body ?? '',
@@ -564,7 +564,6 @@ function DraftEditor({
                     local.outdated && comment.anchorState !== undefined
                       ? comment.latestLines
                       : comment.lines
-                  const canJump = jump !== undefined && at !== undefined
                   return (
                     <CommentCard
                       key={comment.id}
@@ -585,8 +584,17 @@ function DraftEditor({
                         setLocal((draft) => intoSummary(draft, comment.id, base))
                       }
                       onCopy={() => copyChecked(commentRequest(comment))}
-                      onJump={
-                        canJump ? () => jump.toLines(comment.path, comment.side, at) : undefined
+                      codeRef={
+                        at
+                          ? linesRef(
+                              commits,
+                              comment.side,
+                              comment.path,
+                              at,
+                              // Its latest lines are at the latest head, its own at the draft's
+                              at === comment.lines ? local.head : commits.head,
+                            )
+                          : undefined
                       }
                       onSave={() => dirty && void send(local)}
                     />

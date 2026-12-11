@@ -23,10 +23,6 @@ function Pane() {
           threads={[]}
           selectedKey={selected}
           onSelect={(key) => setSelected((was) => (was === key ? undefined : key))}
-          onAnchor={() => {}}
-          onHint={() => {}}
-          onThread={() => {}}
-          onOpenUnchanged={() => {}}
         />
       )}
     </WithFindings>

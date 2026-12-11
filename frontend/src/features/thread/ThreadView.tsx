@@ -17,7 +17,7 @@ import { revealInvisible, SafeMarkdown } from '../review/markdown'
 import type { Finding, Job, PendingEdit, Thread, ThreadMessage } from './api'
 import { threadChanged, useCancelReply } from './hooks'
 import { ProposalCard } from './ProposalCard'
-import { closedLabel, decisionOf, summary, type EvidenceAnchor } from './proposal'
+import { closedLabel, decisionOf, summary } from './proposal'
 
 export interface ThreadViewProps {
   pr: number
@@ -25,7 +25,6 @@ export interface ThreadViewProps {
   thread: Thread
   /** The PR's latest synced head: a message about another head says which. */
   head?: string
-  onAnchor?: (anchor: EvidenceAnchor) => void
   blocked?: string
   /** A message to bring into view and mark, from a proposal's "From the agent's reply". */
   focusMessage?: string
@@ -97,7 +96,7 @@ function Decided({
 }
 
 function MessageItem({ message, props }: { message: ThreadMessage; props: ThreadViewProps }) {
-  const { pr, finding, thread, head, onAnchor, blocked, focusMessage } = props
+  const { pr, finding, thread, head, blocked, focusMessage } = props
   const other = head !== undefined && message.head !== head
   const proposals = message.proposals ?? []
   return (
@@ -158,7 +157,6 @@ function MessageItem({ message, props }: { message: ThreadMessage; props: Thread
                       pr={pr}
                       finding={finding}
                       proposal={decision.edit}
-                      onAnchor={onAnchor}
                       blocked={blocked}
                     />
                   </li>

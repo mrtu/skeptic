@@ -86,6 +86,20 @@ describe('FlowPanel', () => {
     expect(container.querySelectorAll('.flow-path')).toHaveLength(6)
   })
 
+  it("shows the selected node's place as a code reference (REF-2)", async () => {
+    const { container } = renderPanel({
+      locations: {
+        [FLOW.guard]: { path: 'polymon/x/OrgGuard.java', lines: { start: 20, end: 34 } },
+      },
+    })
+    const guard = await findNode(container, FLOW.guard)
+    act(() => fireEvent.click(guard.querySelector('.flow-node-main')!))
+    const details = await screen.findByLabelText('Selected symbol')
+    const link = within(details).getByRole('link', { name: 'Declaration: OrgGuard.java:20-34' })
+    // Outside a workspace it opens the code screen at the place
+    expect(link.getAttribute('href')).toBe(`/code/${FLOW_MOCK_HEAD}/polymon/x/OrgGuard.java#L20`)
+  })
+
   it('shows the wrapper as a cross-cutting node with its count, with no callers to expand', async () => {
     const { container } = renderPanel()
     const wrapper = await findNode(container, FLOW.sync)

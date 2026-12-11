@@ -21,7 +21,6 @@ import { ErrorMessage } from '../edits/ErrorMessage'
 import { runKindLabel } from '../jobs/ReviewHistory'
 import { revealInvisible } from '../review/markdown'
 import { FindingDetail } from '../thread'
-import { useWorkspaceJump } from '../workspace/jump'
 import {
   ACTOR_KINDS,
   OPERATIONS,
@@ -205,7 +204,6 @@ function OpenedFinding({
   blocked?: string
   onBack: () => void
 }) {
-  const jump = useWorkspaceJump()
   const finding = findings.find((f) => f.key === findingKey)
   useShortcut(
     'escape',
@@ -228,7 +226,6 @@ function OpenedFinding({
         backLabel="Activity"
         initialTab="timeline"
         blocked={blocked}
-        {...(jump ? { onAnchor: (a) => void jump.toLines(a.path, a.side, a.lines) } : {})}
       />
     )
   }

@@ -20,7 +20,20 @@ import {
 } from '../../../mocks/code'
 import { renderWithQueries } from '../../diff/testing'
 import type { CodePosition } from '../types'
+import { CodeRefResolverContext } from '../../refs'
+import type { TrailEntry } from '../trail'
+import { useTrailResolver } from '../useTrailResolver'
 import { SymbolPanel, type PanelFocus } from './SymbolPanel'
+import type { ReactNode } from 'react'
+
+/** The code screen's resolver: every reference goes through the trail to `go` (REF-2). */
+function OnTrail({ go, children }: { go: (entry: TrailEntry) => void; children: ReactNode }) {
+  return (
+    <CodeRefResolverContext.Provider value={useTrailResolver(go)}>
+      {children}
+    </CodeRefResolverContext.Provider>
+  )
+}
 
 const server = setupServer(...codeHandlers)
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
@@ -36,7 +49,9 @@ function at(path: string, line: number, name: string, sha = CODE_MOCK_SHA): Code
 function renderPanel(target: CodePosition | undefined, focus?: PanelFocus) {
   const onNavigate = vi.fn()
   const view = renderWithQueries(
-    <SymbolPanel target={target} focus={focus} onNavigate={onNavigate} />,
+    <OnTrail go={onNavigate}>
+      <SymbolPanel target={target} focus={focus} />
+    </OnTrail>,
   )
   return { ...view, onNavigate }
 }
@@ -94,13 +109,77 @@ describe('SymbolPanel', () => {
   it('navigates to a call site when a caller is clicked', async () => {
     const { onNavigate } = renderPanel(at(SERVICE_PATH, 15, 'findById'))
     const caller = await screen.findByText('ExperimentResolver.experiment(long, long)')
+    const link = caller.closest('a')!
+    // A code reference with its place in the link, opened through the trail (REF-2)
+    expect(link.getAttribute('href')).toBe(`/code/${CODE_MOCK_SHA}/${RESOLVER_PATH}#L14`)
     fireEvent.click(caller)
-    expect(onNavigate).toHaveBeenCalledWith({
-      sha: CODE_MOCK_SHA,
-      path: RESOLVER_PATH,
-      line: 14,
-      label: 'ExperimentResolver.experiment(long, long)',
-    })
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith({
+        sha: CODE_MOCK_SHA,
+        path: RESOLVER_PATH,
+        line: 14,
+        label: 'ExperimentResolver.experiment(long, long)',
+      }),
+    )
+  })
+
+  it('opens a call site in the code screen in a new tab on ⌘-click, not through the trail', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const { onNavigate } = renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    const caller = await screen.findByText('ExperimentResolver.experiment(long, long)')
+    fireEvent.click(caller, { metaKey: true })
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(
+        `/code/${CODE_MOCK_SHA}/${RESOLVER_PATH}#L14`,
+        '_blank',
+        'noopener,noreferrer',
+      ),
+    )
+    expect(onNavigate).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('shows overlay notes as text, a note about another symbol as a reference to it', async () => {
+    server.use(
+      http.get('/api/code/:sha/definition', ({ params }) =>
+        HttpResponse.json({
+          index: { commit: params.sha as string, state: 'READY' },
+          symbol: {
+            id: SYMBOLS.findById,
+            kind: 'METHOD',
+            name: 'findById',
+            signature: 'Experiment findById(long, long)',
+            path: SERVICE_PATH,
+            lines: { start: 62, end: 64 },
+            overlay: [
+              { module: 'polymon', kind: 'invariant', text: 'Scoped <b>by</b> org', stale: false },
+              {
+                module: 'polymon',
+                kind: 'context',
+                text: 'Joined by name',
+                stale: true,
+                byName: true,
+                symbol: 'io.x.Other#findById(long)',
+              },
+            ],
+          },
+        }),
+      ),
+      http.get('/api/code/:sha/symbol', ({ params }) =>
+        HttpResponse.json({ index: { commit: params.sha as string, state: 'READY' } }),
+      ),
+    )
+    renderPanel(at(SERVICE_PATH, 15, 'findById'))
+    const notes = await screen.findByRole('list', { name: 'Overlay notes' })
+    expect(within(notes).getByText('Scoped <b>by</b> org')).toBeTruthy()
+    expect(notes.querySelector('b')).toBeNull()
+    // Outside a workspace a symbol is looked up at once: one the index lacks is text with the reason
+    expect(
+      await within(notes).findByLabelText(
+        'Overlay note on: Other.findById(long), The index has no declaration of this symbol',
+      ),
+    ).toBeTruthy()
+    expect(within(notes).queryByRole('link')).toBeNull()
   })
 
   it('marks a dispatch caller with "via" and lists overrides', async () => {
@@ -351,15 +430,13 @@ describe('SymbolPanel', () => {
     expect(asked).toBe(0)
     view.rerender(
       <QueryClientProvider client={view.client}>
-        <SymbolPanel
-          target={target}
-          focus={{ section: 'references', nonce: 1 }}
-          onNavigate={view.onNavigate}
-        />
+        <OnTrail go={view.onNavigate}>
+          <SymbolPanel target={target} focus={{ section: 'references', nonce: 1 }} />
+        </OnTrail>
       </QueryClientProvider>,
     )
     await waitFor(() => expect(section('References').hasAttribute('open')).toBe(true))
-    await waitFor(() => expect(within(section('References')).getAllByRole('button').length).toBe(2))
+    await waitFor(() => expect(within(section('References')).getAllByRole('link').length).toBe(2))
     expect(asked).toBeGreaterThan(0)
     expect(
       within(section('References')).getByText('ExperimentServiceTest.findsById()'),
@@ -557,7 +634,11 @@ describe('SymbolPanel', () => {
       expect(within(hierarchy).getByText('ExperimentServiceTest.findsById()')).toBeTruthy(),
     )
     fireEvent.click(within(hierarchy).getByText('ExperimentServiceTest.findsById()'))
-    expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ path: TEST_PATH, line: 8 }))
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        expect.objectContaining({ path: TEST_PATH, line: 8 }),
+      ),
+    )
     fireEvent.click(within(hierarchy).getByRole('button', { name: 'Callees' }))
     await waitFor(() => expect(within(hierarchy).getByText('No callees found.')).toBeTruthy())
   })

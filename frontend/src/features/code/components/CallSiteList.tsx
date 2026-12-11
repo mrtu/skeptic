@@ -3,11 +3,9 @@ import type { ReactNode } from 'react'
 import { BUSY_TEXT, CodeError } from '../api'
 import { fileName } from '../location'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
-import type { TrailEntry } from '../trail'
 import type { CallSite, CallSites } from '../types'
+import { CodeRefLink, useRefAt } from '../../refs'
 import { IndexNotice, notReady } from './IndexNotice'
-
-export type Navigate = (location: TrailEntry) => void
 
 /** Why an empty search is not dead code, when the app sent no reasons of its own (DESIGN §9.4). */
 export const FALLBACK_REASONS = [
@@ -26,14 +24,13 @@ export function CallSiteRow({
   sha,
   site,
   other,
-  onNavigate,
 }: {
   sha: string
   site: CallSite
   other: 'caller' | 'callee'
-  onNavigate: Navigate
 }) {
   const symbol = site[other]
+  const refAt = useRefAt()
   const via = viaLabel(site)
   const entry = site.callerEntryPoint
   return (
@@ -41,19 +38,21 @@ export function CallSiteRow({
       className={`code-site code-confidence-${site.confidence.toLowerCase()}`}
       data-symbol={symbol}
     >
-      <button
-        type="button"
+      <CodeRefLink
+        codeRef={refAt(sha, {
+          path: site.path,
+          lines: { start: site.line, end: site.line },
+          symbol: site.caller,
+          callee: site.callee,
+        })}
         className="code-site-link"
-        title={`${symbol}\n${site.path}:${site.line}`}
-        onClick={() =>
-          onNavigate({ sha, path: site.path, line: site.line, label: shortSymbol(symbol) })
-        }
+        what={`Call ${other === 'caller' ? 'from' : 'to'} ${symbol}`}
       >
         <span className="code-site-name">{shortSymbol(symbol)}</span>
         <span className="code-site-where">
           {fileName(site.path)}:{site.line}
         </span>
-      </button>
+      </CodeRefLink>
       {via && (
         <span className="code-via" title={confidenceLabel(site.confidence)}>
           {via}
@@ -159,12 +158,10 @@ export function CallSiteList({
   sha,
   result,
   direction,
-  onNavigate,
 }: {
   sha: string
   result: CallSites
   direction: 'callers' | 'callees'
-  onNavigate: Navigate
 }) {
   if (notReady(result.index)) return <IndexNotice index={result.index} />
   const other = direction === 'callers' ? 'caller' : 'callee'
@@ -199,7 +196,6 @@ export function CallSiteList({
               sha={sha}
               site={site}
               other={other}
-              onNavigate={onNavigate}
             />
           ))}
         </ul>

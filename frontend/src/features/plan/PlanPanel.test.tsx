@@ -11,7 +11,13 @@ import { FLOW } from '../../mocks/flow'
 import { handlers } from '../../mocks/handlers'
 import { HOSTILE_PLAN_MARK, noPlan, PLAN_MOCK, planHandlers } from '../../mocks/plan'
 import { expectInert, HOSTILE, mountScreen } from '../jobs/test-utils'
-import type { WorkspaceJump } from '../workspace'
+import {
+  CodeRefResolverContext,
+  formatCodeRef,
+  type CodeRef,
+  type CodeRefResolver,
+  type OpenOptions,
+} from '../refs'
 import { PlanPanel, type PlanFocus } from './PlanPanel'
 
 type Hint = components['schemas']['Hint']
@@ -22,13 +28,32 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
+/** A resolver that records what each reference asks to open (REF-2). */
+function recorder() {
+  const opened: { ref: CodeRef; options?: OpenOptions }[] = []
+  const resolver: CodeRefResolver = {
+    resolve: (ref) => ({ state: 'current', at: ref }),
+    lookup: async (ref) => ({ state: 'current', at: ref }),
+    href: (ref) => `/prs/${DIFF_MOCK_PR}?ref=${formatCodeRef(ref)}`,
+    codeScreenHref: () => undefined,
+    eager: false,
+    open: async (ref, options) => {
+      opened.push({ ref, ...(options && Object.keys(options).length ? { options } : {}) })
+      return { state: 'current', at: ref }
+    },
+  }
+  return { opened, resolver }
+}
+
 function mount(focus: PlanFocus = {}) {
-  const jump = { toLines: vi.fn(() => true) } satisfies WorkspaceJump
+  const { opened, resolver } = recorder()
   const onFocus = vi.fn()
   const view = mountScreen(() => (
-    <PlanPanel pr={DIFF_MOCK_PR} focus={focus} onFocus={onFocus} jump={jump} />
+    <CodeRefResolverContext.Provider value={resolver}>
+      <PlanPanel pr={DIFF_MOCK_PR} focus={focus} onFocus={onFocus} />
+    </CodeRefResolverContext.Provider>
   ))
-  return { ...view, jump, onFocus }
+  return { ...view, opened, onFocus }
 }
 
 const panel = () => screen.getByRole('region', { name: 'Plan' })
@@ -106,7 +131,7 @@ describe('PlanPanel', () => {
   })
 
   it('expands a unit to its signals, each placed by a link into the diff', async () => {
-    const { jump, onFocus } = mount()
+    const { opened, onFocus } = mount()
     await unitList()
     expand(1)
     expect(onFocus).toHaveBeenCalledWith({ unit: 'U1' }, false)
@@ -115,9 +140,18 @@ describe('PlanPanel', () => {
     expect(within(signals).getByText('3.0')).toBeTruthy()
     const line = anchor(0).lines.start
     fireEvent.click(
-      within(signals).getByRole('button', { name: `Experiment00Service.java:${line}` }),
+      within(signals).getByRole('link', { name: `Signal: Experiment00Service.java:${line}` }),
     )
-    expect(jump.toLines).toHaveBeenCalledWith(anchor(0).path, 'HEAD', { start: line, end: line })
+    expect(opened).toEqual([
+      {
+        ref: {
+          commit: DIFF_MOCK_HEAD,
+          side: 'HEAD',
+          path: anchor(0).path,
+          lines: { start: line, end: line },
+        },
+      },
+    ])
   })
 
   it('summarises the bundle: change kinds, entry points reached, tests and cross-cutting', async () => {
@@ -196,7 +230,7 @@ describe('PlanPanel', () => {
       { id: 'h2', kind: 'TEST_GAP', unit: 'U3', text: 'Nothing tests the archiver', state: 'new' },
       { id: 'h3', kind: 'INTENT', text: 'Orgs own experiments', state: 'seen' },
     ])
-    const { jump, onFocus } = mount()
+    const { opened, onFocus } = mount()
     await unitList()
     const hints = await screen.findByRole('region', { name: 'Hints' })
     const groups = [...hints.querySelectorAll('.plan-hint-kind')].map((h) =>
@@ -206,11 +240,21 @@ describe('PlanPanel', () => {
     // Markdown, sanitised
     expect(within(hints).getByText('cache').tagName).toBe('STRONG')
     fireEvent.click(
-      within(hints).getByRole('button', {
-        name: "Go to the hint's lines in Experiment00Service.java",
+      within(hints).getByRole('link', {
+        name: `Hint: Experiment00Service.java:${anchor(0).lines.start}`,
       }),
     )
-    expect(jump.toLines).toHaveBeenCalledWith(anchor(0).path, anchor(0).side, anchor(0).lines)
+    expect(opened).toEqual([
+      {
+        ref: {
+          commit: anchor(0).commit,
+          side: anchor(0).side,
+          path: anchor(0).path,
+          lines: anchor(0).lines,
+        },
+        options: { zone: 'hint:h1' },
+      },
+    ])
     expect(within(hints).getAllByText('no anchor')).toHaveLength(2)
     // The unit chip opens the unit
     fireEvent.click(within(hints).getByRole('button', { name: 'U3' }))
@@ -353,11 +397,36 @@ describe('the stories view', () => {
     expect(within(tree).getByText('wraps 571')).toBeTruthy()
     // A by-name edge is dashed
     expect(rows[3].querySelector('.plan-tree-edge')?.getAttribute('data-edge')).toBe('dashed')
-    fireEvent.click(within(tree).getByRole('button', { name: /ExperimentService\.save/ }))
+    fireEvent.click(
+      within(tree).getByRole('button', {
+        name: /^Show ExperimentService\.save.* in the Flow view$/,
+      }),
+    )
     expect(onFocus).toHaveBeenLastCalledWith(
       { unit: 'U1', symbol: FLOW.save, trace: FLOW.save },
       true,
     )
+  })
+
+  it("makes each story node a code reference to its symbol at the plan's head (REF-2)", async () => {
+    const { opened } = mount({ unit: 'U2' })
+    await unitList()
+    fireEvent.click(screen.getByRole('button', { name: 'Stories' }))
+    const s1 = screen
+      .getByRole('list', { name: 'Stories' })
+      .querySelector<HTMLElement>('[data-story="S1"]')!
+    if (!within(s1).queryByRole('list', { name: /Call tree of/ })) {
+      fireEvent.click(within(s1).getAllByRole('button')[0])
+    }
+    const tree = within(s1).getByRole('list', { name: /Call tree of/ })
+    const node = within(tree).getByRole('link', {
+      name: 'Called here, matched by name only: ExperimentService.save(Experiment, OrgId)',
+    })
+    expect(node.getAttribute('href')).toContain('?ref=skeptic:')
+    fireEvent.click(node)
+    expect(opened.at(-1)).toEqual({
+      ref: { commit: PLAN_MOCK.head, side: 'HEAD', symbol: FLOW.save },
+    })
   })
 
   it('takes a story unit back to the units view, opened', async () => {

@@ -23,7 +23,7 @@ import {
 } from './api'
 import {
   actorLabel,
-  anchorText,
+  anchorDelta,
   OPERATION_LABELS,
   reopenText,
   stepField,
@@ -69,17 +69,12 @@ function stepDeltas(step: RollbackStep, finding: Finding): FieldDelta[] {
     }
   }
   if (step.kind === 'anchor') {
-    const anchor = (step.payload as Record<string, unknown> | undefined)?.anchor as
-      Parameters<typeof anchorText>[0] | undefined
+    const anchor = (step.payload as Record<string, unknown> | undefined)?.anchor as Parameters<
+      typeof anchorDelta
+    >[1]
     const primary = finding.anchors.find((a) => a.role === 'PRIMARY') ?? finding.anchors[0]
     if (anchor && typeof anchor.path === 'string' && typeof anchor.lines?.start === 'number') {
-      out.push({
-        field: 'anchor',
-        label: 'Anchor',
-        ...(primary ? { before: anchorText(primary) } : {}),
-        after: anchorText(anchor),
-        text: false,
-      })
+      out.push(anchorDelta(primary, anchor))
     }
   }
   return out

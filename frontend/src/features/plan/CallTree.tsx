@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
-import { Icon, Tooltip, type IconName } from '../../ui'
+import { Icon, IconButton, Tooltip, type IconName } from '../../ui'
+import { buildCodeRef, CodeRefLink } from '../refs'
 import { shortSymbol } from '../code/symbols'
 import { revealBidi } from '../review/markdown'
 import { treeRows, type Story, type StoryNode } from './model'
@@ -19,9 +20,9 @@ const EDGE_WORDS: Record<NonNullable<StoryNode['edge']>, string> = {
 }
 
 /** What a node's tooltip says: its full id, how sure its edge is, what it stands for. Text only. */
-function describe(node: StoryNode): string {
+function describe(node: StoryNode, withId = true): string {
   const parts: string[] = []
-  if (node.symbol) parts.push(node.symbol)
+  if (node.symbol && withId) parts.push(node.symbol)
   if (node.kind === 'FOLDED' && node.folded?.length) {
     parts.push(`Unchanged calls: ${node.folded.map(shortSymbol).join(' → ')}`)
   }
@@ -41,8 +42,10 @@ export interface CallTreeProps {
   story: Story
   /** The symbol selected elsewhere (the Flow view, the diff): its node is marked. */
   selectedSymbol?: string
-  /** A node with a symbol was chosen. */
+  /** "Show in the Flow view" on a node with a symbol. */
   onSymbol?: (symbol: string, unit: string | undefined) => void
+  /** The plan's head: a node with a symbol is a code reference there, opening its declaration (REF-2). */
+  head?: string
   /** Overlay coverage marks, for a story whose tree merges overlay and index paths. */
   showOverlay?: boolean
 }
@@ -52,7 +55,7 @@ export interface CallTreeProps {
  * calls down to each changed symbol, changed nodes marked by change kind, unchanged runs folded, cross-cutting
  * wrappers as one node, and by-name or overlay edges dashed. Labels and ids are untrusted text.
  */
-export function CallTree({ story, selectedSymbol, onSymbol, showOverlay }: CallTreeProps) {
+export function CallTree({ story, selectedSymbol, onSymbol, showOverlay, head }: CallTreeProps) {
   const rows = treeRows(story)
   return (
     <ol className="plan-tree" aria-label={`Call tree of ${story.title}`}>
@@ -82,6 +85,9 @@ export function CallTree({ story, selectedSymbol, onSymbol, showOverlay }: CallT
           </>
         )
         const symbol = node.symbol
+        // A story node is about its own symbol: the declaration opens, wherever the call to it is
+        const ref =
+          symbol && head ? buildCodeRef({ commit: head, side: 'HEAD', symbol }) : undefined
         return (
           <li
             key={node.index}
@@ -91,22 +97,32 @@ export function CallTree({ story, selectedSymbol, onSymbol, showOverlay }: CallT
             data-kind={node.kind}
             data-selected={(symbol !== undefined && symbol === selectedSymbol) || undefined}
           >
-            <Tooltip content={describe(node)}>
-              {symbol && onSymbol ? (
-                <button
-                  type="button"
-                  className="plan-tree-node"
-                  aria-pressed={symbol === selectedSymbol}
-                  onClick={() => onSymbol(symbol, node.unit)}
-                >
-                  {content}
-                </button>
-              ) : (
+            {ref ? (
+              <CodeRefLink
+                codeRef={ref}
+                what={describe(node, false) || node.label}
+                className="plan-tree-node"
+              >
+                {content}
+              </CodeRefLink>
+            ) : (
+              <Tooltip content={describe(node)}>
                 <span className="plan-tree-node" tabIndex={0}>
                   {content}
                 </span>
-              )}
-            </Tooltip>
+              </Tooltip>
+            )}
+            {symbol && onSymbol && (
+              <IconButton
+                size="sm"
+                variant="invisible"
+                icon="workflow"
+                className="plan-tree-flow"
+                label={`Show ${shortSymbol(symbol)} in the Flow view`}
+                aria-pressed={symbol === selectedSymbol}
+                onClick={() => onSymbol(symbol, node.unit)}
+              />
+            )}
           </li>
         )
       })}

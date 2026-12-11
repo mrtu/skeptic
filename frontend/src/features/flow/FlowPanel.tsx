@@ -35,6 +35,7 @@ import {
   type GraphAnswer,
   type SymbolLocation,
 } from './model'
+import { CodeRefLink, useRefAt } from '../refs'
 import { RecordPathDialog } from './RecordPathDialog'
 import './flow.css'
 
@@ -91,6 +92,28 @@ const queryOf = (sha: string, e: Expansion) => ({
   retry: false,
   staleTime: Infinity,
 })
+
+/** The selected node's place as a code reference (REF-2): its declaration, or a line inside it. */
+function SelectedPlace({
+  sha,
+  id,
+  location,
+}: {
+  sha: string
+  id: string
+  location: SymbolLocation
+}) {
+  const refAt = useRefAt()
+  const lines =
+    location.lines ?? (location.line ? { start: location.line, end: location.line } : undefined)
+  return (
+    <CodeRefLink
+      codeRef={refAt(sha, { path: location.path, ...(lines ? { lines } : {}), symbol: id })}
+      compact
+      what="Declaration"
+    />
+  )
+}
 
 /**
  * The Flow view (DESIGN §11.2): the entry points that reach a symbol, the paths down to it, its callees and the
@@ -372,12 +395,7 @@ function FlowView({
           </span>
           {selectedNode.location && (
             <span className="flow-details-where">
-              {selectedNode.location.path.slice(selectedNode.location.path.lastIndexOf('/') + 1)}
-              {selectedNode.location.lines
-                ? `:${selectedNode.location.lines.start}-${selectedNode.location.lines.end}`
-                : selectedNode.location.line
-                  ? `:${selectedNode.location.line}`
-                  : ''}
+              <SelectedPlace sha={sha} id={selectedNode.id} location={selectedNode.location} />
             </span>
           )}
           {!selectedNode.crossCutting && !selectedNode.focus && !selectedNode.entry && (

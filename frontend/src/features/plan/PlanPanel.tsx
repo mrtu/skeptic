@@ -1,15 +1,14 @@
 import './plan.css'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, EmptyState, Icon, JobStatusBadge, RelativeTime, Sha, Tooltip } from '../../ui'
 import { usePrFindings, usePrHints } from '../diff/api'
-import { useWorkspaceJump, type WorkspaceJump } from '../workspace'
 import { LIVE_JOB, planKeys, useLatestAnalyse, usePlan, usePr } from './api'
 import { HintsSection } from './HintsSection'
 import { findingsByUnit, planIsBehind, type Hint, type Plan } from './model'
 import { StoryList } from './StoryList'
-import { SignalList, UnitItem, type ShowLines } from './UnitItem'
+import { SignalList, UnitItem } from './UnitItem'
 import { revealBidi } from '../review/markdown'
 
 /** What the Plan panel and the Flow tab share: the unit in focus and the symbol selected. */
@@ -28,8 +27,6 @@ export interface PlanPanelProps {
   focus?: PlanFocus
   /** A unit or symbol was chosen. `flow` when the user asked to see it in the Flow view. */
   onFocus?: (focus: PlanFocus, flow: boolean) => void
-  /** The workspace's jumps: from the workspace by default. */
-  jump?: WorkspaceJump
   /** Starts collapsed to its header. */
   defaultCollapsed?: boolean
 }
@@ -66,9 +63,7 @@ function AnalyseJob({ pr, what }: { pr: number; what: 'none' | 'behind' }) {
  * badges and bundles, PR-wide signals, the user's pending decisions and the agent's hints, so the PR is read in the
  * order the analysis suggests. The stories are a second view of the same units (explain-mode.md §5).
  */
-export function PlanPanel({ pr, focus, onFocus, jump, defaultCollapsed = false }: PlanPanelProps) {
-  const fromWorkspace = useWorkspaceJump()
-  const jumps = jump ?? fromWorkspace
+export function PlanPanel({ pr, focus, onFocus, defaultCollapsed = false }: PlanPanelProps) {
   const client = useQueryClient()
   const prQuery = usePr(pr)
   const head = prQuery.data?.head ?? prQuery.data?.heads?.[0]?.head
@@ -95,19 +90,6 @@ export function PlanPanel({ pr, focus, onFocus, jump, defaultCollapsed = false }
     [found],
   )
   const byUnit = useMemo(() => findingsByUnit(units, findings.data ?? []), [units, findings.data])
-
-  const show: ShowLines = useCallback(
-    (path, side, start, end) => {
-      jumps?.toLines(path, side, { start, end })
-    },
-    [jumps],
-  )
-  const showHint = useCallback(
-    (hint: Hint) => {
-      if (hint.anchor) jumps?.toLines(hint.anchor.path, hint.anchor.side, hint.anchor.lines)
-    },
-    [jumps],
-  )
 
   const toggle = (id: string) => {
     const opening = !expanded.has(id)
@@ -205,8 +187,6 @@ export function PlanPanel({ pr, focus, onFocus, jump, defaultCollapsed = false }
               onToggle={toggle}
               onUnit={goToUnit}
               onSymbol={showSymbol}
-              onShow={show}
-              onHint={showHint}
             />
           )}
         </div>
@@ -228,8 +208,6 @@ interface PlanContentProps {
   onToggle: (unit: string) => void
   onUnit: (unit: string) => void
   onSymbol: (symbol: string, unit: string | undefined) => void
-  onShow: ShowLines
-  onHint: (hint: Hint) => void
 }
 
 function PlanContent({
@@ -245,8 +223,6 @@ function PlanContent({
   onToggle,
   onUnit,
   onSymbol,
-  onShow,
-  onHint,
 }: PlanContentProps) {
   const behind = planIsBehind(plan, head)
   return (
@@ -268,7 +244,7 @@ function PlanContent({
           <summary className="plan-section-title">
             PR-wide signals <span className="sk-counter">{plan.signals.length}</span>
           </summary>
-          <SignalList signals={plan.signals} onShow={onShow} label="PR-wide signals" />
+          <SignalList signals={plan.signals} head={plan.head} label="PR-wide signals" />
         </details>
       )}
       {plan.pendingDecisions.length > 0 && (
@@ -301,7 +277,7 @@ function PlanContent({
                 selectedSymbol={focus?.symbol}
                 onToggle={() => onToggle(unit.id)}
                 onSymbol={(symbol) => onSymbol(symbol, unit.id)}
-                onShow={onShow}
+                head={plan.head}
               />
             ))}
           </ol>
@@ -314,9 +290,10 @@ function PlanContent({
           selectedSymbol={focus?.symbol}
           onUnit={onUnit}
           onSymbol={onSymbol}
+          head={plan.head}
         />
       )}
-      <HintsSection hints={hints} selectedUnit={focus?.unit} onUnit={onUnit} onAnchor={onHint} />
+      <HintsSection hints={hints} selectedUnit={focus?.unit} onUnit={onUnit} />
     </>
   )
 }

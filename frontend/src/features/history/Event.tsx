@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button, Icon, RelativeTime, Sha, SkepticMark, Tooltip, useGithubUrl } from '../../ui'
+import { CodeRefLink, type CodeRef } from '../refs'
 import { revealInvisible } from '../review/markdown'
 import { textDiff } from '../thread/textDiff'
 import { describePendingEdit, ORIGIN_LABELS, originOf } from '../edits/pending'
@@ -75,6 +76,16 @@ function Shown({ text }: { text: string }) {
   return <>{revealInvisible(text)}</>
 }
 
+/** A value, as a code reference when it names code (a timeline anchor, REF-2). */
+function Value({ text, codeRef }: { text: string; codeRef: CodeRef | undefined }) {
+  if (!codeRef) return <Shown text={text} />
+  return (
+    <CodeRefLink codeRef={codeRef} compact what="Anchor">
+      <Shown text={text} />
+    </CodeRefLink>
+  )
+}
+
 /** One field's change: a word diff for text, "before → after" for values, the one side an event has otherwise. */
 export function FieldDeltaView({ delta }: { delta: FieldDelta }) {
   const { before, after } = delta
@@ -102,18 +113,21 @@ export function FieldDeltaView({ delta }: { delta: FieldDelta }) {
       <>
         <del>
           <span className="sk-visually-hidden">was: </span>
-          <Shown text={before} />
+          <Value text={before} codeRef={delta.beforeRef} />
         </del>
         <Icon name="arrow-right" size={12} label="to" />
         <ins>
-          <Shown text={after} />
+          <Value text={after} codeRef={delta.afterRef} />
         </ins>
       </>
     )
   } else {
     body = (
       <span className={before !== undefined ? 'hist-gone' : undefined}>
-        <Shown text={(after ?? before)!} />
+        <Value
+          text={(after ?? before)!}
+          codeRef={after !== undefined ? delta.afterRef : delta.beforeRef}
+        />
       </span>
     )
   }

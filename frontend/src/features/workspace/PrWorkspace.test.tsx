@@ -10,7 +10,7 @@ import {
   RouterProvider,
   type AnyRoute,
 } from '@tanstack/react-router'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DIFF_MOCK_PR,
@@ -238,7 +238,11 @@ describe('findings and the diff in sync (P9)', () => {
     expect(
       await within(findingsPanel()).findByText(/in a file this PR does not change/),
     ).toBeInTheDocument()
-    fireEvent.click(within(findingsPanel()).getByRole('button', { name: 'Open the file' }))
+    fireEvent.click(
+      within(findingsPanel()).getByRole('link', {
+        name: 'Open the file: QueryBuilder.java:45-48',
+      }),
+    )
     await waitFor(() => expect(search(router).file).toBe('polymon/db/QueryBuilder.java'))
     expect(search(router).line).toBe(45)
     const editor = await screen.findByTestId('code-editor')
@@ -355,5 +359,175 @@ describe('untrusted text', () => {
     expect(page.textContent).not.toContain('‮')
     expect((window as unknown as { __diffXss?: boolean }).__diffXss).toBeUndefined()
     void HOSTILE_MARKDOWN
+  })
+})
+
+describe('code references (REF-2): one click behaviour for every reference', () => {
+  const HANDLER = 'polymon/handlers/ExperimentHandler.java'
+  const QUERY_BUILDER = 'polymon/db/QueryBuilder.java'
+
+  async function openFinding(title: RegExp) {
+    await within(await screen.findByRole('tabpanel')).findByText('Potential SQL injection')
+    fireEvent.click(within(findingsPanel()).getByRole('button', { name: title }))
+  }
+
+  const flashed = (path: string) =>
+    [...(card(path)?.querySelectorAll<HTMLElement>('tr.flash') ?? [])].map((tr) =>
+      [...tr.querySelectorAll('td.ln')].map((td) => td.textContent).join('|'),
+    )
+
+  it("a finding's flow step in a changed file is a link that lands on its lines in the diff", async () => {
+    const { router } = mount('/prs/18287')
+    await openFinding(/Incomplete validation/)
+    const step = await within(findingsPanel()).findByRole('link', {
+      name: `Flow step 1: ${HANDLER}:100`,
+    })
+    expect(step.getAttribute('href')).toMatch(/^\/prs\/18287\?ref=skeptic:a3b7947[0-9a-f]{33}:h:/)
+    scrolled = []
+    fireEvent.click(step)
+    await waitFor(() => expect(flashed(HANDLER)).toEqual(['100|100']))
+    expect(search(router).file).toBeUndefined()
+    expect(screen.queryByTestId('code-editor')).toBeNull()
+  })
+
+  it('a flow step in a file the PR does not change opens it in the centre pane, at its line', async () => {
+    const { router } = mount('/prs/18287')
+    await openFinding(/Potential SQL injection/)
+    fireEvent.click(
+      await within(findingsPanel()).findByRole('link', {
+        name: `Flow step 2: ${QUERY_BUILDER}:47`,
+      }),
+    )
+    await waitFor(() => expect(search(router).file).toBe(QUERY_BUILDER))
+    expect(search(router).line).toBe(47)
+    const editor = await screen.findByTestId('code-editor')
+    expect(editor.dataset.line).toBe('47')
+    // And "Open in code screen" (Q2)
+    const open = await screen.findByRole('link', { name: 'Open in code screen' })
+    expect(open.closest('.ref-notice')).not.toBeNull()
+    expect(open.getAttribute('href')).toMatch(
+      /^\/code\/a3b7947[0-9a-f]{33}\/polymon\/db\/QueryBuilder\.java\?base=[0-9a-f]{40}#L47$/,
+    )
+  })
+
+  it('a copied link to a flow step reopens the same place', async () => {
+    mount('/prs/18287')
+    await openFinding(/Incomplete validation/)
+    const href = (
+      await within(findingsPanel()).findByRole('link', { name: `Flow step 1: ${HANDLER}:100` })
+    ).getAttribute('href')!
+    cleanup()
+    const { router } = mount(href)
+    await waitFor(() => expect(flashed(HANDLER)).toEqual(['100|100']))
+    expect(search(router).ref).toBe(new URL(href, 'http://x').searchParams.get('ref'))
+  })
+
+  it('a copied link to a step in an unchanged file reopens it in the centre pane', async () => {
+    mount('/prs/18287')
+    await openFinding(/Potential SQL injection/)
+    const href = (
+      await within(findingsPanel()).findByRole('link', {
+        name: `Flow step 1: ${QUERY_BUILDER}:45`,
+      })
+    ).getAttribute('href')!
+    cleanup()
+    const { router } = mount(href)
+    await waitFor(() => expect(search(router).file).toBe(QUERY_BUILDER))
+    expect(search(router).line).toBe(45)
+    // The jump the URL asked for replaced it: Back does not open it again
+    expect(search(router).ref).toBeUndefined()
+  })
+
+  it('⌘-click opens the code screen in a new tab', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    mount('/prs/18287')
+    await openFinding(/Incomplete validation/)
+    fireEvent.click(
+      await within(findingsPanel()).findByRole('link', { name: `Flow step 1: ${HANDLER}:100` }),
+      { metaKey: true },
+    )
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\/code\/a3b7947[0-9a-f]{33}\/polymon\/handlers\/ExperimentHandler\.java\?base=[0-9a-f]{40}#L100$/,
+        ),
+        '_blank',
+        'noopener,noreferrer',
+      ),
+    )
+  })
+
+  it('an anchor in a changed file on lines no hunk shows opens the code screen (FIX-36)', async () => {
+    const { router } = mount()
+    await loaded()
+    const outside = diffMockFindings[5]
+    fireEvent.click(
+      within(findingsPanel()).getByRole('button', { name: new RegExp(outside.title) }),
+    )
+    const link = await within(findingsPanel()).findByRole('link', {
+      name: `Primary anchor: ${outside.anchors[0].path}:${outside.anchors[0].lines.start}`,
+    })
+    fireEvent.click(link)
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/code\//))
+    expect(router.state.location.pathname).toContain(outside.anchors[0].path)
+    expect(router.state.location.hash).toBe(`L${outside.anchors[0].lines.start}`)
+  })
+
+  it('a hint and a thread are links that land on their zones', async () => {
+    mount()
+    await loaded()
+    const hint = within(findingsPanel()).getByRole('link', { name: /^Hint, Risk/ })
+    expect(hint.getAttribute('href')).toMatch(/\?ref=skeptic:/)
+    fireEvent.click(hint)
+    await waitFor(() =>
+      expect(scrolled).toContain(card(pathOf(0))!.querySelector('[data-zone="hint:hint-1"]')),
+    )
+    const thread = within(findingsPanel()).getByRole('link', {
+      name: /^GitHub thread by charlie/,
+    })
+    fireEvent.click(thread)
+    await waitFor(() =>
+      expect(scrolled).toContain(card(pathOf(1))!.querySelector('[data-zone="thread:thread-1"]')),
+    )
+  })
+
+  it('a link to a ref made at an older head lands on its re-mapped lines and says it moved (Q3)', async () => {
+    const { ANNOTATION_MOCK_ITEMS } = await import('../../mocks/annotations')
+    const moved = ANNOTATION_MOCK_ITEMS.flatMap((a) => a.targets).find(
+      (t) => t.resolved.state === 'MOVED' && t.ref.path && !t.ref.symbol,
+    )!
+    const at = moved.resolved.at!
+    mount(`/prs/${DIFF_MOCK_PR}?ref=${moved.ref.text.replaceAll('%', '%25')}`)
+    await loaded()
+    const reason = await screen.findByText(/^Moved from :\d+ at c0ffee0/)
+    const notice = reason.closest<HTMLElement>('.ref-notice')!
+    expect(notice).toHaveAttribute('data-state', 'moved')
+    expect(within(notice).getByText('moved')).toBeTruthy()
+    await waitFor(() =>
+      expect(flashed(at.path!)).toContainEqual(expect.stringContaining(`${at.lines!.start}`)),
+    )
+  })
+
+  it('a link to a symbol opens its declaration, and a symbol the index lacks says why', async () => {
+    const { FLOW } = await import('../../mocks/flow')
+    const { DIFF_MOCK_HEAD } = await import('../../mocks/diff')
+    const { buildCodeRef, formatCodeRef } = await import('../refs')
+    const guard = formatCodeRef(
+      buildCodeRef({ commit: DIFF_MOCK_HEAD, side: 'HEAD', symbol: FLOW.guard })!,
+    )
+    const { router } = mount(`/prs/${DIFF_MOCK_PR}?ref=${guard.replaceAll('%', '%25')}`)
+    await waitFor(() =>
+      expect(search(router).file).toBe('common/src/main/java/io/netspring/common/util/OrgIds.java'),
+    )
+    expect(search(router).line).toBe(20)
+
+    cleanup()
+    const gone = formatCodeRef(
+      buildCodeRef({ commit: DIFF_MOCK_HEAD, side: 'HEAD', symbol: 'io.x.Gone#gone()' })!,
+    )
+    mount(`/prs/${DIFF_MOCK_PR}?ref=${gone.replaceAll('%', '%25')}`)
+    await loaded()
+    const reason = await screen.findByText(/The index has no declaration of this symbol/)
+    expect(reason.closest('.ref-notice')).toHaveAttribute('data-state', 'unresolved')
   })
 })

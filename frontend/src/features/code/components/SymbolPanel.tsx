@@ -12,14 +12,9 @@ import { NO_SYMBOL_TEXT } from '../providers'
 import { entryKindLabel, shortSymbol } from '../symbols'
 import type { CodePosition, CodeSymbol, EntryPath, EntryPaths } from '../types'
 import { CallHierarchy } from './CallHierarchy'
-import {
-  Answer,
-  CallSiteList,
-  CodeErrorNotice,
-  CUT_REASON,
-  EmptyReasons,
-  type Navigate,
-} from './CallSiteList'
+import { Answer, CallSiteList, CodeErrorNotice, CUT_REASON, EmptyReasons } from './CallSiteList'
+import { CodeRefLink, useRefAt } from '../../refs'
+import { revealInvisible } from '../../review/markdown'
 import { IndexNotice, notReady } from './IndexNotice'
 
 export type PanelSection =
@@ -42,7 +37,6 @@ export interface SymbolPanelProps {
   /** The position whose symbol the panel shows. */
   target?: CodePosition
   focus?: PanelFocus
-  onNavigate: Navigate
 }
 
 const OPEN_FIRST: Record<PanelSection, boolean> = {
@@ -88,15 +82,19 @@ function Section({
 }
 
 /** The symbol's header: signature as code, Javadoc and overlay notes as text, never as HTML (DESIGN §11.4). */
-function SymbolCard({
-  symbol,
-  sha,
-  onNavigate,
-}: {
-  symbol: CodeSymbol
-  sha: string
-  onNavigate: Navigate
-}) {
+/** A declaration's ref: the symbol at its name's line, which opens where its name is. */
+function declarationRef(
+  refAt: ReturnType<typeof useRefAt>,
+  sha: string,
+  id: string,
+  path: string,
+  line: number,
+) {
+  return refAt(sha, { path, lines: { start: line, end: line }, symbol: id })
+}
+
+function SymbolCard({ symbol, sha }: { symbol: CodeSymbol; sha: string }) {
+  const refAt = useRefAt()
   return (
     <div className="code-symbol">
       <p className="code-symbol-kind">{symbol.kind.toLowerCase().replace('_', ' ')}</p>
@@ -122,51 +120,52 @@ function SymbolCard({
       ) : (
         <p className="code-note">No Javadoc.</p>
       )}
-      <button
-        type="button"
+      <CodeRefLink
+        codeRef={declarationRef(
+          refAt,
+          sha,
+          symbol.id,
+          symbol.path,
+          symbol.namePosition?.line ?? symbol.lines.start,
+        )}
         className="code-site-link"
-        onClick={() =>
-          onNavigate({
-            sha,
-            path: symbol.path,
-            line: symbol.namePosition?.line ?? symbol.lines.start,
-            column: symbol.namePosition?.column,
-            label: shortSymbol(symbol.id),
-          })
-        }
+        what="Declaration"
       >
         Declared in {fileName(symbol.path)}:{symbol.lines.start}
-      </button>
+      </CodeRefLink>
       {symbol.overlay && symbol.overlay.length > 0 && (
         <ul className="code-overlay-notes" aria-label="Overlay notes">
-          {symbol.overlay.map((note, i) => (
-            <li key={i} className={note.stale ? 'code-overlay-stale' : undefined}>
-              <span className="code-overlay-kind">
-                {note.module} · {note.kind}
-                {note.stale ? ' · stale' : ''}
-              </span>
-              <span className="code-overlay-text">{note.text}</span>
-            </li>
-          ))}
+          {symbol.overlay.map((note, i) => {
+            // A note joined to another declaration (by name) names it: a reference to that symbol
+            const about =
+              note.symbol && note.symbol !== symbol.id
+                ? refAt(sha, { symbol: note.symbol })
+                : note.path && note.path !== symbol.path
+                  ? refAt(sha, { path: note.path })
+                  : undefined
+            return (
+              <li key={i} className={note.stale ? 'code-overlay-stale' : undefined}>
+                <span className="code-overlay-kind">
+                  {revealInvisible(`${note.module} · ${note.kind}`)}
+                  {note.stale ? ' · stale' : ''}
+                  {note.byName ? ' · by name' : ''}
+                </span>
+                <span className="code-overlay-text">{revealInvisible(note.text)}</span>
+                {about && <CodeRefLink codeRef={about} compact what="Overlay note on" />}
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>
   )
 }
 
-function OverridesList({
-  sha,
-  symbol,
-  onNavigate,
-}: {
-  sha: string
-  symbol: string
-  onNavigate: Navigate
-}) {
+function OverridesList({ sha, symbol }: { sha: string; symbol: string }) {
   const overrides = useOverrides(sha, symbol)
   return (
     <Answer query={overrides} what="overrides">
-      {(data) => <OverridesView sha={sha} data={data} onNavigate={onNavigate} />}
+      {(data) => <OverridesView sha={sha} data={data} />}
     </Answer>
   )
 }
@@ -174,12 +173,11 @@ function OverridesList({
 function OverridesView({
   sha,
   data,
-  onNavigate,
 }: {
   sha: string
   data: NonNullable<ReturnType<typeof useOverrides>['data']>
-  onNavigate: Navigate
 }) {
+  const refAt = useRefAt()
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   return (
     <>
@@ -189,24 +187,22 @@ function OverridesView({
         <ul className="code-site-list">
           {data.overrides.map((s) => (
             <li key={s.id} className="code-site" data-symbol={s.id}>
-              <button
-                type="button"
+              <CodeRefLink
+                codeRef={declarationRef(
+                  refAt,
+                  sha,
+                  s.id,
+                  s.path,
+                  s.namePosition?.line ?? s.lines.start,
+                )}
                 className="code-site-link"
-                title={s.id}
-                onClick={() =>
-                  onNavigate({
-                    sha,
-                    path: s.path,
-                    line: s.namePosition?.line ?? s.lines.start,
-                    label: shortSymbol(s.id),
-                  })
-                }
+                what={s.id}
               >
                 <span className="code-site-name">{shortSymbol(s.id)}</span>
                 <span className="code-site-where">
                   {fileName(s.path)}:{s.lines.start}
                 </span>
-              </button>
+              </CodeRefLink>
             </li>
           ))}
         </ul>
@@ -218,15 +214,8 @@ function OverridesView({
   )
 }
 
-function PathSteps({
-  sha,
-  path,
-  onNavigate,
-}: {
-  sha: string
-  path: EntryPath
-  onNavigate: Navigate
-}) {
+function PathSteps({ sha, path }: { sha: string; path: EntryPath }) {
+  const refAt = useRefAt()
   return (
     <ol className="code-entry-steps">
       {path.steps.map((step, i) => (
@@ -235,16 +224,18 @@ function PathSteps({
           className={`code-confidence-${step.confidence.toLowerCase()}`}
           data-symbol={step.caller}
         >
-          <button
-            type="button"
+          <CodeRefLink
+            codeRef={refAt(sha, {
+              path: step.path,
+              lines: { start: step.line, end: step.line },
+              symbol: step.caller,
+              callee: step.callee,
+            })}
             className="code-site-link"
-            title={`${step.caller}\n${step.path}:${step.line}`}
-            onClick={() =>
-              onNavigate({ sha, path: step.path, line: step.line, label: shortSymbol(step.caller) })
-            }
+            what={step.caller}
           >
             {shortSymbol(step.caller)}
-          </button>
+          </CodeRefLink>
           {step.via && <span className="code-via">via {shortSymbol(step.via)}</span>}
           {step.confidence === 'NAME' && <span className="code-name-match">name match</span>}
         </li>
@@ -291,12 +282,10 @@ function EntryPathList({
   sha,
   result,
   tests,
-  onNavigate,
 }: {
   sha: string
   result: EntryPaths
   tests: boolean
-  onNavigate: Navigate
 }) {
   if (notReady(result.index)) return <IndexNotice index={result.index} />
   const paths = result.paths.filter((p) => (p.entryPoint.kind === 'TEST') === tests)
@@ -324,7 +313,7 @@ function EntryPathList({
             <li key={`${p.entryPoint.symbol}:${i}`} data-symbol={p.entryPoint.symbol}>
               <span className="code-entry-badge">{p.entryPoint.displayName}</span>
               {p.entryPoint.crossCutting && <span className="code-note-inline">cross-cutting</span>}
-              <PathSteps sha={sha} path={p} onNavigate={onNavigate} />
+              <PathSteps sha={sha} path={p} />
             </li>
           ))}
         </ul>
@@ -338,11 +327,11 @@ function EntryPathList({
   )
 }
 
-function ReferenceList({ target, onNavigate }: { target: CodePosition; onNavigate: Navigate }) {
+function ReferenceList({ target }: { target: CodePosition }) {
   const references = useReferences(target)
   return (
     <Answer query={references} what="references">
-      {(data) => <ReferencesView target={target} data={data} onNavigate={onNavigate} />}
+      {(data) => <ReferencesView target={target} data={data} />}
     </Answer>
   )
 }
@@ -350,12 +339,11 @@ function ReferenceList({ target, onNavigate }: { target: CodePosition; onNavigat
 function ReferencesView({
   target,
   data,
-  onNavigate,
 }: {
   target: CodePosition
   data: NonNullable<ReturnType<typeof useReferences>['data']>
-  onNavigate: Navigate
 }) {
+  const refAt = useRefAt()
   if (notReady(data.index)) return <IndexNotice index={data.index} />
   // A position on no name (a local, a keyword) names no symbol: that is not "no references" (FIX-20)
   if (!data.symbol) return <p className="code-empty">{NO_SYMBOL_TEXT}</p>
@@ -370,25 +358,21 @@ function ReferencesView({
               key={`${r.path}:${r.line}:${r.column}:${i}`}
               className={`code-site code-confidence-${r.confidence.toLowerCase()}`}
             >
-              <button
-                type="button"
+              <CodeRefLink
+                codeRef={refAt(target.sha, {
+                  path: r.path,
+                  lines: { start: r.line, end: r.line },
+                  symbol: r.from,
+                  ...(data.symbol ? { callee: data.symbol } : {}),
+                })}
                 className="code-site-link"
-                title={`${r.from}\n${r.path}:${r.line}`}
-                onClick={() =>
-                  onNavigate({
-                    sha: target.sha,
-                    path: r.path,
-                    line: r.line,
-                    column: r.column,
-                    label: shortSymbol(r.from),
-                  })
-                }
+                what={`Reference from ${r.from}`}
               >
                 <span className="code-site-name">{shortSymbol(r.from)}</span>
                 <span className="code-site-where">
                   {fileName(r.path)}:{r.line}
                 </span>
-              </button>
+              </CodeRefLink>
               <span className="code-depth">{r.kind.toLowerCase().replace('_', ' ')}</span>
             </li>
           ))}
@@ -406,7 +390,7 @@ function ReferencesView({
  * entry points, the call hierarchy and references of the symbol at a position. Every text from the API is
  * rendered as text.
  */
-export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
+export function SymbolPanel({ target, focus }: SymbolPanelProps) {
   const [open, setOpen] = useState(OPEN_FIRST)
   const sections = useRef(new Map<PanelSection, HTMLDetailsElement>())
   const definition = useDefinition(target)
@@ -475,48 +459,34 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
       <>
         {definitionNotice}
         <IndexNotice index={definition.data.index} />
-        {section(
-          'symbol',
-          'Signature and docs',
-          <SymbolCard symbol={symbol} sha={sha} onNavigate={onNavigate} />,
-        )}
+        {section('symbol', 'Signature and docs', <SymbolCard symbol={symbol} sha={sha} />)}
         {section(
           'callers',
           'Callers',
           <Answer query={callers} what="callers">
-            {(data) => (
-              <CallSiteList sha={sha} result={data} direction="callers" onNavigate={onNavigate} />
-            )}
+            {(data) => <CallSiteList sha={sha} result={data} direction="callers" />}
           </Answer>,
         )}
         {section(
           'callees',
           'Callees',
           <Answer query={callees} what="callees">
-            {(data) => (
-              <CallSiteList sha={sha} result={data} direction="callees" onNavigate={onNavigate} />
-            )}
+            {(data) => <CallSiteList sha={sha} result={data} direction="callees" />}
           </Answer>,
         )}
-        {section(
-          'overrides',
-          'Overrides',
-          <OverridesList sha={sha} symbol={symbol.id} onNavigate={onNavigate} />,
-        )}
+        {section('overrides', 'Overrides', <OverridesList sha={sha} symbol={symbol.id} />)}
         {section(
           'tests',
           'Tests',
           <Answer query={entryPaths} what="tests">
-            {(data) => <EntryPathList sha={sha} result={data} tests onNavigate={onNavigate} />}
+            {(data) => <EntryPathList sha={sha} result={data} tests />}
           </Answer>,
         )}
         {section(
           'entryPaths',
           'Entry points',
           <Answer query={entryPaths} what="entry points">
-            {(data) => (
-              <EntryPathList sha={sha} result={data} tests={false} onNavigate={onNavigate} />
-            )}
+            {(data) => <EntryPathList sha={sha} result={data} tests={false} />}
           </Answer>,
         )}
         {section(
@@ -525,14 +495,9 @@ export function SymbolPanel({ target, focus, onNavigate }: SymbolPanelProps) {
           <CallHierarchy
             key={symbol.id}
             root={{ sha, symbol: symbol.id, path: symbol.path, line: symbol.lines.start }}
-            onNavigate={onNavigate}
           />,
         )}
-        {section(
-          'references',
-          'References',
-          <ReferenceList target={target} onNavigate={onNavigate} />,
-        )}
+        {section('references', 'References', <ReferenceList target={target} />)}
       </>
     )
   }

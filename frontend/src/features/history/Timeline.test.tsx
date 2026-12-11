@@ -104,6 +104,17 @@ describe('the timeline', () => {
     expect(moved.querySelector('[data-field="anchor"] ins')).toHaveTextContent(
       ':204-206 at a3b7947 (moved)',
     )
+    // Each side is a code reference (REF-2): outside a workspace it opens the code screen at its own commit
+    expect(moved.querySelector('[data-field="anchor"] del a')).toHaveAttribute(
+      'href',
+      '/code/9f8e7d6c5b4a39281706f5e4d3c2b1a098765432/polymon/experiments/ExperimentService.java#L198',
+    )
+    expect(moved.querySelector('[data-field="anchor"] ins a')).toHaveAttribute(
+      'href',
+      expect.stringMatching(
+        /^\/code\/a3b7947[0-9a-f]{33}\/polymon\/experiments\/ExperimentService\.java#L204$/,
+      ),
+    )
     expect(moved).toHaveTextContent('moved from line 198 to 204')
     // A status change says it in words
     const fixed = list.querySelector<HTMLElement>('li[data-event-id="01JF5Q7A00000000000000EV1F"]')!

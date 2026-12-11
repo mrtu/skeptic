@@ -1,6 +1,8 @@
+import { formatCodeRef, parseCodeRef } from '../refs/codeRef'
+
 /**
- * The PR workspace's state in the URL search (UX §1.1, P9): the file shown, a line in it, the finding selected and
- * the right pane's tab. Back and forward walk it, and a link to it opens the same place.
+ * The PR workspace's state in the URL search (UX §1.1, P9): the file shown, a line in it, the finding selected, the
+ * right pane's tab, and a code reference opened. Back and forward walk it, and a link to it opens the same place.
  */
 
 /**
@@ -24,6 +26,11 @@ export interface WorkspaceSearch {
   /** A finding's key. */
   finding?: string
   tab?: RightTab
+  /**
+   * A code reference's canonical text form (`docs/design/code-refs-and-annotations.md` §2.5): every rendered
+   * reference links here, so a copied link reopens the same place. Kept only when it parses.
+   */
+  ref?: string
 }
 
 const MAX_PATH = 4096
@@ -47,6 +54,10 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
   if (typeof search.finding === 'string' && KEY.test(search.finding)) out.finding = search.finding
   if (typeof search.tab === 'string' && (RIGHT_TABS as readonly string[]).includes(search.tab)) {
     out.tab = search.tab as RightTab
+  }
+  if (typeof search.ref === 'string') {
+    const ref = parseCodeRef(search.ref)
+    if (ref) out.ref = formatCodeRef(ref)
   }
   return out
 }

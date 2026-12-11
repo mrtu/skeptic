@@ -12,8 +12,9 @@ import {
 } from '../../../ui'
 import { HINT_LABELS } from '../../diff/components/ZoneList'
 import { FindingActions } from '../../edits'
+import { anchorRef, buildCodeRef, CodeRefLink } from '../../refs'
 import { FindingPanel } from '../../review/components'
-import { revealBidi } from '../../review/markdown'
+import { revealInvisible } from '../../review/markdown'
 import { describeThread, FindingDetail, FindingRows, useReplyEnds } from '../../thread'
 
 type Schemas = components['schemas']
@@ -48,7 +49,7 @@ export function ReviewAtLabel({ at, what }: { at: ReviewAt; what: string }) {
 export interface MissedJump {
   key: string
   reason: 'no-anchor' | 'not-in-diff' | 'not-shown'
-  /** The anchor at the head of a file the PR does not change: it can open read-only. */
+  /** The anchor of a file the PR does not change: it opens read-only, or in the code screen for the base side. */
   anchor?: Anchor
 }
 
@@ -60,10 +61,10 @@ export interface FindingsPaneProps {
   threads: readonly ReviewThread[]
   selectedKey?: string
   onSelect: (key: string) => void
-  onAnchor: (finding: Finding, anchor: Anchor, index: number) => void
-  onHint: (hint: Hint) => void
-  onThread: (thread: ReviewThread) => void
-  onOpenUnchanged: (anchor: Anchor) => void
+  /** The head the GitHub threads' lines are at: they carry no commit of their own. */
+  head?: string
+  /** The merge-base, for a thread on the base side. */
+  mergeBase?: string
   missed?: MissedJump
   /** Set when the app takes no edits: says why. */
   editsBlocked?: string
@@ -79,24 +80,28 @@ export interface FindingsPaneProps {
 /** The shortcut scope of the Findings tab: `o` opens the selected finding, Escape goes back to the list. */
 export const FINDINGS_SCOPE = 'Findings'
 
-function MissedNotice({
-  missed,
-  onOpenUnchanged,
-}: {
-  missed: MissedJump
-  onOpenUnchanged: (anchor: Anchor) => void
-}) {
+function MissedNotice({ missed }: { missed: MissedJump }) {
   return (
     <div className="finding-missed" role="status">
       <Icon name="info" size={12} />
       <span>{MISSED_TEXT[missed.reason]}</span>
-      {missed.anchor && (
-        <Button size="sm" variant="invisible" onClick={() => onOpenUnchanged(missed.anchor!)}>
-          Open the file
-        </Button>
-      )}
+      {missed.anchor && <CodeRefLink codeRef={anchorRef(missed.anchor)} what="Open the file" />}
     </div>
   )
+}
+
+/** A GitHub thread's ref: its path and line at the head (the base for a base-side thread), as sync keeps them. */
+function threadRef(thread: ReviewThread, head?: string, mergeBase?: string) {
+  const side = thread.side ?? 'HEAD'
+  const commit = side === 'HEAD' ? head : mergeBase
+  return commit
+    ? buildCodeRef({
+        commit,
+        side,
+        path: thread.path,
+        lines: { start: thread.line, end: thread.line },
+      })
+    : undefined
 }
 
 const MISSED_TEXT: Record<MissedJump['reason'], string> = {
@@ -111,7 +116,7 @@ function preview(body: string): string {
     .split('\n')
     .map((l) => l.trim())
     .find((l) => l !== '' && !l.startsWith('<'))
-  return revealBidi(line ?? '')
+  return revealInvisible(line ?? '')
 }
 
 /**
@@ -126,10 +131,8 @@ export function FindingsPane({
   threads,
   selectedKey,
   onSelect,
-  onAnchor,
-  onHint,
-  onThread,
-  onOpenUnchanged,
+  head,
+  mergeBase,
   missed,
   editsBlocked,
   adding,
@@ -188,14 +191,9 @@ export function FindingsPane({
           pr={pr}
           finding={selected}
           onBack={() => setOpened(false)}
-          onAnchor={(anchor, index) => onAnchor(selected, anchor, index)}
           blocked={editsBlocked}
           timeline={timeline?.(selected)}
-          notice={
-            missed?.key === selected.key ? (
-              <MissedNotice missed={missed} onOpenUnchanged={onOpenUnchanged} />
-            ) : undefined
-          }
+          notice={missed?.key === selected.key ? <MissedNotice missed={missed} /> : undefined}
         />
       </div>
     )
@@ -231,9 +229,7 @@ export function FindingsPane({
         onOpenFinding={openFinding}
         renderDetail={(finding) => (
           <>
-            {missed?.key === finding.key && (
-              <MissedNotice missed={missed} onOpenUnchanged={onOpenUnchanged} />
-            )}
+            {missed?.key === finding.key && <MissedNotice missed={missed} />}
             <div className="finding-open">
               <Button size="sm" icon="comment-discussion" onClick={() => setOpened(true)}>
                 {(finding.threadSize ?? 0) > 0 || (finding.proposals?.length ?? 0) > 0
@@ -242,11 +238,7 @@ export function FindingsPane({
               </Button>
               <Kbd keys="o" />
             </div>
-            <FindingPanel
-              finding={finding}
-              showTitle={false}
-              onAnchor={(anchor, index) => onAnchor(finding, anchor, index)}
-            />
+            <FindingPanel finding={finding} showTitle={false} />
             <FindingActions pr={pr} finding={finding} blocked={editsBlocked} />
           </>
         )}
@@ -260,17 +252,17 @@ export function FindingsPane({
           <ul className="pane-rows">
             {hints.map((hint) => (
               <li key={hint.id}>
-                <button
-                  type="button"
-                  className="pane-row"
-                  onClick={() => onHint(hint)}
-                  disabled={!hint.anchor}
+                <CodeRefLink
+                  codeRef={hint.anchor ? anchorRef(hint.anchor) : undefined}
+                  zone={`hint:${hint.id}`}
+                  what={`Hint, ${HINT_LABELS[hint.kind] ?? hint.kind}`}
+                  className="pane-row ref-link-row"
                 >
                   <SkepticMark size={14} tooltip={false} />
                   <span className="pane-row-kind">{HINT_LABELS[hint.kind] ?? hint.kind}</span>
                   <span className="pane-row-text">{preview(hint.text)}</span>
                   {!hint.anchor && <span className="pane-row-meta">no anchor</span>}
-                </button>
+                </CodeRefLink>
               </li>
             ))}
           </ul>
@@ -287,20 +279,23 @@ export function FindingsPane({
               const first = thread.comments[0]
               return (
                 <li key={thread.id}>
-                  <button
-                    type="button"
-                    className={`pane-row${thread.resolved ? ' resolved' : ''}`}
-                    onClick={() => onThread(thread)}
+                  <CodeRefLink
+                    codeRef={threadRef(thread, head, mergeBase)}
+                    zone={`thread:${thread.id}`}
+                    what={`GitHub thread${first ? ` by ${revealInvisible(first.author)}` : ''}`}
+                    className={`pane-row ref-link-row${thread.resolved ? ' resolved' : ''}`}
                   >
                     <Icon name="comment-discussion" size={14} />
-                    <span className="pane-row-kind">{first ? revealBidi(first.author) : ''}</span>
+                    <span className="pane-row-kind">
+                      {first ? revealInvisible(first.author) : ''}
+                    </span>
                     <span className="pane-row-text">{first ? preview(first.body) : ''}</span>
                     <span className="pane-row-meta">
                       {thread.resolved
                         ? 'resolved'
                         : `${thread.comments.length} ${thread.comments.length === 1 ? 'comment' : 'comments'}`}
                     </span>
-                  </button>
+                  </CodeRefLink>
                 </li>
               )
             })}

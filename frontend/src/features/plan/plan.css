@@ -533,7 +533,34 @@ summary.plan-section-title {
 }
 
 .plan-tree-row {
+  display: flex;
+  align-items: center;
   padding-left: calc(var(--plan-depth, 0) * var(--sk-space-3));
+}
+
+.plan-tree-row > .plan-tree-node {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A node with a symbol is a code reference (REF-2): its declaration opens */
+a.plan-tree-node {
+  display: flex;
+  color: var(--sk-fg-muted);
+  cursor: pointer;
+}
+
+a.plan-tree-node:hover {
+  background: var(--sk-bg-hover);
+}
+
+a.plan-tree-node:hover .plan-tree-label {
+  color: var(--sk-accent);
+  text-decoration: underline;
+}
+
+.plan-tree-flow {
+  flex: none;
 }
 
 .plan-tree-node {
@@ -598,6 +625,8 @@ button.plan-tree-node:hover {
 }
 
 .plan-tree-unit {
+  flex: none;
+  white-space: nowrap;
   margin-left: auto;
   color: var(--sk-fg-muted);
   font-family: var(--sk-font-mono);

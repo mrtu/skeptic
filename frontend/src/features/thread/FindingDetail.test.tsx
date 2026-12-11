@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { STALE_FINDING_KEY, THREAD_FINDING_KEY } from '../../mocks/findings'
 import type { AskRefusal } from '../../mocks/threads'
+import { CodeRefResolverContext, formatCodeRef, type CodeRefResolver } from '../refs'
 import { FindingDetail } from './FindingDetail'
 import { POST_REFUSALS } from './limits'
 import {
@@ -389,23 +390,44 @@ describe('proposals', () => {
     expect(screen.getByRole('tab', { name: /Thread/ })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('evidence anchors are links into the diff', async () => {
+  it('evidence anchors and the header anchor are code references, opened by the one resolver', async () => {
     const opened: unknown[] = []
+    const resolver: CodeRefResolver = {
+      resolve: (ref) => ({ state: 'current', at: ref }),
+      lookup: async (ref) => ({ state: 'current', at: ref }),
+      href: (ref) => `/prs/${PR}?ref=${formatCodeRef(ref)}`,
+      codeScreenHref: () => undefined,
+      eager: false,
+      open: async (ref, options) => {
+        opened.push({ path: ref.path, lines: ref.lines, ...options })
+        return { state: 'current', at: ref }
+      },
+    }
     renderWithClient(
-      <WithFindings pr={PR}>
-        {(findings) => (
-          <FindingDetail
-            pr={PR}
-            finding={findings.find((f) => f.key === STALE_FINDING_KEY)!}
-            onBack={() => {}}
-            onAnchor={(anchor, index) => opened.push({ path: anchor.path, index })}
-          />
-        )}
-      </WithFindings>,
+      <CodeRefResolverContext.Provider value={resolver}>
+        <WithFindings pr={PR}>
+          {(findings) => (
+            <FindingDetail
+              pr={PR}
+              finding={findings.find((f) => f.key === STALE_FINDING_KEY)!}
+              onBack={() => {}}
+            />
+          )}
+        </WithFindings>
+      </CodeRefResolverContext.Provider>,
     )
     const card = await screen.findByRole('article', { name: /Proposal: text/ })
     const evidence = within(card).getByRole('list', { name: 'Evidence' })
-    fireEvent.click(within(evidence).getByRole('button', { name: /Backoff\.java:3-9/ }))
-    expect(opened).toEqual([{ path: 'polymon/jobs/Backoff.java', index: -1 }])
+    const link = within(evidence).getByRole('link', { name: 'Anchor: Backoff.java:3-9' })
+    expect(link.getAttribute('href')).toContain('?ref=skeptic:')
+    fireEvent.click(link)
+    // Not one of the finding's own anchors: no zone, its lines are revealed (T6-4)
+    expect(opened).toEqual([{ path: 'polymon/jobs/Backoff.java', lines: { start: 3, end: 9 } }])
+    fireEvent.click(screen.getByRole('link', { name: 'Anchor: Retrier.java:12-14' }))
+    expect(opened[1]).toEqual({
+      path: 'polymon/jobs/Retrier.java',
+      lines: { start: 12, end: 14 },
+      zone: `finding:${STALE_FINDING_KEY}:0`,
+    })
   })
 })

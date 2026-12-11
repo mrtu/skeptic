@@ -1,4 +1,5 @@
 import { severityLabel } from '../../ui'
+import { anchorRef, linesText, refLabel, type CodeRef } from '../refs'
 import { STATUS } from '../review/components'
 import type {
   Actor,
@@ -133,6 +134,9 @@ export interface FieldDelta {
   label: string
   before?: string
   after?: string
+  /** The code a value names (an anchor): the value is then a code reference, opened as every other (REF-2). */
+  beforeRef?: CodeRef
+  afterRef?: CodeRef
   /** Text compared word by word, or a value shown before → after. */
   text: boolean
 }
@@ -145,13 +149,39 @@ const TEXT_FIELDS = [
   ['rule', 'Rule'],
 ] as const
 
-/** `path:12-14 at a1b2c3d (moved)`: a snapshot's primary anchor in one line. */
-export function anchorText(anchor: NonNullable<FindingSnapshot['anchor']>): string {
-  const { start, end } = anchor.lines
-  const lines = start === end ? `${start}` : `${start}-${end}`
+type SnapshotAnchor = Pick<
+  NonNullable<FindingSnapshot['anchor']>,
+  'commit' | 'path' | 'side' | 'lines'
+> & {
+  state?: NonNullable<FindingSnapshot['anchor']>['state']
+}
+
+/**
+ * `path:12-14 at a1b2c3d (moved)`: an anchor in one line, its place from the one ref label, with the code reference
+ * it names (undefined when its fields make none).
+ */
+export function anchorValue(anchor: SnapshotAnchor): { text: string; ref?: CodeRef } {
+  const ref = anchorRef(anchor)
   const state =
     anchor.state && anchor.state !== 'UNCHANGED' ? ` (${anchor.state.toLowerCase()})` : ''
-  return `${anchor.path}:${lines} at ${anchor.commit.slice(0, 7)}${state}`
+  const place = ref ? refLabel(ref, { full: true }) : `${anchor.path}:${linesText(anchor.lines)}`
+  return { text: `${place} at ${anchor.commit.slice(0, 7)}${state}`, ...(ref ? { ref } : {}) }
+}
+
+/** An anchor field's change, its values code references. */
+export function anchorDelta(
+  before: SnapshotAnchor | undefined,
+  after: SnapshotAnchor | undefined,
+): FieldDelta {
+  const b = before && anchorValue(before)
+  const a = after && anchorValue(after)
+  return {
+    field: 'anchor',
+    label: 'Anchor',
+    ...(b ? { before: b.text, ...(b.ref ? { beforeRef: b.ref } : {}) } : {}),
+    ...(a ? { after: a.text, ...(a.ref ? { afterRef: a.ref } : {}) } : {}),
+    text: false,
+  }
 }
 
 function statusText(status: FindingSnapshot['status']): string {
@@ -203,13 +233,11 @@ export function snapshotDiff(
   push('fileId', 'Id', before?.fileId, after?.fileId, false)
   for (const [field, label] of TEXT_FIELDS)
     push(field, label, before?.[field], after?.[field], true)
-  push(
-    'anchor',
-    'Anchor',
-    before?.anchor && anchorText(before.anchor),
-    after?.anchor && anchorText(after.anchor),
-    false,
-  )
+  if (before?.anchor || after?.anchor) {
+    const b = before?.anchor && anchorValue(before.anchor).text
+    const a = after?.anchor && anchorValue(after.anchor).text
+    if (!(before && after && b === a)) out.push(anchorDelta(before?.anchor, after?.anchor))
+  }
   return out
 }
 
@@ -290,15 +318,9 @@ export function editDeltas(
     case 'text':
     case 'anchor': {
       for (const [field, label] of TEXT_FIELDS) text(field, label)
-      const anchor = payload.anchor as Parameters<typeof anchorText>[0] | undefined
+      const anchor = payload.anchor as SnapshotAnchor | undefined
       if (anchor && typeof anchor.path === 'string' && typeof anchor.lines?.start === 'number') {
-        out.push({
-          field: 'anchor',
-          label: 'Anchor',
-          ...(before?.anchor ? { before: anchorText(before.anchor) } : {}),
-          after: anchorText(anchor),
-          text: false,
-        })
+        out.push(anchorDelta(before?.anchor, anchor))
       }
       break
     }

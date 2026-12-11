@@ -1,5 +1,6 @@
 import { Badge, CountChips, Icon, Tooltip } from '../../ui'
 import { entryKindLabel, shortSymbol } from '../code/symbols'
+import { buildCodeRef, CodeRefLink, type CodeRef } from '../refs'
 import { revealBidi } from '../review/markdown'
 import {
   counted,
@@ -23,38 +24,29 @@ export function signalLabel(kind: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** Shows lines in the diff, or the file read-only. False when there is nowhere to show them. */
-export type ShowLines = (path: string, side: 'BASE' | 'HEAD', start: number, end: number) => void
-
-/** A `File.java:42` link into the diff, the full path in its tooltip. Paths are untrusted text. */
-export function LineLink({
-  path,
-  line,
-  end,
-  side = 'HEAD',
-  onShow,
-}: {
-  path: string
-  line: number
-  end?: number
-  side?: 'BASE' | 'HEAD'
-  onShow: ShowLines
-}) {
-  const label = `${fileName(path)}:${line}${end !== undefined && end !== line ? `-${end}` : ''}`
-  return (
-    <Tooltip content={`${path}${side === 'BASE' ? ' (merge-base)' : ''}`}>
-      <button
-        type="button"
-        className="plan-line-link"
-        onClick={() => onShow(path, side, line, end ?? line)}
-      >
-        {revealBidi(label)}
-      </button>
-    </Tooltip>
-  )
+/**
+ * A signal's ref at the plan's head (§3.5): its path and line, its file, or its symbol alone. Undefined without a
+ * place, or before the head is known.
+ */
+export function signalRef(signal: Signal, head: string | undefined): CodeRef | undefined {
+  if (!head) return undefined
+  if (signal.path) {
+    return buildCodeRef({
+      commit: head,
+      side: 'HEAD',
+      path: signal.path,
+      ...(signal.line !== undefined && signal.line >= 1
+        ? { lines: { start: signal.line, end: signal.line } }
+        : {}),
+    })
+  }
+  return signal.symbol
+    ? buildCodeRef({ commit: head, side: 'HEAD', symbol: signal.symbol })
+    : undefined
 }
 
-function SignalRow({ signal, onShow }: { signal: Signal; onShow: ShowLines }) {
+function SignalRow({ signal, head }: { signal: Signal; head: string | undefined }) {
+  const ref = signalRef(signal, head)
   return (
     <li className="plan-signal">
       <span className="plan-signal-kind">{signalLabel(signal.kind)}</span>
@@ -64,12 +56,10 @@ function SignalRow({ signal, onShow }: { signal: Signal; onShow: ShowLines }) {
         </span>
       </Tooltip>
       <span className="plan-signal-message">{revealBidi(signal.message)}</span>
-      {signal.path && signal.line !== undefined ? (
-        <LineLink path={signal.path} line={signal.line} onShow={onShow} />
+      {ref ? (
+        <CodeRefLink codeRef={ref} compact what="Signal" className="plan-line-link" />
       ) : signal.path ? (
-        <span className="plan-meta" title={signal.path}>
-          {revealBidi(fileName(signal.path))}
-        </span>
+        <span className="plan-meta">{revealBidi(fileName(signal.path))}</span>
       ) : null}
     </li>
   )
@@ -78,17 +68,18 @@ function SignalRow({ signal, onShow }: { signal: Signal; onShow: ShowLines }) {
 /** Signals as a list: kind, weight, the message as text, and its place as a link into the diff. */
 export function SignalList({
   signals,
-  onShow,
+  head,
   label,
 }: {
   signals: readonly Signal[]
-  onShow: ShowLines
+  /** The plan's head, which the signals' places are at. */
+  head: string | undefined
   label: string
 }) {
   return (
     <ul className="plan-signals" aria-label={label}>
       {signals.map((s, i) => (
-        <SignalRow key={i} signal={s} onShow={onShow} />
+        <SignalRow key={i} signal={s} head={head} />
       ))}
     </ul>
   )
@@ -272,7 +263,8 @@ export interface UnitItemProps {
   selectedSymbol?: string
   onToggle: () => void
   onSymbol: (symbol: string) => void
-  onShow: ShowLines
+  /** The plan's head, which its signals' places are at. */
+  head: string | undefined
 }
 
 /**
@@ -287,7 +279,7 @@ export function UnitItem({
   selectedSymbol,
   onToggle,
   onSymbol,
-  onShow,
+  head,
 }: UnitItemProps) {
   const counts = severityCounts(findings)
   const unknown = unknownSymbolFiles(unit)
@@ -360,7 +352,7 @@ export function UnitItem({
           {unit.signals.length > 0 && (
             <SignalList
               signals={unit.signals}
-              onShow={onShow}
+              head={head}
               label={`Signals of unit ${unit.position}`}
             />
           )}

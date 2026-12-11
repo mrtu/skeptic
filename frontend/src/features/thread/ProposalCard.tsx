@@ -4,6 +4,8 @@ import { describeInvisible, needsLook, RULE_LABELS, type CheckItem } from '../dr
 import { EditError } from '../edits'
 import { ErrorMessage } from '../edits/ErrorMessage'
 import { describePendingEdit } from '../edits/pending'
+import { anchorRef, CodeRefLink } from '../refs'
+import { anchorZone } from '../review/components/FindingPanel'
 import { revealInvisible, SafeMarkdown } from '../review/markdown'
 import { problemCode, type Finding, type PendingEdit } from './api'
 import { useAcceptProposal, useReaddProposal, useRejectProposal } from './hooks'
@@ -26,8 +28,6 @@ export interface ProposalCardProps {
   pr: number
   finding: Finding
   proposal: PendingEdit
-  /** Opens an anchor in the diff (evidence, a move's target). */
-  onAnchor?: (anchor: EvidenceAnchor) => void
   /** In the Proposals tab: shows the reply that made the proposal. */
   onShowMessage?: (id: string) => void
   /**
@@ -36,18 +36,6 @@ export interface ProposalCardProps {
    * decided (wave THR review, T6-7).
    */
   blocked?: string
-}
-
-/** `path:12-14`, every invisible character shown. */
-export function anchorLabel(anchor: Pick<EvidenceAnchor, 'path' | 'lines'>): string {
-  const { start, end } = anchor.lines
-  return `${revealInvisible(anchor.path)}:${start === end ? start : `${start}-${end}`}`
-}
-
-/** `File.java:12-14`: the file name only, the full path in the tooltip. */
-function shortLabel(anchor: Pick<EvidenceAnchor, 'path' | 'lines'>): string {
-  const full = anchorLabel(anchor)
-  return full.slice(full.lastIndexOf('/', full.lastIndexOf(':')) + 1)
 }
 
 /** A word diff of one field, every part a text node with its invisible characters shown. */
@@ -76,49 +64,37 @@ function FieldDiff({ label, before, after }: { label: string; before: string; af
   )
 }
 
-/** An anchor as a link into the diff: the file name and lines, the full path in its tooltip and name. */
-export function AnchorLink({
-  anchor,
-  onAnchor,
-}: {
-  anchor: EvidenceAnchor
-  onAnchor?: (anchor: EvidenceAnchor) => void
-}) {
-  const full = anchorLabel(anchor)
-  if (!onAnchor) {
-    return (
-      <Tooltip content={full}>
-        <code className="thr-anchor" tabIndex={0}>
-          {shortLabel(anchor)}
-        </code>
-      </Tooltip>
-    )
-  }
+/** The zone of the finding's own anchor that an anchor a proposal names is, when it is one (wave THR review, T6-4). */
+function zoneOf(finding: Finding | undefined, anchor: EvidenceAnchor): string | undefined {
+  const index = (finding?.anchors ?? []).findIndex(
+    (a) =>
+      a.path === anchor.path &&
+      a.side === anchor.side &&
+      a.lines.start === anchor.lines.start &&
+      a.lines.end === anchor.lines.end,
+  )
+  return finding && index >= 0 ? anchorZone(finding.key, index) : undefined
+}
+
+/**
+ * An anchor (the finding's, a proposal's evidence, a move's target) as a code reference: the file name and lines, the
+ * full path, commit and side in its tooltip. It opens as every reference does (REF-2).
+ */
+export function AnchorLink({ anchor, finding }: { anchor: EvidenceAnchor; finding?: Finding }) {
+  const zone = zoneOf(finding, anchor)
   return (
-    <Tooltip content={`Open ${full} in the diff`}>
-      <button
-        type="button"
-        className="thr-anchor thr-link"
-        aria-label={`Open ${full} in the diff`}
-        onClick={() => onAnchor(anchor)}
-      >
-        <code>{shortLabel(anchor)}</code>
-        <Icon name="arrow-right" size={12} />
-      </button>
-    </Tooltip>
+    <CodeRefLink
+      codeRef={anchorRef(anchor)}
+      className="thr-anchor"
+      compact
+      what="Anchor"
+      {...(zone ? { zone } : {})}
+    />
   )
 }
 
 /** Before and after, by kind: severity chips, a word diff per field, anchors as links. */
-function Change({
-  proposal,
-  finding,
-  onAnchor,
-}: {
-  proposal: PendingEdit
-  finding: Finding
-  onAnchor?: (anchor: EvidenceAnchor) => void
-}) {
+function Change({ proposal, finding }: { proposal: PendingEdit; finding: Finding }) {
   const fields = fieldChanges(proposal, finding)
   const evidence = evidenceOf(proposal)
   const reason = reasonOf(proposal)
@@ -145,7 +121,7 @@ function Change({
       {target && (
         <div className="thr-field">
           <span className="thr-field-name">Anchor</span>
-          <AnchorLink anchor={target} onAnchor={onAnchor} />
+          <AnchorLink anchor={target} finding={finding} />
         </div>
       )}
       {evidence.length > 0 && (
@@ -154,7 +130,7 @@ function Change({
           <ul className="thr-anchors" aria-label="Evidence">
             {evidence.map((anchor, i) => (
               <li key={i}>
-                <AnchorLink anchor={anchor} onAnchor={onAnchor} />
+                <AnchorLink anchor={anchor} finding={finding} />
               </li>
             ))}
           </ul>
@@ -230,14 +206,7 @@ interface Confirming {
  * after a confirmation when it is stale or replaces a pending edit of the user's. Nothing is applied without the
  * click. Every string in it is the agent's, untrusted.
  */
-export function ProposalCard({
-  pr,
-  finding,
-  proposal,
-  onAnchor,
-  onShowMessage,
-  blocked,
-}: ProposalCardProps) {
+export function ProposalCard({ pr, finding, proposal, onShowMessage, blocked }: ProposalCardProps) {
   const accept = useAcceptProposal(pr, finding.key)
   const reject = useRejectProposal(pr, finding.key)
   const readd = useReaddProposal(pr, finding)
@@ -310,7 +279,7 @@ export function ProposalCard({
         )}
       </header>
 
-      <Change proposal={proposal} finding={finding} onAnchor={onAnchor} />
+      <Change proposal={proposal} finding={finding} />
 
       {proposal.rationale && (
         <div className="thr-rationale">

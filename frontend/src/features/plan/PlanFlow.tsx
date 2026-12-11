@@ -3,7 +3,7 @@ import { EmptyState, Tooltip } from '../../ui'
 import { shortSymbol } from '../code/symbols'
 import { FlowPanel, type SymbolLocation } from '../flow'
 import { revealBidi } from '../review/markdown'
-import { useWorkspaceJump, type WorkspaceJump } from '../workspace'
+import { buildCodeRef, useCodeRefResolver } from '../refs'
 import { usePlan, usePr } from './api'
 import { flowChangeKinds, symbolLocations, unitOfSymbol, type ReviewUnit } from './model'
 import type { PlanFocus } from './PlanPanel'
@@ -12,7 +12,6 @@ export interface PlanFlowProps {
   pr: number
   focus?: PlanFocus
   onFocus: (focus: PlanFocus) => void
-  jump?: WorkspaceJump
   /** For tests: passed to the Flow panel. */
   flowProps?: Partial<Parameters<typeof FlowPanel>[0]>
 }
@@ -34,9 +33,8 @@ function traced(units: readonly ReviewUnit[], focus: PlanFocus | undefined) {
  * focus, at the plan's head, with the plan's change kinds and symbol ranges. A node chosen in the graph selects its
  * unit in the Plan panel and takes the diff to its lines.
  */
-export function PlanFlow({ pr, focus, onFocus, jump, flowProps }: PlanFlowProps) {
-  const fromWorkspace = useWorkspaceJump()
-  const jumps = jump ?? fromWorkspace
+export function PlanFlow({ pr, focus, onFocus, flowProps }: PlanFlowProps) {
+  const resolver = useCodeRefResolver()
   const plan = usePlan(pr)
   const prQuery = usePr(pr)
   const found = plan.data?.kind === 'found' ? plan.data.plan : undefined
@@ -75,7 +73,15 @@ export function PlanFlow({ pr, focus, onFocus, jump, flowProps }: PlanFlowProps)
     if (!location) return
     const lines =
       location.lines ?? (location.line ? { start: location.line, end: location.line } : undefined)
-    if (lines) jumps?.toLines(location.path, 'HEAD', lines)
+    // The node's code, as every reference opens (REF-2): its declaration at the plan's head
+    const ref = buildCodeRef({
+      commit: found.head,
+      side: 'HEAD',
+      path: location.path,
+      ...(lines ? { lines } : {}),
+      symbol: id,
+    })
+    if (ref) void resolver.open(ref)
   }
 
   return (

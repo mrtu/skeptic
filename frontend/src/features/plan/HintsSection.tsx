@@ -1,20 +1,20 @@
-import { IconButton, SkepticMark, Tooltip } from '../../ui'
+import { SkepticMark, Tooltip } from '../../ui'
 import { HINT_LABELS } from '../diff/components/ZoneList'
-import { revealBidi, SafeMarkdown } from '../review/markdown'
-import { fileName, HINT_ORDER, type Hint } from './model'
+import { anchorRef, CodeRefLink } from '../refs'
+import { SafeMarkdown } from '../review/markdown'
+import { HINT_ORDER, type Hint } from './model'
 
 export interface HintsSectionProps {
   hints: readonly Hint[]
   selectedUnit?: string
   onUnit: (unit: string) => void
-  onAnchor: (hint: Hint) => void
 }
 
 /**
  * The agent's hints by kind (intent, risk, question, use case, test gap), each with its unit and a jump to its anchor.
  * The text is untrusted Markdown, rendered sanitised with raw HTML shown as text (DESIGN §11.4).
  */
-export function HintsSection({ hints, selectedUnit, onUnit, onAnchor }: HintsSectionProps) {
+export function HintsSection({ hints, selectedUnit, onUnit }: HintsSectionProps) {
   if (hints.length === 0) return null
   const kinds = [
     ...HINT_ORDER.filter((k) => hints.some((h) => h.kind === k)),
@@ -58,18 +58,12 @@ export function HintsSection({ hints, selectedUnit, onUnit, onAnchor }: HintsSec
                       </Tooltip>
                     )}
                     {hint.anchor ? (
-                      <>
-                        <span className="plan-meta plan-hint-where">
-                          {revealBidi(`${fileName(hint.anchor.path)}:${hint.anchor.lines.start}`)}
-                        </span>
-                        <IconButton
-                          size="sm"
-                          variant="invisible"
-                          icon="arrow-right"
-                          label={`Go to the hint's lines in ${fileName(hint.anchor.path)}`}
-                          onClick={() => onAnchor(hint)}
-                        />
-                      </>
+                      <CodeRefLink
+                        codeRef={anchorRef(hint.anchor)}
+                        zone={`hint:${hint.id}`}
+                        what="Hint"
+                        className="plan-hint-where"
+                      />
                     ) : (
                       <span className="plan-meta plan-hint-where">no anchor</span>
                     )}

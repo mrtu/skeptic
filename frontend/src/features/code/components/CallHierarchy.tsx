@@ -7,7 +7,8 @@ import {
   type HierarchyCall,
 } from '../providers'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
-import { CodeErrorNotice, CUT_REASON, EmptyReasons, type Navigate } from './CallSiteList'
+import { CodeRefLink, useRefAt } from '../../refs'
+import { CodeErrorNotice, CUT_REASON, EmptyReasons } from './CallSiteList'
 import { IndexNotice, notReady } from './IndexNotice'
 
 const provider = createCallHierarchyProvider()
@@ -21,12 +22,10 @@ function Level({
   item,
   direction,
   ancestors,
-  onNavigate,
 }: {
   item: CallHierarchyItem
   direction: HierarchyDirection
   ancestors: ReadonlySet<string>
-  onNavigate: Navigate
 }) {
   const level = useQuery({
     queryKey: ['code', 'hierarchy', direction, item.sha, item.symbol],
@@ -60,13 +59,7 @@ function Level({
       ) : (
         <ul className="code-hierarchy-level">
           {data.calls.map((call) => (
-            <Node
-              key={call.item.symbol}
-              call={call}
-              direction={direction}
-              ancestors={ancestors}
-              onNavigate={onNavigate}
-            />
+            <Node key={call.item.symbol} call={call} direction={direction} ancestors={ancestors} />
           ))}
         </ul>
       )}
@@ -83,12 +76,10 @@ function Node({
   call,
   direction,
   ancestors,
-  onNavigate,
 }: {
   call: HierarchyCall
   direction: HierarchyDirection
   ancestors: ReadonlySet<string>
-  onNavigate: Navigate
 }) {
   const [open, setOpen] = useState(false)
   const { item, sites } = call
@@ -98,6 +89,7 @@ function Node({
   const byName = sites.some((s) => s.confidence === 'NAME')
   const expandable = !recursive && ancestors.size < MAX_DEPTH
   const label = shortSymbol(item.symbol)
+  const refAt = useRefAt()
   return (
     <li
       className={`code-hierarchy-node${byName ? ' code-confidence-name' : ''}`}
@@ -117,13 +109,14 @@ function Node({
         ) : (
           <span className="code-hierarchy-toggle" aria-hidden="true" />
         )}
-        <button
-          type="button"
+        <CodeRefLink
+          codeRef={refAt(item.sha, {
+            ...(item.path ? { path: item.path } : {}),
+            ...(item.path && item.line ? { lines: { start: item.line, end: item.line } } : {}),
+            symbol: item.symbol,
+          })}
           className="code-site-link"
-          title={item.symbol}
-          onClick={() =>
-            item.path && onNavigate({ sha: item.sha, path: item.path, line: item.line, label })
-          }
+          what={item.symbol}
         >
           <span className="code-site-name">{label}</span>
           {item.path && (
@@ -131,7 +124,7 @@ function Node({
               {fileName(item.path)}:{item.line}
             </span>
           )}
-        </button>
+        </CodeRefLink>
         {sites.length > 1 && <span className="code-depth">{sites.length} sites</span>}
         {vias.map((via) => (
           <span key={via} className="code-via" title={confidenceLabel('DISPATCH')}>
@@ -147,25 +140,14 @@ function Node({
         {recursive && <span className="code-note-inline">recursive</span>}
       </div>
       {open && (
-        <Level
-          item={item}
-          direction={direction}
-          ancestors={new Set([...ancestors, item.symbol])}
-          onNavigate={onNavigate}
-        />
+        <Level item={item} direction={direction} ancestors={new Set([...ancestors, item.symbol])} />
       )}
     </li>
   )
 }
 
 /** The call hierarchy of a symbol, one level at a time, callers or callees (⌥⇧H). */
-export function CallHierarchy({
-  root,
-  onNavigate,
-}: {
-  root: CallHierarchyItem
-  onNavigate: Navigate
-}) {
+export function CallHierarchy({ root }: { root: CallHierarchyItem }) {
   const [direction, setDirection] = useState<HierarchyDirection>('incoming')
   return (
     <div className="code-hierarchy">
@@ -185,13 +167,7 @@ export function CallHierarchy({
           Callees
         </button>
       </div>
-      <Level
-        key={direction}
-        item={root}
-        direction={direction}
-        ancestors={new Set([root.symbol])}
-        onNavigate={onNavigate}
-      />
+      <Level key={direction} item={root} direction={direction} ancestors={new Set([root.symbol])} />
     </div>
   )
 }

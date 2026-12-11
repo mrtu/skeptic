@@ -1,0 +1,119 @@
+/* Code references (REF-2): one look and one click for every reference */
+
+.ref-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sk-space-1);
+  max-width: 100%;
+  padding: 0 var(--sk-space-0);
+  border-radius: var(--sk-radius-chip);
+  color: var(--sk-accent);
+  font-size: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ref-link:hover {
+  background: var(--sk-bg-hover);
+  text-decoration: none;
+}
+
+.ref-link:hover .ref-link-label {
+  text-decoration: underline;
+}
+
+.ref-link:focus-visible {
+  outline: var(--sk-focus-width) solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.ref-link-icon {
+  flex: none;
+  align-self: center;
+}
+
+.ref-link-label {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* A carried, stale or lost ref says so, in the stale colour (UX §1.4) */
+.ref-link-state {
+  flex: none;
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-attention-subtle);
+  color: var(--sk-attention);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ref-link-state[data-state='lost'] {
+  background: var(--sk-danger-subtle);
+  color: var(--sk-danger);
+}
+
+.ref-link[data-state='moved'],
+.ref-link[data-state='changed'],
+.ref-link[data-state='stale'] {
+  color: var(--sk-fg);
+}
+
+/* Nothing to open: text with the reason in its tooltip */
+.ref-link-off {
+  color: var(--sk-fg-muted);
+  cursor: default;
+}
+
+.ref-link-off:hover {
+  background: none;
+}
+
+.ref-link-off:hover .ref-link-label {
+  text-decoration: none;
+}
+
+/* A row whose whole content is the link (hints, threads, call sites) */
+.ref-link-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  color: var(--sk-fg);
+}
+
+/* What the workspace says after opening a ref that moved, is stale or lost, or opened outside the diff */
+.ref-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+}
+
+.ref-notice[data-state='moved'],
+.ref-notice[data-state='changed'],
+.ref-notice[data-state='stale'] {
+  background: var(--sk-attention-subtle);
+}
+
+.ref-notice[data-state='lost'],
+.ref-notice[data-state='unresolved'] {
+  background: var(--sk-danger-subtle);
+}
+
+.ref-notice-text {
+  overflow-wrap: anywhere;
+}
+
+.ref-notice-spacer {
+  flex: 1;
+}

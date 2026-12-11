@@ -16,8 +16,12 @@ useHistoryServer()
 function expectInert(root: HTMLElement) {
   expect(root.querySelectorAll('img, script, iframe, b, i')).toHaveLength(0)
   expect(root.querySelector('a[href^="javascript"]')).toBeNull()
-  // Only the app's own links: to jobs
-  for (const a of root.querySelectorAll('a')) expect(a.getAttribute('href')).toMatch(/^\/jobs\//)
+  // Only the app's own links: to jobs, and code references built from checked refs (REF-2)
+  for (const a of root.querySelectorAll('a')) {
+    expect(a.getAttribute('href')).toMatch(
+      /^(\/jobs\/|\/code\/[0-9a-f]{40}\/|\/prs\/\d+\?ref=skeptic:)/,
+    )
+  }
   expect((window as { __histXss?: unknown }).__histXss).toBeUndefined()
   // No bidi override reaches the page: each is a marker
   expect(root.textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200D]/)

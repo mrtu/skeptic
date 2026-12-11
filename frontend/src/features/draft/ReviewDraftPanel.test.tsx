@@ -17,6 +17,7 @@ import {
   storeDraft,
   storedDraft,
 } from '../../mocks/drafts'
+import { CodeRefResolverContext, formatCodeRef, type CodeRef, type CodeRefResolver } from '../refs'
 import { TooltipProvider } from '../../ui'
 import { ReviewDraftPanel } from './ReviewDraftPanel'
 import { resetDraftSessions } from './session'
@@ -86,6 +87,45 @@ async function pasteInto(label: string, text: string) {
   })
   content.dispatchEvent(event)
 }
+
+describe('line comments as code references (REF-2)', () => {
+  it("each comment's line is a link to its lines at the draft's head, opened by the one resolver", async () => {
+    const opened: CodeRef[] = []
+    const resolver: CodeRefResolver = {
+      resolve: (ref) => ({ state: 'current', at: ref }),
+      lookup: async (ref) => ({ state: 'current', at: ref }),
+      href: (ref) => `/prs/${DRAFT_PR}?ref=${formatCodeRef(ref)}`,
+      codeScreenHref: () => undefined,
+      eager: false,
+      open: async (ref) => {
+        opened.push(ref)
+        return { state: 'current', at: ref }
+      },
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <CodeRefResolverContext.Provider value={resolver}>
+          <ReviewDraftPanel pr={DRAFT_PR} findings={FINDINGS} githubUrl={MOCK_GITHUB_URL} />
+        </CodeRefResolverContext.Provider>
+      </QueryClientProvider>,
+    )
+    const card = await comment(/ExperimentHandler\.java:102-105/)
+    const link = await within(card).findByRole('link', { name: /^Line 102-105:/ })
+    expect(link.getAttribute('href')).toContain(
+      '?ref=skeptic:a3b79471234567890abcdef1234567890abcdef1:h:',
+    )
+    fireEvent.click(link)
+    expect(opened).toEqual([
+      {
+        commit: 'a3b79471234567890abcdef1234567890abcdef1',
+        side: 'HEAD',
+        path: 'polymon/handlers/ExperimentHandler.java',
+        lines: { start: 102, end: 105 },
+      },
+    ])
+  })
+})
 
 describe('the generated draft', () => {
   it('shows the event, the summary and the comments by file and line, the agent’s marked', async () => {

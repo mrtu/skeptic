@@ -6,7 +6,7 @@ export { FLOW_TAB, PLAN_FLAG, usePlanWorkspace, type PlanWorkspace } from './use
 export { StoryList, type StoryListProps } from './StoryList'
 export { CallTree, type CallTreeProps } from './CallTree'
 export { HintsSection, type HintsSectionProps } from './HintsSection'
-export { LineLink, SignalList, signalLabel, UnitItem, type ShowLines } from './UnitItem'
+export { SignalList, signalLabel, signalRef, UnitItem } from './UnitItem'
 export { planKeys, useLatestAnalyse, usePlan, type PlanAnswer } from './api'
 export {
   counted,

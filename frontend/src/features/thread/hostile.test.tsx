@@ -28,7 +28,10 @@ function expectInert(root: HTMLElement) {
   expect(root.querySelectorAll('img, script, iframe, object, embed, b, i')).toHaveLength(0)
   expect(root.querySelectorAll('a[href^="javascript"]')).toHaveLength(0)
   for (const link of root.querySelectorAll('a')) {
-    expect(link.getAttribute('href') ?? '').toMatch(/^(https?:|mailto:|\/jobs\/)/)
+    // Out of the app, a job, or a code reference built from a checked ref (REF-2): never text the agent wrote
+    expect(link.getAttribute('href') ?? '').toMatch(
+      /^(https?:|mailto:|\/jobs\/|\/code\/[0-9a-f]{40}\/|\/prs\/\d+\?ref=skeptic:)/,
+    )
   }
   // A mention is text, never a link
   expect([...root.querySelectorAll('a')].some((a) => a.textContent?.includes('@netspringio'))).toBe(

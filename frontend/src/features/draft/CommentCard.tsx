@@ -1,17 +1,11 @@
 import { useEffect, useState } from 'react'
-import {
-  Badge,
-  Button,
-  ExternalLink,
-  IconButton,
-  OriginMark,
-  Tooltip,
-  type BadgeTone,
-} from '../../ui'
+import { Badge, Button, ExternalLink, IconButton, OriginMark, type BadgeTone } from '../../ui'
+import { CodeRefLink, type CodeRef } from '../refs'
 import { revealBidi } from '../review/markdown'
 import { MarkdownField, type FieldMode } from './editor/MarkdownEditor'
 import { lineUrl } from './github'
-import { lineLabel, type DraftComment } from './model'
+import { linesText } from '../refs/label'
+import type { DraftComment } from './model'
 
 export interface CommentCardProps {
   pr: number
@@ -26,7 +20,8 @@ export interface CommentCardProps {
   onDelete: () => void
   onIntoSummary: () => void
   onCopy: () => void
-  onJump?: () => void
+  /** Where its lines are: a code reference, opened as every other (REF-2). */
+  codeRef?: CodeRef
   onSave: () => void
   /** Who the comment reads as, when not its stored origin: a comment made from a finding stays the agent's until edited. */
   shownOrigin?: DraftComment['origin']
@@ -70,7 +65,7 @@ export function CommentCard({
   onDelete,
   onIntoSummary,
   onCopy,
-  onJump,
+  codeRef,
   onSave,
   shownOrigin,
 }: CommentCardProps) {
@@ -92,8 +87,8 @@ export function CommentCard({
     comment.latestLines &&
     (comment.latestLines.start !== comment.lines.start ||
       comment.latestLines.end !== comment.lines.end)
-  const lines = `${comment.side === 'BASE' ? 'L' : ''}${lineLabel(comment.lines)}`
-  const name = `${comment.path}:${lineLabel(comment.lines)}`
+  const lines = `${comment.side === 'BASE' ? 'L' : ''}${linesText(comment.lines)}`
+  const name = `${comment.path}:${linesText(comment.lines)}`
   return (
     <li
       className="draft-comment"
@@ -103,25 +98,21 @@ export function CommentCard({
     >
       <div className="draft-comment-head">
         <OriginMark origin={shownOrigin ?? comment.origin} size={14} />
-        <Tooltip content={onJump ? `Show ${name} in the diff` : name}>
-          <button
-            type="button"
-            className="draft-comment-where"
-            onClick={onJump}
-            aria-disabled={!onJump || undefined}
-            aria-label={`Line ${lines}${comment.side === 'BASE' ? ' (base)' : ''}: show in the diff`}
-          >
-            <span className="draft-comment-line">{lines}</span>
-            {comment.side === 'BASE' && <span className="draft-comment-side">base</span>}
-          </button>
-        </Tooltip>
+        <CodeRefLink
+          codeRef={codeRef}
+          className="draft-comment-where"
+          what={`Line ${lines}${comment.side === 'BASE' ? ' (base)' : ''}`}
+        >
+          <span className="draft-comment-line">{lines}</span>
+          {comment.side === 'BASE' && <span className="draft-comment-side">base</span>}
+        </CodeRefLink>
         {anchor && (
           <Badge tone={anchor.tone} tooltip={anchor.tip}>
             {anchor.label}
           </Badge>
         )}
         {moved && comment.latestLines && (
-          <span className="draft-comment-move">→ {lineLabel(comment.latestLines)}</span>
+          <span className="draft-comment-move">→ {linesText(comment.latestLines)}</span>
         )}
         {flagged > 0 && (
           <Badge tone="attention" tooltip="The pre-post check flags this comment">

@@ -12,7 +12,14 @@ import { DIFF_MOCK_PR } from '../../mocks/diff'
 import { FLOW } from '../../mocks/flow'
 import { handlers } from '../../mocks/handlers'
 import { MOCK_META } from '../../mocks/meta'
-import { bundleOf, planHandlers } from '../../mocks/plan'
+import { bundleOf, PLAN_MOCK, planHandlers } from '../../mocks/plan'
+import {
+  CodeRefResolverContext,
+  formatCodeRef,
+  type CodeRef,
+  type CodeRefResolver,
+  type OpenOptions,
+} from '../refs'
 import { mountScreen } from '../jobs/test-utils'
 import type { WorkspaceSearch } from '../workspace'
 import { PlanFlow } from './PlanFlow'
@@ -34,13 +41,32 @@ vi.stubGlobal('ResizeObserver', StillResizeObserver)
 
 const elk = new ELK()
 
+/** A resolver that records what each reference asks to open (REF-2). */
+function recorder() {
+  const opened: { ref: CodeRef; options?: OpenOptions }[] = []
+  const resolver: CodeRefResolver = {
+    resolve: (ref) => ({ state: 'current', at: ref }),
+    lookup: async (ref) => ({ state: 'current', at: ref }),
+    href: (ref) => `/prs/${DIFF_MOCK_PR}?ref=${formatCodeRef(ref)}`,
+    codeScreenHref: () => undefined,
+    eager: false,
+    open: async (ref, options) => {
+      opened.push({ ref, ...(options && Object.keys(options).length ? { options } : {}) })
+      return { state: 'current', at: ref }
+    },
+  }
+  return { opened, resolver }
+}
+
 function mount(focus: PlanFocus) {
-  const jump = { toLines: vi.fn(() => true) }
+  const { opened, resolver } = recorder()
   const onFocus = vi.fn()
   const view = mountScreen(() => (
-    <PlanFlow pr={DIFF_MOCK_PR} focus={focus} onFocus={onFocus} jump={jump} flowProps={{ elk }} />
+    <CodeRefResolverContext.Provider value={resolver}>
+      <PlanFlow pr={DIFF_MOCK_PR} focus={focus} onFocus={onFocus} flowProps={{ elk }} />
+    </CodeRefResolverContext.Provider>
   ))
-  return { ...view, jump, onFocus }
+  return { ...view, opened, onFocus }
 }
 
 const nodeEl = (container: HTMLElement, id: string) =>
@@ -68,7 +94,7 @@ describe('PlanFlow', () => {
   })
 
   it('selects a node: its unit is marked and the diff goes to its lines, the trace stays', async () => {
-    const { container, jump, onFocus } = mount({ unit: 'U1' })
+    const { container, opened, onFocus } = mount({ unit: 'U1' })
     await waitFor(() => expect(nodeEl(container, FLOW.saveMutation)).not.toBeNull(), {
       timeout: 5000,
     })
@@ -81,10 +107,20 @@ describe('PlanFlow', () => {
       trace: FLOW.save,
     })
     const where = bundleOf('U2').symbols![0]
-    expect(jump.toLines).toHaveBeenCalledWith(where.path, 'HEAD', {
-      start: where.startLine,
-      end: where.endLine,
-    })
+    // The node's code opens as every reference does (REF-2): its declaration at the plan's head
+    await waitFor(() =>
+      expect(opened).toEqual([
+        {
+          ref: {
+            commit: PLAN_MOCK.head,
+            side: 'HEAD',
+            path: where.path,
+            lines: { start: where.startLine, end: where.endLine },
+            symbol: FLOW.saveMutation,
+          },
+        },
+      ]),
+    )
   })
 
   it('says why there is nothing to trace for a unit without symbols', async () => {

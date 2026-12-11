@@ -22,6 +22,14 @@ import { findingSummaryByPath } from '../diff/model/zones'
 import { AddFindingForm, PendingEditsBar, type ReadOnlyReason, type Selection } from '../edits'
 import { useEditsBlocked } from '../flags/useFeatures'
 import { ACTIVITY_TAB, useActivityTab } from '../history'
+import {
+  CodeRefResolverContext,
+  parseCodeRef,
+  RefNotice,
+  useWorkspaceRefResolver,
+  type CodeRef,
+  type WorkspaceRefActions,
+} from '../refs'
 import { inDisplayOrder, ReviewFile } from '../review/components'
 import { openCounts } from '../review/counts'
 import { SafeMarkdown } from '../review/markdown'
@@ -40,15 +48,12 @@ import { usePaneLayout } from './layout'
 import type { RightTab, WorkspaceSearch } from './search'
 import { RepoTree } from './tree/RepoTree'
 import type { TreeRow } from './tree/model'
-import { WorkspaceJumpContext, type WorkspaceJump } from './jump'
 import './workspace.css'
 
 type Schemas = components['schemas']
 type PrDetail = Schemas['PrDetail']
 type Finding = Schemas['Finding']
 type Anchor = Schemas['Anchor']
-type Hint = Schemas['Hint']
-type ReviewThread = Schemas['ReviewThread']
 type ReviewFileJson =
   paths['/api/prs/{n}/review-file']['get']['responses']['200']['content']['application/json']
 
@@ -114,7 +119,13 @@ export function PrWorkspace(props: PrWorkspaceProps) {
 }
 
 function sameSearch(a: WorkspaceSearch, b: WorkspaceSearch): boolean {
-  return a.file === b.file && a.line === b.line && a.finding === b.finding && a.tab === b.tab
+  return (
+    a.file === b.file &&
+    a.line === b.line &&
+    a.finding === b.finding &&
+    a.tab === b.tab &&
+    a.ref === b.ref
+  )
 }
 
 function primaryAnchor(finding: Finding): { anchor: Anchor; index: number } | undefined {
@@ -206,11 +217,7 @@ function Workspace({
     (key: string | undefined, anchor: Anchor, index: number, zone?: string) => {
       if (!changedPaths.has(anchor.path)) {
         if (key) {
-          setMissed({
-            key,
-            reason: 'not-in-diff',
-            ...(anchor.side === 'HEAD' ? { anchor } : {}),
-          })
+          setMissed({ key, reason: 'not-in-diff', anchor })
         }
         return
       }
@@ -264,14 +271,18 @@ function Workspace({
     const was = handled.current
     if (was && sameSearch(was, search)) return
     handled.current = search
-    if (search.finding && search.finding !== was?.finding) {
+    const ref = search.ref !== undefined ? parseCodeRef(search.ref) : undefined
+    if (ref && search.ref !== was?.ref) {
+      // A link to a reference (§2.5): the same place a click on it opens, without a history entry of its own
+      void refResolver.open(ref, { replace: true })
+    } else if (search.finding && search.finding !== was?.finding) {
       if (urlFinding) jumpToFinding(urlFinding)
     } else if (search.file && search.file !== was?.file && changedPaths.has(search.file)) {
       jumpToFile(search.file)
     }
     // Only on a change of the URL, or once the data is there
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, search.file, search.finding, search.line, search.tab])
+  }, [ready, search.file, search.finding, search.line, search.tab, search.ref])
 
   const selectFinding = useCallback(
     (key: string, from: SelectionSource = 'pane') => {
@@ -305,11 +316,6 @@ function Workspace({
     [changedPaths, search, go, jumpToFile],
   )
 
-  const openUnchanged = useCallback(
-    (anchor: Anchor) => go({ ...search, file: anchor.path, line: anchor.lines.start }),
-    [search, go],
-  )
-
   const backToDiff = useCallback(
     () => go({ ...search, file: undefined, line: undefined }),
     [search, go],
@@ -318,26 +324,6 @@ function Workspace({
   const setTab = useCallback(
     (tab: string) => go({ ...search, tab: tab as RightTab }, { replace: true }),
     [search, go],
-  )
-
-  // Lines named elsewhere (a draft comment, UX-10): the diff when the file is in it, else the file read-only
-  const jump = useMemo<WorkspaceJump>(
-    () => ({
-      toLines: (path, side, lines) => {
-        if (changedPaths.has(path)) {
-          jumpToAnchor(
-            undefined,
-            { commit: head ?? '', path, side, lines, role: 'PRIMARY', derived: false },
-            0,
-          )
-          return true
-        }
-        if (side !== 'HEAD') return false
-        go({ ...search, file: path, line: lines.start })
-        return true
-      },
-    }),
-    [changedPaths, jumpToAnchor, head, go, search],
   )
 
   // ---- Code navigation (UI-4): the trail and the symbol panel, as before
@@ -363,6 +349,55 @@ function Workspace({
     },
     [navigate, number, head, mergeBase],
   )
+  // ---- Code references (REF-2): every rendered reference opens through this one resolver (§2.4, §2.5)
+  const refActions = useMemo<WorkspaceRefActions>(
+    () => ({
+      reveal: (at: CodeRef, zone: string | undefined) => {
+        setMissed(undefined)
+        // The diff is hidden behind an unchanged file: show it again
+        if (unchangedFile !== undefined) go({ ...search, file: undefined, line: undefined })
+        select(at.path!)
+        setReveal({
+          path: at.path!,
+          zone,
+          ...(at.lines
+            ? { lines: { side: at.side, start: at.lines.start, end: at.lines.end } }
+            : {}),
+          nonce: ++nonce.current,
+        })
+      },
+      openFile: (at: CodeRef, replace: boolean) =>
+        go({ ...search, file: at.path, line: at.lines?.start, ref: undefined }, { replace }),
+      openCodeScreen: (href: string, newTab: boolean, replace: boolean) => {
+        if (newTab) {
+          window.open(href, '_blank', 'noopener,noreferrer')
+          return
+        }
+        // Back returns to this page, as from the diff's own jumps (UI4-4)
+        trail.visit({ pr: number, sha: head ?? '', path: '' })
+        void navigate({ href, replace })
+      },
+    }),
+    [unchangedFile, go, search, select, number, head, navigate],
+  )
+  const {
+    resolver: refResolver,
+    notice: refNotice,
+    dismiss: dismissRefNotice,
+  } = useWorkspaceRefResolver({
+    pr: number,
+    head,
+    mergeBase,
+    changed: changed ? changedPaths : undefined,
+    actions: refActions,
+  })
+  // A notice about a file opened in the centre pane goes when the file does
+  const shownNotice =
+    refNotice &&
+    (refNotice.destination.kind !== 'file' || refNotice.destination.at.path === unchangedFile)
+      ? refNotice
+      : undefined
+
   const toTrailEntry = useCallback(
     (entry: TrailEntry) => void navigate({ href: trailHref(entry) }),
     [navigate],
@@ -519,29 +554,8 @@ function Workspace({
           threads={threads.data ?? []}
           selectedKey={selectedKey}
           onSelect={(key) => selectFinding(key, 'pane')}
-          onAnchor={(finding, anchor, index) => {
-            if (!changedPaths.has(anchor.path) && anchor.side === 'HEAD') openUnchanged(anchor)
-            else jumpToAnchor(finding.key, anchor, index)
-          }}
-          onHint={(hint: Hint) => {
-            if (hint.anchor) jumpToAnchor(undefined, hint.anchor, 0, `hint:${hint.id}`)
-          }}
-          onThread={(thread: ReviewThread) =>
-            jumpToAnchor(
-              undefined,
-              {
-                commit: head ?? '',
-                path: thread.path,
-                side: thread.side ?? 'HEAD',
-                lines: { start: thread.line, end: thread.line },
-                role: 'PRIMARY',
-                derived: false,
-              },
-              0,
-              `thread:${thread.id}`,
-            )
-          }
-          onOpenUnchanged={openUnchanged}
+          head={head}
+          mergeBase={mergeBase}
           missed={missed}
           reviewAt={reviewAt}
           editsBlocked={editsBlocked}
@@ -564,11 +578,7 @@ function Workspace({
       content: (
         <div className="symbol-pane">
           <TrailBar onGo={toTrailEntry} />
-          <SymbolPanel
-            target={symbolTarget}
-            focus={symbolFocus}
-            onNavigate={(location) => toCode(location)}
-          />
+          <SymbolPanel target={symbolTarget} focus={symbolFocus} />
         </div>
       ),
     },
@@ -602,6 +612,14 @@ function Workspace({
 
   const centre = (
     <>
+      {shownNotice && (
+        <RefNotice
+          key={shownNotice.nonce}
+          notice={shownNotice}
+          onDismiss={dismissRefNotice}
+          onOpenCode={(href) => refActions.openCodeScreen(href, false, false)}
+        />
+      )}
       {unchangedFile && head && (
         <UnchangedFile
           sha={head}
@@ -726,7 +744,7 @@ function Workspace({
           <SafeMarkdown html="drop">{pr.body}</SafeMarkdown>
         </div>
       )}
-      <WorkspaceJumpContext.Provider value={jump}>
+      <CodeRefResolverContext.Provider value={refResolver}>
         <Panes
           layout={layout}
           onLayout={setLayout}
@@ -736,7 +754,7 @@ function Workspace({
           right={right}
           rightLabel="Review"
         />
-      </WorkspaceJumpContext.Provider>
+      </CodeRefResolverContext.Provider>
       {layout.rightCollapsed && (
         <Button
           size="sm"
