@@ -109,7 +109,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-33 | THR | yes | in-progress |  | THR review: ask money and endings (T4-1 high, T4-2 to T4-6), token margin, sealed check, stale basis, confirmStale digest |
 | FIX-34 | THR | yes | in-progress |  | THR review: reopen and rollback text and anchors (T2-1 to T2-4, T2-6), one checked inverse-edit writer, history guards (T1-1 to T1-3, T5-1) |
 | FIX-35 | THR |  | in-progress |  | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
-| FIX-36 | UX |  | todo |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
+| FIX-36 | UX |  | blocked |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
@@ -224,3 +224,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - THR round complete (2026-12-11). Fable review running from `docs/reviews/waveTHR-review-prompt.md`.
 - THR review (2026-12-11, `docs/reviews/waveTHR-review-fable.md`): no blocker, 2 high (T4-1, T6-1). Split into FIX-33, FIX-34 and FIX-35. C-2 fixed by the coordinator (`finding-threads.md` now says medium effort and 2 USD).
 - APP-7 follow-ups (2026-12-11): `/api/meta` to say "overlay off because ..." from `OverlayFeature.off()` (`MetaController`, after AI-9), a reject-reason column in the overlay proposal store, overlay and poller sections in the `app` README, and UI-5's "Record this path" to send the v1 `NewFlow` with `pr` (the old fields are deprecated).
+- Direction (user, 2026-12-11): one standard code locator for file, lines and commit, acted on the same way wherever it is rendered, and a model of typed annotations (findings, hints, GitHub PR comments, flow points, overlay notes, signals, Explain stage notes) rendered by type. Design note `docs/design/code-refs-and-annotations.md` in progress. FIX-36 is held for it.

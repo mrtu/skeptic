@@ -11,7 +11,7 @@ owns:
   - "frontend/src/features/thread/FindingDetail.test.tsx"
   - "frontend/e2e/finding-flow*.spec.ts"
 sec: false
-status: ready
+status: blocked
 ---
 
 **Goal:** a finding's Flow steps jump to their code. The user asked on 2026-12-11, on PR 18381. Today the anchors under "Where" are buttons (`onAnchor`), but the Flow steps (`FindingPanel.tsx:94-115`) are plain text: path, line and note, with no action.
@@ -28,3 +28,5 @@ status: ready
 **Read:** `CLAUDE.md`, `frontend/src/features/review/components/FindingPanel.tsx` (anchors and `onAnchor`), `features/thread/FindingDetail.tsx` (how `onAnchor` is wired), `features/workspace` (`useWorkspaceJump`, the reveal), `features/code` (the code screen route), and `docs/UX.md`.
 
 **Checks:** `bin/build-slot bin/check`, `bin/check-ownership FIX-36`.
+
+**On hold (user, 2026-12-11):** the user asked for one code locator and typed annotations (`docs/design/code-refs-and-annotations.md`, in progress). FIX-36 becomes the first consumer of that design instead of another one-off.
