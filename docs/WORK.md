@@ -62,11 +62,11 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-4 | M3 |  | done | 60677f1 |  |
 | APP-4 | M3 | yes | done | 30ecc7d |  |
 | UI-4 | M3 |  | done | a469207 |  |
-| IDX-2 | M4 |  | todo |  |  |
+| IDX-2 | M4 |  | in-progress |  |  |
 | GRF-2 | M4 |  | todo |  |  |
 | ANA-1 | M4 |  | done | 5855216 |  |
 | ANA-2 | M4 |  | todo |  |  |
-| ANA-3 | M4 |  | todo |  |  |
+| ANA-3 | M4 |  | in-progress |  |  |
 | OVL-1 | M4 |  | done | 558ebba |  |
 | OVL-2 | M4 | yes | todo |  |  |
 | FIX-1 | M1 | yes | merged | 9af7ff1 | Fable 2a GIT-2 and X2/X3: C-quoted and UTF-8 paths decoded, paths from `---`/`+++` and rename lines (no header guessing), hunks read by count, mapper catches only unknown commits, real goldens from `generate.sh`, exact property tests with a printed seed, binary files unmappable, diff cache, `ProcessSpec.maxOutputBytes` (64 MiB, `truncated()`), stdin on its own thread, grep `-z --max-count` streamed and killed at the limit with 4 KiB lines, `GitObjects.blobSize`, deleted files carry their removed lines. core 132, cli 103, git 121. Coordinator mutations (UTF-8 decoding, truncation flag) caught. Follow-up: exact renames have empty modes from real git |
@@ -101,9 +101,9 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-30 | M4 |  | done | dcef2ba | Fable UXb analyse and overlay: linear pairing (F26-1), moved types' members (F26-2), block comments, shared lines, overlay forSymbol |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
-| THR-1 | THR |  | todo |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
+| THR-1 | THR |  | in-progress |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
-| THR-3 | THR | yes | todo |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
+| THR-3 | THR | yes | in-progress |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
 | THR-6 | THR | yes | todo |  | Frontend: finding detail, thread, composer, proposal cards |

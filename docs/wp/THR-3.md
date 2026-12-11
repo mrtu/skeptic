@@ -9,7 +9,7 @@ owns:
   - "fixtures/mcp/**"
   - "fixtures/ai/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** what an agent's turn on a finding runs with (`docs/design/finding-threads.md` §2): the ask MCP tool set behind a token scoped to one finding, and in `ai` the ask's run directory, invocation, settings and start-up assertions, narrower than a review's (no clone, no Bash, no skill, read-only `work/`). This is the sandbox and tool surface of a run over untrusted PR text, so it is security-sensitive. Starts after the coordinator's THR contract commit, in parallel with THR-1.

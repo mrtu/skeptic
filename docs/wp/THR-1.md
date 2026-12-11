@@ -7,7 +7,7 @@ owns:
   - "modules/findings/**"
   - "fixtures/findings/**"
 sec: false
-status: todo
+status: ready
 ---
 
 **Goal:** the append-only event log per finding (`docs/design/finding-threads.md` §4): every change to a finding, from every source, recorded in the change's own transaction with actor, operation, reason, head, before and after, and a database-level guarantee that a change path which forgets to say who made it is caught by the tests. Starts after the coordinator's THR contract commit (§10), in parallel with THR-3.
