@@ -1,10 +1,12 @@
 {
-  "module": "polymon",
-  "surfaces": [
-    {"kind": "route", "verb": "GET", "path": "/api/experiments/{id}", "file": "polymon/rest/ExperimentController.java", "line": 17},
-    {"kind": "route", "verb": "GET", "path": "/api/experiments", "file": "polymon/rest/ExperimentController.java", "line": 23},
-    {"kind": "route", "verb": "POST", "path": "/api/experiments", "file": "polymon/rest/ExperimentController.java", "line": 29},
-    {"kind": "route", "verb": "POST", "path": "/api/experiments/{id}", "file": "polymon/rest/ExperimentController.java", "line": 35},
-    {"kind": "gql-type", "name": "Experiment", "file": "polymon/schema/schema.graphqls", "line": 11}
+  "generated": true,
+  "generatedAt": "2026-11-30T10:00:00Z",
+  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "scopePath": "polymon",
+  "entries": [
+    {"kind": "route", "name": "GET /api/experiments/{id}", "file": "rest/ExperimentController.java", "line": 17, "detail": "getExperiment"},
+    {"kind": "route", "name": "GET /api/experiments", "file": "rest/ExperimentController.java", "line": 23, "detail": "listExperiments"},
+    {"kind": "route", "name": "POST /api/experiments", "file": "rest/ExperimentController.java", "line": 29, "detail": "createExperiment"},
+    {"kind": "route", "name": "post /api/experiments/{id}", "file": "rest/ExperimentController.java", "line": 35, "detail": "updateExperiment"}
   ]
 }

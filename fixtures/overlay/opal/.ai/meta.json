@@ -1,7 +1,26 @@
 {
-  "module": "opal",
-  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
-  "reviewedAt": "2026-11-29",
-  "reviewNotes": "Synthetic overlay for testing",
-  "entryPoints": []
+  "$schema": "https://example.invalid/schemas/ai-overlay/meta.v1.json",
+  "version": "1",
+  "scope": {
+    "path": "opal",
+    "granularity": "file",
+    "includes": ["**/*.java"],
+    "excludes": []
+  },
+  "status": {
+    "state": "reviewed",
+    "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+    "lastReviewedAt": "2026-11-29T10:00:00Z",
+    "lastReviewedBy": "fixture-pass-1",
+    "needsReview": false,
+    "reviewNotes": []
+  },
+  "flags": {
+    "isEntryPoint": false,
+    "isPublicApi": false,
+    "complexity": "low",
+    "criticalPath": false
+  },
+  "related": ["polymon"],
+  "entryPoints": {}
 }

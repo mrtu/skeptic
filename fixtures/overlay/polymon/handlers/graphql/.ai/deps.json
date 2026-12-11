@@ -1,4 +1,10 @@
 {
-  "module": "polymon-graphql",
-  "dependencies": ["polymon"]
+  "$schema": "https://example.invalid/schemas/ai-overlay/deps.v1.json",
+  "version": "1",
+  "scopePath": "polymon/handlers/graphql",
+  "outbound": [
+    {"target": "polymon/model", "targetAi": "polymon/.ai", "type": "import", "symbols": ["ExperimentCompilable"], "description": "Returns the model"}
+  ],
+  "inbound": [],
+  "internal": []
 }

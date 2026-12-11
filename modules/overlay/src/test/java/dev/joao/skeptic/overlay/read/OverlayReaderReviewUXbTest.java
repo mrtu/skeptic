@@ -2,7 +2,6 @@ package dev.joao.skeptic.overlay.read;
 
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.ADD_CONTRACT;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.ADD_INTS;
-import static dev.joao.skeptic.core.testing.OverlayQueryContract.CALCULATOR_FILE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
@@ -33,18 +32,18 @@ class OverlayReaderReviewUXbTest {
     void forSymbolIsNotEntriesTimesTheModulesFindings() {
         StringJoiner entries = new StringJoiner(",", "{\"symbols\": [", "]}");
         for (int i = 0; i < MANY; i++) {
-            entries.add("{\"symbol\": \"io.example.polymon.overloads.Calculator#add\", \"file\": \"" + CALCULATOR_FILE
-                    + "\", \"contract\": \"" + ADD_CONTRACT + "\", \"logic\": \"Step " + i + ".\"}");
+            entries.add("{\"name\": \"Calculator.add\", \"kind\": \"method\", \"file\": \"overloads/Calculator.java\","
+                    + " \"contract\": \"" + ADD_CONTRACT + "\", \"logic\": \"Step " + i + ".\"}");
         }
         StringJoiner findings = new StringJoiner(",", "{\"findings\": [", "]}");
         for (int i = 0; i < MANY; i++) {
             findings.add("{\"id\": \"F-" + i + "\", \"status\": \"reported\", \"summary\": \"Elsewhere.\","
-                    + " \"symbol\": \"io.example.polymon.Other" + i + "#run()\"}");
+                    + " \"evidence\": [\"other/Other" + i + ".java:3\"]}");
         }
         findings.add("{\"id\": \"F-add\", \"status\": \"reported\", \"summary\": \"Overflows.\","
-                + " \"symbol\": \"io.example.polymon.overloads.Calculator#add\"}");
-        fixture.write("polymon/.ai/index.json", entries.toString());
-        fixture.write("polymon/.ai/findings.json", findings.toString());
+                + " \"evidence\": [\"overloads/Calculator.java:6\"]}");
+        fixture.write(OverlayFixture.POLYMON_INDEX, entries.toString());
+        fixture.write(OverlayFixture.POLYMON_FINDINGS, findings.toString());
         OverlayReader reader = fixture.reader();
         assertThat(reader.modules()).contains("polymon");
 

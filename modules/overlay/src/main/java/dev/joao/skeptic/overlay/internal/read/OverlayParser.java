@@ -1,11 +1,11 @@
 package dev.joao.skeptic.overlay.internal.read;
 
 import dev.joao.skeptic.core.model.RepoPath;
-import dev.joao.skeptic.overlay.internal.read.ModuleData.Decl;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.Entry;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.FindingData;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.FlagData;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.Meta;
+import dev.joao.skeptic.overlay.internal.read.ModuleData.RawQuestion;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.SurfaceData;
 import dev.joao.skeptic.overlay.read.OverlayEvidence;
 import dev.joao.skeptic.overlay.read.OverlaySurface;
@@ -27,9 +27,10 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 import tools.jackson.dataformat.yaml.YAMLParser;
 
 /**
- * Parses the overlay's files into {@link ModuleData} parts. Unknown keys are ignored, and a few spellings of each key
- * are accepted. An entry that lacks what it needs is dropped and counted as a problem. A file that is not valid JSON or
- * YAML, or whose top level has the wrong shape, throws {@link MalformedFileException}.
+ * Parses a module's {@code .ai/} files, in the shapes of overlay format §1.3, into {@link ModuleData} parts. Paths are
+ * resolved against the module's scope path. Unknown keys are ignored. An item that lacks what it needs is dropped and
+ * counted as a problem. A file that is not valid JSON or YAML, or whose top level has the wrong shape, throws
+ * {@link MalformedFileException}.
  */
 public final class OverlayParser {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -66,52 +67,6 @@ public final class OverlayParser {
         }
     }
 
-    // --- global-index.yaml
-
-    /**
-     * The modules of {@code global-index.yaml}, in file order, without duplicates. Problems are counted per kind, so
-     * a file of many bad modules gives a few errors, never one per module.
-     */
-    public List<Decl> globalIndex(byte[] yaml, int maxModules, Consumer<String> problems) {
-        rejectAliases(yaml);
-        JsonNode root = readTree(YAML, yaml, "YAML");
-        JsonNode modules = root.path("modules");
-        List<Decl> decls = new ArrayList<>();
-        Tally nameless = new Tally("modules without a name are ignored");
-        Tally noScope = new Tally("modules without a usable scope path are ignored");
-        if (modules.isArray()) {
-            for (JsonNode m : modules) {
-                decl(m, Optional.empty(), nameless, noScope).ifPresent(decls::add);
-            }
-        } else if (modules.isObject()) {
-            for (Map.Entry<String, JsonNode> e : modules.properties()) {
-                decl(e.getValue(), Optional.of(e.getKey()), nameless, noScope).ifPresent(decls::add);
-            }
-        } else {
-            throw new MalformedFileException("no modules list");
-        }
-        List<Decl> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        Tally twice = new Tally("modules listed twice, only the first of each is kept");
-        int over = 0;
-        for (Decl d : decls) {
-            if (!seen.add(d.name())) {
-                twice.add(d.name());
-            } else if (out.size() < maxModules) {
-                out.add(d);
-            } else {
-                over++;
-            }
-        }
-        nameless.report(problems);
-        noScope.report(problems);
-        twice.report(problems);
-        if (over > 0) {
-            problems.accept(over + " modules past the limit of " + maxModules + " are ignored");
-        }
-        return out;
-    }
-
     /** A count of one kind of problem, with the first few names it concerns. */
     static final class Tally {
         private static final int EXAMPLES = 5;
@@ -122,10 +77,6 @@ public final class OverlayParser {
 
         Tally(String what) {
             this.what = what;
-        }
-
-        void add() {
-            count++;
         }
 
         void add(String name) {
@@ -140,14 +91,80 @@ public final class OverlayParser {
                 return;
             }
             String more = count > names.size() ? ", …" : "";
-            String examples = names.isEmpty() ? "" : ": " + String.join(", ", names) + more;
-            problems.accept(count + " " + what + examples);
+            problems.accept(count + " " + what + ": " + String.join(", ", names) + more);
         }
     }
 
+    // --- meta.json
+
     /**
-     * Refuses YAML with an alias. Aliases are never expanded, so one would read as the anchor's name, such as
-     * {@code scopePath: *base} as a scope {@code base/}. One pass over the tokens.
+     * {@code status.sourceHash}, {@code status.lastReviewedAt}, {@code status.lastReviewedBy}, {@code scope.path} and
+     * the {@code entryPoints} questions. A top-level {@code sourceHash}, which only the root module has as its
+     * snapshot base, is not the module's commit and is ignored.
+     */
+    public Meta meta(byte[] json, Consumer<String> problems) {
+        JsonNode root = object(readTree(JSON, json, "JSON"));
+        JsonNode status = root.path("status");
+        Optional<String> raw = line(status, Text.MAX_NAME_CHARS, "sourceHash");
+        Optional<String> hash = raw.map(s -> s.toLowerCase(Locale.ROOT))
+                .filter(s -> HASH.matcher(s).matches());
+        if (raw.isPresent() && hash.isEmpty()) {
+            problems.accept("status.sourceHash is not a commit hash");
+        }
+        return new Meta(
+                hash,
+                line(status, 100, "lastReviewedAt"),
+                line(status, MAX_MODULE_NAME, "lastReviewedBy"),
+                line(root.path("scope"), Text.MAX_NAME_CHARS, "path"),
+                questions(root.path("entryPoints"), problems));
+    }
+
+    // --- global-index.yaml
+
+    /**
+     * The {@code entryPoints} questions of a hand-written {@code global-index.yaml} (overlay format §1.2), files
+     * relative to the repository. Everything else in it is ignored.
+     */
+    public List<RawQuestion> globalIndexQuestions(byte[] yaml, Consumer<String> problems) {
+        rejectAliases(yaml);
+        return questions(object(readTree(YAML, yaml, "YAML")).path("entryPoints"), problems);
+    }
+
+    /**
+     * A map of question to a list of files. A question without files is dropped, so the file bound also bounds the
+     * questions.
+     */
+    private List<RawQuestion> questions(JsonNode entryPoints, Consumer<String> problems) {
+        List<RawQuestion> out = new ArrayList<>();
+        int dropped = 0;
+        Budget files = new Budget();
+        for (Map.Entry<String, JsonNode> e : entryPoints.properties()) {
+            String question = Text.cleanLine(e.getKey(), maxNoteChars);
+            List<String> listed = new ArrayList<>();
+            for (JsonNode f : e.getValue()) {
+                if (f.isString() && files.take()) {
+                    String file = Text.cleanLine(f.stringValue(), Text.MAX_NAME_CHARS);
+                    if (!file.isEmpty()) {
+                        listed.add(file);
+                    }
+                }
+            }
+            if (question.isEmpty() || listed.isEmpty()) {
+                dropped++;
+            } else {
+                out.add(new RawQuestion(question, listed));
+            }
+        }
+        if (dropped > 0) {
+            problems.accept(dropped + " questions without text or files are ignored");
+        }
+        files.finish(problems, "question files");
+        return List.copyOf(out);
+    }
+
+    /**
+     * Refuses YAML with an alias. Aliases are never expanded, so one would read as the anchor's name. One pass over
+     * the tokens.
      */
     private static void rejectAliases(byte[] yaml) {
         try (JsonParser parser = YAML.createParser(yaml)) {
@@ -161,154 +178,84 @@ public final class OverlayParser {
         }
     }
 
-    private Optional<Decl> decl(JsonNode node, Optional<String> key, Tally nameless, Tally noScope) {
-        Optional<String> name = key.map(k -> Text.cleanLine(k, MAX_MODULE_NAME))
-                .filter(s -> !s.isEmpty())
-                .or(() -> line(node, MAX_MODULE_NAME, "name", "module", "id"));
-        if (name.isEmpty()) {
-            nameless.add();
-            return Optional.empty();
-        }
-        List<String> scopes = new ArrayList<>();
-        if (node.isString()) {
-            scope(node.stringValue()).ifPresent(scopes::add);
-        }
-        for (String k : List.of("scopePath", "scope", "path")) {
-            if (node.path(k).isString()) {
-                scope(node.path(k).stringValue()).ifPresent(scopes::add);
-            }
-        }
-        for (String k : List.of("scopePaths", "scopes", "paths")) {
-            for (JsonNode s : node.path(k)) {
-                if (s.isString() && scopes.size() < maxEntries) {
-                    scope(s.stringValue()).ifPresent(scopes::add);
-                }
-            }
-        }
-        List<String> distinct = scopes.stream().distinct().toList();
-        if (distinct.isEmpty()) {
-            noScope.add(name.get());
-            return Optional.empty();
-        }
-        Optional<String> dir = line(node, Text.MAX_NAME_CHARS, "dir", "directory", "overlayDir")
-                .flatMap(OverlayParser::relativeDir);
-        String first = distinct.getFirst();
-        return Optional.of(new Decl(name.get(), distinct, dir.orElse(first.substring(0, first.length() - 1))));
-    }
-
-    private static Optional<String> scope(String raw) {
-        String s = Text.cleanLine(raw, Text.MAX_NAME_CHARS);
-        while (s.startsWith("./")) {
-            s = s.substring(2);
-        }
-        return relativeDir(s).map(d -> d + "/");
-    }
-
-    private static Optional<String> relativeDir(String raw) {
-        String s = raw.endsWith("/") ? raw.substring(0, raw.length() - 1) : raw;
-        try {
-            return Optional.of(RepoPath.of(s).value());
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
-    }
-
-    // --- meta.json
-
-    public Meta meta(byte[] json, Consumer<String> problems) {
-        JsonNode root = object(readTree(JSON, json, "JSON"));
-        Optional<String> raw = line(root, Text.MAX_NAME_CHARS, "sourceHash", "source_hash");
-        Optional<String> hash = raw.map(s -> s.toLowerCase(Locale.ROOT))
-                .filter(s -> HASH.matcher(s).matches());
-        if (raw.isPresent() && hash.isEmpty()) {
-            problems.accept("sourceHash is not a commit hash");
-        }
-        Optional<String> reviewedAt = line(root, 100, "reviewedAt", "reviewed_at", "lastReviewed", "updatedAt");
-        return new Meta(hash, reviewedAt);
-    }
-
     // --- index.json
 
-    public List<Entry> index(byte[] json, Consumer<String> problems) {
-        JsonNode root = readTree(JSON, json, "JSON");
-        JsonNode symbols = root.isArray() ? root : object(root).path("symbols");
+    /**
+     * The {@code symbols} entries. Each has a {@code name} and {@code kind}, a {@code file} relative to the scope path,
+     * {@code contract}, {@code logic} and {@code flags}.
+     *
+     * @param scope the module's scope path, ending in {@code /}, or empty for the root module
+     */
+    public List<Entry> index(byte[] json, String scope, Consumer<String> problems) {
+        JsonNode root = object(readTree(JSON, json, "JSON"));
         Capped<Entry> out = new Capped<>();
         Budget flags = new Budget();
-        if (symbols.isObject()) {
-            for (Map.Entry<String, JsonNode> e : symbols.properties()) {
-                out.offer(entry(e.getValue(), Optional.of(e.getKey()), flags));
-            }
-        } else {
-            for (JsonNode s : symbols) {
-                out.offer(entry(s, Optional.empty(), flags));
-            }
+        for (JsonNode s : root.path("symbols")) {
+            out.offer(entry(s, scope, flags));
         }
-        List<Entry> entries = out.finish(problems, "symbol entries", "without a usable symbol");
+        List<Entry> entries = out.finish(problems, "symbol entries", "without a name");
         flags.finish(problems, "flags");
         return entries;
     }
 
-    private Optional<Entry> entry(JsonNode node, Optional<String> key, Budget budget) {
-        if (!node.isObject()) {
+    private Optional<Entry> entry(JsonNode node, String scope, Budget budget) {
+        Optional<String> name = line(node, Text.MAX_NAME_CHARS, "name");
+        if (!node.isObject() || name.isEmpty()) {
             return Optional.empty();
         }
-        Optional<String> raw = line(node, Text.MAX_NAME_CHARS, "symbol", "id", "fqn", "name")
-                .or(() -> key.map(k -> Text.cleanLine(k, Text.MAX_NAME_CHARS)));
-        Optional<OverlaySymbolName> name = raw.flatMap(OverlaySymbolName::parse);
-        if (raw.isEmpty() || name.isEmpty()) {
-            return Optional.empty();
-        }
+        String kind = line(node, 100, "kind").orElse("");
         List<FlagData> flags = new ArrayList<>();
         for (JsonNode f : node.path("flags")) {
             if (budget.take()) {
-                flag(f).ifPresent(flags::add);
+                flag(f, scope).ifPresent(flags::add);
             }
         }
         return Optional.of(new Entry(
-                raw.get(),
                 name.get(),
-                path(node, "file", "path", "source"),
+                kind,
+                EntryName.parse(name.get(), kind),
+                line(node, Text.MAX_NAME_CHARS, "file").flatMap(f -> ModulePaths.resolve(scope, f)),
                 note(node, "contract"),
                 note(node, "logic"),
                 flags));
     }
 
-    private Optional<FlagData> flag(JsonNode node) {
-        if (node.isString()) {
-            String text = Text.clean(node.stringValue(), maxNoteChars);
-            Optional<OverlayEvidence> location = evidence(text);
-            return text.isEmpty()
-                    ? Optional.empty()
-                    : Optional.of(new FlagData(
-                            text, location.map(OverlayEvidence::toString).orElse(""), location));
-        }
-        Optional<String> note = note(node, "note", "text", "flag", "reason");
+    /** A flag {@code {note, at}}, or a bare note. Its evidence is the first {@code file:line} in the cut note. */
+    private Optional<FlagData> flag(JsonNode node, String scope) {
+        Optional<String> note = node.isString()
+                ? Optional.of(Text.clean(node.stringValue(), maxNoteChars)).filter(s -> !s.isEmpty())
+                : note(node, "note");
         if (note.isEmpty()) {
             return Optional.empty();
         }
-        String evidence = line(node, Text.MAX_NAME_CHARS, "evidence", "where").orElse("");
-        Optional<OverlayEvidence> location = evidence(evidence).or(() -> evidence(note.get()));
-        return Optional.of(new FlagData(note.get(), evidence, location));
+        Optional<OverlayEvidence> location = evidence(note.get(), scope);
+        return Optional.of(new FlagData(
+                note.get(), location.map(OverlayEvidence::toString).orElse(""), location, line(node, 100, "at")));
     }
 
     // --- findings.json
 
-    public List<FindingData> findings(byte[] json, Consumer<String> problems) {
-        JsonNode root = readTree(JSON, json, "JSON");
-        JsonNode findings = root.isArray() ? root : object(root).path("findings");
+    /**
+     * The {@code findings}. Evidence is a list of {@code file:line} or {@code file:start-end} strings, relative to the
+     * scope path or, with a leading {@code /}, to the repository.
+     */
+    public List<FindingData> findings(byte[] json, String scope, Consumer<String> problems) {
+        JsonNode root = object(readTree(JSON, json, "JSON"));
         Capped<FindingData> out = new Capped<>();
         Budget evidence = new Budget();
-        for (JsonNode f : findings) {
-            out.offer(finding(f, evidence));
+        Tally badEvidence = new Tally("evidence items that are not file:line are ignored");
+        for (JsonNode f : root.path("findings")) {
+            out.offer(finding(f, scope, evidence, badEvidence));
         }
         List<FindingData> list = out.finish(problems, "findings", "without an id or summary");
         evidence.finish(problems, "evidence locations");
+        badEvidence.report(problems);
         return list;
     }
 
-    private Optional<FindingData> finding(JsonNode node, Budget budget) {
-        Optional<String> id = line(node, 200, "id", "findingId");
-        Optional<String> summary = note(node, "summary", "title", "description");
+    private Optional<FindingData> finding(JsonNode node, String scope, Budget budget, Tally bad) {
+        Optional<String> id = line(node, 200, "id");
+        Optional<String> summary = note(node, "summary");
         if (!node.isObject() || id.isEmpty() || summary.isEmpty()) {
             return Optional.empty();
         }
@@ -317,157 +264,169 @@ public final class OverlayParser {
             if (!budget.take()) {
                 continue;
             }
-            if (e.isString()) {
-                // Cut first: the search must never see an unbounded string
-                evidence(Text.cleanLine(e.stringValue(), Text.MAX_NAME_CHARS)).ifPresent(evidence::add);
+            // Cut first: the parse must never see an unbounded string
+            String raw = e.isString() ? Text.cleanLine(e.stringValue(), Text.MAX_NAME_CHARS) : "";
+            Optional<OverlayEvidence> parsed = findingEvidence(scope, raw);
+            if (parsed.isPresent()) {
+                evidence.add(parsed.get());
             } else {
-                evidenceOf(e).ifPresent(evidence::add);
+                bad.add(id.get());
             }
         }
-        Optional<OverlayEvidence> own = evidence.isEmpty() ? evidenceOf(node) : Optional.empty();
-        if (own.isPresent() && budget.take()) {
-            evidence.add(own.get());
-        }
+        Optional<String> sourceHash = line(node, Text.MAX_NAME_CHARS, "sourceHash")
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .filter(s -> HASH.matcher(s).matches());
         return Optional.of(new FindingData(
                 id.get(),
-                line(node, 100, "status", "state").orElse("reported"),
+                line(node, 100, "status").orElse("reported"),
                 summary.get(),
-                line(node, 100, "kind", "category"),
+                line(node, 100, "kind"),
                 line(node, 100, "severity"),
-                line(node, Text.MAX_NAME_CHARS, "symbol"),
+                sourceHash,
                 evidence));
     }
 
-    private static Optional<OverlayEvidence> evidenceOf(JsonNode node) {
-        Optional<RepoPath> file = path(node, "file", "path");
-        OptionalInt line = positive(node, "line", "startLine");
-        if (file.isEmpty() || line.isEmpty()) {
+    /**
+     * One finding evidence string, as the CLI's {@code EVIDENCE} expression reads it: everything before the last colon
+     * is the file, after it a line or a {@code start-end} range.
+     */
+    static Optional<OverlayEvidence> findingEvidence(String scope, String raw) {
+        int colon = raw.lastIndexOf(':');
+        if (colon <= 0) {
             return Optional.empty();
         }
-        return Optional.of(new OverlayEvidence(file.get(), line.getAsInt()));
+        String spec = raw.substring(colon + 1);
+        int dash = spec.indexOf('-');
+        OptionalInt start = number(dash < 0 ? spec : spec.substring(0, dash));
+        OptionalInt end = dash < 0 ? start : number(spec.substring(dash + 1));
+        if (start.isEmpty() || end.isEmpty() || start.getAsInt() < 1 || end.getAsInt() < start.getAsInt()) {
+            return Optional.empty();
+        }
+        return ModulePaths.resolve(scope, raw.substring(0, colon))
+                .map(file -> new OverlayEvidence(file, start.getAsInt(), end.getAsInt()));
+    }
+
+    /** One to nine ASCII digits. */
+    private static OptionalInt number(String s) {
+        if (s.isEmpty() || s.length() > MAX_LINE_DIGITS) {
+            return OptionalInt.empty();
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (!isAsciiDigit(s.charAt(i))) {
+                return OptionalInt.empty();
+            }
+        }
+        return OptionalInt.of(Integer.parseInt(s));
     }
 
     // --- surfaces.json
 
-    public List<SurfaceData> surfaces(byte[] json, String module, Consumer<String> problems) {
-        JsonNode root = readTree(JSON, json, "JSON");
+    /**
+     * The {@code entries}: {@code kind}, {@code name} ({@code ANY /public/**} for a route, {@code Mutation.addX} for a
+     * GraphQL field), {@code file} relative to the scope path, and {@code line}.
+     */
+    public List<SurfaceData> surfaces(byte[] json, String module, String scope, Consumer<String> problems) {
+        JsonNode root = object(readTree(JSON, json, "JSON"));
         Capped<SurfaceData> out = new Capped<>();
         Tally unknown = new Tally("surfaces of an unknown kind are ignored");
-        Consumer<JsonNode> listed = s -> {
+        for (JsonNode s : root.path("entries")) {
             Optional<String> kind = line(s, 100, "kind");
             if (kind.isPresent() && !SURFACE_KINDS.contains(kind.get())) {
                 unknown.add(kind.get());
             } else {
-                out.offer(surface(s, Optional.empty(), module));
+                out.offer(surface(s, kind, module, scope));
             }
-        };
-        if (root.isArray()) {
-            root.forEach(listed);
-        } else {
-            object(root).path("surfaces").forEach(listed);
-            root.path("routes").forEach(s -> out.offer(surface(s, Optional.of("route"), module)));
-            root.path("gqlFields").forEach(s -> out.offer(surface(s, Optional.of("gql-field"), module)));
-            root.path("gqlTypes").forEach(s -> out.offer(surface(s, Optional.of("gql-type"), module)));
         }
         unknown.report(problems);
-        return out.finish(problems, "surfaces", "without a kind, file, line or name");
+        return out.finish(problems, "surfaces", "without a kind, name, file or line");
     }
 
-    private static Optional<SurfaceData> surface(JsonNode node, Optional<String> impliedKind, String module) {
-        Optional<String> kind = impliedKind.or(() -> line(node, 100, "kind"));
-        Optional<RepoPath> file = path(node, "file", "schemaFile", "source");
+    private static Optional<SurfaceData> surface(JsonNode node, Optional<String> kind, String module, String scope) {
+        Optional<RepoPath> file = line(node, Text.MAX_NAME_CHARS, "file").flatMap(f -> ModulePaths.resolve(scope, f));
         OptionalInt line = positive(node, "line");
-        if (!node.isObject() || kind.isEmpty() || file.isEmpty() || line.isEmpty()) {
+        Optional<String> name = line(node, Text.MAX_NAME_CHARS, "name");
+        if (kind.isEmpty() || file.isEmpty() || line.isEmpty() || name.isEmpty()) {
             return Optional.empty();
         }
-        Optional<String> name = line(node, Text.MAX_NAME_CHARS, "name");
         return switch (kind.get()) {
-            case "route" -> route(node, name, module, file.get(), line.getAsInt());
-            case "gql-field" -> gqlField(node, name, module, file.get(), line.getAsInt());
+            case "route" -> Optional.of(route(name.get(), module, file.get(), line.getAsInt()));
+            case "gql-field" -> gqlField(name.get(), module, file.get(), line.getAsInt());
             default ->
-                name.or(() -> line(node, Text.MAX_NAME_CHARS, "type"))
-                        .map(n -> new SurfaceData(kind.get(), n, file.get(), line.getAsInt(), Optional.empty()));
+                Optional.of(new SurfaceData(kind.get(), name.get(), file.get(), line.getAsInt(), Optional.empty()));
         };
     }
 
-    private static Optional<SurfaceData> route(
-            JsonNode node, Optional<String> name, String module, RepoPath file, int line) {
-        Optional<String> verb = line(node, 20, "verb", "method", "httpMethod").map(v -> v.toUpperCase(Locale.ROOT));
-        Optional<String> path = line(node, Text.MAX_NAME_CHARS, "path", "route", "url");
-        if (path.isEmpty() && name.isPresent()) {
-            // "GET /api/x" or "/api/x"
-            String[] parts = name.get().split(" ", 2);
-            if (parts.length == 2 && !parts[0].startsWith("/")) {
-                verb = verb.or(() -> Optional.of(parts[0].toUpperCase(Locale.ROOT)));
-                path = Optional.of(parts[1].strip());
-            } else {
-                path = name;
-            }
+    /** {@code GET /api/x}, or a path alone. */
+    private static SurfaceData route(String name, String module, RepoPath file, int line) {
+        String[] parts = name.split(" ", 2);
+        Optional<String> verb = Optional.empty();
+        String path = name;
+        if (parts.length == 2 && !parts[0].startsWith("/")) {
+            verb = Optional.of(parts[0].toUpperCase(Locale.ROOT));
+            path = parts[1].strip();
         }
-        if (path.isEmpty()) {
-            return Optional.empty();
-        }
-        String label = verb.map(v -> v + " ").orElse("") + path.get();
-        return Optional.of(new SurfaceData(
-                "route",
-                label,
-                file,
-                line,
-                Optional.of(new OverlaySurface.Route(module, verb, path.get(), file, line))));
+        String label = verb.map(v -> v + " ").orElse("") + path;
+        return new SurfaceData(
+                "route", label, file, line, Optional.of(new OverlaySurface.Route(module, verb, path, file, line)));
     }
 
-    private static Optional<SurfaceData> gqlField(
-            JsonNode node, Optional<String> name, String module, RepoPath file, int line) {
-        Optional<String> type = line(node, 200, "type", "parent", "parentType");
-        Optional<String> field = line(node, 200, "field", "fieldName");
-        if ((type.isEmpty() || field.isEmpty()) && name.isPresent()) {
-            int dot = name.get().indexOf('.');
-            if (dot > 0 && dot < name.get().length() - 1) {
-                type = type.or(() -> Optional.of(name.get().substring(0, dot)));
-                field = field.or(() -> Optional.of(name.get().substring(dot + 1)));
-            }
-        }
-        if (type.isEmpty() || field.isEmpty()) {
+    /** {@code Type.field}. */
+    private static Optional<SurfaceData> gqlField(String name, String module, RepoPath file, int line) {
+        int dot = name.indexOf('.');
+        if (dot <= 0 || dot == name.length() - 1) {
             return Optional.empty();
         }
+        String type = name.substring(0, dot);
+        String field = name.substring(dot + 1);
         return Optional.of(new SurfaceData(
                 "gql-field",
-                type.get() + "." + field.get(),
+                name,
                 file,
                 line,
-                Optional.of(new OverlaySurface.GqlField(module, type.get(), field.get(), file, line))));
+                Optional.of(new OverlaySurface.GqlField(module, type, field, file, line))));
     }
 
     // --- deps.json
 
+    /**
+     * The modules of {@code outbound}: each item's {@code targetAi} ({@code polymon/model/.ai}) as the module
+     * directory, or its {@code target}, or the {@code module} some older modules write. {@code inbound} and
+     * {@code internal} are ignored.
+     */
     public List<String> dependencies(byte[] json, Consumer<String> problems) {
-        JsonNode root = readTree(JSON, json, "JSON");
-        JsonNode deps = root.isArray() ? root : object(root).path("dependencies");
-        if (!deps.isArray() && root.isObject()) {
-            deps = root.path("deps");
-        }
+        JsonNode root = object(readTree(JSON, json, "JSON"));
         Capped<String> out = new Capped<>();
         Set<String> seen = new HashSet<>();
-        for (JsonNode d : deps) {
-            Optional<String> name = d.isString()
-                    ? Optional.of(Text.cleanLine(d.stringValue(), MAX_MODULE_NAME))
-                            .filter(s -> !s.isEmpty())
-                    : line(d, MAX_MODULE_NAME, "module", "name");
-            if (name.isEmpty() || seen.add(name.get())) {
-                out.offer(name);
+        for (JsonNode d : root.path("outbound")) {
+            Optional<String> module = line(d, MAX_MODULE_NAME, "targetAi")
+                    .map(OverlayParser::moduleOfAi)
+                    .or(() -> line(d, MAX_MODULE_NAME, "target"))
+                    .or(() -> line(d, MAX_MODULE_NAME, "module"));
+            if (module.isEmpty() || seen.add(module.get())) {
+                out.offer(module);
             }
         }
-        return out.finish(problems, "dependencies", "without a module name");
+        return out.finish(problems, "dependencies", "without a target");
+    }
+
+    /** {@code polymon/model/.ai} is {@code polymon/model}, and {@code .ai} the root module {@code .}. */
+    private static String moduleOfAi(String ai) {
+        String s = ai.endsWith("/") ? ai.substring(0, ai.length() - 1) : ai;
+        if (s.equals(".ai")) {
+            return ".";
+        }
+        return s.endsWith("/.ai") ? s.substring(0, s.length() - "/.ai".length()) : s;
     }
 
     // --- helpers
 
     /**
-     * The first {@code file:line} in the text: a run of path characters ending in a dot and an extension of ASCII
-     * letters and digits, a colon, and one to nine digits, with a line of at least 1. One pass over the text, each
-     * character looked at a bounded number of times, so its time is linear whatever the input.
+     * The first {@code file:line} in a note, its path resolved as {@link ModulePaths#resolveLoose} does: a run of path
+     * characters ending in a dot and an extension of ASCII letters and digits, a colon, and one to nine digits, with a
+     * line of at least 1. One pass over the text, each character looked at a bounded number of times, so its time is
+     * linear whatever the input.
      */
-    static Optional<OverlayEvidence> evidence(String text) {
+    static Optional<OverlayEvidence> evidence(String text, String scope) {
         int runStart = 0;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
@@ -477,7 +436,7 @@ public final class OverlayParser {
                 }
                 continue;
             }
-            Optional<OverlayEvidence> found = fileLineAt(text, runStart, i);
+            Optional<OverlayEvidence> found = fileLineAt(text, runStart, i, scope);
             if (found.isPresent()) {
                 return found;
             }
@@ -487,7 +446,7 @@ public final class OverlayParser {
     }
 
     /** The {@code file:line} whose path runs from {@code start} to the colon at {@code colon}, if it is one. */
-    private static Optional<OverlayEvidence> fileLineAt(String text, int start, int colon) {
+    private static Optional<OverlayEvidence> fileLineAt(String text, int start, int colon, String scope) {
         int ext = colon;
         while (ext > start && isAsciiAlphanumeric(text.charAt(ext - 1))) {
             ext--;
@@ -507,14 +466,10 @@ public final class OverlayParser {
         if (line < 1) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(new OverlayEvidence(RepoPath.of(text.substring(start, colon)), line));
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
+        return ModulePaths.resolveLoose(scope, text.substring(start, colon)).map(f -> new OverlayEvidence(f, line));
     }
 
-    /** Characters a path of evidence may hold: anything but whitespace, colons, parentheses and brackets. */
+    /** Characters a path of evidence may hold: anything but whitespace, colons, parentheses, brackets and commas. */
     private static boolean isPathChar(char c) {
         return c != ' '
                 && c != '\t'
@@ -523,6 +478,7 @@ public final class OverlayParser {
                 && c != '\f'
                 && c != '\r'
                 && c != ':'
+                && c != ','
                 && c != '('
                 && c != ')'
                 && c != '['
@@ -538,8 +494,8 @@ public final class OverlayParser {
     }
 
     /**
-     * Items of one kind nested in a file's entries (flags, evidence), bound per file as the entries are: past the
-     * bound they are counted, not parsed, and the count is reported once.
+     * Items of one kind nested in a file's entries (flags, evidence, question files), bound per file as the entries
+     * are: past the bound they are counted, not parsed, and the count is reported once.
      */
     private final class Budget {
         private int taken;
@@ -588,48 +544,32 @@ public final class OverlayParser {
         }
     }
 
-    private Optional<String> note(JsonNode node, String... keys) {
-        for (String k : keys) {
-            JsonNode v = node.path(k);
-            if (v.isString()) {
-                String text = Text.clean(v.stringValue(), maxNoteChars);
-                if (!text.isEmpty()) {
-                    return Optional.of(text);
-                }
+    private Optional<String> note(JsonNode node, String key) {
+        JsonNode v = node.path(key);
+        if (v.isString()) {
+            String text = Text.clean(v.stringValue(), maxNoteChars);
+            if (!text.isEmpty()) {
+                return Optional.of(text);
             }
         }
         return Optional.empty();
     }
 
-    private static Optional<String> line(JsonNode node, int max, String... keys) {
-        for (String k : keys) {
-            JsonNode v = node.path(k);
-            if (v.isString()) {
-                String text = Text.cleanLine(v.stringValue(), max);
-                if (!text.isEmpty()) {
-                    return Optional.of(text);
-                }
+    private static Optional<String> line(JsonNode node, int max, String key) {
+        JsonNode v = node.path(key);
+        if (v.isString()) {
+            String text = Text.cleanLine(v.stringValue(), max);
+            if (!text.isEmpty()) {
+                return Optional.of(text);
             }
         }
         return Optional.empty();
     }
 
-    private static Optional<RepoPath> path(JsonNode node, String... keys) {
-        return line(node, Text.MAX_NAME_CHARS, keys).flatMap(p -> {
-            try {
-                return Optional.of(RepoPath.of(p));
-            } catch (IllegalArgumentException e) {
-                return Optional.empty();
-            }
-        });
-    }
-
-    private static OptionalInt positive(JsonNode node, String... keys) {
-        for (String k : keys) {
-            JsonNode v = node.path(k);
-            if (v.isIntegralNumber() && v.canConvertToInt() && v.intValue() >= 1) {
-                return OptionalInt.of(v.intValue());
-            }
+    private static OptionalInt positive(JsonNode node, String key) {
+        JsonNode v = node.path(key);
+        if (v.isIntegralNumber() && v.canConvertToInt() && v.intValue() >= 1) {
+            return OptionalInt.of(v.intValue());
         }
         return OptionalInt.empty();
     }

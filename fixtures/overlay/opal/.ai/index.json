@@ -1,12 +1,16 @@
 {
-  "module": "opal",
-  "generatedBy": "skeptic-fixture",
+  "$schema": "https://example.invalid/schemas/ai-overlay/index.v1.json",
+  "version": "1",
+  "scopePath": "opal",
   "symbols": [
     {
-      "symbol": "io.example.opal.migrations.V001__CreateExperimentsTable#migrate",
-      "file": "opal/migrations/V001__CreateExperimentsTable.java",
+      "name": "V001__CreateExperimentsTable.migrate",
       "kind": "method",
-      "contract": "Creates the experiments table."
+      "file": "migrations/V001__CreateExperimentsTable.java",
+      "visibility": "public",
+      "contract": "Creates the experiments table.",
+      "logic": "One CREATE TABLE statement."
     }
-  ]
+  ],
+  "fileOverviews": {}
 }

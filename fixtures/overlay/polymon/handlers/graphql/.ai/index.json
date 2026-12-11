@@ -1,30 +1,41 @@
 {
-  "module": "polymon-graphql",
-  "generatedBy": "skeptic-fixture",
+  "$schema": "https://example.invalid/schemas/ai-overlay/index.v1.json",
+  "version": "1",
+  "scopePath": "polymon/handlers/graphql",
   "symbols": [
     {
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler",
-      "file": "polymon/handlers/graphql/ExperimentHandler.java",
+      "name": "ExperimentHandler",
       "kind": "class",
-      "contract": "Wires the experiment query and mutation fields."
+      "file": "ExperimentHandler.java",
+      "visibility": "public",
+      "contract": "Wires the experiment query and mutation fields.",
+      "logic": "Registers one fetcher per field through CommonFetchers.sync.",
+      "tags": ["handler", "graphql"]
     },
     {
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment",
-      "file": "polymon/handlers/graphql/ExperimentHandler.java",
+      "name": "ExperimentHandler.getExperiment",
       "kind": "method",
+      "file": "ExperimentHandler.java",
+      "visibility": "public",
       "contract": "Returns one experiment for the id in the fetcher context, or null when none exists.",
       "logic": "Reads the id argument, loads the experiment and maps it to the GraphQL shape.",
       "flags": [
         {
-          "note": "Never reads the id argument: it always returns null.",
-          "evidence": "polymon/handlers/graphql/ExperimentHandler.java:26"
+          "note": "Never reads the id argument: it always returns null, ExperimentHandler.java:26",
+          "at": "2026-11-28T09:00:00Z"
         }
       ]
     },
     {
-      "symbol": "io.example.polymon.handlers.graphql.CommonFetchers#sync",
+      "name": "gql.CommonFetchers.sync",
       "kind": "method",
-      "contract": "Wraps a fetcher so that it runs on the calling thread."
+      "file": "CommonFetchers.java",
+      "visibility": "public",
+      "contract": "Wraps a fetcher so that it runs on the calling thread.",
+      "logic": "Returns a SyncDataFetcher around the function."
     }
-  ]
+  ],
+  "fileOverviews": {
+    "schema/": "GraphQL schema files."
+  }
 }

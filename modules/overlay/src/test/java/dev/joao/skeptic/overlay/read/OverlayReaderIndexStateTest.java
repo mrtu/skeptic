@@ -66,7 +66,10 @@ class OverlayReaderIndexStateTest {
         SymbolOverlay add = reader.symbol(ADD_INTS, fixture.overlay()).getFirst();
         assertThat(add.join()).isEqualTo(JoinKind.NAME);
         assertThat(add.ambiguous()).isFalse();
-        assertThat(reader.forSymbol(HANDLER, fixture.overlay())).hasSize(4);
+        assertThat(reader.forSymbol(HANDLER, fixture.overlay()))
+                .as("contract, logic and flag. A finding needs the index's lines")
+                .extracting(dev.joao.skeptic.core.overlay.OverlayNote::kind)
+                .containsExactly("contract", "logic", "flag");
     }
 
     @Test

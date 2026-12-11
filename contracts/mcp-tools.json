@@ -1293,7 +1293,7 @@
           "module": {"type": "string"},
           "kind": {
             "type": "string",
-            "description": "bug, security, performance, maintainability or docs"
+            "description": "The overlay's finding kinds: bug, security, reliability, perf, drift, dead-code, debt or other"
           },
           "severity": {
             "type": "string",
@@ -1328,7 +1328,7 @@
         "validation": {
           "module": {"maxLength": 200},
           "evidence[].path": {"maxLength": 1024},
-          "kind": {"allowedValues": ["bug", "security", "performance", "maintainability", "docs"]},
+          "kind": {"allowedValues": ["bug", "security", "reliability", "perf", "drift", "dead-code", "debt", "other"]},
           "severity": {"allowedValues": ["high", "medium", "low"]},
           "summary": {"minLength": 1, "maxLength": 300},
           "evidence": {"minItems": 1, "maxItems": 10},

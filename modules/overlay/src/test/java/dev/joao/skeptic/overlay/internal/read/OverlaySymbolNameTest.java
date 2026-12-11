@@ -61,16 +61,10 @@ class OverlaySymbolNameTest {
     }
 
     @Test
-    void sameParamsWhenEitherSideOmitsThem() {
-        OverlaySymbolName none = parse("a.C#m");
-        OverlaySymbolName ints = parse("a.C#m(int,int)");
-        OverlaySymbolName qualified = parse("a.C#m(java.lang.Integer)");
-        assertThat(none.sameParams(ints)).isTrue();
-        assertThat(ints.sameParams(none)).isTrue();
-        assertThat(ints.sameParams(parse("a.C#m(int, int)"))).isTrue();
-        assertThat(ints.sameParams(parse("a.C#m(int)"))).isFalse();
-        assertThat(qualified.sameParams(parse("a.C#m(Integer)"))).isTrue();
-        assertThat(parse("a.C#m()").sameParams(parse("a.C#m(int)"))).isFalse();
+    void theSimpleKeyIsTheInnermostTypeAndTheMember() {
+        assertThat(parse("a.b.Outer$Inner#run(int)").simpleKey()).isEqualTo("Inner#run");
+        assertThat(parse("a.b.Outer$Inner").simpleKey()).isEqualTo("Inner");
+        assertThat(parse("Top#<init>()").simpleKey()).isEqualTo("Top#<init>");
     }
 
     @Test

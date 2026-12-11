@@ -1,14 +1,30 @@
 {
-  "module": "polymon",
-  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
-  "reviewedAt": "2026-11-30",
-  "reviewNotes": "Synthetic overlay for testing",
-  "entryPoints": [
-    {
-      "question": "How is one experiment fetched over REST?",
-      "files": [
-        "polymon/rest/ExperimentController.java"
-      ]
-    }
-  ]
+  "$schema": "https://example.invalid/schemas/ai-overlay/meta.v1.json",
+  "version": "1",
+  "scope": {
+    "path": "polymon",
+    "granularity": "symbol",
+    "includes": ["**/*.java"],
+    "excludes": ["**/*Test.java", "tests/**"]
+  },
+  "status": {
+    "state": "reviewed",
+    "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+    "lastReviewedAt": "2026-11-30T10:00:00Z",
+    "lastReviewedBy": "fixture-pass-1",
+    "needsReview": false,
+    "reviewNotes": ["fixture-pass-1: synthetic overlay for testing"],
+    "deferred": []
+  },
+  "flags": {
+    "isEntryPoint": true,
+    "isPublicApi": true,
+    "complexity": "medium",
+    "criticalPath": true
+  },
+  "related": ["opal"],
+  "entryPoints": {
+    "how is one experiment fetched over REST?": ["rest/ExperimentController.java"],
+    "where do the overloads live?": ["./overloads/", "polymon/overloads/Calculator.java"]
+  }
 }

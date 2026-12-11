@@ -11,7 +11,8 @@ import java.util.Optional;
  * @param loadedAt when the state in use was loaded, absent before the first successful load
  * @param modules modules loaded
  * @param commit the overlay commit, as {@link OverlayReader#overlayCommit()}
- * @param sourceHashIssues modules whose {@code sourceHash} disagrees with the winning one or does not resolve
+ * @param sourceHashIssues modules whose {@code status.sourceHash} is missing or does not resolve, so their notes are
+ *     stale. Modules at different commits are normal: each is judged against its own
  * @param errors files skipped or cut, and a failed reload. A failed reload keeps the last good state
  */
 public record OverlayStatus(

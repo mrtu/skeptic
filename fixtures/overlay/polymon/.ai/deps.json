@@ -1,6 +1,15 @@
 {
-  "module": "polymon",
-  "dependencies": [
-    {"module": "opal", "reason": "Experiment tables"}
+  "$schema": "https://example.invalid/schemas/ai-overlay/deps.v1.json",
+  "version": "1",
+  "scopePath": "polymon",
+  "outbound": [
+    {"target": "opal/migrations", "targetAi": "opal/.ai", "type": "import", "symbols": ["V001__CreateExperimentsTable"], "description": "Experiment tables"},
+    {"target": "third_party_stubs", "type": "import", "symbols": ["*"], "description": "Framework stubs, no overlay module"}
+  ],
+  "inbound": [
+    {"source": "polymon/handlers/graphql", "sourceAi": "polymon/handlers/graphql/.ai", "type": "import", "symbols": ["ExperimentCompilable"], "description": "The GraphQL handler returns the model"}
+  ],
+  "internal": [
+    {"from": "rest/*Controller.java", "to": "model/*.java", "description": "Controllers return model types"}
   ]
 }

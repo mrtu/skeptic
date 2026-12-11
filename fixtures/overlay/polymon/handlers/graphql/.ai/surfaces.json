@@ -1,9 +1,13 @@
 {
-  "module": "polymon-graphql",
-  "surfaces": [
-    {"kind": "gql-field", "type": "Query", "field": "experiment", "file": "polymon/schema/schema.graphqls", "line": 2},
-    {"kind": "gql-field", "type": "Query", "field": "experiments", "file": "polymon/schema/schema.graphqls", "line": 3},
-    {"kind": "gql-field", "name": "Mutation.createExperiment", "file": "polymon/schema/schema.graphqls", "line": 7},
-    {"kind": "gql-field", "type": "Mutation", "field": "updateExperiment", "file": "polymon/schema/schema.graphqls", "line": 8}
+  "generated": true,
+  "generatedAt": "2026-11-28T10:00:00Z",
+  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "scopePath": "polymon/handlers/graphql",
+  "entries": [
+    {"kind": "gql-field", "name": "Query.experiment", "file": "schema/experiment.graphqls", "line": 7, "detail": "Experiment"},
+    {"kind": "gql-field", "name": "Query.experiments", "file": "schema/experiment.graphqls", "line": 8, "detail": "[Experiment!]!"},
+    {"kind": "gql-field", "name": "Mutation.createExperiment", "file": "schema/experiment.graphqls", "line": 14, "detail": "Experiment"},
+    {"kind": "gql-field", "name": "Mutation.updateExperiment", "file": "schema/experiment.graphqls", "line": 15, "detail": "Experiment"},
+    {"kind": "gql-type", "name": "Experiment", "file": "schema/experiment.graphqls", "line": 18, "detail": "type"}
   ]
 }

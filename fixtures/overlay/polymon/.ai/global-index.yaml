@@ -1,0 +1,32 @@
+# Polymon global symbol index, hand-written. Synthetic: not real overlay content.
+$schema: "https://example.invalid/schemas/ai-overlay/global-index.v1.json"
+version: "1"
+generatedAt: "2026-09-25T00:00:00Z"
+projectName: "polymon"
+
+# Common questions mapped to relevant locations, relative to the repository
+entryPoints:
+  "where is the GraphQL API defined?":
+    - polymon/handlers/graphql/ExperimentHandler.java
+    - polymon/handlers/graphql/schema/
+  "how do queries get executed?":
+    - polymon/handlers/graphql/.ai
+
+layers:
+  api:
+    - polymon/rest
+    - polymon/handlers/graphql
+  model:
+    - polymon/model
+
+modules:
+  graphql:
+    ai: "polymon/handlers/graphql/.ai"
+    summary: "GraphQL wiring and fetchers"
+    entryPoints:
+      - "polymon/handlers/graphql/*Handler.java"
+
+symbols:
+  ExperimentController:
+    file: polymon/rest/ExperimentController.java
+    summary: "REST controller, read by hand"

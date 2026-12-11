@@ -1,20 +1,26 @@
 # Overlay fixture
 
-A synthetic overlay checkout describing `fixtures/minispring`, laid out as the real checkout is (DESIGN §1.5). Nothing here is copied from a real overlay. Paths are relative to minispring's root, so `polymon/rest/ExperimentController.java` is `fixtures/minispring/polymon/rest/ExperimentController.java`.
+A synthetic overlay checkout describing `fixtures/minispring`, in the real overlay's layout and shapes (`docs/design/overlay-format.md` §1). Nothing here is copied from a real overlay: names, prose, ids and hashes are invented. Paths are relative to minispring's root, so `polymon/rest/ExperimentController.java` is `fixtures/minispring/polymon/rest/ExperimentController.java`.
 
 ```
-global-index.yaml                       modules with their scope paths
-polymon/.ai/                            module polymon, scope polymon/
-polymon/handlers/graphql/.ai/           module polymon-graphql, scope polymon/handlers/graphql/ (nested)
-opal/.ai/                               module opal, scope opal/
-  index.json meta.json deps.json findings.json surfaces.json
+.ai/meta.json                                  module ".", the root: no scope, owns every path no other module does
+polymon/.ai/                                   module "polymon", scope.path polymon
+  meta.json index.json findings.json surfaces.json deps.json
+  global-index.yaml                            hand-written, read only for its entryPoints questions
+polymon/handlers/graphql/.ai/                  module "polymon/handlers/graphql", nested in polymon
+  meta.json index.json findings.json surfaces.json deps.json
+opal/.ai/                                      module "opal": no surfaces.json or deps.json, as real modules may lack them
+  meta.json index.json findings.json
+  global-index.yaml                            the second hand-written one
 ```
 
-- Every `meta.json` carries `sourceHash` = `pr101.head` from `fixtures/git/expected-manifest.json`. `fixtures/generate-from-manifest.sh` rewrites it and `fixtures/verify.sh` checks it.
-- `polymon/.ai/index.json` holds an overload entry without parameters (`Calculator#add`), an entry with parameters (`ExperimentController#getExperiment(long)`, one of three overloads), and an entry without a symbol that the reader skips.
-- `polymon-graphql` holds a type entry, a method entry with a flag, and an entry without a file (`CommonFetchers#sync`).
-- Findings: one open and one fixed in `polymon`, one confirmed in `polymon-graphql`.
-- Surfaces: `route`, `gql-type` and `gql-field`, the last in both the `type`/`field` and the `name` forms.
-- Unknown keys (`summary`, `owner`, `confidence`, `pass`, `generatedBy`) are there on purpose: the reader ignores them.
+- A module is a directory holding `.ai/meta.json`, named by its path. Its scope is `meta.json` `scope.path`, and every path in its other files is relative to that scope, or to the repository with a leading `/`.
+- Every `meta.json` carries `status.sourceHash` = `pr101.head` from `fixtures/git/expected-manifest.json`, with `status.lastReviewedAt` and `lastReviewedBy`. The root also has the top-level `sourceHash` the builder keeps as its snapshot base. Findings carry the same hash as their own `sourceHash`.
+- Entries have `name` and `kind`, never a package or parameters. `Calculator.add` and `svc.ExperimentController.getExperiment` (with a namespace prefix) name overloaded methods, so the join marks them ambiguous. `gql.CommonFetchers.sync` has a prefix too. `graphqlSchema` (kind `module`) is listed but never joined. One entry has no name, which the reader skips and counts.
+- Flags are `{note, at}`, with the evidence `file:line` inside the note, relative to the scope.
+- Findings have `F-` hex ids, string evidence with `start-end` ranges, and one repository path with a leading `/` (polymon's finding on opal's migration). One is `fixed` and never shown.
+- Surfaces are `entries` of `route` (`GET /api/x`, one verb in lower case) and `gql-field` (`Query.experiment`) and `gql-type`, files relative to the scope.
+- Dependencies are `outbound` items with `targetAi`, or only a `target`. `inbound` and `internal` are ignored.
+- Unknown keys (`$schema`, `visibility`, `tags`, `members`, `fileOverviews`, `detail`, `context`, `history`, `flows`, `changelog`, `layers`, `modules`) are there on purpose: the reader ignores them.
 
-`OverlayQueryContract` (core test fixtures) states what a reader must answer over this fixture. Tests copy it to a temporary directory before changing anything.
+`OverlayReaderFixtureTest` (overlay module) states what a reader answers over this fixture, and `OverlayQueryContract` (core test fixtures) will once the coordinator moves it to the new names. Tests copy the fixture to a temporary directory before changing anything.

@@ -1,0 +1,13 @@
+# Opal global index, hand-written. Synthetic: not real overlay content.
+$schema: "https://example.invalid/schemas/ai-overlay/global-index.v1.json"
+version: "1"
+projectName: "opal"
+
+entryPoints:
+  "where are the tables created?":
+    - opal/migrations/
+    - opal/.ai
+
+layers:
+  migrations:
+    - opal/migrations

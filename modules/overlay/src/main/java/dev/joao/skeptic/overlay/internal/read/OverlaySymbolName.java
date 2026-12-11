@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * A symbol as the overlay or the index writes it, split for the join: {@code fqn}, {@code fqn#member} or
+ * A symbol id as the index writes it (DESIGN §9.3), split for the join: {@code fqn}, {@code fqn#member} or
  * {@code fqn#member(params)}. Nested types match whether written with {@code $} or {@code .}, and parameters match on
  * their simple type names, so {@code (DataFetchingEnvironment)} matches {@code (graphql.schema.DataFetchingEnvironment)}.
  *
@@ -66,13 +66,17 @@ public record OverlaySymbolName(String type, String member, Optional<List<String
         return member.isEmpty() ? type : type + "#" + member;
     }
 
-    public boolean isType() {
-        return member.isEmpty();
+    /**
+     * The key overlay entries are found by, which name types by simple names only: the innermost type's simple name,
+     * and {@code #member} for a member. See {@link EntryName#key()}.
+     */
+    public String simpleKey() {
+        String simple = type.substring(type.lastIndexOf('.') + 1);
+        return member.isEmpty() ? simple : simple + "#" + member;
     }
 
-    /** Whether the parameters match, when both sides give them. */
-    public boolean sameParams(OverlaySymbolName other) {
-        return params.isEmpty() || other.params.isEmpty() || params.equals(other.params);
+    public boolean isType() {
+        return member.isEmpty();
     }
 
     /** Dot-separated segments, none empty, of letters, numbers, {@code _} and {@code $}. */

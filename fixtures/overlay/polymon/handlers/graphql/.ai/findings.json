@@ -1,16 +1,19 @@
 {
-  "module": "polymon-graphql",
   "findings": [
     {
-      "id": "F-polymon-graphql-0001",
-      "status": "confirmed",
+      "id": "F-e5d8a2",
+      "seq": 1,
       "kind": "bug",
       "severity": "high",
+      "status": "confirmed",
       "summary": "getExperiment ignores its id argument.",
-      "symbol": "io.example.polymon.handlers.graphql.ExperimentHandler#getExperiment",
-      "evidence": [
-        {"file": "polymon/handlers/graphql/ExperimentHandler.java", "line": 26}
-      ]
+      "detail": "Synthetic finding for testing.",
+      "evidence": ["ExperimentHandler.java:24-27"],
+      "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+      "at": "2026-11-28T09:30:00Z",
+      "updatedAt": "2026-11-28T09:30:00Z",
+      "context": {"session": "fixture-session", "agent": "fixture-agent", "pass": "fixture-pass-1"},
+      "history": [{"at": "2026-11-28T09:30:00Z", "status": "confirmed", "note": "ExperimentHandler.java:26"}]
     }
   ]
 }

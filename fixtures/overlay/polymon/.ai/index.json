@@ -1,37 +1,74 @@
 {
-  "module": "polymon",
-  "generatedBy": "skeptic-fixture",
+  "$schema": "https://example.invalid/schemas/ai-overlay/index.v1.json",
+  "version": "1",
+  "scopePath": "polymon",
   "symbols": [
     {
-      "symbol": "io.example.polymon.overloads.Calculator#add",
-      "file": "polymon/overloads/Calculator.java",
+      "name": "Calculator.add",
       "kind": "method",
+      "file": "overloads/Calculator.java",
+      "visibility": "public",
       "contract": "Adds the numbers it is given and returns the sum.",
       "logic": "Plain arithmetic with no overflow check.",
-      "confidence": "high"
+      "tags": ["math"]
     },
     {
-      "symbol": "io.example.polymon.rest.ExperimentController#getExperiment(long)",
-      "file": "polymon/rest/ExperimentController.java",
+      "name": "svc.ExperimentController.getExperiment",
       "kind": "method",
-      "contract": "Returns the experiment with the given id over REST.",
-      "logic": "Looks the experiment up by id and returns it unchanged.",
+      "file": "rest/ExperimentController.java",
+      "visibility": "public",
+      "contract": "Returns one experiment over REST, by id or by name.",
+      "logic": "Looks the experiment up and returns it unchanged.",
+      "tags": ["rest", "experiments"],
       "flags": [
         {
-          "note": "Returns null for an unknown id instead of answering 404.",
-          "evidence": "polymon/rest/ExperimentController.java:19"
+          "note": "Returns null for an unknown id instead of answering 404, rest/ExperimentController.java:19",
+          "at": "2026-11-30T09:00:00Z"
         }
       ]
     },
     {
-      "symbol": "io.example.polymon.rest.ExperimentController#listExperiments",
-      "file": "polymon/rest/ExperimentController.java",
+      "name": "ExperimentController.listExperiments",
       "kind": "method",
-      "contract": "Lists every experiment."
+      "file": "rest/ExperimentController.java",
+      "visibility": "public",
+      "contract": "Lists every experiment.",
+      "logic": "Returns the whole table."
+    },
+    {
+      "name": "ExperimentController",
+      "kind": "class",
+      "file": "rest/ExperimentController.java",
+      "visibility": "public",
+      "contract": "REST controller for experiments.",
+      "logic": "Each handler delegates to a stub.",
+      "tags": ["rest"]
+    },
+    {
+      "name": "Main",
+      "kind": "class",
+      "file": "Main.java",
+      "visibility": "public",
+      "contract": "Starts the application.",
+      "logic": "Calls the framework's run method.",
+      "members": [
+        {"name": "main", "kind": "method", "signature": "(String[] args) -> void", "contract": "Entry point.", "logic": "Starts."}
+      ]
+    },
+    {
+      "name": "graphqlSchema",
+      "kind": "module",
+      "file": "handlers/graphql/schema/experiment.graphqls",
+      "contract": "The experiment GraphQL schema.",
+      "logic": "Not Java: listed, never joined."
     },
     {
       "kind": "method",
-      "contract": "An entry without a symbol, which the reader skips."
+      "contract": "An entry without a name, which the reader skips."
     }
-  ]
+  ],
+  "fileOverviews": {
+    "rest/": "REST controllers.",
+    "overloads/Calculator.java": "Overloaded arithmetic."
+  }
 }

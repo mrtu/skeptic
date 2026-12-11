@@ -1,0 +1,32 @@
+{
+  "codebase": {
+    "name": "minispring",
+    "description": "Synthetic overlay for testing. Not real overlay content."
+  },
+  "generatedAt": "2026-11-30T12:00:00Z",
+  "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+  "sourceExcludes": ["third_party_stubs/**"],
+  "stats": {"modules": 4, "symbols": 10, "findings": 4},
+  "status": {
+    "state": "reviewed",
+    "sourceHash": "96c6d8484715281fdbe6dd51828350e4a113ae41",
+    "lastReviewedAt": "2026-11-30T12:00:00Z",
+    "needsReview": false,
+    "reviewNotes": ["fixture-pass-1: root closed after every module"]
+  },
+  "entryPoints": {
+    "how does the application start?": ["polymon/Main.java"]
+  },
+  "flows": [
+    {
+      "question": "how is an experiment fetched over GraphQL?",
+      "steps": [
+        {"file": "polymon/handlers/graphql/ExperimentHandler.java", "symbol": "getExperiment", "note": "reads the id"},
+        {"file": "polymon/model/Experiment.java", "symbol": "Experiment", "note": "the model"}
+      ]
+    }
+  ],
+  "changelog": [
+    {"at": "2026-11-30T12:00:00Z", "pass": "fixture-pass-1", "note": "first synthetic pass"}
+  ]
+}

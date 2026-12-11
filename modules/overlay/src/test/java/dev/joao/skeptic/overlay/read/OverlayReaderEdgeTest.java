@@ -4,6 +4,10 @@ import static dev.joao.skeptic.core.testing.OverlayQueryContract.ADD_DOUBLES;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.ADD_INTS;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.CALCULATOR_FILE;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.HANDLER;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.GRAPHQL;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.GRAPHQL_META;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.OPAL_META;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.POLYMON_FINDINGS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
@@ -26,12 +30,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Cases from the wave UXa review of the overlay reader (OVL1-1 to OVL1-11). */
+/** Cases from the wave UXa review of the overlay reader (OVL1-1 to OVL1-11), in the real format. */
 class OverlayReaderEdgeTest {
-    private static final String POLYMON_INDEX = "polymon/.ai/index.json";
-    private static final String POLYMON_FINDINGS = "polymon/.ai/findings.json";
-    private static final String GRAPHQL_META = "polymon/handlers/graphql/.ai/meta.json";
-
     @TempDir
     Path tempDir;
 
@@ -42,30 +42,32 @@ class OverlayReaderEdgeTest {
         fixture = new OverlayFixture(tempDir);
     }
 
-    // --- OVL1-1: evidence is cut and matched in linear time, and nothing heavy runs under the reader's lock
+    // --- OVL1-1: evidence is cut and parsed in linear time, and nothing heavy runs under the reader's lock
 
     @Test
     void aHugeEvidenceStringLoadsInLinearTime() {
         fixture.write(POLYMON_FINDINGS, """
                 {"findings": [{"id": "F-1", "status": "reported", "summary": "Long evidence.",
                   "evidence": ["%s"]}]}
-                """.formatted("a".repeat(300_000)));
+                """.formatted("a:".repeat(300_000)));
         OverlayReader reader = fixture.reader();
 
-        // A backtracking search over the uncut string took minutes here
         List<String> modules = assertTimeoutPreemptively(Duration.ofSeconds(10), reader::modules);
 
         assertThat(modules).contains("polymon");
         assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().openFindings())
                 .singleElement()
                 .satisfies(f -> assertThat(f.evidence()).isEmpty());
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(
+                        POLYMON_FINDINGS, "1 evidence items that are not file:line are ignored: F-1"));
     }
 
     @Test
-    void evidencePastTheCutIsNotLookedFor() {
+    void evidencePastTheCutIsNotParsed() {
         fixture.write(POLYMON_FINDINGS, """
                 {"findings": [{"id": "F-1", "status": "reported", "summary": "Late evidence.",
-                  "evidence": ["%s polymon/rest/ExperimentController.java:19", "near polymon/rest/A.java:3"]}]}
+                  "evidence": ["%srest/ExperimentController.java:19", "rest/A.java:3"]}]}
                 """.formatted("x".repeat(2_000)));
 
         OverlayFinding finding = fixture.reader()
@@ -78,7 +80,7 @@ class OverlayReaderEdgeTest {
     }
 
     @Test
-    void aQueryDoesNotWaitForAReloadInProgress() throws InterruptedException {
+    void aQueryDoesNotWaitForAReloadInProgress() throws InterruptedException, IOException {
         AtomicBoolean block = new AtomicBoolean();
         CountDownLatch inReload = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -89,10 +91,10 @@ class OverlayReaderEdgeTest {
             }
         });
         OverlayReader reader = new OverlayReader(fixture.checkout, git, fixture.facts, fixture.clock);
-        assertThat(reader.modules()).hasSize(3);
+        assertThat(reader.modules()).hasSize(4);
 
         block.set(true);
-        fixture.write("global-index.yaml", "modules:\n  - name: opal\n    scopePath: opal/\n");
+        Files.delete(fixture.file(OPAL_META));
         fixture.clock.advance(Duration.ofSeconds(3));
         Thread reloading = new Thread(reader::status);
         reloading.start();
@@ -102,52 +104,41 @@ class OverlayReaderEdgeTest {
 
             List<String> during = assertTimeoutPreemptively(Duration.ofSeconds(10), reader::modules);
 
-            assertThat(during).as("the last state, while the reload runs").hasSize(3);
+            assertThat(during).as("the last state, while the reload runs").hasSize(4);
         } finally {
             release.countDown();
             reloading.join(60_000);
         }
-        assertThat(reader.modules()).containsExactly("opal");
+        assertThat(reader.modules()).containsExactly(".", "polymon", GRAPHQL);
     }
 
-    // --- OVL1-2: a total bound, and one directory per module
+    // --- OVL1-2: total bounds, and one module per directory
 
     @Test
-    void aSecondModuleNamingTheSameDirectoryIsRefused() {
-        StringBuilder index = new StringBuilder("modules:\n  - name: polymon\n    scopePath: polymon/\n");
-        for (int i = 0; i < 50; i++) {
-            index.append("  - name: copy")
-                    .append(i)
-                    .append("\n    scopePath: copy")
-                    .append(i)
-                    .append("/\n")
-                    .append("    dir: polymon\n");
-        }
-        fixture.write("global-index.yaml", index.toString());
+    void anAiDirectoryLinkedToAnotherModulesIsNoModule() throws IOException {
+        Files.createDirectories(fixture.file("alias"));
+        Files.createSymbolicLink(fixture.file("alias/.ai"), fixture.file("polymon/.ai"));
         OverlayReader reader = fixture.reader();
 
-        assertThat(reader.modules()).containsExactly("polymon");
-        assertThat(reader.status().errors())
-                .filteredOn(e -> e.message().contains("directory"))
-                .singleElement()
-                .satisfies(e -> assertThat(e.message()).startsWith("50 modules").contains("copy0"));
-    }
-
-    @Test
-    void aDirectoryLinkedToAnotherModulesIsNotParsedTwice() throws IOException {
-        Files.createSymbolicLink(fixture.file("alias"), fixture.file("polymon"));
-        fixture.write(
-                "global-index.yaml",
-                "modules:\n  - name: polymon\n    scopePath: polymon/\n  - name: alias\n    scopePath: alias/\n");
-        OverlayReader reader = fixture.reader();
-
-        assertThat(reader.module("alias", fixture.overlay()).orElseThrow().symbols())
-                .isZero();
+        assertThat(reader.modules()).doesNotContain("alias");
         assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().symbols())
-                .isEqualTo(3);
+                .isEqualTo(6);
+    }
+
+    @Test
+    void aFileLinkedToAnotherModulesIsNotParsedTwice() throws IOException {
+        Files.delete(fixture.file("opal/.ai/findings.json"));
+        Files.createSymbolicLink(fixture.file("opal/.ai/findings.json"), fixture.file(POLYMON_FINDINGS));
+        OverlayReader reader = fixture.reader();
+
+        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().openFindings())
+                .hasSize(2);
+        assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().openFindings())
+                .as("opal comes first in path order and read the file")
+                .isEmpty();
         assertThat(reader.status().errors())
-                .anySatisfy(e -> assertThat(e.file()).isEqualTo("alias/.ai/index.json"))
-                .anySatisfy(e -> assertThat(e.message()).contains("the same file as polymon/.ai/index.json"));
+                .contains(new OverlayStatus.LoadError(
+                        POLYMON_FINDINGS, "the same file as opal/.ai/findings.json, skipped"));
     }
 
     @Test
@@ -169,7 +160,7 @@ class OverlayReaderEdgeTest {
 
         assertThat(reader.status().errors())
                 .anySatisfy(e -> assertThat(e.message()).contains("past the total of 1500 bytes"));
-        assertThat(reader.modules()).hasSize(3);
+        assertThat(reader.modules()).hasSize(4);
     }
 
     // --- OVL1-3: a long symbol id
@@ -187,17 +178,19 @@ class OverlayReaderEdgeTest {
 
     @Test
     void aModuleIsStaleAgainstItsOwnSourceHash() {
-        fixture.write(
-                GRAPHQL_META,
-                fixture.read(GRAPHQL_META)
-                        .replace(OverlayFixture.SOURCE_HASH, fixture.changed().hex()));
+        fixture.replace(
+                GRAPHQL_META, OverlayFixture.SOURCE_HASH, fixture.changed().hex());
         OverlayReader reader = fixture.reader();
 
         assertThat(reader.overlayCommit()).contains(fixture.overlay());
         assertThat(reader.forSymbol(HANDLER, fixture.overlay()))
-                .as("the handler's module was written at the commit that edited it")
-                .isNotEmpty()
-                .allSatisfy(n -> assertThat(n.stale()).isTrue());
+                .as("the handler's module was written at the commit that edited it, its finding at its own")
+                .extracting(OverlayNote::kind, OverlayNote::stale)
+                .containsExactly(
+                        org.assertj.core.api.Assertions.tuple("contract", true),
+                        org.assertj.core.api.Assertions.tuple("logic", true),
+                        org.assertj.core.api.Assertions.tuple("flag", true),
+                        org.assertj.core.api.Assertions.tuple("finding", false));
         assertThat(reader.forSymbol(HANDLER, fixture.changed()))
                 .isNotEmpty()
                 .allSatisfy(n -> assertThat(n.stale()).isFalse());
@@ -207,41 +200,20 @@ class OverlayReaderEdgeTest {
 
     @Test
     void aModuleWithoutAUsableSourceHashIsStale() {
-        fixture.write(GRAPHQL_META, fixture.read(GRAPHQL_META).replace(OverlayFixture.SOURCE_HASH, "not-a-hash"));
+        fixture.replace(GRAPHQL_META, OverlayFixture.SOURCE_HASH, "not-a-hash");
+        fixture.replace(OverlayFixture.GRAPHQL_FINDINGS, OverlayFixture.SOURCE_HASH, "not-a-hash");
         OverlayReader reader = fixture.reader();
 
         assertThat(reader.overlayCommit()).contains(fixture.overlay());
         assertThat(reader.forSymbol(HANDLER, fixture.overlay()))
                 .isNotEmpty()
+                .filteredOn(n -> !n.kind().equals("finding"))
                 .allSatisfy(n -> assertThat(n.stale()).isTrue());
-        assertThat(reader.forModule("polymon-graphql", fixture.overlay()))
+        assertThat(reader.forModule(GRAPHQL, fixture.overlay()))
                 .isNotEmpty()
                 .allSatisfy(n -> assertThat(n.stale()).isTrue());
         assertThat(reader.forSymbol(ADD_INTS, fixture.overlay()))
                 .allSatisfy(n -> assertThat(n.stale()).isFalse());
-    }
-
-    // --- OVL1-5 is in OverlayLoaderTest. OVL1-6: the global index's errors are counted
-
-    @Test
-    void manyBadModulesGiveOneErrorPerKind() {
-        StringBuilder index = new StringBuilder("modules:\n");
-        for (int i = 0; i < 2_000; i++) {
-            index.append("  - scopePath: x").append(i).append("/\n");
-            index.append("  - name: noscope").append(i).append("\n");
-            index.append("  - name: opal\n    scopePath: opal/\n");
-        }
-        fixture.write("global-index.yaml", index.toString());
-        OverlayReader reader = fixture.reader();
-
-        assertThat(reader.modules()).containsExactly("opal");
-        assertThat(reader.status().errors())
-                .filteredOn(e -> e.file().equals("global-index.yaml"))
-                .hasSize(3)
-                .extracting(OverlayStatus.LoadError::message)
-                .anySatisfy(m -> assertThat(m).startsWith("2000 modules without a name"))
-                .anySatisfy(m -> assertThat(m).startsWith("2000 modules without a usable scope path"))
-                .anySatisfy(m -> assertThat(m).startsWith("1999 modules listed twice"));
     }
 
     // --- OVL1-7: each distinct hash resolved once, as a commit
@@ -257,56 +229,67 @@ class OverlayReaderEdgeTest {
         OverlayReader reader = new OverlayReader(fixture.checkout, git, fixture.facts, fixture.clock);
 
         assertThat(reader.overlayCommit()).contains(fixture.overlay());
-        assertThat(resolved).containsExactly(OverlayFixture.SOURCE_HASH + "^{commit}");
+        assertThat(resolved)
+                .as("modules and findings share one hash")
+                .containsExactly(OverlayFixture.SOURCE_HASH + "^{commit}");
     }
 
     // --- OVL1-8: a clock that went back
 
     @Test
-    void aClockSetBackStillReloadsAfterTheInterval() {
+    void aClockSetBackStillReloadsAfterTheInterval() throws IOException {
         OverlayReader reader = fixture.reader();
-        assertThat(reader.modules()).hasSize(3);
+        assertThat(reader.modules()).hasSize(4);
 
         fixture.clock.advance(Duration.ofHours(-1));
-        assertThat(reader.modules()).hasSize(3);
-        fixture.write("global-index.yaml", "modules:\n  - name: opal\n    scopePath: opal/\n");
+        assertThat(reader.modules()).hasSize(4);
+        Files.delete(fixture.file(OPAL_META));
         fixture.clock.advance(Duration.ofSeconds(3));
 
-        assertThat(reader.modules()).containsExactly("opal");
+        assertThat(reader.modules()).doesNotContain("opal");
     }
 
     // --- OVL1-9: YAML aliases
 
     @Test
-    void aYamlAliasFailsTheGlobalIndex() {
-        fixture.write("global-index.yaml", """
+    void aYamlAliasFailsTheGlobalIndexOnly() {
+        fixture.write("polymon/.ai/global-index.yaml", """
                 base: &base polymon/
-                modules:
-                  - name: polymon
-                    scopePath: *base
+                entryPoints:
+                  "where?":
+                    - *base
                 """);
         OverlayReader reader = fixture.reader();
 
-        assertThat(reader.modules()).isEmpty();
+        assertThat(reader.modules()).contains("polymon");
+        assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().questions())
+                .extracting(OverlayQuestion::source)
+                .containsOnly("meta.json");
         assertThat(reader.status().errors())
-                .anySatisfy(e -> assertThat(e.message()).contains("aliases are not supported"));
+                .contains(new OverlayStatus.LoadError(
+                        "polymon/.ai/global-index.yaml", "aliases are not supported, skipped"));
     }
 
     @Test
     void anAnchorWithoutAliasIsFine() {
-        fixture.write("global-index.yaml", "modules:\n  - &first\n    name: opal\n    scopePath: opal/\n");
+        fixture.write(
+                "polymon/.ai/global-index.yaml", "entryPoints: &questions\n  \"where?\":\n    - polymon/Main.java\n");
 
-        assertThat(fixture.reader().modules()).containsExactly("opal");
+        assertThat(fixture.reader()
+                        .module("polymon", fixture.overlay())
+                        .orElseThrow()
+                        .questions())
+                .extracting(OverlayQuestion::question)
+                .contains("where?");
     }
 
-    // --- OVL1-10: a finding written for one overload
+    // --- OVL1-10: a finding cited on one overload
 
     @Test
-    void aFindingForOneOverloadIsNotShownOnTheOthers() {
+    void aFindingOnOneOverloadIsNotShownOnTheOthers() {
         fixture.write(POLYMON_FINDINGS, """
                 {"findings": [{"id": "F-add", "status": "reported", "summary": "Overflows.",
-                  "symbol": "io.example.polymon.overloads.Calculator#add(int,int)",
-                  "evidence": [{"file": "polymon/overloads/Calculator.java", "line": 6}]}]}
+                  "evidence": ["overloads/Calculator.java:6"]}]}
                 """);
         OverlayReader reader = fixture.reader();
 
@@ -337,16 +320,17 @@ class OverlayReaderEdgeTest {
     @Test
     void aSurfaceOfAnUnknownKindIsDropped() {
         fixture.write("opal/.ai/surfaces.json", """
-                {"surfaces": [{"kind": "contract", "name": "fake", "file": "opal/A.java", "line": 1},
-                              {"kind": "gql-type", "name": "Experiment", "file": "opal/A.graphqls", "line": 2}]}
+                {"entries": [{"kind": "contract", "name": "fake", "file": "A.java", "line": 1},
+                             {"kind": "gql-type", "name": "Experiment", "file": "A.graphqls", "line": 2}]}
                 """);
         OverlayReader reader = fixture.reader();
 
         assertThat(reader.forModule("opal", fixture.overlay()))
-                .extracting(OverlayNote::kind)
-                .containsExactly("gql-type");
+                .extracting(OverlayNote::kind, OverlayNote::text)
+                .containsExactly(org.assertj.core.api.Assertions.tuple("gql-type", "Experiment"));
         assertThat(reader.status().errors())
-                .anySatisfy(e -> assertThat(e.message()).contains("1 surfaces of an unknown kind"));
+                .contains(new OverlayStatus.LoadError(
+                        "opal/.ai/surfaces.json", "1 surfaces of an unknown kind are ignored: contract"));
     }
 
     /** What a proxy does before passing a call on. */

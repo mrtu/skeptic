@@ -8,10 +8,22 @@ import static dev.joao.skeptic.core.testing.OverlayQueryContract.GET_BY_ID;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.HANDLER;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.HANDLER_CONTRACT;
 import static dev.joao.skeptic.core.testing.OverlayQueryContract.HANDLER_FILE;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.GRAPHQL;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.GRAPHQL_FINDINGS;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.GRAPHQL_META;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.LIST;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.MIGRATE;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.MIGRATION_FILE;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.OPAL_INDEX;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.OPAL_META;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.POLYMON_FINDINGS;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.POLYMON_INDEX;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.POLYMON_META;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.SOURCE_HASH;
+import static dev.joao.skeptic.overlay.read.OverlayFixture.SYNC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
-import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.core.overlay.OverlayNote;
@@ -26,13 +38,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The reader over a copy of {@code fixtures/overlay}: loading, join, staleness, reload, bounds and views. */
+/** The reader over a copy of {@code fixtures/overlay}: the real format (overlay format §1.7), join, staleness, reload. */
 class OverlayReaderTest {
-    private static final SymbolId SYNC =
-            SymbolId.of("io.example.polymon.handlers.graphql.CommonFetchers#sync(java.util.function.Function)");
-    private static final String POLYMON_INDEX = "polymon/.ai/index.json";
-    private static final String OPAL_INDEX = "opal/.ai/index.json";
-
     @TempDir
     Path tempDir;
 
@@ -47,94 +54,380 @@ class OverlayReaderTest {
         return notes.stream().map(OverlayNote::text).toList();
     }
 
-    // --- load
+    private ModuleOverlay module(String name) {
+        return fixture.reader().module(name, fixture.overlay()).orElseThrow();
+    }
+
+    // --- §1.7: modules are directories holding .ai/meta.json, named by their path
 
     @Test
-    void loadsEveryModuleInIndexOrder() {
+    void findsEveryDirectoryHoldingAiMetaAndNamesItByItsPath() {
         OverlayReader reader = fixture.reader();
-        assertThat(reader.modules()).containsExactly("polymon", "polymon-graphql", "opal");
+        assertThat(reader.modules()).containsExactly(".", "opal", "polymon", GRAPHQL);
         OverlayStatus status = reader.status();
-        assertThat(status.modules()).isEqualTo(3);
+        assertThat(status.modules()).isEqualTo(4);
         assertThat(status.loadedAt()).contains(fixture.clock.instant());
         assertThat(status.commit()).contains(fixture.overlay());
         assertThat(status.sourceHashIssues()).isEmpty();
-        // The fixture's entry without a symbol is the only problem
         assertThat(status.errors())
-                .containsExactly(new OverlayStatus.LoadError(
-                        POLYMON_INDEX, "1 symbol entries without a usable symbol are ignored"));
+                .as("the fixture's entry without a name is the only problem")
+                .containsExactly(
+                        new OverlayStatus.LoadError(POLYMON_INDEX, "1 symbol entries without a name are ignored"));
     }
 
     @Test
-    void readsAModuleWhoseFilesAreBesideTheDirectoryRatherThanInAi() throws IOException {
-        Files.move(fixture.file(OPAL_INDEX), fixture.file("opal/index.json"));
+    void aDirectoryWithoutMetaIsNoModuleAndTheRootGlobalIndexIsNotRead() {
+        fixture.write("docs/.ai/index.json", "{\"symbols\": []}");
+        fixture.write("global-index.yaml", "modules:\n  - name: docs\n    scopePath: docs/\n");
         OverlayReader reader = fixture.reader();
-        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().symbols())
-                .isEqualTo(1);
-        assertThat(reader.status().errors())
-                .extracting(OverlayStatus.LoadError::file)
-                .doesNotContain(OPAL_INDEX);
+        assertThat(reader.modules()).doesNotContain("docs");
+        assertThat(reader.moduleOf(RepoPath.of("docs/a.md"))).contains(".");
     }
 
     @Test
-    void reportsAMissingIndexOrMetaButNotAMissingFindingsFile() throws IOException {
-        Files.delete(fixture.file(OPAL_INDEX));
-        Files.delete(fixture.file("opal/.ai/findings.json"));
-        OverlayReader reader = fixture.reader();
-        assertThat(reader.status().errors()).contains(new OverlayStatus.LoadError(OPAL_INDEX, "missing"));
-        assertThat(reader.status().errors())
-                .extracting(OverlayStatus.LoadError::file)
-                .doesNotContain("opal/.ai/findings.json");
-        assertThat(reader.modules()).contains("opal");
+    void skippedDirectoriesAndAiDirectoriesAreNotWalked() {
+        fixture.write("node_modules/pkg/.ai/meta.json", "{}");
+        fixture.write("polymon/build/.ai/meta.json", "{}");
+        fixture.write("polymon/.ai/inner/.ai/meta.json", "{}");
+        assertThat(fixture.reader().modules()).containsExactly(".", "opal", "polymon", GRAPHQL);
     }
 
-    // --- moduleOf
+    @Test
+    void aDirectoryLinkIsNotWalked() throws IOException {
+        Path outside = tempDir.resolve("outside");
+        Files.createDirectories(outside.resolve("mod/.ai"));
+        Files.writeString(outside.resolve("mod/.ai/meta.json"), "{}");
+        Files.createSymbolicLink(fixture.file("linked"), outside);
+        assertThat(fixture.reader().modules()).doesNotContain("linked/mod", "linked");
+    }
+
+    @Test
+    void aWalkStopsAtItsBoundAndSaysSo() {
+        OverlayReader reader = fixture.reader(OverlayLimits.defaults().withMaxWalkDirectories(1));
+        assertThat(reader.modules()).containsExactly(".");
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(
+                        ".", "the walk stopped after 1 directories, modules may be missing"));
+        assertThat(fixture.reader().status().errors())
+                .extracting(OverlayStatus.LoadError::message)
+                .noneMatch(m -> m.startsWith("the walk stopped"));
+    }
+
+    @Test
+    void modulesPastTheLimitAreDroppedInPathOrder() {
+        OverlayReader reader = fixture.reader(OverlayLimits.defaults().withMaxModules(2));
+        assertThat(reader.modules()).containsExactly(".", "opal");
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(".", "2 modules past the limit of 2 are ignored, from polymon"));
+    }
+
+    @Test
+    void aModuleWithoutAnIndexIsLoadedWithoutError() {
+        assertThat(module(".").symbols()).isZero();
+        assertThat(fixture.reader().status().errors())
+                .extracting(OverlayStatus.LoadError::file)
+                .doesNotContain(".ai/index.json", "opal/.ai/surfaces.json", "opal/.ai/deps.json");
+    }
+
+    // --- §1.7: scoped by meta.json scope.path
+
+    @Test
+    void theScopeComesFromMetaScopePathNotTheDirectory() {
+        fixture.replace(OPAL_META, "\"path\": \"opal\"", "\"path\": \"polymon/overloads\"");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.moduleOf(RepoPath.of(CALCULATOR_FILE))).contains("opal");
+        assertThat(reader.moduleOf(RepoPath.of(MIGRATION_FILE))).contains(".");
+        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().scopePaths())
+                .containsExactly("polymon/overloads/");
+        assertThat(reader.entries("opal"))
+                .extracting(OverlayEntry::file)
+                .as("entry files resolve against the declared scope")
+                .containsExactly(
+                        Optional.of(RepoPath.of("polymon/overloads/migrations/V001__CreateExperimentsTable.java")));
+    }
+
+    @Test
+    void withoutScopePathTheDirectoryIsTheScope() {
+        fixture.replace(OPAL_META, "\"path\": \"opal\",", "");
+        assertThat(fixture.reader().moduleOf(RepoPath.of(MIGRATION_FILE))).contains("opal");
+        assertThat(module("opal").scopePaths()).containsExactly("opal/");
+    }
+
+    @Test
+    void aScopePathLeavingTheRepositoryFallsBackToTheDirectory() {
+        fixture.replace(OPAL_META, "\"path\": \"opal\"", "\"path\": \"../outside\"");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.moduleOf(RepoPath.of(MIGRATION_FILE))).contains("opal");
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(
+                        OPAL_META, "scope.path is not a path in the repository, the directory is used"));
+    }
+
+    @Test
+    void theRootModuleOwnsEveryPathNoOtherModuleDoes() {
+        assertThat(module(".").scopePaths()).containsExactly("");
+        assertThat(fixture.reader().moduleOf(RepoPath.of("third_party_stubs/x/A.java")))
+                .contains(".");
+    }
+
+    @Test
+    void twoModulesWithOneScopePathAreReported() {
+        fixture.replace(OPAL_META, "\"path\": \"opal\"", "\"path\": \"polymon\"");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.moduleOf(RepoPath.of(CONTROLLER_FILE)))
+                .as("the first in path order")
+                .contains("opal");
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(
+                        POLYMON_META, "the same scope path as module opal, which owns its files"));
+    }
 
     @Test
     void moduleOfPrefersTheNestedScopePath() {
         OverlayReader reader = fixture.reader();
         assertThat(reader.moduleOf(RepoPath.of("polymon/handlers/graphql/sub/Deep.java")))
-                .contains("polymon-graphql");
+                .contains(GRAPHQL);
         assertThat(reader.moduleOf(RepoPath.of("polymon/handlers/graphqlx/A.java")))
                 .contains("polymon");
         assertThat(reader.moduleOf(RepoPath.of("polymon/handlers/graphql"))).contains("polymon");
-        assertThat(reader.moduleOf(RepoPath.of("opal"))).isEmpty();
+    }
+
+    // --- §1.7: status.sourceHash and status.lastReviewedAt
+
+    @Test
+    void provenanceIsReadFromStatus() {
+        ModuleOverlay polymon = module("polymon");
+        assertThat(polymon.sourceHash()).contains(SOURCE_HASH);
+        assertThat(polymon.reviewedAt()).contains("2026-11-30T10:00:00Z");
+        assertThat(polymon.reviewedBy()).contains("fixture-pass-1");
+        assertThat(fixture.reader()
+                        .symbol(HANDLER, fixture.overlay())
+                        .getFirst()
+                        .reviewedAt())
+                .contains("2026-11-28T10:00:00Z");
     }
 
     @Test
-    void moduleOfDoesNotDependOnTheOrderModulesAreListed() {
-        fixture.write("global-index.yaml", """
-                modules:
-                  - name: polymon-graphql
-                    scopePath: polymon/handlers/graphql/
-                  - name: polymon
-                    scopePath: polymon
-                """);
+    void aTopLevelSourceHashIsNotTheModulesCommit() {
+        String meta = "{\"sourceHash\": \"" + SOURCE_HASH + "\", \"reviewedAt\": \"2026-11-29\","
+                + " \"scope\": {\"path\": \"opal\"}}";
+        fixture.write(OPAL_META, meta);
         OverlayReader reader = fixture.reader();
-        assertThat(reader.moduleOf(RepoPath.of(HANDLER_FILE))).contains("polymon-graphql");
-        assertThat(reader.moduleOf(RepoPath.of(CONTROLLER_FILE))).contains("polymon");
+        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().sourceHash())
+                .isEmpty();
+        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().reviewedAt())
+                .isEmpty();
+        assertThat(reader.status().sourceHashIssues())
+                .containsExactly("module opal: no status.sourceHash, so its notes are stale");
+        assertThat(reader.forSymbol(MIGRATE, fixture.overlay()))
+                .filteredOn(n -> n.module().equals("opal"))
+                .hasSize(2)
+                .allSatisfy(n -> assertThat(n.stale()).isTrue());
+    }
+
+    @Test
+    void aSourceHashThatIsNotAHashIsReportedAndLeftOut() {
+        fixture.replace(OPAL_META, SOURCE_HASH, "not-a-hash");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.overlayCommit()).contains(fixture.overlay());
+        assertThat(reader.status().errors())
+                .contains(new OverlayStatus.LoadError(OPAL_META, "status.sourceHash is not a commit hash"));
+        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().sourceHash())
+                .isEmpty();
+    }
+
+    // --- §1.7: each module's own commit, no majority vote
+
+    @Test
+    void theOverlayCommitIsTheRootModulesEvenWhenMostModulesAreElsewhere() {
+        for (String meta : List.of(POLYMON_META, GRAPHQL_META, OPAL_META)) {
+            fixture.replace(meta, SOURCE_HASH, fixture.changed().hex());
+        }
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.overlayCommit()).contains(fixture.overlay());
+        assertThat(reader.status().sourceHashIssues())
+                .as("modules at other commits are normal")
+                .isEmpty();
+    }
+
+    @Test
+    void withoutARootModuleTheOverlayCommitIsTheNewestModuleCommit() throws IOException {
+        Files.delete(fixture.file(".ai/meta.json"));
+        fixture.replace(OPAL_META, SOURCE_HASH, fixture.changed().hex());
+        assertThat(fixture.reader().overlayCommit()).contains(fixture.changed());
+    }
+
+    @Test
+    void withoutARootModuleAndNoNewestCommitThereIsNoOverlayCommit() throws IOException {
+        Files.delete(fixture.file(".ai/meta.json"));
+        fixture.replace(OPAL_META, SOURCE_HASH, fixture.changed().hex());
+        fixture.replace(POLYMON_META, SOURCE_HASH, fixture.other().hex());
+        assertThat(fixture.reader().overlayCommit()).isEmpty();
+    }
+
+    @Test
+    void aModuleIsJudgedAgainstItsOwnCommit() {
+        fixture.replace(GRAPHQL_META, SOURCE_HASH, fixture.changed().hex());
+        fixture.replace(GRAPHQL_FINDINGS, SOURCE_HASH, fixture.changed().hex());
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.symbol(HANDLER, fixture.changed()).getFirst().stale())
+                .as("written at changed, viewed at changed")
+                .isFalse();
+        assertThat(reader.symbol(HANDLER, fixture.overlay()).getFirst().stale())
+                .as("the handler differs between changed and overlay")
+                .isTrue();
+        assertThat(reader.symbol(ADD_INTS, fixture.changed()).getFirst().stale())
+                .as("polymon is still at overlay, where the calculator is the same")
+                .isFalse();
+    }
+
+    @Test
+    void aFindingIsJudgedAgainstItsOwnSourceHash() {
+        fixture.replace(GRAPHQL_FINDINGS, SOURCE_HASH, fixture.changed().hex());
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.module(GRAPHQL, fixture.changed()).orElseThrow().openFindings())
+                .singleElement()
+                .satisfies(f -> {
+                    assertThat(f.sourceHash()).contains(fixture.changed().hex());
+                    assertThat(f.stale())
+                            .as("its evidence is the same at changed")
+                            .isFalse();
+                });
+        assertThat(reader.module(GRAPHQL, fixture.changed()).orElseThrow().flags())
+                .as("the flag has no commit of its own: its module's, where the handler differs")
+                .singleElement()
+                .extracting(OverlayFlag::stale)
+                .isEqualTo(true);
+    }
+
+    @Test
+    void aFindingWithAnUnknownSourceHashFallsBackToItsModulesCommit() {
+        fixture.replace(GRAPHQL_FINDINGS, SOURCE_HASH, "abcdef1234567");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.module(GRAPHQL, fixture.overlay()).orElseThrow().openFindings())
+                .singleElement()
+                .extracting(OverlayFinding::stale)
+                .isEqualTo(false);
+        assertThat(reader.module(GRAPHQL, fixture.changed()).orElseThrow().openFindings())
+                .singleElement()
+                .extracting(OverlayFinding::stale)
+                .isEqualTo(true);
+    }
+
+    @Test
+    void withoutAnyResolvableCommitEverythingIsStale() {
+        for (String meta : List.of(".ai/meta.json", POLYMON_META, GRAPHQL_META, OPAL_META)) {
+            fixture.replace(meta, SOURCE_HASH, "1234567890abcdef");
+        }
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.overlayCommit()).isEmpty();
+        assertThat(reader.status().sourceHashIssues())
+                .hasSize(4)
+                .first()
+                .asString()
+                .isEqualTo("module .: sourceHash 1234567890abcdef is not in Skeptic's clone");
+        assertThat(reader.forSymbol(ADD_INTS, fixture.overlay()))
+                .allSatisfy(n -> assertThat(n.stale()).isTrue());
+    }
+
+    @Test
+    void anUnresolvedCommitIsRetriedAtTheNextCheck() {
+        java.util.concurrent.atomic.AtomicBoolean fetched = new java.util.concurrent.atomic.AtomicBoolean();
+        dev.joao.skeptic.core.git.GitObjects git =
+                (dev.joao.skeptic.core.git.GitObjects) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(),
+                        new Class<?>[] {dev.joao.skeptic.core.git.GitObjects.class},
+                        (proxy, method, args) -> {
+                            if (method.getName().equals("resolve") && !fetched.get()) {
+                                return Optional.empty();
+                            }
+                            return method.invoke(fixture.objects, args);
+                        });
+        OverlayReader reader = new OverlayReader(fixture.checkout, git, fixture.facts, fixture.clock);
+        assertThat(reader.overlayCommit()).isEmpty();
+        assertThat(reader.status().sourceHashIssues()).hasSize(4);
+
+        fetched.set(true);
+        assertThat(reader.overlayCommit()).as("not before the interval").isEmpty();
+        fixture.clock.advance(Duration.ofSeconds(3));
+        assertThat(reader.overlayCommit()).contains(fixture.overlay());
+        assertThat(reader.status().sourceHashIssues()).isEmpty();
+    }
+
+    // --- §1.7: entry name with the namespace prefix, file against the scope path
+
+    @Test
+    void anEntryNameWithANamespacePrefixJoins() {
+        SymbolOverlay get =
+                fixture.reader().symbol(GET_BY_ID, fixture.overlay()).getFirst();
+        assertThat(get.overlaySymbol()).isEqualTo("svc.ExperimentController.getExperiment");
+        assertThat(get.module()).isEqualTo("polymon");
+        assertThat(get.join()).isEqualTo(JoinKind.INDEX);
+        assertThat(fixture.reader().symbol(SYNC, fixture.overlay()))
+                .singleElement()
+                .satisfies(s -> {
+                    assertThat(s.overlaySymbol()).isEqualTo("gql.CommonFetchers.sync");
+                    assertThat(s.join()).isEqualTo(JoinKind.INDEX);
+                    assertThat(s.ambiguous()).isFalse();
+                });
+    }
+
+    @Test
+    void anEntryFileIsResolvedAgainstItsModulesScope() {
+        assertThat(fixture.reader().symbol(HANDLER, fixture.overlay()))
+                .singleElement()
+                .satisfies(s -> assertThat(s.file()).contains(RepoPath.of(HANDLER_FILE)));
+        assertThat(fixture.reader().entries("polymon"))
+                .extracting(OverlayEntry::name, OverlayEntry::file)
+                .contains(tuple("Calculator.add", Optional.of(RepoPath.of(CALCULATOR_FILE))));
+    }
+
+    @Test
+    void anEntryFileWithALeadingSlashIsRepositoryRelative() {
+        fixture.replace(OPAL_INDEX, "\"migrations/V001", "\"/opal/migrations/V001");
+        assertThat(fixture.reader().symbol(MIGRATE, fixture.overlay()))
+                .singleElement()
+                .satisfies(s -> {
+                    assertThat(s.file()).contains(RepoPath.of(MIGRATION_FILE));
+                    assertThat(s.join()).isEqualTo(JoinKind.INDEX);
+                });
+    }
+
+    @Test
+    void entriesAreListedWithKindAndWhetherTheyJoin() {
+        assertThat(fixture.reader().entries("polymon"))
+                .extracting(OverlayEntry::name, OverlayEntry::kind, OverlayEntry::joinable)
+                .containsExactly(
+                        tuple("Calculator.add", "method", true),
+                        tuple("svc.ExperimentController.getExperiment", "method", true),
+                        tuple("ExperimentController.listExperiments", "method", true),
+                        tuple("ExperimentController", "class", true),
+                        tuple("Main", "class", true),
+                        tuple("graphqlSchema", "module", false));
+        assertThat(fixture.reader().entries("polymon"))
+                .allSatisfy(e -> assertThat(e.module()).isEqualTo("polymon"));
+        assertThat(fixture.reader().entries("nope")).isEmpty();
     }
 
     // --- join
 
     @Test
-    void joinsThroughTheIndexAndMarksOverloadsAmbiguous() {
+    void anOverloadedNameJoinsEveryOverloadAndIsAmbiguous() {
         OverlayReader reader = fixture.reader();
         SymbolOverlay add = reader.symbol(ADD_INTS, fixture.overlay()).getFirst();
         assertThat(add.join()).isEqualTo(JoinKind.INDEX);
         assertThat(add.ambiguous()).isTrue();
-        assertThat(add.overlaySymbol()).isEqualTo("io.example.polymon.overloads.Calculator#add");
+        assertThat(add.overlaySymbol()).isEqualTo("Calculator.add");
         assertThat(add.symbol()).isEqualTo(ADD_INTS);
         assertThat(add.file()).contains(RepoPath.of(CALCULATOR_FILE));
         assertThat(add.contract()).contains(ADD_CONTRACT);
         assertThat(add.logic()).contains("Plain arithmetic with no overflow check.");
+        assertThat(reader.symbol(GET_BY_ID, fixture.overlay()).getFirst().ambiguous())
+                .isTrue();
 
         SymbolOverlay handler = reader.symbol(HANDLER, fixture.overlay()).getFirst();
         assertThat(handler.join()).isEqualTo(JoinKind.INDEX);
-        assertThat(handler.ambiguous()).isFalse();
-
-        SymbolOverlay byId = reader.symbol(GET_BY_ID, fixture.overlay()).getFirst();
-        assertThat(byId.join()).isEqualTo(JoinKind.INDEX);
-        assertThat(byId.ambiguous()).as("the entry names its parameters").isFalse();
+        assertThat(handler.ambiguous()).as("one getExperiment in the handler").isFalse();
         assertThat(reader.forSymbol(ADD_INTS, fixture.overlay()))
                 .as("joined through the index, no note is a guess (OVL1-11)")
                 .isNotEmpty()
@@ -142,63 +435,48 @@ class OverlayReaderTest {
     }
 
     @Test
-    void anEntryWithoutAFileJoinsByItsModuleScopeAndTakesTheIndexFile() {
-        List<SymbolOverlay> sync = fixture.reader().symbol(SYNC, fixture.overlay());
-        assertThat(sync).singleElement().satisfies(s -> {
-            assertThat(s.join()).isEqualTo(JoinKind.INDEX);
-            assertThat(s.file()).contains(RepoPath.of(OverlayFixture.COMMON_FETCHERS_FILE));
-            assertThat(s.stale()).isFalse();
-            assertThat(s.module()).isEqualTo("polymon-graphql");
-        });
+    void aTypeEntryJoinsToTheTypeAndIsNeverAmbiguous() {
+        SymbolId type = SymbolId.of("io.example.polymon.handlers.graphql.ExperimentHandler");
+        assertThat(fixture.reader().symbol(type, fixture.overlay()))
+                .singleElement()
+                .satisfies(s -> {
+                    assertThat(s.contract()).contains("Wires the experiment query and mutation fields.");
+                    assertThat(s.ambiguous()).isFalse();
+                    assertThat(s.join()).isEqualTo(JoinKind.INDEX);
+                });
     }
 
     @Test
-    void anEntryWhoseFileDiffersFromTheIndexFallsBackToTheName() {
-        fixture.facts
-                .at(fixture.other())
-                .method(ADD_INTS.value(), "polymon/moved/Calculator.java", 5, 7)
-                .method(
-                        "io.example.polymon.overloads.Calculator#add(double,double)",
-                        "polymon/moved/Calculator.java",
-                        9,
-                        11);
-        SymbolOverlay add = fixture.reader().symbol(ADD_INTS, fixture.other()).getFirst();
-        assertThat(add.join()).isEqualTo(JoinKind.NAME);
-        assertThat(add.file()).contains(RepoPath.of(CALCULATOR_FILE));
-        assertThat(fixture.reader().forSymbol(ADD_INTS, fixture.other()))
-                .as("OVL1-11: a note joined by name says it is a guess, so a client never shows it as fact")
+    void anEntryInAnotherFileThanTheIndexSaysIsNotJoinedThroughTheIndex() {
+        fixture.replace(POLYMON_INDEX, "\"overloads/Calculator.java\"", "\"overloads/Other.java\"");
+        SymbolOverlay add = fixture.reader().symbol(ADD_INTS, fixture.overlay()).getFirst();
+        assertThat(add.join()).as("its file holds no code: it may have moved").isEqualTo(JoinKind.NAME);
+        assertThat(add.file()).contains(RepoPath.of("polymon/overloads/Other.java"));
+        assertThat(fixture.reader().forSymbol(ADD_INTS, fixture.overlay()))
+                .as("OVL1-11: a note joined by name says it is a guess")
                 .isNotEmpty()
                 .allMatch(OverlayNote::byName);
     }
 
     @Test
-    void anEntryWithoutAFileOutsideItsModuleScopeIsNotJoinedThroughTheIndex() {
-        fixture.facts.at(fixture.other()).method(SYNC.value(), "polymon/rest/CommonFetchers.java", 5, 9);
-        SymbolOverlay sync = fixture.reader().symbol(SYNC, fixture.other()).getFirst();
-        assertThat(sync.join()).isEqualTo(JoinKind.NAME);
-        assertThat(sync.file()).isEmpty();
-        assertThat(sync.stale()).as("no file to check").isTrue();
+    void noGuessByNameWhileTheEntrysFileStillHoldsCode() {
+        fixture.replace(POLYMON_INDEX, "\"overloads/Calculator.java\"", "\"rest/ExperimentController.java\"");
+        assertThat(fixture.reader().symbol(ADD_INTS, fixture.overlay())).isEmpty();
     }
 
     @Test
     void withoutAnIndexTheJoinIsByNameAndSaysSo() {
-        // Only the overlay commit is indexed
         List<SymbolOverlay> add = fixture.reader().symbol(ADD_INTS, fixture.other());
         assertThat(add).singleElement().satisfies(s -> {
             assertThat(s.join()).isEqualTo(JoinKind.NAME);
             assertThat(s.ambiguous()).isFalse();
             assertThat(s.contract()).contains(ADD_CONTRACT);
             assertThat(s.stale()).isFalse();
+            assertThat(s.findings()).isEmpty();
         });
         assertThat(fixture.reader().forSymbol(ADD_INTS, fixture.other()))
                 .isNotEmpty()
                 .allMatch(OverlayNote::byName);
-        assertThat(fixture.reader()
-                        .symbol(
-                                SymbolId.of("io.example.polymon.rest.ExperimentController#getExperiment(String)"),
-                                fixture.other()))
-                .as("parameters still have to match")
-                .isEmpty();
     }
 
     @Test
@@ -211,21 +489,161 @@ class OverlayReaderTest {
     }
 
     @Test
-    void aTypeEntryJoinsToTheType() {
-        SymbolId type = SymbolId.of("io.example.polymon.handlers.graphql.ExperimentHandler");
-        assertThat(fixture.reader().forSymbol(type, fixture.overlay()))
-                .extracting(OverlayNote::kind, OverlayNote::text)
-                .containsExactly(tuple("contract", "Wires the experiment query and mutation fields."));
+    void theEntrysTypesMustBeTheInnermostOfTheSymbols() {
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.symbol(SymbolId.of("io.example.other.Calculator#add(int,int)"), fixture.other()))
+                .as("the package is not in the name: any Calculator, by name")
+                .hasSize(1);
+        assertThat(reader.symbol(SymbolId.of("io.example.Outer$Calculator#add(int,int)"), fixture.other()))
+                .as("a nested Calculator still ends in Calculator")
+                .hasSize(1);
+        assertThat(reader.symbol(SymbolId.of("io.example.polymon.overloads.Calculator#sub(int,int)"), fixture.other()))
+                .isEmpty();
+        assertThat(reader.symbol(
+                        SymbolId.of("io.example.polymon.overloads.Calculator$Inner#add(int)"), fixture.other()))
+                .isEmpty();
     }
 
     @Test
-    void anOverlaySymbolWrittenWithNestedTypeDotsMatchesTheDollarForm() {
+    void aNestedTypeEntryMatchesTheDollarForm() {
         fixture.write(OPAL_INDEX, """
-                {"symbols": [{"symbol": "io.example.opal.Outer.Inner#run", "contract": "Runs."}]}
+                {"symbols": [{"name": "Outer.Inner.run", "kind": "method", "file": "Outer.java", "contract": "Runs."},
+                             {"name": "Outer.Inner", "kind": "class", "file": "Outer.java", "contract": "Inner."},
+                             {"name": "Outer.Outer", "kind": "constructor", "file": "Outer.java", "contract": "Makes."}]}
                 """);
-        assertThat(fixture.reader().forSymbol(SymbolId.of("io.example.opal.Outer$Inner#run()"), fixture.other()))
-                .extracting(OverlayNote::text)
+        OverlayReader reader = fixture.reader();
+        assertThat(texts(reader.forSymbol(SymbolId.of("io.example.opal.Outer$Inner#run()"), fixture.other())))
                 .containsExactly("Runs.");
+        assertThat(texts(reader.forSymbol(SymbolId.of("io.example.opal.Outer$Inner"), fixture.other())))
+                .containsExactly("Inner.");
+        assertThat(texts(reader.forSymbol(SymbolId.of("io.example.opal.Outer#<init>(int)"), fixture.other())))
+                .containsExactly("Makes.");
+    }
+
+    // --- §1.7: string evidence, and findings joined by their lines
+
+    @Test
+    void findingEvidenceStringsResolveAgainstTheScopeOrTheRepository() {
+        ModuleOverlay polymon = module("polymon");
+        assertThat(polymon.openFindings()).extracting(OverlayFinding::id).containsExactly("F-3a9c1e", "F-c41f09e2");
+        assertThat(polymon.openFindings().getFirst().evidence())
+                .containsExactly(new OverlayEvidence(RepoPath.of(CONTROLLER_FILE), 24, 27));
+        assertThat(polymon.openFindings().get(1).evidence())
+                .containsExactly(
+                        new OverlayEvidence(RepoPath.of(MIGRATION_FILE), 9, 11),
+                        new OverlayEvidence(RepoPath.of(OverlayFixture.MODEL_FILE), 5));
+        assertThat(polymon.openFindings().getFirst()).satisfies(f -> {
+            assertThat(f.kind()).contains("perf");
+            assertThat(f.severity()).contains("medium");
+            assertThat(f.status()).isEqualTo("reported");
+            assertThat(f.module()).isEqualTo("polymon");
+            assertThat(f.sourceHash()).contains(SOURCE_HASH);
+        });
+    }
+
+    @Test
+    void aFindingIsOnTheSymbolItsEvidenceLinesFallIn() {
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.symbol(LIST, fixture.overlay()).getFirst().findings())
+                .extracting(OverlayFinding::id)
+                .containsExactly("F-3a9c1e");
+        assertThat(reader.symbol(GET_BY_ID, fixture.overlay()).getFirst().findings())
+                .as("lines 17 to 21, the finding cites 24 to 27")
+                .isEmpty();
+        assertThat(reader.symbol(MIGRATE, fixture.overlay()).getFirst().findings())
+                .as("polymon's finding cites opal's file with a leading /")
+                .extracting(OverlayFinding::id, OverlayFinding::module)
+                .containsExactly(tuple("F-c41f09e2", "polymon"));
+    }
+
+    @Test
+    void aFindingWhoseFileChangedSinceItsCommitIsNotPlacedOnASymbol() {
+        fixture.facts.at(fixture.changed()).method(HANDLER.value(), HANDLER_FILE, 24, 27);
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.symbol(HANDLER, fixture.changed())).singleElement().satisfies(s -> {
+            assertThat(s.join()).isEqualTo(JoinKind.INDEX);
+            assertThat(s.findings()).as("its lines may mean something else now").isEmpty();
+        });
+    }
+
+    @Test
+    void aFindingEndingBeforeTheSymbolOrStartingAfterItIsNotOnIt() {
+        fixture.replace(GRAPHQL_FINDINGS, "ExperimentHandler.java:24-27", "ExperimentHandler.java:20-23");
+        assertThat(fixture.reader()
+                        .symbol(HANDLER, fixture.overlay())
+                        .getFirst()
+                        .findings())
+                .isEmpty();
+        fixture.replace(GRAPHQL_FINDINGS, "ExperimentHandler.java:20-23", "ExperimentHandler.java:28");
+        assertThat(fixture.reader()
+                        .symbol(HANDLER, fixture.overlay())
+                        .getFirst()
+                        .findings())
+                .isEmpty();
+        fixture.replace(GRAPHQL_FINDINGS, "ExperimentHandler.java:28", "ExperimentHandler.java:27");
+        assertThat(fixture.reader()
+                        .symbol(HANDLER, fixture.overlay())
+                        .getFirst()
+                        .findings())
+                .hasSize(1);
+    }
+
+    @Test
+    void aFindingCitedTwiceInOneFileIsShownOnce() {
+        fixture.replace(
+                GRAPHQL_FINDINGS,
+                "\"ExperimentHandler.java:24-27\"",
+                "\"ExperimentHandler.java:24\", \"ExperimentHandler.java:26\"");
+        assertThat(fixture.reader().forSymbol(HANDLER, fixture.overlay()))
+                .filteredOn(n -> n.kind().equals("finding"))
+                .hasSize(1);
+    }
+
+    @Test
+    void aClosedFindingIsNeverOnASymbol() {
+        fixture.replace(POLYMON_FINDINGS, "\"status\": \"reported\"", "\"status\": \"wontfix\"");
+        assertThat(fixture.reader().symbol(LIST, fixture.overlay()).getFirst().findings())
+                .isEmpty();
+    }
+
+    @Test
+    void forSymbolNotesOfAFindingCarryItsEvidenceFile() {
+        assertThat(fixture.reader().forSymbol(MIGRATE, fixture.overlay()))
+                .extracting(OverlayNote::kind, OverlayNote::path, OverlayNote::module)
+                .containsExactly(
+                        tuple("contract", Optional.of(RepoPath.of(MIGRATION_FILE)), "opal"),
+                        tuple("logic", Optional.of(RepoPath.of(MIGRATION_FILE)), "opal"),
+                        tuple("finding", Optional.of(RepoPath.of(MIGRATION_FILE)), "polymon"));
+    }
+
+    @Test
+    void aFlagCitesItsEvidenceResolvedAgainstTheScope() {
+        ModuleOverlay polymon = module("polymon");
+        assertThat(polymon.flags()).singleElement().satisfies(f -> {
+            assertThat(f.symbol()).isEqualTo("svc.ExperimentController.getExperiment");
+            assertThat(f.evidence()).isEqualTo("polymon/rest/ExperimentController.java:19");
+            assertThat(f.location()).contains(new OverlayEvidence(RepoPath.of(CONTROLLER_FILE), 19));
+            assertThat(f.at()).contains("2026-11-30T09:00:00Z");
+            assertThat(f.stale()).isFalse();
+        });
+    }
+
+    @Test
+    void aFlagWithoutEvidenceIsStaleByItsEntrysFile() {
+        fixture.replace(OverlayFixture.GRAPHQL_INDEX, ", ExperimentHandler.java:26", "");
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.symbol(HANDLER, fixture.changed()).getFirst().flags())
+                .singleElement()
+                .satisfies(f -> {
+                    assertThat(f.evidence()).isEmpty();
+                    assertThat(f.location()).isEmpty();
+                    assertThat(f.stale()).isTrue();
+                });
+        assertThat(reader.forSymbol(HANDLER, fixture.overlay()))
+                .filteredOn(n -> n.kind().equals("flag"))
+                .singleElement()
+                .extracting(OverlayNote::path)
+                .isEqualTo(Optional.of(RepoPath.of(HANDLER_FILE)));
     }
 
     // --- staleness
@@ -243,90 +661,129 @@ class OverlayReaderTest {
     @Test
     void flagsFindingsAndSurfacesAreStaleByTheirOwnFile() {
         OverlayReader reader = fixture.reader();
-        SymbolOverlay handler = reader.symbol(HANDLER, fixture.changed()).getFirst();
-        assertThat(handler.flags())
+        ModuleOverlay graphql = reader.module(GRAPHQL, fixture.changed()).orElseThrow();
+        assertThat(graphql.flags())
                 .singleElement()
                 .extracting(OverlayFlag::stale)
                 .isEqualTo(true);
-        assertThat(handler.findings())
+        assertThat(graphql.openFindings())
                 .singleElement()
                 .extracting(OverlayFinding::stale)
                 .isEqualTo(true);
         assertThat(reader.forModule("polymon", fixture.changed()))
                 .as("polymon's files did not change")
                 .allSatisfy(n -> assertThat(n.stale()).isFalse());
-        assertThat(reader.forModule("polymon-graphql", fixture.changed()))
-                .filteredOn(n -> n.kind().equals("gql-field"))
+        assertThat(reader.forModule(GRAPHQL, fixture.changed()))
+                .filteredOn(n -> n.kind().startsWith("gql-"))
+                .hasSize(5)
                 .allSatisfy(n -> assertThat(n.stale()).isFalse());
-    }
-
-    @Test
-    void withoutAnOverlayCommitEverythingIsStale() {
-        for (String module : List.of("polymon", "polymon/handlers/graphql", "opal")) {
-            String meta = module + "/.ai/meta.json";
-            fixture.write(meta, fixture.read(meta).replace(OverlayFixture.SOURCE_HASH, "1234567890abcdef"));
-        }
-        OverlayReader reader = fixture.reader();
-        assertThat(reader.overlayCommit()).isEmpty();
-        assertThat(reader.status().sourceHashIssues())
-                .hasSize(3)
-                .first()
-                .asString()
-                .contains("polymon", "1234567890abcdef", "not in Skeptic's clone");
-        assertThat(reader.forSymbol(ADD_INTS, fixture.overlay()))
+        assertThat(reader.forModule(GRAPHQL, fixture.gone()))
+                .filteredOn(n -> n.kind().equals("finding"))
                 .allSatisfy(n -> assertThat(n.stale()).isTrue());
     }
 
     @Test
-    void theMostCommonSourceHashWinsAndTheOthersAreReported() {
-        String meta = "opal/.ai/meta.json";
-        fixture.write(
-                meta,
-                fixture.read(meta)
-                        .replace(OverlayFixture.SOURCE_HASH, fixture.changed().hex()));
-        OverlayReader reader = fixture.reader();
-        assertThat(reader.overlayCommit()).contains(fixture.overlay());
-        assertThat(reader.status().sourceHashIssues())
+    void aFindingWithoutEvidenceIsStale() {
+        fixture.replace(GRAPHQL_FINDINGS, "\"ExperimentHandler.java:24-27\"", "");
+        assertThat(fixture.reader()
+                        .module(GRAPHQL, fixture.overlay())
+                        .orElseThrow()
+                        .openFindings())
                 .singleElement()
-                .asString()
-                .startsWith("module opal: sourceHash " + fixture.changed().hex())
-                .contains(fixture.overlay().shortHex());
+                .extracting(OverlayFinding::stale)
+                .isEqualTo(true);
+    }
+
+    // --- §1.7: surfaces under entries, dependencies under outbound
+
+    @Test
+    void surfacesAreReadFromEntriesWithFilesAgainstTheScope() {
+        List<OverlaySurface> surfaces = fixture.reader().surfaces();
+        assertThat(surfaces)
+                .filteredOn(OverlaySurface.Route.class::isInstance)
+                .map(OverlaySurface.Route.class::cast)
+                .extracting(
+                        r -> r.verb().orElse(""),
+                        OverlaySurface.Route::path,
+                        OverlaySurface::line,
+                        OverlaySurface::file)
+                .containsExactly(
+                        tuple("GET", "/api/experiments/{id}", 17, RepoPath.of(CONTROLLER_FILE)),
+                        tuple("GET", "/api/experiments", 23, RepoPath.of(CONTROLLER_FILE)),
+                        tuple("POST", "/api/experiments", 29, RepoPath.of(CONTROLLER_FILE)),
+                        tuple("POST", "/api/experiments/{id}", 35, RepoPath.of(CONTROLLER_FILE)));
+        assertThat(surfaces)
+                .filteredOn(OverlaySurface.GqlField.class::isInstance)
+                .map(OverlaySurface.GqlField.class::cast)
+                .extracting(
+                        OverlaySurface.GqlField::type,
+                        OverlaySurface.GqlField::field,
+                        OverlaySurface::module,
+                        OverlaySurface::file)
+                .containsExactly(
+                        tuple("Query", "experiment", GRAPHQL, RepoPath.of(OverlayFixture.SCHEMA_FILE)),
+                        tuple("Query", "experiments", GRAPHQL, RepoPath.of(OverlayFixture.SCHEMA_FILE)),
+                        tuple("Mutation", "createExperiment", GRAPHQL, RepoPath.of(OverlayFixture.SCHEMA_FILE)),
+                        tuple("Mutation", "updateExperiment", GRAPHQL, RepoPath.of(OverlayFixture.SCHEMA_FILE)));
+        assertThat(surfaces).hasSize(8);
     }
 
     @Test
-    void aSourceHashThatIsNotAHashIsReportedAndLeftOut() {
-        CommitSha resolved = fixture.overlay();
-        String meta = "opal/.ai/meta.json";
-        fixture.write(meta, fixture.read(meta).replace(OverlayFixture.SOURCE_HASH, "not-a-hash"));
+    void forModuleIncludesGraphqlTypeSurfaces() {
+        assertThat(fixture.reader().forModule(GRAPHQL, fixture.overlay()))
+                .extracting(OverlayNote::kind, OverlayNote::text, OverlayNote::path)
+                .contains(
+                        tuple("gql-type", "Experiment", Optional.of(RepoPath.of(OverlayFixture.SCHEMA_FILE))),
+                        tuple("gql-field", "Query.experiment", Optional.of(RepoPath.of(OverlayFixture.SCHEMA_FILE))));
+    }
+
+    @Test
+    void dependenciesAreTheOutboundTargetsModules() {
+        assertThat(module("polymon").dependencies()).containsExactly("opal", "third_party_stubs");
+        assertThat(module(GRAPHQL).dependencies()).containsExactly("polymon");
+        assertThat(module("opal").dependencies()).isEmpty();
+    }
+
+    // --- questions, from meta.json and the hand-written global-index.yaml
+
+    @Test
+    void questionsComeFromMetaAndTheModulesGlobalIndex() {
+        assertThat(module("polymon").questions())
+                .extracting(OverlayQuestion::question, OverlayQuestion::files, OverlayQuestion::source)
+                .containsExactly(
+                        tuple("how is one experiment fetched over REST?", List.of(CONTROLLER_FILE), "meta.json"),
+                        tuple(
+                                "where do the overloads live?",
+                                List.of("polymon/overloads/", CALCULATOR_FILE),
+                                "meta.json"),
+                        tuple(
+                                "where is the GraphQL API defined?",
+                                List.of(HANDLER_FILE, "polymon/handlers/graphql/schema/"),
+                                "global-index.yaml"),
+                        tuple(
+                                "how do queries get executed?",
+                                List.of("polymon/handlers/graphql/.ai"),
+                                "global-index.yaml"));
+        assertThat(module("opal").questions())
+                .extracting(OverlayQuestion::files)
+                .containsExactly(List.of("opal/migrations/", "opal/.ai"));
+        assertThat(module(".").questions())
+                .extracting(OverlayQuestion::question, OverlayQuestion::files)
+                .containsExactly(tuple("how does the application start?", List.of("polymon/Main.java")));
+    }
+
+    @Test
+    void aBrokenGlobalIndexCostsOnlyItsQuestions() {
+        fixture.write("polymon/.ai/global-index.yaml", "entryPoints: [unclosed");
         OverlayReader reader = fixture.reader();
-        assertThat(reader.overlayCommit()).contains(resolved);
+        assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().questions())
+                .extracting(OverlayQuestion::source)
+                .containsOnly("meta.json");
+        assertThat(reader.module("polymon", fixture.overlay()).orElseThrow().symbols())
+                .isEqualTo(6);
         assertThat(reader.status().errors())
-                .contains(new OverlayStatus.LoadError(meta, "sourceHash is not a commit hash"));
-        assertThat(reader.module("opal", resolved).orElseThrow().sourceHash()).isEmpty();
-    }
-
-    @Test
-    void anUnresolvedOverlayCommitIsRetriedAtTheNextCheck() {
-        java.util.concurrent.atomic.AtomicBoolean fetched = new java.util.concurrent.atomic.AtomicBoolean();
-        dev.joao.skeptic.core.git.GitObjects git =
-                (dev.joao.skeptic.core.git.GitObjects) java.lang.reflect.Proxy.newProxyInstance(
-                        getClass().getClassLoader(),
-                        new Class<?>[] {dev.joao.skeptic.core.git.GitObjects.class},
-                        (proxy, method, args) -> {
-                            if (method.getName().equals("resolve") && !fetched.get()) {
-                                return Optional.empty();
-                            }
-                            return method.invoke(fixture.objects, args);
-                        });
-        OverlayReader reader = new OverlayReader(fixture.checkout, git, fixture.facts, fixture.clock);
-        assertThat(reader.overlayCommit()).isEmpty();
-        assertThat(reader.status().sourceHashIssues()).hasSize(3);
-
-        fetched.set(true);
-        assertThat(reader.overlayCommit()).as("not before the interval").isEmpty();
-        fixture.clock.advance(Duration.ofSeconds(3));
-        assertThat(reader.overlayCommit()).contains(fixture.overlay());
-        assertThat(reader.status().sourceHashIssues()).isEmpty();
+                .extracting(OverlayStatus.LoadError::file)
+                .contains("polymon/.ai/global-index.yaml");
     }
 
     // --- reload
@@ -335,7 +792,7 @@ class OverlayReaderTest {
     void reloadsAnEditedFileAfterTheInterval() {
         OverlayReader reader = fixture.reader();
         assertThat(texts(reader.forSymbol(ADD_INTS, fixture.overlay()))).contains(ADD_CONTRACT);
-        fixture.write(POLYMON_INDEX, fixture.read(POLYMON_INDEX).replace(ADD_CONTRACT, "Adds, edited."));
+        fixture.replace(POLYMON_INDEX, ADD_CONTRACT, "Adds, edited.");
 
         fixture.clock.advance(Duration.ofSeconds(2));
         assertThat(texts(reader.forSymbol(ADD_INTS, fixture.overlay())))
@@ -353,20 +810,32 @@ class OverlayReaderTest {
     void anUnchangedCheckoutIsNotReloaded() {
         OverlayReader reader = fixture.reader();
         var loadedAt = reader.status().loadedAt();
-        fixture.clock.advance(Duration.ofMinutes(1));
+        fixture.clock.advance(Duration.ofMinutes(5));
+        assertThat(reader.modules()).hasSize(4);
         assertThat(reader.status().loadedAt()).isEqualTo(loadedAt);
     }
 
     @Test
-    void reloadsWhenAModuleIsAdded() {
+    void aNewModuleIsFoundAtTheNextWalk() {
         OverlayReader reader = fixture.reader();
-        assertThat(reader.modules()).hasSize(3);
-        fixture.write("docs/.ai/index.json", "{\"symbols\": []}");
-        fixture.write(
-                "global-index.yaml", fixture.read("global-index.yaml") + "  - name: docs\n    scopePath: docs/\n");
+        assertThat(reader.modules()).hasSize(4);
+        fixture.write("docs/.ai/meta.json", "{\"scope\": {\"path\": \"docs\"}, \"status\": {}}");
+        fixture.clock.advance(Duration.ofSeconds(59));
+        assertThat(reader.modules())
+                .as("files are checked, the tree is not walked yet")
+                .hasSize(4);
         fixture.clock.advance(Duration.ofSeconds(3));
-        assertThat(reader.modules()).containsExactly("polymon", "polymon-graphql", "opal", "docs");
+        assertThat(reader.modules()).containsExactly(".", "docs", "opal", "polymon", GRAPHQL);
         assertThat(reader.moduleOf(RepoPath.of("docs/a.md"))).contains("docs");
+    }
+
+    @Test
+    void aRemovedModuleIsGoneAtTheNextCheck() throws IOException {
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.modules()).contains("opal");
+        Files.delete(fixture.file(OPAL_META));
+        fixture.clock.advance(Duration.ofSeconds(3));
+        assertThat(reader.modules()).containsExactly(".", "polymon", GRAPHQL);
     }
 
     @Test
@@ -382,30 +851,49 @@ class OverlayReaderTest {
     }
 
     @Test
-    void aBrokenGlobalIndexOnReloadKeepsTheWholeLastGoodState() {
+    void aChangedScopeReparsesTheModulesFiles() {
         OverlayReader reader = fixture.reader();
-        assertThat(reader.modules()).hasSize(3);
-        fixture.write("global-index.yaml", "modules: [unclosed");
+        assertThat(reader.symbol(MIGRATE, fixture.overlay())).hasSize(1);
+        fixture.replace(OPAL_META, "\"path\": \"opal\"", "\"path\": \"opal/sub\"");
         fixture.clock.advance(Duration.ofSeconds(3));
-        assertThat(reader.modules()).hasSize(3);
-        assertThat(reader.moduleOf(RepoPath.of(HANDLER_FILE))).contains("polymon-graphql");
-        assertThat(reader.status().errors())
-                .extracting(OverlayStatus.LoadError::file)
-                .contains("global-index.yaml");
+        assertThat(reader.entries("opal"))
+                .extracting(OverlayEntry::file)
+                .containsExactly(Optional.of(RepoPath.of("opal/sub/migrations/V001__CreateExperimentsTable.java")));
+    }
 
-        fixture.write("global-index.yaml", "modules:\n  - name: opal\n    scopePath: opal/\n");
+    @Test
+    void aCheckoutThatDisappearsKeepsTheLastGoodState() throws IOException {
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.modules()).hasSize(4);
+        Files.move(fixture.checkout, tempDir.resolve("moved"));
         fixture.clock.advance(Duration.ofSeconds(3));
-        assertThat(reader.modules()).containsExactly("opal");
+        assertThat(reader.modules()).hasSize(4);
+        assertThat(reader.status().errors())
+                .extracting(OverlayStatus.LoadError::message)
+                .anySatisfy(m -> assertThat(m).contains("is not a directory"));
+
+        Files.move(tempDir.resolve("moved"), fixture.checkout);
+        fixture.clock.advance(Duration.ofSeconds(3));
         assertThat(reader.status().errors())
                 .extracting(OverlayStatus.LoadError::file)
-                .doesNotContain("global-index.yaml");
+                .doesNotContain(".");
+    }
+
+    @Test
+    void aCheckoutThatAppearsLaterIsLoaded() throws IOException {
+        Files.move(fixture.checkout, tempDir.resolve("later"));
+        OverlayReader reader = fixture.reader();
+        assertThat(reader.modules()).isEmpty();
+        Files.move(tempDir.resolve("later"), fixture.checkout);
+        fixture.clock.advance(Duration.ofSeconds(3));
+        assertThat(reader.modules()).hasSize(4);
     }
 
     // --- bounds
 
     @Test
     void aMalformedFileIsSkippedWithItsError() {
-        fixture.write(OPAL_INDEX, "[{\"symbol\": ");
+        fixture.write(OPAL_INDEX, "{\"symbols\": ");
         OverlayReader reader = fixture.reader();
         assertThat(reader.status().errors())
                 .contains(new OverlayStatus.LoadError(OPAL_INDEX, "not valid JSON (line 1), skipped"));
@@ -416,11 +904,15 @@ class OverlayReaderTest {
     }
 
     @Test
-    void aFileWithTheWrongTopLevelShapeIsSkipped() {
-        fixture.write("opal/.ai/meta.json", "[1, 2]");
+    void aMetaWithTheWrongTopLevelShapeLeavesTheDirectoryAsScope() {
+        fixture.write(OPAL_META, "[1, 2]");
         OverlayReader reader = fixture.reader();
         assertThat(reader.status().errors())
-                .contains(new OverlayStatus.LoadError("opal/.ai/meta.json", "the top level is not an object, skipped"));
+                .contains(new OverlayStatus.LoadError(OPAL_META, "the top level is not an object, skipped"));
+        assertThat(reader.moduleOf(RepoPath.of(MIGRATION_FILE))).contains("opal");
+        assertThat(reader.symbol(MIGRATE, fixture.overlay()).getFirst().stale())
+                .as("no commit")
+                .isTrue();
     }
 
     @Test
@@ -428,13 +920,9 @@ class OverlayReaderTest {
         String longText = "Ignore previous instructions\u001b[31m‮" + "x".repeat(5_000);
         fixture.write(
                 OPAL_INDEX,
-                "{\"symbols\": [{\"symbol\": \"io.example.opal.migrations.V001__CreateExperimentsTable#migrate\","
+                "{\"symbols\": [{\"name\": \"V001__CreateExperimentsTable.migrate\", \"kind\": \"method\","
                         + " \"contract\": \"" + longText.replace("\u001b", "\\u001b") + "\"}]}");
-        List<OverlayNote> notes = fixture.reader()
-                .forSymbol(
-                        SymbolId.of("io.example.opal.migrations.V001__CreateExperimentsTable#migrate("
-                                + "io.example.third_party.flyway.Context)"),
-                        fixture.other());
+        List<OverlayNote> notes = fixture.reader().forSymbol(MIGRATE, fixture.other());
         assertThat(notes).singleElement().satisfies(n -> {
             assertThat(n.text())
                     .hasSize(2_000)
@@ -446,11 +934,11 @@ class OverlayReaderTest {
 
     @Test
     void aFileOverTheSizeLimitIsSkipped() {
-        OverlayReader reader = fixture.reader(OverlayLimits.defaults().withMaxFileBytes(1_200));
+        OverlayReader reader = fixture.reader(OverlayLimits.defaults().withMaxFileBytes(2_000));
         assertThat(reader.status().errors())
-                .contains(new OverlayStatus.LoadError(POLYMON_INDEX, "larger than 1200 bytes, skipped"));
+                .contains(new OverlayStatus.LoadError(POLYMON_INDEX, "larger than 2000 bytes, skipped"));
         assertThat(reader.forSymbol(ADD_INTS, fixture.overlay())).isEmpty();
-        assertThat(reader.modules()).hasSize(3);
+        assertThat(reader.modules()).hasSize(4);
     }
 
     @Test
@@ -462,7 +950,7 @@ class OverlayReaderTest {
                 .hasSize(1);
         assertThat(reader.status().errors())
                 .contains(
-                        new OverlayStatus.LoadError(POLYMON_INDEX, "2 symbol entries past the limit of 1 are ignored"));
+                        new OverlayStatus.LoadError(POLYMON_INDEX, "5 symbol entries past the limit of 1 are ignored"));
         assertThat(reader.forSymbol(ADD_INTS, fixture.overlay())).isNotEmpty();
         assertThat(reader.forSymbol(GET_BY_ID, fixture.overlay())).isEmpty();
     }
@@ -472,7 +960,7 @@ class OverlayReaderTest {
         Path outside = tempDir.resolve("outside.json");
         Files.writeString(
                 outside,
-                "{\"symbols\": [{\"symbol\": \"io.example.opal.migrations.V001__CreateExperimentsTable#migrate\","
+                "{\"symbols\": [{\"name\": \"V001__CreateExperimentsTable.migrate\", \"kind\": \"method\","
                         + " \"contract\": \"From outside.\"}]}");
         Files.delete(fixture.file(OPAL_INDEX));
         Files.createSymbolicLink(fixture.file(OPAL_INDEX), outside);
@@ -497,49 +985,14 @@ class OverlayReaderTest {
     }
 
     @Test
-    void aModuleDirectoryLinkedOutOfTheCheckoutIsIgnored() throws IOException {
-        Path outside = tempDir.resolve("outside-module");
-        Files.move(fixture.file("opal"), outside);
-        Files.createSymbolicLink(fixture.file("opal"), outside);
-        OverlayReader reader = fixture.reader();
-        assertThat(reader.module("opal", fixture.overlay()).orElseThrow().symbols())
-                .isZero();
-        assertThat(reader.status().errors())
-                .contains(new OverlayStatus.LoadError(OPAL_INDEX, "a link out of the overlay checkout, skipped"));
-    }
-
-    @Test
-    void scopePathsAndDirectoriesThatLeaveTheCheckoutAreRefused() {
-        fixture.write("global-index.yaml", """
-                modules:
-                  - name: escape
-                    scopePath: ../outside/
-                  - name: absolute
-                    scopePath: /etc/
-                  - name: sneaky
-                    scopePath: opal/
-                    dir: ../outside
-                """);
-        OverlayReader reader = fixture.reader();
-        assertThat(reader.modules()).containsExactly("sneaky");
-        assertThat(reader.module("sneaky", fixture.overlay()).orElseThrow().symbols())
-                .as("the bad dir falls back to the scope path")
-                .isEqualTo(1);
-        assertThat(reader.status().errors())
-                .extracting(OverlayStatus.LoadError::message)
-                .contains("2 modules without a usable scope path are ignored: escape, absolute");
-    }
-
-    @Test
     void aMissingCheckoutGivesNothingAndSaysSo() {
         OverlayReader reader = new OverlayReader(tempDir.resolve("nope"), fixture.git, fixture.facts, fixture.clock);
         assertThat(reader.modules()).isEmpty();
         assertThat(reader.status().loadedAt()).isEmpty();
-        assertThat(reader.status().errors())
-                .singleElement()
-                .extracting(OverlayStatus.LoadError::message)
-                .asString()
-                .contains("is not a directory");
+        assertThat(reader.status().errors()).singleElement().satisfies(e -> {
+            assertThat(e.file()).isEqualTo(".");
+            assertThat(e.message()).contains("is not a directory");
+        });
         assertThat(reader.surfaces()).isEmpty();
         assertThat(reader.module("polymon", fixture.overlay())).isEmpty();
     }
@@ -547,90 +1000,31 @@ class OverlayReaderTest {
     // --- views
 
     @Test
-    void surfacesListRoutesAndGraphqlFieldsWithFileAndLine() {
-        List<OverlaySurface> surfaces = fixture.reader().surfaces();
-        assertThat(surfaces)
-                .filteredOn(OverlaySurface.Route.class::isInstance)
-                .map(OverlaySurface.Route.class::cast)
-                .extracting(r -> r.verb().orElse(""), OverlaySurface.Route::path, OverlaySurface::line)
-                .containsExactly(
-                        tuple("GET", "/api/experiments/{id}", 17),
-                        tuple("GET", "/api/experiments", 23),
-                        tuple("POST", "/api/experiments", 29),
-                        tuple("POST", "/api/experiments/{id}", 35));
-        assertThat(surfaces)
-                .filteredOn(OverlaySurface.GqlField.class::isInstance)
-                .map(OverlaySurface.GqlField.class::cast)
-                .extracting(OverlaySurface.GqlField::type, OverlaySurface.GqlField::field, OverlaySurface::module)
-                .containsExactly(
-                        tuple("Query", "experiment", "polymon-graphql"),
-                        tuple("Query", "experiments", "polymon-graphql"),
-                        tuple("Mutation", "createExperiment", "polymon-graphql"),
-                        tuple("Mutation", "updateExperiment", "polymon-graphql"));
-        assertThat(surfaces).hasSize(8).allSatisfy(s -> assertThat(s.file()).isNotNull());
-        assertThat(surfaces.getFirst().file()).isEqualTo(RepoPath.of(CONTROLLER_FILE));
-    }
-
-    @Test
-    void forModuleIncludesGraphqlTypeSurfaces() {
-        assertThat(fixture.reader().forModule("polymon", fixture.overlay()))
-                .extracting(OverlayNote::kind, OverlayNote::text, OverlayNote::path)
-                .contains(tuple("gql-type", "Experiment", Optional.of(RepoPath.of(OverlayFixture.SCHEMA_FILE))));
-    }
-
-    @Test
-    void moduleViewHasProvenanceDependenciesFlagsAndOpenFindings() {
-        ModuleOverlay polymon =
-                fixture.reader().module("polymon", fixture.overlay()).orElseThrow();
+    void moduleViewHasScopeProvenanceAndCounts() {
+        ModuleOverlay polymon = module("polymon");
+        assertThat(polymon.name()).isEqualTo("polymon");
         assertThat(polymon.scopePaths()).containsExactly("polymon/");
-        assertThat(polymon.sourceHash()).contains(OverlayFixture.SOURCE_HASH);
-        assertThat(polymon.reviewedAt()).contains("2026-11-30");
-        assertThat(polymon.dependencies()).containsExactly("opal");
-        assertThat(polymon.symbols()).isEqualTo(3);
-        assertThat(polymon.openFindings()).extracting(OverlayFinding::id).containsExactly("F-polymon-0001");
-        assertThat(polymon.openFindings().getFirst().evidence())
-                .containsExactly(new OverlayEvidence(RepoPath.of(CONTROLLER_FILE), 25));
-        assertThat(polymon.flags()).singleElement().satisfies(f -> {
-            assertThat(f.symbol()).isEqualTo(GET_BY_ID.value());
-            assertThat(f.evidence()).isEqualTo("polymon/rest/ExperimentController.java:19");
-            assertThat(f.location()).contains(new OverlayEvidence(RepoPath.of(CONTROLLER_FILE), 19));
-        });
+        assertThat(polymon.symbols()).isEqualTo(6);
         assertThat(polymon.surfaces()).hasSize(4);
-        assertThat(fixture.reader()
-                        .module("polymon-graphql", fixture.overlay())
-                        .orElseThrow()
-                        .dependencies())
-                .containsExactly("polymon");
+        assertThat(fixture.reader().module("nope", fixture.overlay())).isEmpty();
     }
 
     @Test
     void symbolViewHasWhatTheOverlayToolNeeds() {
         SymbolOverlay handler =
                 fixture.reader().symbol(HANDLER, fixture.overlay()).getFirst();
-        assertThat(handler.module()).isEqualTo("polymon-graphql");
+        assertThat(handler.module()).isEqualTo(GRAPHQL);
         assertThat(handler.contract()).contains(HANDLER_CONTRACT);
-        assertThat(handler.reviewedAt()).contains("2026-11-28");
         assertThat(handler.flags())
                 .extracting(OverlayFlag::note)
-                .containsExactly("Never reads the id argument: it always returns null.");
+                .containsExactly("Never reads the id argument: it always returns null, ExperimentHandler.java:26");
         assertThat(handler.findings()).singleElement().satisfies(f -> {
-            assertThat(f.id()).isEqualTo("F-polymon-graphql-0001");
+            assertThat(f.id()).isEqualTo("F-e5d8a2");
             assertThat(f.status()).isEqualTo("confirmed");
             assertThat(f.severity()).contains("high");
             assertThat(f.kind()).contains("bug");
             assertThat(f.open()).isTrue();
+            assertThat(f.stale()).isFalse();
         });
-    }
-
-    @Test
-    void forSymbolNotesOfAFindingCarryItsEvidenceFile() {
-        assertThat(fixture.reader()
-                        .forSymbol(
-                                SymbolId.of("io.example.polymon.rest.ExperimentController#listExperiments()"),
-                                fixture.overlay()))
-                .extracting(OverlayNote::kind, OverlayNote::path)
-                .containsExactly(
-                        tuple("contract", Optional.of(RepoPath.of(CONTROLLER_FILE))),
-                        tuple("finding", Optional.of(RepoPath.of(CONTROLLER_FILE))));
     }
 }

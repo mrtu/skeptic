@@ -3,6 +3,7 @@ package dev.joao.skeptic.overlay.read;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.model.CommitSha;
+import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.core.overlay.OverlayNote;
@@ -12,8 +13,8 @@ import dev.joao.skeptic.overlay.internal.read.ModuleData.Entry;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.FindingData;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.FlagData;
 import dev.joao.skeptic.overlay.internal.read.ModuleData.SurfaceData;
+import dev.joao.skeptic.overlay.internal.read.ModuleWalk;
 import dev.joao.skeptic.overlay.internal.read.OverlayLoader;
-import dev.joao.skeptic.overlay.internal.read.OverlaySymbolName;
 import dev.joao.skeptic.overlay.internal.read.SafeFiles;
 import dev.joao.skeptic.overlay.internal.read.Snapshot;
 import dev.joao.skeptic.overlay.internal.read.Staleness;
@@ -23,8 +24,8 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,13 +34,16 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Reads the overlay checkout (DESIGN §9.6): {@code global-index.yaml} and each module's {@code .ai/index.json},
- * {@code meta.json}, {@code deps.json}, {@code findings.json} and {@code surfaces.json}. Entries are joined to index
- * symbols at the viewed commit and marked stale when their file changed since the overlay commit.
+ * Reads the overlay checkout (DESIGN §9.6, overlay format §1): every directory holding {@code .ai/meta.json} is a
+ * module named by its path, owning the scope path its {@code meta.json} declares. Its {@code index.json},
+ * {@code findings.json}, {@code surfaces.json}, {@code deps.json} and hand-written {@code global-index.yaml} are read
+ * with paths resolved against that scope. Entries are joined to index symbols at the viewed commit and marked stale
+ * when their file changed since their module's own commit.
  *
  * <p>Files are loaded on the first query, and checked for changes (modification time and size) at most once per
- * {@link OverlayLimits#reloadInterval()} on the injected clock. A file that fails to parse is skipped, or keeps its last
- * good version, with an error in {@link #status()}. A {@code global-index.yaml} that fails keeps the whole last good
+ * {@link OverlayLimits#reloadInterval()} on the injected clock. The checkout is walked again for added or removed
+ * modules at most once per {@link OverlayLimits#walkInterval()}. A file that fails to parse is skipped, or keeps its
+ * last good version, with an error in {@link #status()}. A checkout that can't be walked keeps the whole last good
  * state.
  *
  * <p>Everything read is untrusted (DESIGN §14): files are size-capped and never read through a link out of the
@@ -65,8 +69,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     private Instant lastCheck = Instant.MIN;
 
     /**
-     * @param checkout the overlay checkout's root, holding {@code global-index.yaml}
-     * @param git Skeptic's main clone, for the overlay commit and staleness
+     * @param checkout the overlay checkout's root, the repository root the modules' directories are relative to
+     * @param git Skeptic's main clone, for the modules' commits and staleness
      * @param facts the index, for the join
      */
     public OverlayReader(Path checkout, GitObjects git, CodeFacts facts, Clock clock, OverlayLimits limits) {
@@ -142,8 +146,15 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     }
 
     private Snapshot refreshed(Snapshot s, Instant now) {
-        if (!loader.stamps(s).equals(s.stamps())) {
+        if (!loader.stamps(s).equals(s.stamps()) || s.loadedAt().isEmpty()) {
             return loader.load(Optional.of(s), now);
+        }
+        if (!now.isBefore(s.walkedAt().plus(limits.walkInterval()))) {
+            Optional<List<String>> dirs = loader.walk().map(ModuleWalk.Found::dirs);
+            if (!dirs.equals(Optional.of(s.dirs()))) {
+                return loader.load(Optional.of(s), now);
+            }
+            s = s.walked(now);
         }
         if (s.commit().unresolved()) {
             // The main clone may have fetched a module's commit since
@@ -152,7 +163,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         return s;
     }
 
-    /** What is loaded, the overlay commit's disagreements, and every error. */
+    /** What is loaded, the modules' commit problems, and every error. */
     public OverlayStatus status() {
         Snapshot s = current();
         List<OverlayStatus.LoadError> errors = new ArrayList<>(s.errors());
@@ -165,12 +176,17 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 errors);
     }
 
+    /**
+     * The root module's {@code status.sourceHash}, the snapshot base the builder moves only once every module has
+     * closed, or without a root module the module commit every other descends to. Each module's notes are judged
+     * against its own commit, not this one.
+     */
     @Override
     public Optional<CommitSha> overlayCommit() {
         return current().commit().commit();
     }
 
-    /** The module whose scope path is the longest prefix of the path (DESIGN §10). */
+    /** The module whose scope path is the longest prefix of the path (DESIGN §10): its directory, as the CLI names it. */
     @Override
     public Optional<String> moduleOf(RepoPath path) {
         return current().moduleOf(path).map(m -> m.decl().name());
@@ -184,8 +200,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
     @Override
     public List<OverlayNote> forSymbol(SymbolId symbol, CommitSha viewed) {
         Set<OverlayNote> notes = new LinkedHashSet<>();
-        // Entries of one module, name and file give the same finding notes: each such set is added once
-        Set<List<Object>> findingsAdded = new HashSet<>();
+        Set<String> findingsAdded = new HashSet<>();
         for (SymbolOverlay o : symbol(symbol, viewed)) {
             Optional<SymbolId> id = Optional.of(symbol);
             // A join by name only is a guess, and the note says so (OVL1-11)
@@ -199,8 +214,8 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
             for (OverlayFlag f : o.flags()) {
                 notes.add(flagNote(o.module(), id, f, o.file(), byName));
             }
-            if (findingsAdded.add(List.of(o.module(), o.overlaySymbol(), o.file(), byName))) {
-                for (OverlayFinding f : o.findings()) {
+            for (OverlayFinding f : o.findings()) {
+                if (findingsAdded.add(f.module() + " " + f.id())) {
                     notes.add(findingNote(f, id, o.file(), byName));
                 }
             }
@@ -210,7 +225,7 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
 
     /**
      * The module's flags, open findings and surfaces ({@code route}, {@code gql-type}, {@code gql-field}). Contract
-     * and logic stay per symbol. A note's symbol is the overlay's own, which may lack parameters.
+     * and logic stay per symbol, and findings name no symbol.
      */
     @Override
     public List<OverlayNote> forModule(String module, CommitSha viewed) {
@@ -223,16 +238,12 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         Set<OverlayNote> notes = new LinkedHashSet<>();
         for (Entry e : m.get().entries()) {
             for (FlagData f : e.flags()) {
-                notes.add(flagNote(module, symbolId(e.raw()), flag(commit, e, f, viewed), e.file(), false));
+                notes.add(flagNote(module, Optional.empty(), flag(commit, e, f, viewed), e.file(), false));
             }
         }
         for (FindingData f : m.get().findings()) {
             if (OverlayFinding.isOpen(f.status())) {
-                notes.add(findingNote(
-                        finding(commit, module, f, viewed),
-                        f.symbol().flatMap(OverlayReader::symbolId),
-                        Optional.empty(),
-                        false));
+                notes.add(findingNote(finding(s, m.get(), f, viewed), Optional.empty(), Optional.empty(), false));
             }
         }
         for (SurfaceData surface : m.get().surfaces()) {
@@ -249,36 +260,34 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
 
     /**
      * Every overlay entry joined to the symbol, with what the {@code overlay} MCP tool and the Symbol panel show: the
-     * join kind, overloads marked ambiguous, open findings on the symbol, and the module's {@code reviewedAt}.
+     * join kind, overloads marked ambiguous, open findings on the symbol, and the module's {@code lastReviewedAt}.
+     *
+     * <p>Findings name no symbol (overlay format §1.5), so a finding is on the symbol when, through the index, one of
+     * its evidence ranges overlaps the symbol's lines, and its file is unchanged between the finding's commit and the
+     * viewed one, so the lines still mean the same. A join by name has no lines and shows no finding.
      */
     public List<SymbolOverlay> symbol(SymbolId symbol, CommitSha viewed) {
         Snapshot s = current();
-        Optional<OverlaySymbolName> asked = OverlaySymbolName.parse(symbol.value());
         List<SymbolOverlay> out = new ArrayList<>();
-        // The findings depend on the module and the entry's name only, so entries of one name share them
-        Map<List<Object>, List<OverlayFinding>> findingsOf = new HashMap<>();
         for (SymbolJoin.Match m : join.matches(s, symbol, viewed)) {
             Entry e = m.entry();
             String module = m.module().decl().name();
             Optional<CommitSha> commit = s.commit().of(module);
             List<OverlayFlag> flags =
                     e.flags().stream().map(f -> flag(commit, e, f, viewed)).toList();
-            List<OverlayFinding> findings = findingsOf.computeIfAbsent(
-                    List.of(module, e.name()),
-                    k -> List.copyOf(s.openFindings(e.name().key()).stream()
-                            .filter(f -> f.module().decl().name().equals(module) && sameSymbol(f.name(), e, asked))
-                            .map(f -> finding(commit, module, f.finding(), viewed))
-                            .toList()));
+            List<OverlayFinding> findings = m.lines()
+                    .flatMap(lines -> e.file().map(file -> findingsOn(s, file, lines, viewed)))
+                    .orElse(List.of());
             out.add(new SymbolOverlay(
                     module,
                     e.raw(),
                     symbol,
-                    m.file(),
+                    e.file(),
                     e.contract(),
                     e.logic(),
                     flags,
                     findings,
-                    staleness.stale(commit, m.file(), viewed),
+                    staleness.stale(commit, e.file(), viewed),
                     m.module().meta().reviewedAt(),
                     m.join(),
                     m.ambiguous()));
@@ -286,31 +295,58 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
         return out;
     }
 
-    /** One module: scope, provenance, dependencies, flags, open findings and surfaces. Empty for an unknown module. */
+    /** Open findings, in any module, with evidence in the file overlapping the lines, still valid at the viewed commit. */
+    private List<OverlayFinding> findingsOn(Snapshot s, RepoPath file, LineRange lines, CommitSha viewed) {
+        Map<String, OverlayFinding> out = new LinkedHashMap<>();
+        for (Snapshot.LocatedFinding lf : s.openFindings(file)) {
+            String module = lf.module().decl().name();
+            FindingData f = lf.finding();
+            Optional<CommitSha> at = s.commit().of(module, f);
+            boolean on = f.evidence().stream()
+                    .anyMatch(ev -> ev.file().equals(file) && ev.lines().overlaps(lines));
+            if (on && !staleness.stale(at, Optional.of(file), viewed)) {
+                out.putIfAbsent(module + " " + f.id(), finding(s, lf.module(), f, viewed));
+            }
+        }
+        return List.copyOf(out.values());
+    }
+
+    /** One module: scope, provenance, dependencies, flags, open findings, surfaces and questions. */
     public Optional<ModuleOverlay> module(String name, CommitSha viewed) {
         Snapshot s = current();
         Optional<CommitSha> commit = s.commit().of(name);
         return s.module(name)
                 .map(m -> new ModuleOverlay(
                         name,
-                        m.decl().scopes(),
+                        List.of(m.decl().scope()),
                         m.meta().sourceHash(),
                         m.meta().reviewedAt(),
+                        m.meta().reviewedBy(),
                         m.dependencies(),
                         m.entries().stream()
                                 .flatMap(e -> e.flags().stream().map(f -> flag(commit, e, f, viewed)))
                                 .toList(),
                         m.findings().stream()
                                 .filter(f -> OverlayFinding.isOpen(f.status()))
-                                .map(f -> finding(commit, name, f, viewed))
+                                .map(f -> finding(s, m, f, viewed))
                                 .toList(),
                         m.surfaces().stream().flatMap(x -> x.typed().stream()).toList(),
+                        m.questions(),
                         m.entries().size()));
     }
 
-    /** The names of the loaded modules, in {@code global-index.yaml} order. */
+    /** The loaded modules' directories, in path order, {@code .} for the root module. */
     public List<String> modules() {
         return current().modules().stream().map(m -> m.decl().name()).toList();
+    }
+
+    /** The module's {@code index.json} entries as listed, joinable or not. Empty for an unknown module. */
+    public List<OverlayEntry> entries(String module) {
+        return current().module(module).stream()
+                .flatMap(m -> m.entries().stream())
+                .map(e -> new OverlayEntry(
+                        module, e.raw(), e.kind(), e.file(), e.name().isPresent()))
+                .toList();
     }
 
     @Override
@@ -323,28 +359,39 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
 
     private OverlayFlag flag(Optional<CommitSha> commit, Entry e, FlagData f, CommitSha viewed) {
         Optional<RepoPath> file = f.location().map(OverlayEvidence::file).or(e::file);
-        return new OverlayFlag(e.raw(), f.note(), f.evidence(), f.location(), staleness.stale(commit, file, viewed));
+        return new OverlayFlag(
+                e.raw(), f.note(), f.evidence(), f.location(), f.at(), staleness.stale(commit, file, viewed));
     }
 
-    private OverlayFinding finding(Optional<CommitSha> commit, String module, FindingData f, CommitSha viewed) {
+    /** A finding, stale against its own commit when it gives one, else its module's. */
+    private OverlayFinding finding(Snapshot s, ModuleData m, FindingData f, CommitSha viewed) {
+        Optional<CommitSha> at = s.commit().of(m.decl().name(), f);
         boolean stale = f.evidence().isEmpty()
                 || f.evidence().stream()
                         .map(OverlayEvidence::file)
                         .distinct()
-                        .anyMatch(file -> staleness.stale(commit, Optional.of(file), viewed));
+                        .anyMatch(file -> staleness.stale(at, Optional.of(file), viewed));
         return new OverlayFinding(
-                f.id(), module, f.status(), f.summary(), f.kind(), f.severity(), f.symbol(), f.evidence(), stale);
+                f.id(),
+                m.decl().name(),
+                f.status(),
+                f.summary(),
+                f.kind(),
+                f.severity(),
+                f.sourceHash(),
+                f.evidence(),
+                stale);
     }
 
     private OverlayNote flagNote(
             String module, Optional<SymbolId> symbol, OverlayFlag f, Optional<RepoPath> file, boolean byName) {
-        String text = f.evidence().isEmpty() ? f.note() : f.note() + " (evidence: " + f.evidence() + ")";
+        // The note already cites its evidence
         return new OverlayNote(
                 module,
                 "flag",
                 symbol,
                 f.location().map(OverlayEvidence::file).or(() -> file),
-                Text.clean(text, limits.maxNoteChars()),
+                Text.clean(f.note(), limits.maxNoteChars()),
                 f.stale(),
                 byName);
     }
@@ -360,23 +407,5 @@ public final class OverlayReader implements OverlayQuery, OverlaySurfaces {
                 Text.clean(text, limits.maxNoteChars()),
                 f.stale(),
                 byName);
-    }
-
-    /**
-     * Whether a finding is on the entry's symbol and, when it names parameters, on the overload asked for: an entry
-     * without parameters joins every overload, a finding written for one does not.
-     */
-    private static boolean sameSymbol(OverlaySymbolName finding, Entry e, Optional<OverlaySymbolName> asked) {
-        return finding.key().equals(e.name().key())
-                && finding.sameParams(e.name())
-                && asked.map(finding::sameParams).orElse(true);
-    }
-
-    private static Optional<SymbolId> symbolId(String raw) {
-        try {
-            return Optional.of(SymbolId.of(raw));
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
     }
 }
