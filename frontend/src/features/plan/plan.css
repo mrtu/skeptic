@@ -1,0 +1,645 @@
+/* The Plan panel (UI-8): the left pane above the files, tokens only (UX §1.3) */
+
+.plan-panel {
+  /* Where a unit's second line starts: under its title, past the chevron and the position */
+  --plan-indent: calc(var(--sk-space-2) + 12px + var(--sk-space-1) * 2 + 16px);
+
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 55%;
+  border-bottom: var(--sk-border-width) solid var(--sk-border);
+}
+
+.plan-panel[data-collapsed] {
+  flex: none;
+}
+
+.plan-toolbar {
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.plan-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sk-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.plan-collapse .sk-icon,
+.plan-unit-toggle > .sk-icon {
+  flex: none;
+  color: var(--sk-fg-muted);
+}
+
+.plan-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: var(--sk-space-2);
+}
+
+.plan-pad {
+  padding: var(--sk-space-2) var(--sk-space-3);
+}
+
+.plan-meta {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+/* Units or stories: a two-button toggle */
+.plan-views {
+  display: inline-flex;
+  flex: none;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  overflow: hidden;
+}
+
+.plan-view {
+  height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-2);
+  border: 0;
+  background: var(--sk-bg);
+  color: var(--sk-fg-muted);
+  font: inherit;
+  font-size: var(--sk-text-meta);
+  cursor: pointer;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-view + .plan-view {
+  border-left: var(--sk-border-width) solid var(--sk-border);
+}
+
+.plan-view[aria-pressed='true'] {
+  background: var(--sk-accent-subtle);
+  color: var(--sk-fg);
+  font-weight: var(--sk-weight-semibold);
+}
+
+.plan-view:hover {
+  color: var(--sk-fg);
+}
+
+/* Units and stories */
+.plan-units {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-unit {
+  padding: var(--sk-space-1) 0;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  border-left: 2px solid transparent;
+}
+
+.plan-unit[data-selected] {
+  border-left-color: var(--sk-accent);
+  background: var(--sk-bg-subtle);
+}
+
+.plan-unit-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-height: var(--sk-row-tree);
+  padding-right: var(--sk-space-3);
+}
+
+.plan-unit-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-width: 0;
+  padding: 0 0 0 var(--sk-space-2);
+  border: 0;
+  background: none;
+  color: var(--sk-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-unit-pos {
+  flex: none;
+  min-width: 16px;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.plan-unit-title,
+.plan-flow-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--sk-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-risk {
+  flex: none;
+  min-width: 28px;
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-inset);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.plan-unit-where {
+  margin: 0;
+  padding: 0 var(--sk-space-3) 0 var(--plan-indent);
+  overflow: hidden;
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-unit-chips,
+.plan-story-intent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: var(--sk-space-0) 0 0;
+  padding: 0 var(--sk-space-3) 0 var(--plan-indent);
+}
+
+.plan-story-intent {
+  flex-wrap: nowrap;
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+}
+
+.plan-story-intent .sk-mark {
+  flex: none;
+  color: var(--sk-done);
+}
+
+.plan-story-intent-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-chip,
+.plan-unit-ref {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sk-space-1);
+  border: var(--sk-border-width) solid var(--sk-border-muted);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg-muted);
+  font: inherit;
+  font-size: var(--sk-text-meta);
+  white-space: nowrap;
+}
+
+.plan-unit-ref {
+  font-family: var(--sk-font-mono);
+  cursor: pointer;
+}
+
+.plan-unit-ref:hover,
+.plan-unit-ref[aria-pressed='true'] {
+  border-color: var(--sk-accent);
+  color: var(--sk-accent);
+}
+
+.plan-unit-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  margin-top: var(--sk-space-1);
+  padding: 0 var(--sk-space-3) var(--sk-space-1) var(--plan-indent);
+}
+
+.plan-unit-body > .plan-meta {
+  margin: 0;
+}
+
+.plan-unavailable,
+.plan-behind p {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-1);
+  margin: 0;
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+}
+
+.plan-unavailable .sk-icon,
+.plan-behind .sk-icon,
+.plan-incomplete .sk-icon {
+  flex: none;
+  margin-top: var(--sk-space-0);
+  color: var(--sk-attention);
+}
+
+.plan-unavailable {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-radius: var(--sk-radius);
+  background: var(--sk-attention-subtle);
+}
+
+.plan-behind {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-attention-subtle);
+}
+
+.plan-behind .plan-job,
+.plan-behind > .plan-meta {
+  margin: 0;
+}
+
+/* Signals: kind, weight, message, place */
+.plan-signals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-section .plan-signals {
+  padding: 0 var(--sk-space-3) var(--sk-space-1);
+}
+
+.plan-signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sk-space-0) var(--sk-space-1);
+  font-size: var(--sk-text-meta);
+}
+
+.plan-signal-kind {
+  font-weight: var(--sk-weight-semibold);
+}
+
+.plan-weight {
+  color: var(--sk-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-signal-message {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.plan-line-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sk-accent);
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.plan-line-link:hover {
+  text-decoration: underline;
+}
+
+/* The bundle in short */
+.plan-bundle {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sk-space-1) var(--sk-space-2);
+  margin: 0;
+  font-size: var(--sk-text-meta);
+}
+
+.plan-bundle dt {
+  color: var(--sk-fg-muted);
+}
+
+.plan-bundle dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-list,
+.plan-symbols {
+  margin: var(--sk-space-0) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-text-meta);
+}
+
+.plan-list li {
+  overflow-wrap: anywhere;
+}
+
+.plan-symbols {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  margin: 0;
+}
+
+.plan-symbol {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sk-space-1);
+  max-width: 100%;
+  padding: 0 var(--sk-space-1);
+  border: var(--sk-border-width) solid transparent;
+  border-radius: var(--sk-radius-chip);
+  background: none;
+  color: var(--sk-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-symbol:hover {
+  border-color: var(--sk-border-muted);
+}
+
+.plan-symbol[aria-pressed='true'] {
+  border-color: var(--sk-accent);
+  background: var(--sk-accent-subtle);
+}
+
+.plan-symbol-name {
+  font-family: var(--sk-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.plan-change-kinds {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.plan-incomplete {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--sk-space-1);
+  color: var(--sk-fg);
+}
+
+/* Sections: PR-wide signals, pending decisions, hints */
+.plan-section {
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.plan-section-title {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: var(--sk-space-1) var(--sk-space-3);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  cursor: default;
+}
+
+summary.plan-section-title {
+  cursor: pointer;
+}
+
+.plan-decisions {
+  padding: 0 var(--sk-space-3) var(--sk-space-2) var(--sk-space-4);
+  list-style: disc;
+}
+
+.plan-hint-group {
+  padding: 0 var(--sk-space-3) var(--sk-space-1);
+}
+
+.plan-hint-kind {
+  margin: var(--sk-space-1) 0 0;
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+  font-weight: var(--sk-weight-semibold);
+}
+
+.plan-hints {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-hint {
+  padding: var(--sk-space-1) 0;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.plan-hint:last-child {
+  border-bottom: 0;
+}
+
+.plan-hint[data-dismissed] {
+  opacity: 0.7;
+}
+
+.plan-hint[data-selected] {
+  border-left: 2px solid var(--sk-accent);
+  padding-left: var(--sk-space-1);
+}
+
+.plan-hint-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  min-height: var(--sk-control-sm);
+}
+
+.plan-hint-head .sk-mark {
+  flex: none;
+  color: var(--sk-done);
+}
+
+.plan-hint-where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-hint-text {
+  font-size: var(--sk-text-meta);
+  overflow-wrap: anywhere;
+}
+
+.plan-hint-text p {
+  margin: 0 0 var(--sk-space-1);
+}
+
+.plan-hint-text p:last-child {
+  margin-bottom: 0;
+}
+
+/* The analyse job in the empty and behind states */
+.plan-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  margin: var(--sk-space-1) 0 0;
+  font-size: var(--sk-text-meta);
+}
+
+.plan-job-link {
+  color: var(--sk-accent);
+}
+
+.plan-job-error {
+  flex-basis: 100%;
+  color: var(--sk-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A story's call tree: one row per node, indented by depth (computed geometry) */
+.plan-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-text-meta);
+}
+
+.plan-tree-row {
+  padding-left: calc(var(--plan-depth, 0) * var(--sk-space-3));
+}
+
+.plan-tree-node {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  width: 100%;
+  min-height: var(--sk-row-tree);
+  padding: 0 var(--sk-space-1);
+  border: 0;
+  border-radius: var(--sk-radius-chip);
+  background: none;
+  color: var(--sk-fg-muted);
+  font: inherit;
+  text-align: left;
+}
+
+button.plan-tree-node {
+  cursor: pointer;
+}
+
+button.plan-tree-node:hover {
+  background: var(--sk-bg-hover);
+}
+
+.plan-tree-row[data-changed] .plan-tree-node {
+  color: var(--sk-fg);
+}
+
+.plan-tree-row[data-changed] .plan-tree-label {
+  font-weight: var(--sk-weight-semibold);
+}
+
+.plan-tree-row[data-selected] .plan-tree-node {
+  background: var(--sk-accent-subtle);
+}
+
+.plan-tree-row[data-kind='FOLDED'] .plan-tree-label {
+  font-style: italic;
+}
+
+.plan-tree-edge {
+  flex: none;
+  width: 8px;
+  border-top: var(--sk-border-width) solid var(--sk-fg-muted);
+}
+
+.plan-tree-row:first-child .plan-tree-edge {
+  border-top-color: transparent;
+}
+
+.plan-tree-edge[data-edge='dashed'] {
+  border-top-style: dashed;
+}
+
+.plan-tree-label {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--sk-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-tree-unit {
+  margin-left: auto;
+  color: var(--sk-fg-muted);
+  font-family: var(--sk-font-mono);
+}
+
+.plan-notes {
+  color: var(--sk-fg-muted);
+}
+
+/* The Flow tab: the unit traced, then UI-5's panel */
+.plan-flow {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.plan-flow-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.plan-flow-title {
+  flex: 1;
+}
+
+.plan-flow > .flow-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+.plan-tree-node .plan-change-kinds,
+.plan-tree-node .plan-chip {
+  flex: none;
+  white-space: nowrap;
+}
+
+.plan-tree-node .plan-tree-label {
+  flex: 0 1 auto;
+}

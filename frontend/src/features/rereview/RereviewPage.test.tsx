@@ -211,7 +211,9 @@ describe('the freshness bar (R1, R2)', () => {
     expect(region).toHaveTextContent("Can't tell what changed: sync again")
     fireEvent.click(within(region).getByRole('button', { name: 'Sync' }))
     await waitFor(() => expect(posted).toEqual([{ type: 'SYNC', pr: UNKNOWN }]))
-    expect(await screen.findByRole('status')).toHaveTextContent('Sync queued')
+    // The Plan panel (UI-8) has its own status: "Analysis has not run"
+    const queued = await screen.findByText(/Sync queued/)
+    expect(queued.closest('[role="status"]')).not.toBeNull()
   })
 
   it('current: no bar, and the header offers a plain Re-review', async () => {

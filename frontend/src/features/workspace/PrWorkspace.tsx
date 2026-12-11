@@ -62,6 +62,8 @@ export interface PrWorkspaceProps {
   extraTabs?: readonly TabItem[]
   /** A line under the header, such as the freshness bar (UX-9). */
   banner?: ReactNode
+  /** The left pane's top, above the files: the Plan panel (UI-8). */
+  sidebarTop?: ReactNode
   /**
    * The review shown is from an older head, or is the previous run while a new one runs (UX §1.4): the findings and
    * the diff's zones say "at <sha>", and the previous run is dimmed.
@@ -120,6 +122,7 @@ function Workspace({
   actions,
   extraTabs = [],
   banner,
+  sidebarTop,
   reviewAt,
 }: PrWorkspaceProps & { pr: PrDetail }) {
   const head = pr.head ?? pr.heads[0]?.head
@@ -611,6 +614,7 @@ function Workspace({
 
   const left = (
     <div className="files-pane">
+      {sidebarTop}
       <div className="pane-toolbar">
         <h2 className="pane-title">Files</h2>
         <span className="pane-toolbar-spacer" />

@@ -1,0 +1,18 @@
+/* The Plan panel while its chunk loads (usePlanWorkspace): its toolbar and one meta line, as the panel's own loading
+   state draws them, so nothing below moves when the panel arrives. Light, as it ships with the workspace */
+
+.plan-placeholder {
+  flex: none;
+  border-bottom: var(--sk-border-width) solid var(--sk-border);
+}
+
+.plan-placeholder-bar {
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.plan-placeholder-text {
+  margin: 0;
+  padding: var(--sk-space-2) var(--sk-space-3);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}

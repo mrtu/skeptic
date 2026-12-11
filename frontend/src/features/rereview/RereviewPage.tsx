@@ -1,7 +1,7 @@
 import './rereview.css'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -36,6 +36,10 @@ export interface RereviewPageProps {
   number: number
   search: RereviewSearch
   onSearch: (next: RereviewSearch, options?: { replace?: boolean }) => void
+  /** The left pane's top, above the files: the Plan panel (UI-8). */
+  sidebarTop?: ReactNode
+  /** Right-pane tabs after this page's own: Flow (UI-8). */
+  extraTabs?: readonly TabItem[]
 }
 
 const SCOPE = 'PR workspace'
@@ -54,7 +58,13 @@ interface Notice {
  * "Since review" and Agent tabs in its right pane. While a review runs, the findings and verdict stay, dimmed and
  * labelled the previous run's, until the job ends and the page reloads them.
  */
-export function RereviewPage({ number, search, onSearch }: RereviewPageProps) {
+export function RereviewPage({
+  number,
+  search,
+  onSearch,
+  sidebarTop,
+  extraTabs = [],
+}: RereviewPageProps) {
   const { data: pr } = useQuery({
     queryKey: ['pr', number],
     queryFn: async () => {
@@ -74,8 +84,9 @@ export function RereviewPage({ number, search, onSearch }: RereviewPageProps) {
         search={search}
         onSearch={onSearch}
         actions={slots.actions}
-        extraTabs={slots.tabs}
+        extraTabs={[...slots.tabs, ...extraTabs]}
         banner={slots.bar}
+        sidebarTop={sidebarTop}
         reviewAt={slots.reviewAt}
       />
       {slots.dialogs}

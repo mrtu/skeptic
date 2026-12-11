@@ -3,7 +3,7 @@
  * the right pane's tab. Back and forward walk it, and a link to it opens the same place.
  */
 
-export const RIGHT_TABS = ['findings', 'review', 'since', 'agent', 'symbol'] as const
+export const RIGHT_TABS = ['findings', 'review', 'since', 'agent', 'flow', 'symbol'] as const
 export type RightTab = (typeof RIGHT_TABS)[number]
 
 export interface WorkspaceSearch {

@@ -11,12 +11,15 @@ import { rereviewHandlers } from './rereview'
 import { threadsHandlers } from './threads'
 import { activityHandlers } from './activity'
 import { flowHandlers } from './flow'
+import { planHandlers } from './plan'
 
 // The workspace mock PR answers first and falls through to the shared mocks for every other PR. The code
 // mocks answer for their own commits only, after the diff mocks have answered for the workspace PR's head. The flow
-// mocks answer for their own commits and PR only, so they go first
+// mocks answer for their own commits and PR only, so they go first. The plan mocks answer every PR's units, and the
+// graph at the workspace head for the plan's symbols, so they go before the code mocks
 export const handlers = [
   ...flowHandlers,
+  ...planHandlers,
   ...diffHandlers,
   ...codeHandlers,
   ...treeHandlers,

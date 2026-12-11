@@ -20,6 +20,14 @@ import type { DiffActions } from '../features/diff'
 import { CODE_MOCK_SHA, SERVICE_PATH, codeMockFile } from '../mocks/code'
 import { DIFF_MOCK_BASE, DIFF_MOCK_HEAD, DIFF_MOCK_PR } from '../mocks/diff'
 
+// React Flow measures nodes with a ResizeObserver, which happy-dom does not drive (the Flow tab, UI-8)
+class StillResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', StillResizeObserver)
+
 /** What the route hands the diff workspace. The workspace itself needs Monaco, which happy-dom can't load. */
 const workspace = vi.hoisted(() => ({
   code: undefined as
@@ -43,16 +51,24 @@ const { Route: PrRoute } = await import('./prs.$number')
 
 // The mocks are the app's, served by the server in test-setup.ts. Lookups are counted as the page sends them
 const definitions: string[] = []
+/** The `impact` flag as `/api/meta` answers it: the mock has it on. */
+let impact = true
 const counting: Middleware = {
   onRequest({ request }) {
     if (request.url.includes('/definition')) definitions.push(new URL(request.url).search)
     return request
+  },
+  async onResponse({ request, response }) {
+    if (impact || new URL(request.url).pathname !== '/api/meta') return response
+    const meta = await response.json()
+    return Response.json({ ...meta, features: { ...meta.features, impact: false } })
   },
 }
 beforeEach(() => {
   trail.clear()
   workspace.code = undefined
   definitions.length = 0
+  impact = true
   apiClient.use(counting)
 })
 afterEach(() => apiClient.eject(counting))
@@ -208,5 +224,32 @@ describe('the PR route', () => {
       }),
     )
     expect(await screen.findByRole('form', { name: 'Add finding' })).toBeTruthy()
+  })
+})
+
+// The Plan panel and the Flow tab (UI-8), behind the `impact` flag
+describe('the PR route with the plan', () => {
+  it('has the Plan panel above the files, and the Flow tab tracing the unit chosen', async () => {
+    const { router } = mountPrPage()
+    await ready()
+    const plan = await screen.findByRole('region', { name: 'Plan' })
+    const files = screen.getByRole('heading', { name: 'Files', level: 2 })
+    expect(plan.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const units = await within(plan).findByRole('list', { name: 'Review units' })
+    fireEvent.click(within(units).getAllByRole('button', { expanded: false })[0])
+    fireEvent.click(within(units).getByRole('button', { name: /^ExperimentService\.save/ }))
+    expect(await screen.findByRole('tab', { name: 'Flow', selected: true })).toBeTruthy()
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'flow' }))
+    expect(await screen.findByRole('region', { name: 'Flow' })).toBeTruthy()
+    expect(document.querySelector('.plan-flow-title')?.textContent).toBe('ExperimentService.save')
+  })
+
+  it('has neither while the impact flag is off', async () => {
+    impact = false
+    mountPrPage()
+    await ready()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('region', { name: 'Plan' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Flow' })).toBeNull()
   })
 })
