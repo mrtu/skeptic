@@ -13,12 +13,15 @@ import dev.joao.skeptic.core.facts.FactsStore;
 import dev.joao.skeptic.core.finding.SubmissionSink;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
+import dev.joao.skeptic.core.overlay.OverlayQuery;
 import dev.joao.skeptic.core.overlay.ProposalSink;
+import dev.joao.skeptic.core.plan.PlanSource;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenIssuers;
 import dev.joao.skeptic.mcp.nav.CompileErrorSource;
 import dev.joao.skeptic.mcp.nav.NavTools;
+import dev.joao.skeptic.mcp.plan.PlanTools;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.submit.StoredCounts;
@@ -86,7 +89,10 @@ public class McpWiring {
             Optional<ProposalSink> proposalSink,
             Optional<CodeIntel> codeIntel,
             Optional<CodeFacts> codeFacts,
-            Optional<CompileErrorSource> compileErrorSource) {
+            Optional<CompileErrorSource> compileErrorSource,
+            Optional<PlanSource> planSource,
+            Optional<OverlayQuery> overlayQuery,
+            Optional<PlanTools.UserContexts> userContexts) {
         return new Ports(
                 prSnapshots.orElse(null),
                 factsStore.orElse(null),
@@ -97,7 +103,37 @@ public class McpWiring {
                 codeIntel.orElse(null),
                 codeFacts.orElse(null),
                 compileErrorSource,
-                navigation(properties));
+                navigation(properties),
+                planSource.map(plans ->
+                        PlanTools.Sources.of(plans, overlayQuery, userContexts.orElse(PlanTools.UserContexts.NONE))));
+    }
+
+    /** The ports without a plan source, as before WF-5: {@code plan}, {@code unit} and {@code overlay} are not served. */
+    Ports mcpPorts(
+            SkepticProperties properties,
+            Optional<PrSnapshots> prSnapshots,
+            Optional<FactsStore> factsStore,
+            Optional<GitObjects> gitObjects,
+            Optional<SubmissionSink> submissionSink,
+            Optional<DiffSource> diffSource,
+            Optional<ProposalSink> proposalSink,
+            Optional<CodeIntel> codeIntel,
+            Optional<CodeFacts> codeFacts,
+            Optional<CompileErrorSource> compileErrorSource) {
+        return mcpPorts(
+                properties,
+                prSnapshots,
+                factsStore,
+                gitObjects,
+                submissionSink,
+                diffSource,
+                proposalSink,
+                codeIntel,
+                codeFacts,
+                compileErrorSource,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty());
     }
 
     /**
@@ -124,6 +160,8 @@ public class McpWiring {
      * @param intel with {@code code}, the navigation tools' call graph. Without both the navigation tools are off
      * @param compileErrors the index's compile errors, or {@code compile_errors} answers {@code not_available}
      * @param navigation {@code skeptic.features.navigation}: off, the navigation tools are not served
+     * @param plans what the plan, unit and overlay tools read (WF-5): the stored plans, the overlay when
+     *     APP-7 gives an {@code OverlayQuery} bean, and each review's own context. Absent, the three are not served
      */
     record Ports(
             @Nullable PrSnapshots snapshots,
@@ -135,7 +173,34 @@ public class McpWiring {
             @Nullable CodeIntel intel,
             @Nullable CodeFacts code,
             Optional<CompileErrorSource> compileErrors,
-            boolean navigation) {
+            boolean navigation,
+            Optional<PlanTools.Sources> plans) {
+
+        /** The ports without the plan tools. */
+        Ports(
+                @Nullable PrSnapshots snapshots,
+                @Nullable FactsStore facts,
+                @Nullable GitObjects git,
+                @Nullable SubmissionSink submissions,
+                @Nullable DiffSource diffs,
+                ProposalSink proposals,
+                @Nullable CodeIntel intel,
+                @Nullable CodeFacts code,
+                Optional<CompileErrorSource> compileErrors,
+                boolean navigation) {
+            this(
+                    snapshots,
+                    facts,
+                    git,
+                    submissions,
+                    diffs,
+                    proposals,
+                    intel,
+                    code,
+                    compileErrors,
+                    navigation,
+                    Optional.empty());
+        }
 
         /** The ports with the navigation flag on, as tests build them. */
         Ports(
@@ -165,8 +230,8 @@ public class McpWiring {
 
     /**
      * The read and submit tools, or empty with a warning when a port they need has no bean. The navigation tools
-     * (MCP-3) join them when the code intelligence beans exist, with {@code plan}, {@code unit} and {@code overlay}
-     * left out until M4 gives them data.
+     * (MCP-3) join them when the code intelligence beans exist, and {@code plan}, {@code unit} and {@code overlay}
+     * (WF-5) when a {@link PlanSource} bean does.
      */
     static Optional<ToolRegistry> tools(Ports ports, McpJson json) {
         List<String> missing = new ArrayList<>();
@@ -203,9 +268,27 @@ public class McpWiring {
         if (!ports.navigation()) {
             log.info("MCP navigation tools off: skeptic.features.{} is false", NAVIGATION_FLAG);
         } else if (intel != null && code != null) {
-            NavTools.register(registry, intel, code, git, ports.compileErrors(), json.mapper(), false);
+            if (ports.plans().isPresent()) {
+                NavTools.register(
+                        registry,
+                        intel,
+                        code,
+                        git,
+                        ports.compileErrors(),
+                        json.mapper(),
+                        ports.plans().get());
+            } else {
+                NavTools.register(registry, intel, code, git, ports.compileErrors(), json.mapper(), false);
+            }
         } else {
             log.warn("MCP navigation tools off: no CodeIntel or CodeFacts bean");
+        }
+        // The plan tools read no index, so they are served with the navigation tools off too (WF-5)
+        if (ports.plans().isPresent() && !registry.listTools().containsAll(PlanTools.TOOLS)) {
+            PlanTools.register(registry, ports.plans().get(), json.mapper());
+        }
+        if (ports.plans().isEmpty()) {
+            log.info("MCP plan, unit and overlay tools off: no PlanSource bean");
         }
         return Optional.of(registry);
     }

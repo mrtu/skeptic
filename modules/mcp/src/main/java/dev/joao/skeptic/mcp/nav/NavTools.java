@@ -15,6 +15,7 @@ import dev.joao.skeptic.mcp.internal.nav.PathsHandler;
 import dev.joao.skeptic.mcp.internal.nav.SymbolHandler;
 import dev.joao.skeptic.mcp.internal.nav.TestsForHandler;
 import dev.joao.skeptic.mcp.internal.schema.ToolContract;
+import dev.joao.skeptic.mcp.plan.PlanTools;
 import dev.joao.skeptic.mcp.read.ToolHandler;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
@@ -47,7 +48,10 @@ public final class NavTools {
             "compile_errors",
             "tests_for");
 
-    /** Tools whose data comes in M4 (ANA-2, OVL-1): registered only when asked, answering {@code not_available}. */
+    /**
+     * Tools whose data comes in M4 (ANA-2, OVL-1, WF-5): registered only when asked, answering from {@link PlanTools}
+     * when given its sources, else {@code not_available}.
+     */
     public static final Set<String> PENDING_TOOLS = Set.of("plan", "unit", "overlay");
 
     private NavTools() {}
@@ -78,11 +82,43 @@ public final class NavTools {
             Optional<? extends dev.joao.skeptic.core.code.CompileErrorSource> compileErrors,
             ObjectMapper mapper,
             boolean pendingTools) {
+        register(registry, intel, facts, git, compileErrors, mapper, pendingTools, Optional.empty());
+    }
+
+    /**
+     * Registers the navigation tools, and the plan, unit and overlay tools over the stored plan and the
+     * overlay ({@link PlanTools}).
+     *
+     * @param plans what the plan, unit and overlay tools read
+     */
+    public static void register(
+            ToolRegistry registry,
+            CodeIntel intel,
+            CodeFacts facts,
+            GitObjects git,
+            Optional<? extends dev.joao.skeptic.core.code.CompileErrorSource> compileErrors,
+            ObjectMapper mapper,
+            PlanTools.Sources plans) {
+        register(registry, intel, facts, git, compileErrors, mapper, true, Optional.of(plans));
+    }
+
+    private static void register(
+            ToolRegistry registry,
+            CodeIntel intel,
+            CodeFacts facts,
+            GitObjects git,
+            Optional<? extends dev.joao.skeptic.core.code.CompileErrorSource> compileErrors,
+            ObjectMapper mapper,
+            boolean pendingTools,
+            Optional<PlanTools.Sources> plans) {
         Optional<dev.joao.skeptic.core.code.CompileErrorSource> errors =
                 compileErrors.map(dev.joao.skeptic.core.code.CompileErrorSource.class::cast);
         for (Map.Entry<String, JsonNode> tool : ToolContract.tools(mapper).entrySet()) {
             String name = tool.getKey();
-            boolean wanted = NAV_TOOLS.contains(name) || (pendingTools && PENDING_TOOLS.contains(name));
+            boolean wanted = NAV_TOOLS.contains(name)
+                    || (pendingTools
+                            && PENDING_TOOLS.contains(name)
+                            && plans.map(p -> PlanTools.serves(name, p)).orElse(true));
             if (!wanted) {
                 continue;
             }
@@ -105,7 +141,8 @@ public final class NavTools {
                             (i, f) -> new CompileErrorsHandler(
                                     errors.map(e -> f.compileErrors().orElse(e)), f, mapper));
                 case "tests_for" -> inSnapshot(facts, intel, (i, f) -> new TestsForHandler(i, f, git, mapper));
-                default -> new NotYetHandler(name);
+                // WF-5: the stored plan and the overlay, else not available as before M4
+                default -> plans.map(p -> PlanTools.handler(name, p, mapper)).orElseGet(() -> new NotYetHandler(name));
             };
             JsonNode definition = tool.getValue();
             registry.register(name, definition.path("inputSchema"), definition.path("outputSchema"), handler);

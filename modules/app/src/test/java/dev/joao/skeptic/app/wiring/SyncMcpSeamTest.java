@@ -87,7 +87,10 @@ class SyncMcpSeamTest {
             Map.entry("paths_to_entry_points", args().put("symbol", IS_BLANK)),
             Map.entry("call_graph_diff", args()),
             Map.entry("compile_errors", args()),
-            Map.entry("tests_for", args().put("path", SPACE_PATH)));
+            Map.entry("tests_for", args().put("path", SPACE_PATH)),
+            // WF-5: the plan the analyse job stored once both sides were indexed, and its first unit
+            Map.entry("plan", args()),
+            Map.entry("unit", args().put("id", "U1")));
 
     /** Tools that are stubs by design (mcp README): they answer {@code not_available} and nothing else. */
     private static final Set<String> STUBS = Set.of("linear_issue");
@@ -171,6 +174,11 @@ class SyncMcpSeamTest {
         assertThat(outputs.get("definition").toString()).contains(IS_BLANK);
         assertThat(outputs.get("callers").toString()).contains("TextUtilities#capitalize(java.lang.String)");
         assertThat(outputs.get("symbol").toString()).contains("io.example.helpers.TextUtilities");
+        assertThat(outputs.get("plan").get("units")).isNotEmpty();
+        assertThat(outputs.get("plan").at("/units/0/id").asString()).isEqualTo("U1");
+        assertThat(outputs.get("plan").at("/index/available").asBoolean()).isTrue();
+        assertThat(outputs.get("plan").toString()).contains(SPACE_PATH);
+        assertThat(outputs.get("unit").get("id").asString()).isEqualTo("U1");
     }
 
     /** Before FIX-7 the sync failed with "backslash in path: scripts/win\setup.txt", the scenario of F1-1. */
@@ -238,6 +246,15 @@ class SyncMcpSeamTest {
                     .as("index of %s", commit.shortHex())
                     .isEqualTo(IndexStatus.State.READY);
         }
+        // The last index to land enqueues the analyse of the head (WF-5): plan and unit are called once it succeeded,
+        // so they answer the stored plan, never "not analysed" by timing
+        GitHubFixture.await(
+                "the analyse of " + snapshot.head().shortHex(),
+                () -> analyses(pr, snapshot.head()).stream()
+                        .anyMatch(j -> j.status().isTerminal()));
+        assertThat(analyses(pr, snapshot.head()))
+                .as("the analyse of PR %d", pr)
+                .anySatisfy(j -> assertThat(j.status()).as("%s", j.error()).isEqualTo(JobStatus.SUCCEEDED));
 
         JsonNode listed = rpc(token, request("tools/list", JSON.createObjectNode()));
         List<String> readTools = new ArrayList<>();
@@ -280,6 +297,13 @@ class SyncMcpSeamTest {
         }
         assertThat(problems).isEmpty();
         return outputs;
+    }
+
+    private List<Job> analyses(int pr, CommitSha head) {
+        return queue.list(dev.joao.skeptic.jobs.JobFilter.forPr(pr)).stream()
+                .filter(j -> j.type() == dev.joao.skeptic.core.job.JobType.ANALYSE)
+                .filter(j -> j.headSha().filter(head.hex()::equals).isPresent())
+                .toList();
     }
 
     private JobId sync(int pr) {

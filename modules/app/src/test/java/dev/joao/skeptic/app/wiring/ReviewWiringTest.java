@@ -186,13 +186,15 @@ class ReviewWiringTest {
                 .allSatisfy(t -> assertThat(t).startsWith("mcp__skeptic__"))
                 .isSorted()
                 .doesNotHaveDuplicates();
-        // MCP-3's navigation tools over CodeWiring's beans, without the M4 ones
+        // MCP-3's navigation tools over CodeWiring's beans, and WF-5's plan and unit over the stored plans. No overlay
+        // until an OverlayQuery bean exists (APP-7)
         assertThat(tools)
                 .containsAll(dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.stream()
                         .map(t -> "mcp__skeptic__" + t)
                         .toList())
-                .doesNotContain("mcp__skeptic__plan", "mcp__skeptic__unit", "mcp__skeptic__overlay")
-                .hasSize(12 + dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.size());
+                .contains("mcp__skeptic__plan", "mcp__skeptic__unit")
+                .doesNotContain("mcp__skeptic__overlay")
+                .hasSize(12 + dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.size() + 2);
 
         McpWiring.Ports readAndSubmit = new McpWiring.Ports(
                 snapshots, facts, git, submissions, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());

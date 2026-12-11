@@ -20,6 +20,7 @@ import dev.joao.skeptic.jobs.JobOutcome;
 import dev.joao.skeptic.jobs.JobPriority;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.jobs.StageResult;
+import dev.joao.skeptic.workflows.analyse.AnalyseTrigger;
 import dev.joao.skeptic.workflows.internal.sync.SyncParams;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -69,11 +70,20 @@ public final class IndexScheduler implements AutoCloseable {
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().name("index-scheduler").daemon().factory());
     private volatile JobEventStream.@Nullable Subscription subscription;
+    private volatile @Nullable AnalyseTrigger analyse;
 
     public IndexScheduler(Ports ports, IndexPruner pruner) {
         this.ports = ports;
         this.pruner = pruner;
         this.store = new IndexStore(ports.indexDb());
+    }
+
+    /**
+     * The analyse hook (WF-5): from now on, a sync whose head and merge-base are both indexed already, and an index
+     * that ends making the last of a synced PR's two sides ready, enqueue the analyse of that PR head.
+     */
+    public void analyseWith(AnalyseTrigger trigger) {
+        this.analyse = trigger;
     }
 
     /** Enqueues the index of every sync that succeeds from now on, until {@link #close()}. */
@@ -89,6 +99,7 @@ public final class IndexScheduler implements AutoCloseable {
             executor.execute(() -> {
                 try {
                     afterSync(event.job());
+                    afterIndex(event.job());
                 } catch (RuntimeException e) {
                     log.log(System.Logger.Level.WARNING, "Could not enqueue the index after job " + event.job(), e);
                 }
@@ -123,7 +134,32 @@ public final class IndexScheduler implements AutoCloseable {
         snapshot.map(PrSnapshot::mergeBase)
                 .or(() -> payload(stages, "job-clone").flatMap(IndexScheduler::sha))
                 .ifPresent(commits::add);
-        return enqueue(commits, job.get().priority());
+        List<CommitSha> enqueued = enqueue(commits, job.get().priority());
+        // Both sides indexed already: the analyse runs at once (WF-5)
+        AnalyseTrigger trigger = analyse;
+        if (trigger != null) {
+            trigger.afterIndexes(pr, head.get(), job.get().priority());
+        }
+        return enqueued;
+    }
+
+    /**
+     * After an index job succeeded, enqueues the analyse of each synced PR head whose merge-base and head it made both
+     * ready (WF-5). Anything but a succeeded index job, or no analyse hook, does nothing.
+     */
+    public void afterIndex(JobId index) {
+        AnalyseTrigger trigger = analyse;
+        if (trigger == null) {
+            return;
+        }
+        Optional<Job> job = ports.queue().get().findById(index);
+        if (job.isEmpty() || job.get().type() != JobType.INDEX || job.get().status() != JobStatus.SUCCEEDED) {
+            return;
+        }
+        job.get()
+                .headSha()
+                .flatMap(IndexScheduler::sha)
+                .ifPresent(commit -> trigger.afterIndex(commit, job.get().priority()));
     }
 
     /**
