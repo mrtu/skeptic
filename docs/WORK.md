@@ -110,7 +110,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | done | b012f7f | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
-| THR-4 | THR | yes | in-progress |  | The ASK handler for finding replies, cost cap, system messages |
+| THR-4 | THR | yes | done | 2e44a23 | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | in-progress |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
 | THR-6 | THR | yes | done | d0fee01 | Frontend: finding detail, thread, composer, proposal cards |
 | THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
