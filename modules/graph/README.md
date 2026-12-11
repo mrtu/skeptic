@@ -23,6 +23,14 @@
 - **Callees** are the symbol's own call, method reference and containment references in source order, without dispatch expansion. An anonymous class it creates is listed as the class's methods (`CONTAINS_CLASS`), so the tree goes on through them. Unresolved targets are listed with their confidence.
 - **Overrides** are transitive in both directions, nearest first, indexed methods only.
 - **Paths to entry points** read one shortest path per entry point off the caller search, from the entry point down. Containment steps are left out. A symbol that is itself an entry point has a path with no steps. When the list is cut at `maxResults`, the recorded entry points are kept before the tests found by annotation (N20-3), and the `paths_to_entry_points` tool lists entry points that are not tests first, so its output budget never drops a `main` behind tests (F22-7).
+- **Cross-cutting symbols** (DESIGN §6.4, §9.5, GRF-2) are computed once per `READY` commit beside its entry points (`internal.paths.CrossCuttingSymbols`), cached with them:
+  - a method named by any entry point's `detail.wrapper` (IDX-2's convention, e.g. `CommonFetchers#sync`), which wraps the entry points naming it (`GRAPHQL_WRAPPER`),
+  - an entry point marked `crossCutting` (`SERVLET_FILTER`, `ERROR_HANDLER`, any other kind `OTHER`), which applies to every REST and GraphQL entry point: URL patterns and exception types are not modelled, so the note says "every matching request",
+  - a lambda inside one of those, or a method of an anonymous class created inside one, transitively, carrying the marker of the method around it (`symbol` is that method).
+  - The marker (`core.code.CrossCutting`) has the symbol, its kind, how many entry points it `wraps`, their kinds, a sample of ten by display name and a note. Reading it costs one `referencesFrom` per wrapper, filter, handler and contained lambda, so a commit with none reads nothing more.
+  - `searchPaths` from a cross-cutting symbol traces nothing: `paths` is empty and `crossCutting` is set. A path search that climbs into a cross-cutting symbol from below stops there, as at an entry point, instead of going on through the wiring methods that merely register fetchers, and `crossCutting` names the first one reached (by depth, then path and line). Paths to entry points found elsewhere are still listed.
+  - `searchCallers` of a cross-cutting symbol lists callers as for any symbol and sets `crossCutting`. Only path searches stop at cross-cutting symbols.
+- **Depth and expand.** The default path depth is 8 (`GraphLimits.DEFAULT_PATH_DEPTH`, DESIGN §6.4), as the REST API and the `paths_to_entry_points` tool default to. "Expand" in the UI is a further `searchPaths` or `searchCallers` from a node on a path or at the cap, with its own depth, so it goes on past the first search's cap (`ExpandTest`).
 - **Graph diff** compares `(from, to, kind)` edges of call and containment kinds. Moving a call is not a change. A whole-commit diff asks `CodeFacts.references(commit, kinds)` for those kinds only, filtered in SQL by the index.
   - An edge from a lambda or from inside an anonymous class counts as from the nearest named member around it, so inserting a lambda or an anonymous class does not renumber unchanged edges. Its own containment edge is the change.
   - With a symbol, only its own edges (its lambdas' and anonymous classes' included) and the edges into it are read, through `referencesFrom` and `referencesTo`.
@@ -34,6 +42,7 @@
 ## Layout
 
 - `internal/query` - `CallGraph` (edges of one commit) and `CallerSearch` (the breadth-first search).
-- `internal/paths` - `EntryPaths`. GRF-2 extends it (expand, cross-cutting).
-- `internal/diff` - `EdgeDiff`. GRF-2 extends it.
+- `internal/paths` - `EntryPaths` and `CrossCuttingSymbols`.
+- `internal/diff` - `EdgeDiff`.
+- Performance: `LargeGraphPerformanceTest` runs a path search, a hot callers search and a whole-commit diff on a synthetic graph of 10,000 methods and 50,000 call edges over `LargeGraphFacts` (indexed like SQLite), with bounded reads and generous time limits, and prints the times.
 - The contract suite runs from `src/test/java/dev/joao/skeptic/graph/GraphCodeIntelContractTest.java`.

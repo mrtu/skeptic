@@ -357,6 +357,50 @@ class CodeIntelApiTest {
                 .isEmpty();
     }
 
+    /** A wrapper is counted, not traced, and its callers carry the same marker, both as the contract says (GRF-2). */
+    @Test
+    void aCrossCuttingSymbolIsCountedNotTraced() {
+        JsonNode paths = ok("entry-paths", "head", "symbol=" + q(CodeFixture.SYNC));
+
+        assertThat(paths.get("paths")).isEmpty();
+        assertThat(paths.has("emptyReasons"))
+                .as("no path is the answer, not a search that found none")
+                .isFalse();
+        JsonNode marker = paths.get("crossCutting");
+        assertThat(marker.get("symbol").asString()).isEqualTo(CodeFixture.SYNC);
+        assertThat(marker.get("kind").asString()).isEqualTo("GRAPHQL_WRAPPER");
+        assertThat(marker.get("wraps").asInt()).isEqualTo(1);
+        assertThat(strings(marker.get("wrappedKinds"))).containsExactly("REST");
+        assertThat(marker.get("sample").get(0).get("symbol").asString()).isEqualTo(CodeFixture.WRAPPED);
+        assertThat(marker.get("sample").get(0).get("detail").get("wrapper").asString())
+                .isEqualTo(CodeFixture.SYNC);
+        assertThat(marker.get("note").asString()).contains("(1)");
+
+        JsonNode callers = ok("callers", "head", "symbol=" + q(CodeFixture.SYNC));
+        assertThat(callers.get("crossCutting").get("wraps").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aSearchThatClimbsIntoACrossCuttingSymbolStopsThereAndNamesIt() {
+        JsonNode answer = ok("entry-paths", "head", "symbol=" + q(CodeFixture.WRAP_LOG));
+
+        assertThat(answer.get("paths")).isEmpty();
+        assertThat(answer.get("crossCutting").get("symbol").asString()).isEqualTo(CodeFixture.SYNC);
+        assertThat(answer.has("emptyReasons"))
+                .as("its own search found nothing")
+                .isTrue();
+        assertThat(ok("callers", "head", "symbol=" + q(CodeFixture.WRAP_LOG)).has("crossCutting"))
+                .isFalse();
+    }
+
+    @Test
+    void aSymbolThatIsNotCrossCuttingHasNoMarker() {
+        assertThat(ok("entry-paths", "head", "symbol=" + q(HELPER)).has("crossCutting"))
+                .isFalse();
+        assertThat(ok("callers", "head", "symbol=" + q(HELPER)).has("crossCutting"))
+                .isFalse();
+    }
+
     @Test
     void noEntryPathComesWithItsReasons() {
         JsonNode answer = ok("entry-paths", "base", "symbol=" + q(HELPER));

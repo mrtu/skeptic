@@ -2,6 +2,7 @@ package dev.joao.skeptic.app.api.code;
 
 import dev.joao.skeptic.app.api.code.CodeJson.CallSiteJson;
 import dev.joao.skeptic.app.api.code.CodeJson.CallSitesJson;
+import dev.joao.skeptic.app.api.code.CodeJson.CrossCuttingJson;
 import dev.joao.skeptic.app.api.code.CodeJson.DefinitionJson;
 import dev.joao.skeptic.app.api.code.CodeJson.EdgeJson;
 import dev.joao.skeptic.app.api.code.CodeJson.EntryPathJson;
@@ -173,7 +174,8 @@ public class CodeIntelController {
                     sites,
                     found.truncated(),
                     Optional.of(declared),
-                    sites.isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty());
+                    sites.isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty(),
+                    found.crossCutting().map(CrossCuttingJson::of));
         });
     }
 
@@ -244,8 +246,12 @@ public class CodeIntelController {
             requireKnown(commit, id, !found.paths().isEmpty() || known(f, commit, id));
             // The coverage notes go in coverageNotes only: the reasons for an empty answer do not repeat them (FIX-23)
             List<String> coverage = EmptyReasons.coverage(found);
+            // A cross-cutting symbol has no paths by rule: it is counted, not traced, so no reasons for an empty list
+            boolean counted = found.crossCutting()
+                    .filter(marker -> marker.symbol().equals(id))
+                    .isPresent();
             Optional<List<String>> reasons =
-                    found.paths().isEmpty() ? Optional.of(EmptyReasons.of(status)) : Optional.empty();
+                    found.paths().isEmpty() && !counted ? Optional.of(EmptyReasons.of(status)) : Optional.empty();
             return new EntryPathsJson(
                     index,
                     id.value(),
@@ -257,7 +263,8 @@ public class CodeIntelController {
                             .sorted()
                             .toList()),
                     Optional.of(found.testsFromAnnotations() ? "TEST_ANNOTATIONS" : "ENTRY_POINTS"),
-                    coverage.isEmpty() ? Optional.empty() : Optional.of(coverage));
+                    coverage.isEmpty() ? Optional.empty() : Optional.of(coverage),
+                    found.crossCutting().map(CrossCuttingJson::of));
         });
     }
 

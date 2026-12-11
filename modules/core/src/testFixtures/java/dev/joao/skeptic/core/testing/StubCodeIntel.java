@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.code.CallSite;
 import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.CrossCutting;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.Hover;
@@ -32,7 +33,17 @@ public final class StubCodeIntel implements CodeIntel {
     private final Map<SymbolId, CalleeResult> callees = new HashMap<>();
     private final Map<SymbolId, OverrideResult> overrides = new HashMap<>();
     private final Map<SymbolId, PathResult> paths = new HashMap<>();
+    private final Map<SymbolId, CrossCutting> crossCutting = new HashMap<>();
     private GraphDiff graphDiff = new GraphDiff(Set.of(), Set.of());
+
+    /**
+     * Marks the symbol cross-cutting: its callers carry the marker, and its paths are none, with the marker, as
+     * {@code GraphCodeIntel} answers (GRF-2).
+     */
+    public StubCodeIntel crossCutting(SymbolId symbol, CrossCutting marker) {
+        crossCutting.put(symbol, marker);
+        return this;
+    }
 
     public StubCodeIntel definitionAt(RepoPath path, int line, SymbolFact fact) {
         definitions.put(path + ":" + line, fact);
@@ -113,7 +124,9 @@ public final class StubCodeIntel implements CodeIntel {
     public CallerResult searchCallers(CommitSha commit, SymbolId symbol, int depth) {
         CallerResult canned = callers.getOrDefault(symbol, new CallerResult(List.of(), false));
         return new CallerResult(
-                canned.sites().stream().filter(c -> c.depth() <= depth).toList(), canned.truncated());
+                canned.sites().stream().filter(c -> c.depth() <= depth).toList(),
+                canned.truncated(),
+                Optional.ofNullable(crossCutting.get(symbol)).or(canned::crossCutting));
     }
 
     @Override
@@ -128,7 +141,13 @@ public final class StubCodeIntel implements CodeIntel {
 
     @Override
     public PathResult searchPaths(CommitSha commit, SymbolId symbol, int maxDepth) {
-        return paths.getOrDefault(symbol, new PathResult(List.of(), false));
+        PathResult canned = paths.getOrDefault(symbol, new PathResult(List.of(), false));
+        CrossCutting marker = crossCutting.get(symbol);
+        if (marker != null) {
+            return new PathResult(
+                    List.of(), false, canned.recordedKinds(), canned.testsFromAnnotations(), Optional.of(marker));
+        }
+        return canned;
     }
 
     @Override

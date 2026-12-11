@@ -17,6 +17,12 @@ public record GraphLimits(int maxDepth, int maxResults, int maxNodes, int maxEdg
     /** The default time of a search: within the MCP transport's 30 s call timeout, with room for the answer. */
     public static final Duration DEFAULT_MAX_TIME = Duration.ofSeconds(20);
 
+    /**
+     * The path depth a caller asks for when the user did not choose one (DESIGN §6.4), as the REST API and the
+     * {@code paths_to_entry_points} tool default to. A node at that depth is expanded by a further search from it.
+     */
+    public static final int DEFAULT_PATH_DEPTH = 8;
+
     /** 16 levels, 1,000 results, 100,000 visited symbols, 2,000,000 diff edges, 20 seconds. */
     public static final GraphLimits DEFAULT = new GraphLimits(16, 1_000, 100_000);
 

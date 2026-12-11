@@ -3,6 +3,7 @@ package dev.joao.skeptic.mcp.internal.nav;
 import dev.joao.skeptic.core.code.CallSite;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.CrossCutting;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
@@ -96,7 +97,14 @@ public final class PathsHandler implements ToolHandler {
                 found.truncated(),
                 "The search stopped at its limit: more entry points may reach the symbol than are listed.");
         coverage(found).ifPresent(note -> Nav.note(result, note));
-        if (found.paths().isEmpty()) {
+        found.crossCutting().ifPresent(marker -> crossCutting(result, marker));
+        boolean itself = found.crossCutting()
+                .filter(marker -> marker.symbol().equals(symbol))
+                .isPresent();
+        if (itself) {
+            // Counted, not traced: no path is the answer, not a search that found nothing
+            Nav.note(result, found.crossCutting().orElseThrow().note());
+        } else if (found.paths().isEmpty()) {
             Nav.note(
                     result,
                     "No entry point reaches the symbol within depth " + maxDepth
@@ -107,6 +115,27 @@ public final class PathsHandler implements ToolHandler {
             Nav.skippedNote(facts, at).ifPresent(note -> Nav.note(result, note));
         }
         return ToolResult.success(result);
+    }
+
+    /**
+     * The {@code crossCutting} object of the {@code callers} and {@code paths_to_entry_points} outputs: the wrapper,
+     * filter or handler, what it is, how many entry points it applies to, their kinds, a sample and the note (GRF-2).
+     */
+    static void crossCutting(ObjectNode result, CrossCutting marker) {
+        ObjectNode node = result.putObject("crossCutting");
+        node.put("symbol", marker.symbol().value());
+        node.put("kind", Nav.wire(marker.kind()));
+        node.put("wraps", marker.wraps());
+        ArrayNode kinds = node.putArray("wrappedKinds");
+        marker.wrappedKinds().stream().map(Nav::wire).sorted().forEach(kinds::add);
+        ArrayNode sample = node.putArray("sample");
+        for (EntryPointFact entry : marker.sample()) {
+            ObjectNode item = sample.addObject();
+            item.put("entryPoint", entry.displayName());
+            item.put("entrySymbol", entry.symbol().value());
+            item.put("entryKind", Nav.wire(entry.kind()));
+        }
+        node.put("note", marker.note());
     }
 
     /**

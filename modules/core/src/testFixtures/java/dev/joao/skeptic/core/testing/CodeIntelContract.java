@@ -4,11 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
 import dev.joao.skeptic.core.code.Confidence;
+import dev.joao.skeptic.core.code.CrossCutting;
 import dev.joao.skeptic.core.code.Edge;
 import dev.joao.skeptic.core.code.EntryPath;
+import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.GraphDiff;
 import dev.joao.skeptic.core.code.NamePosition;
@@ -23,6 +26,7 @@ import dev.joao.skeptic.core.model.LineRange;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -396,5 +400,181 @@ public abstract class CodeIntelContract {
                 .extracting(CallSite::caller, CallSite::callee)
                 // From the entry point down, as EntryPath documents and oneShortestPathPerEntryPoint checks
                 .containsExactly(tuple(s(API), s(RUN)), tuple(s(lambda), s(HELPER)));
+    }
+
+    // ---------------------------------------------------------------- cross-cutting (GRF-2)
+
+    static final String SYNC = "x.Fetchers#sync(x.Fetcher)";
+    static final String SYNC_LAMBDA = "x.Fetchers#sync(x.Fetcher)$lambda1";
+    static final String LOG = "x.Fetchers#log()";
+    static final String WIRE = "x.Wiring#wire()";
+    static final String INIT = "x.Wiring#init()";
+    static final String QUERY_A = "x.Resolvers#a()";
+    static final String MUTATION_B = "x.Resolvers#b()";
+    static final String FIELD_C = "x.Resolvers#c()";
+    static final String LOAD = "x.Resolvers#load()";
+    static final String REST_GET = "x.Rest#get()";
+    static final String FILTER = "x.AuthFilter#doFilter()";
+
+    /**
+     * Three GraphQL fetchers wrapped by {@code sync}, one REST handler and a filter:
+     *
+     * <pre>
+     * Wiring#init (lifecycle) ─► Wiring#wire ─► Fetchers#sync ⊃ $lambda1 ─► Fetchers#log
+     * Resolvers#a (query, wrapper sync), #b (mutation, wrapper sync), #c (field, wrapper sync) ─► Resolvers#load
+     * Rest#get (REST)   AuthFilter#doFilter (filter, cross-cutting)
+     * </pre>
+     */
+    public static InMemoryCodeFacts crossCuttingFacts() {
+        InMemoryCodeFacts facts = new InMemoryCodeFacts();
+        facts.at(HEAD)
+                .type("x.Fetchers", "Fetchers.java", 1, 20)
+                .method(SYNC, "Fetchers.java", 2, 8)
+                .symbol(SymbolKind.LAMBDA, SYNC_LAMBDA, "Fetchers.java", 4, 6)
+                .method(LOG, "Fetchers.java", 10, 12)
+                .reference(new ReferenceFact(
+                        s(SYNC),
+                        s(SYNC_LAMBDA),
+                        ReferenceKind.CONTAINS_LAMBDA,
+                        RepoPath.of("Fetchers.java"),
+                        4,
+                        10,
+                        4,
+                        20,
+                        Confidence.RESOLVED))
+                .call(SYNC_LAMBDA, LOG, "Fetchers.java", 5)
+                .type("x.Wiring", "Wiring.java", 1, 20)
+                .method(WIRE, "Wiring.java", 2, 8)
+                .method(INIT, "Wiring.java", 10, 12)
+                .call(INIT, WIRE, "Wiring.java", 11)
+                .call(WIRE, SYNC, "Wiring.java", 3)
+                .methodRef(WIRE, QUERY_A, "Wiring.java", 3)
+                .methodRef(WIRE, MUTATION_B, "Wiring.java", 4)
+                .methodRef(WIRE, FIELD_C, "Wiring.java", 5)
+                .type("x.Resolvers", "Resolvers.java", 1, 20)
+                .method(QUERY_A, "Resolvers.java", 2, 3)
+                .method(MUTATION_B, "Resolvers.java", 4, 5)
+                .method(FIELD_C, "Resolvers.java", 6, 7)
+                .method(LOAD, "Resolvers.java", 8, 9)
+                .call(QUERY_A, LOAD, "Resolvers.java", 3)
+                .type("x.Rest", "Rest.java", 1, 5)
+                .method(REST_GET, "Rest.java", 2, 4)
+                .type("x.AuthFilter", "AuthFilter.java", 1, 5)
+                .method(FILTER, "AuthFilter.java", 2, 4)
+                .entryPoint(INIT, EntryPointKind.LIFECYCLE, "Lifecycle Wiring#init")
+                .entryPoint(wrapped(QUERY_A, EntryPointKind.GRAPHQL_QUERY, "GraphQL query a"))
+                .entryPoint(wrapped(MUTATION_B, EntryPointKind.GRAPHQL_MUTATION, "GraphQL mutation b"))
+                .entryPoint(wrapped(FIELD_C, EntryPointKind.GRAPHQL_FIELD, "GraphQL field T.c"))
+                .entryPoint(REST_GET, EntryPointKind.REST, "GET /api/x")
+                .entryPoint(new EntryPointFact(
+                        s(FILTER),
+                        EntryPointKind.SERVLET_FILTER,
+                        "Filter AuthFilter",
+                        true,
+                        Map.of("class", "x.AuthFilter")));
+        return facts;
+    }
+
+    private static EntryPointFact wrapped(String symbol, EntryPointKind kind, String displayName) {
+        return new EntryPointFact(s(symbol), kind, displayName, false, Map.of("wrapper", SYNC));
+    }
+
+    /** What a {@link CodeIntel} over {@link #crossCuttingFacts()} answers at {@link #HEAD}, by the rules of GRF-2. */
+    public static void assertCrossCutting(CodeIntel intel) {
+        // A wrapper counts the fetchers naming it and traces none of them
+        PathResult sync = intel.searchPaths(HEAD, s(SYNC), 8);
+        assertThat(sync.paths()).isEmpty();
+        assertThat(sync.crossCutting()).hasValueSatisfying(c -> {
+            assertThat(c.symbol()).isEqualTo(s(SYNC));
+            assertThat(c.kind()).isEqualTo(CrossCutting.Kind.GRAPHQL_WRAPPER);
+            assertThat(c.wraps()).isEqualTo(3);
+            assertThat(c.wrappedKinds())
+                    .containsExactlyInAnyOrder(
+                            EntryPointKind.GRAPHQL_QUERY,
+                            EntryPointKind.GRAPHQL_MUTATION,
+                            EntryPointKind.GRAPHQL_FIELD);
+            assertThat(c.sample())
+                    .extracting(e -> e.symbol())
+                    .containsExactlyInAnyOrder(s(QUERY_A), s(MUTATION_B), s(FIELD_C));
+        });
+        // A helper called only from inside the wrapper's lambda stops at the wrapper, never reaching Wiring#init
+        PathResult log = intel.searchPaths(HEAD, s(LOG), 8);
+        assertThat(log.paths()).extracting(p -> p.entryPoint().symbol()).doesNotContain(s(INIT));
+        assertThat(log.crossCutting()).map(CrossCutting::symbol).contains(s(SYNC));
+        // Callers of the wrapper are listed as for any symbol, marked
+        CallerResult callers = intel.searchCallers(HEAD, s(SYNC), 3);
+        assertThat(callers.sites()).extracting(CallSite::caller).contains(s(WIRE));
+        assertThat(callers.crossCutting()).map(CrossCutting::wraps).contains(3);
+        // A filter applies to every REST and GraphQL entry point
+        PathResult filter = intel.searchPaths(HEAD, s(FILTER), 8);
+        assertThat(filter.paths()).isEmpty();
+        assertThat(filter.crossCutting()).hasValueSatisfying(c -> {
+            assertThat(c.kind()).isEqualTo(CrossCutting.Kind.SERVLET_FILTER);
+            assertThat(c.wraps()).isEqualTo(4);
+            assertThat(c.note()).contains("every matching request");
+        });
+        // An ordinary resolver's helper keeps its traced path and has no marker
+        PathResult load = intel.searchPaths(HEAD, s(LOAD), 8);
+        assertThat(load.paths()).extracting(p -> p.entryPoint().symbol()).containsExactly(s(QUERY_A));
+        assertThat(load.crossCutting()).isEmpty();
+        assertThat(intel.searchCallers(HEAD, s(LOAD), 3).crossCutting()).isEmpty();
+    }
+
+    /** A {@link StubCodeIntel} canned with the answers {@link #assertCrossCutting} expects. */
+    public static StubCodeIntel crossCuttingStub() {
+        Set<EntryPointKind> graphQl =
+                Set.of(EntryPointKind.GRAPHQL_QUERY, EntryPointKind.GRAPHQL_MUTATION, EntryPointKind.GRAPHQL_FIELD);
+        List<EntryPointFact> fetchers = List.of(
+                wrapped(QUERY_A, EntryPointKind.GRAPHQL_QUERY, "GraphQL query a"),
+                wrapped(MUTATION_B, EntryPointKind.GRAPHQL_MUTATION, "GraphQL mutation b"),
+                wrapped(FIELD_C, EntryPointKind.GRAPHQL_FIELD, "GraphQL field T.c"));
+        CrossCutting sync =
+                new CrossCutting(s(SYNC), CrossCutting.Kind.GRAPHQL_WRAPPER, 3, graphQl, fetchers, "Wraps 3 fetchers.");
+        CrossCutting filter = new CrossCutting(
+                s(FILTER),
+                CrossCutting.Kind.SERVLET_FILTER,
+                4,
+                Set.of(EntryPointKind.REST, EntryPointKind.GRAPHQL_QUERY),
+                fetchers,
+                "It runs on every matching request.");
+        EntryPointFact queryA = fetchers.getFirst();
+        CallSite load = new CallSite(
+                s(QUERY_A),
+                s(LOAD),
+                RepoPath.of("Resolvers.java"),
+                3,
+                ReferenceKind.CALL,
+                Confidence.RESOLVED,
+                Optional.empty(),
+                1);
+        CallSite wire = new CallSite(
+                s(WIRE),
+                s(SYNC),
+                RepoPath.of("Wiring.java"),
+                3,
+                ReferenceKind.CALL,
+                Confidence.RESOLVED,
+                Optional.empty(),
+                1);
+        return new StubCodeIntel()
+                .crossCutting(s(SYNC), sync)
+                .crossCutting(s(FILTER), filter)
+                .callers(s(SYNC), List.of(wire))
+                .paths(
+                        s(LOG),
+                        new PathResult(List.of(), false, Set.of(EntryPointKind.values()), false, Optional.of(sync)))
+                .paths(s(LOAD), List.of(new EntryPath(queryA, List.of(load))))
+                .callers(s(LOAD), List.of(load));
+    }
+
+    @Test
+    void crossCuttingSymbolsAreCountedNotTraced() {
+        assertCrossCutting(intel(crossCuttingFacts()));
+    }
+
+    /** The stub other modules test against answers the same shape (GRF-2). */
+    @Test
+    void theStubAnswersCrossCuttingAsTheContractSays() {
+        assertCrossCutting(crossCuttingStub());
     }
 }

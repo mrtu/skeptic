@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.code.CalleeResult;
 import dev.joao.skeptic.core.code.CallerResult;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.code.CodeIntel;
+import dev.joao.skeptic.core.code.CrossCutting;
 import dev.joao.skeptic.core.code.EntryPointFact;
 import dev.joao.skeptic.core.code.EntryPointKind;
 import dev.joao.skeptic.core.code.GraphDiff;
@@ -23,6 +24,7 @@ import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.RepoPath;
 import dev.joao.skeptic.core.model.SymbolId;
 import dev.joao.skeptic.graph.internal.diff.EdgeDiff;
+import dev.joao.skeptic.graph.internal.paths.CrossCuttingSymbols;
 import dev.joao.skeptic.graph.internal.paths.EntryPaths;
 import dev.joao.skeptic.graph.internal.query.CallGraph;
 import dev.joao.skeptic.graph.internal.query.CallerSearch;
@@ -221,14 +223,18 @@ public final class GraphCodeIntel implements CodeIntel {
     public CallerResult searchCallers(CommitSha commit, SymbolId symbol, int depth) {
         return facts.snapshot(f -> {
             CallGraph graph = new CallGraph(f, commit);
+            EntryPoints known = entryPoints(f, commit);
             CallerSearch.Result search = CallerSearch.search(
                     graph,
                     symbol,
                     Math.min(depth, limits.maxDepth()),
-                    entryPoints(f, commit).symbols(),
+                    known.symbols(),
                     limits.maxResults(),
                     Deadline.after(limits.maxTime()));
-            return new CallerResult(search.sites(), search.truncated() || clamped(graph, depth, search));
+            return new CallerResult(
+                    search.sites(),
+                    search.truncated() || clamped(graph, depth, search),
+                    known.crossCutting().of(symbol));
         });
     }
 
@@ -281,15 +287,19 @@ public final class GraphCodeIntel implements CodeIntel {
     public PathResult searchPaths(CommitSha commit, SymbolId symbol, int maxDepth) {
         return facts.snapshot(f -> {
             EntryPoints known = entryPoints(f, commit);
-            if (maxDepth < 0) {
-                return new PathResult(List.of(), false, known.recordedKinds(), known.testsFromAnnotations());
+            // A cross-cutting symbol applies to every entry point it wraps: counted, not traced (DESIGN §6.4)
+            Optional<CrossCutting> own = known.crossCutting().of(symbol);
+            if (maxDepth < 0 || own.isPresent()) {
+                return new PathResult(List.of(), false, known.recordedKinds(), known.testsFromAnnotations(), own);
             }
             CallGraph graph = new CallGraph(f, commit);
+            // The climb stops at a cross-cutting symbol as at an entry point, so it never goes on through the wiring
+            // methods that merely register a wrapper's fetchers
             CallerSearch.Result search = CallerSearch.search(
                     graph,
                     symbol,
                     Math.min(maxDepth, limits.maxDepth()),
-                    known.symbols(),
+                    known.stops(),
                     limits.maxNodes(),
                     Deadline.after(limits.maxTime()));
             PathResult paths = EntryPaths.from(search, known.facts(), limits.maxResults());
@@ -297,8 +307,17 @@ public final class GraphCodeIntel implements CodeIntel {
                     paths.paths(),
                     paths.truncated() || clamped(graph, maxDepth, search),
                     known.recordedKinds(),
-                    known.testsFromAnnotations());
+                    known.testsFromAnnotations(),
+                    nearestCrossCutting(search, known.crossCutting()));
         });
+    }
+
+    /** The cross-cutting symbol the search reached first, by depth, then path and line. */
+    private static Optional<CrossCutting> nearestCrossCutting(CallerSearch.Result search, CrossCuttingSymbols known) {
+        return search.sites().stream()
+                .map(site -> known.of(site.caller()))
+                .flatMap(Optional::stream)
+                .findFirst();
     }
 
     /** How long a whole-commit diff cut at its time is answered again, so waiters and repeats don't each redo it. */
@@ -413,14 +432,19 @@ public final class GraphCodeIntel implements CodeIntel {
      * @param recordedKinds the kinds the index recorded, before any test found by annotation
      * @param testsFromAnnotations true when the index recorded no test entry points, so annotated test methods were
      *     added as {@code TEST} entry points
+     * @param crossCutting the commit's cross-cutting symbols, computed with its entry points
+     * @param stops where a path search stops climbing: the entry points and the cross-cutting symbols
      */
     private record EntryPoints(
             Optional<IndexStatus> status,
             List<EntryPointFact> facts,
             Set<SymbolId> symbols,
             Set<EntryPointKind> recordedKinds,
-            boolean testsFromAnnotations) {
-        static final EntryPoints NONE = new EntryPoints(Optional.empty(), List.of(), Set.of(), Set.of(), false);
+            boolean testsFromAnnotations,
+            CrossCuttingSymbols crossCutting,
+            Set<SymbolId> stops) {
+        static final EntryPoints NONE = new EntryPoints(
+                Optional.empty(), List.of(), Set.of(), Set.of(), false, CrossCuttingSymbols.NONE, Set.of());
     }
 
     /**
@@ -452,12 +476,14 @@ public final class GraphCodeIntel implements CodeIntel {
                 list.add(annotatedTest(test));
             }
         }
-        EntryPoints loaded = new EntryPoints(
-                status,
-                List.copyOf(list),
-                list.stream().map(EntryPointFact::symbol).collect(Collectors.toUnmodifiableSet()),
-                kinds,
-                byAnnotation);
+        Set<SymbolId> symbols = list.stream().map(EntryPointFact::symbol).collect(Collectors.toUnmodifiableSet());
+        CrossCuttingSymbols crossCutting = CrossCuttingSymbols.of(new CallGraph(f, commit), recorded);
+        Set<SymbolId> stops = crossCutting.symbols().isEmpty()
+                ? symbols
+                : Stream.concat(symbols.stream(), crossCutting.symbols().stream())
+                        .collect(Collectors.toUnmodifiableSet());
+        EntryPoints loaded =
+                new EntryPoints(status, List.copyOf(list), symbols, kinds, byAnnotation, crossCutting, stops);
         synchronized (caches.entryPoints) {
             caches.entryPoints.put(commit, loaded);
         }

@@ -59,6 +59,7 @@ public final class CallersHandler implements ToolHandler {
             Nav.site(sites.addObject(), site);
         }
         Nav.truncated(result, found.truncated(), "Cut at the search limit: more callers exist than are listed.");
+        found.crossCutting().ifPresent(marker -> PathsHandler.crossCutting(result, marker));
         if (found.sites().isEmpty()) {
             Nav.note(result, "No callers found within depth " + depth + ". This does not mean the code is unused.");
             ArrayNode reasons = result.putArray("emptyReasons");

@@ -3176,10 +3176,25 @@ components:
           items: { type: string }
         crossCutting:
           type: object
-          description: Set when the symbol wraps many entry points instead of tracing them
+          description: >
+            Set on callers when the symbol is cross-cutting (a GraphQL wrapper named by fetchers' `detail.wrapper`, a
+            filter or an error handler marked `crossCutting`, or a lambda or anonymous class inside one): its callers
+            are listed as for any symbol, but a change to it applies to every entry point it wraps. Absent otherwise
           properties:
-            wraps: { type: integer }
-            kind: { type: string }
+            wraps: { type: integer, minimum: 0, description: How many entry points it applies to }
+            kind: { type: string, description: 'GRAPHQL_WRAPPER, SERVLET_FILTER, ERROR_HANDLER or OTHER' }
+            symbol: { $ref: '#/components/schemas/SymbolId' }
+            wrappedKinds:
+              type: array
+              description: The kinds of the entry points it applies to
+              items:
+                type: string
+                enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
+            sample:
+              type: array
+              description: At most ten of those entry points, by display name
+              items: { $ref: '#/components/schemas/EntryPoint' }
+            note: { type: string, description: 'What the count means, one sentence' }
     EntryPoint:
       type: object
       required: [symbol, kind, displayName, crossCutting]
@@ -3349,6 +3364,39 @@ components:
             out (GraphQL, REST and the other server entry points) and where tests came from. Show them with the
             paths and with the tests
           items: { type: string }
+        crossCutting:
+          type: object
+          additionalProperties: false
+          description: >
+            Present when the symbol is cross-cutting (a GraphQL wrapper named by fetchers' `detail.wrapper`, a filter or
+            an error handler marked `crossCutting`, or a lambda or anonymous class inside one): `paths` is then empty,
+            as the symbol applies to every entry point it wraps, which are counted, not traced (DESIGN §6.4). Also
+            present when the search climbed into a cross-cutting symbol from below and stopped there, naming the
+            nearest one, so the symbol runs under every entry point that one wraps besides the paths listed. Absent
+            otherwise
+          required: [symbol, kind, wraps, wrappedKinds, sample, note]
+          properties:
+            symbol: { $ref: '#/components/schemas/SymbolId' }
+            kind:
+              type: string
+              enum: [GRAPHQL_WRAPPER, SERVLET_FILTER, ERROR_HANDLER, OTHER]
+            wraps:
+              type: integer
+              minimum: 0
+              description: >
+                How many entry points it applies to: for a wrapper the fetchers naming it, for a filter or an error
+                handler every REST and GraphQL entry point, since URL patterns are not modelled ("every matching
+                request")
+            wrappedKinds:
+              type: array
+              items:
+                type: string
+                enum: [GRAPHQL_QUERY, GRAPHQL_MUTATION, GRAPHQL_FIELD, REST, SERVLET_FILTER, ERROR_HANDLER, MIGRATION, BACKGROUND, LIFECYCLE, MAIN, TEST]
+            sample:
+              type: array
+              description: At most ten of those entry points, by display name
+              items: { $ref: '#/components/schemas/EntryPoint' }
+            note: { type: string, description: 'What the count means, one sentence' }
 
     # -------------------------------------------------- overlay
     OverlayNote:

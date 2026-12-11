@@ -684,6 +684,31 @@
             "type": "array",
             "items": {"type": "string"}
           },
+          "crossCutting": {
+            "type": "object",
+            "description": "Present when the symbol is cross-cutting (a GraphQL wrapper named by fetchers, a filter or an error handler, or a lambda inside one): its callers are mostly the wiring that registers it, and a change to it affects every entry point it wraps. Absent otherwise",
+            "required": ["symbol", "kind", "wraps", "note"],
+            "properties": {
+              "symbol": {"type": "string", "description": "The wrapper, filter or error handler"},
+              "kind": {"type": "string", "description": "graphql_wrapper, servlet_filter, error_handler or other"},
+              "wraps": {"type": "integer", "minimum": 0, "description": "How many entry points it applies to"},
+              "wrappedKinds": {"type": "array", "items": {"type": "string"}},
+              "sample": {
+                "type": "array",
+                "description": "At most ten of those entry points, by display name",
+                "items": {
+                  "type": "object",
+                  "required": ["entryPoint", "entrySymbol", "entryKind"],
+                  "properties": {
+                    "entryPoint": {"type": "string"},
+                    "entrySymbol": {"type": "string"},
+                    "entryKind": {"type": "string"}
+                  }
+                }
+              },
+              "note": {"type": "string"}
+            }
+          },
           "symbol": {"type": "string"},
           "side": {"type": "string"},
           "commit": {"type": "string"},
@@ -856,6 +881,31 @@
           "emptyReasons": {
             "type": "array",
             "items": {"type": "string"}
+          },
+          "crossCutting": {
+            "type": "object",
+            "description": "Present when the symbol is cross-cutting (a GraphQL wrapper named by fetchers, a filter or an error handler, or a lambda inside one): paths is then empty, as a change to it affects every entry point it wraps, counted here and not traced. Also present when the search climbed into a cross-cutting symbol from below and stopped there: the symbol runs under every entry point that one wraps, besides the paths listed. Absent otherwise",
+            "required": ["symbol", "kind", "wraps", "note"],
+            "properties": {
+              "symbol": {"type": "string", "description": "The wrapper, filter or error handler"},
+              "kind": {"type": "string", "description": "graphql_wrapper, servlet_filter, error_handler or other"},
+              "wraps": {"type": "integer", "minimum": 0, "description": "How many entry points it applies to"},
+              "wrappedKinds": {"type": "array", "items": {"type": "string"}},
+              "sample": {
+                "type": "array",
+                "description": "At most ten of those entry points, by display name",
+                "items": {
+                  "type": "object",
+                  "required": ["entryPoint", "entrySymbol", "entryKind"],
+                  "properties": {
+                    "entryPoint": {"type": "string"},
+                    "entrySymbol": {"type": "string"},
+                    "entryKind": {"type": "string"}
+                  }
+                }
+              },
+              "note": {"type": "string"}
+            }
           },
           "symbol": {"type": "string"},
           "side": {"type": "string"},

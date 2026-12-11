@@ -2,6 +2,7 @@ package dev.joao.skeptic.app.api.code;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.joao.skeptic.core.code.CallSite;
+import dev.joao.skeptic.core.code.CrossCutting;
 import dev.joao.skeptic.core.code.Edge;
 import dev.joao.skeptic.core.code.EntryPath;
 import dev.joao.skeptic.core.code.EntryPointFact;
@@ -259,7 +260,11 @@ public final class CodeJson {
     public record ReferencesJson(
             IndexStateJson index, Optional<String> symbol, List<ReferenceJson> references, boolean truncated) {}
 
-    /** The contract's {@code CallSites}. */
+    /**
+     * The contract's {@code CallSites}.
+     *
+     * @param crossCutting present on callers of a cross-cutting symbol (GRF-2)
+     */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record CallSitesJson(
             IndexStateJson index,
@@ -267,7 +272,42 @@ public final class CodeJson {
             List<CallSiteJson> sites,
             boolean truncated,
             Optional<Boolean> declared,
-            Optional<List<String>> emptyReasons) {}
+            Optional<List<String>> emptyReasons,
+            Optional<CrossCuttingJson> crossCutting) {
+
+        /** Sites of a symbol that is not cross-cutting, or callees. */
+        CallSitesJson(
+                IndexStateJson index,
+                String symbol,
+                List<CallSiteJson> sites,
+                boolean truncated,
+                Optional<Boolean> declared,
+                Optional<List<String>> emptyReasons) {
+            this(index, symbol, sites, truncated, declared, emptyReasons, Optional.empty());
+        }
+    }
+
+    /**
+     * The contract's {@code crossCutting} of {@code CallSites} and {@code EntryPaths}: a symbol that applies to many
+     * entry points, counted instead of traced (GRF-2).
+     */
+    public record CrossCuttingJson(
+            String symbol,
+            String kind,
+            int wraps,
+            List<String> wrappedKinds,
+            List<EntryPointJson> sample,
+            String note) {
+        static CrossCuttingJson of(CrossCutting marker) {
+            return new CrossCuttingJson(
+                    marker.symbol().value(),
+                    marker.kind().name(),
+                    marker.wraps(),
+                    marker.wrappedKinds().stream().map(Enum::name).sorted().toList(),
+                    marker.sample().stream().map(EntryPointJson::of).toList(),
+                    marker.note());
+        }
+    }
 
     /** The contract's {@code Overrides}. */
     public record OverridesJson(IndexStateJson index, String symbol, List<SymbolJson> overrides, boolean truncated) {}
@@ -280,6 +320,7 @@ public final class CodeJson {
      *     the {@code TEST} paths come from methods with a test annotation instead (APP4-2)
      * @param coverageNotes what the entry points searched leave out, present when the index recorded only
      *     {@code MAIN} entry points, empty paths or not
+     * @param crossCutting present when the symbol is cross-cutting, or the search stopped at one (GRF-2)
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record EntryPathsJson(
@@ -290,7 +331,8 @@ public final class CodeJson {
             Optional<List<String>> emptyReasons,
             Optional<List<String>> entryPointKinds,
             Optional<String> testsFrom,
-            Optional<List<String>> coverageNotes) {
+            Optional<List<String>> coverageNotes,
+            Optional<CrossCuttingJson> crossCutting) {
 
         /** The answer for a commit whose index is not ready: its state and nothing else. */
         static EntryPathsJson notReady(IndexStateJson index, String symbol) {
@@ -299,6 +341,7 @@ public final class CodeJson {
                     symbol,
                     List.of(),
                     false,
+                    Optional.empty(),
                     Optional.empty(),
                     Optional.empty(),
                     Optional.empty(),

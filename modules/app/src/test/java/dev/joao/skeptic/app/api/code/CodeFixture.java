@@ -72,6 +72,16 @@ public final class CodeFixture {
     static final String DEEP_PATH = "src/main/java/a/Deep.java";
     static final String TEST_PATH = "src/test/java/a/ServiceTest.java";
 
+    static final String WRAP_PATH = "src/main/java/a/Wrap.java";
+
+    /** A wrapper (GRF-2): {@code a.Api#wrapped()} names it in its {@code detail.wrapper}. */
+    static final String SYNC = "a.Wrap#sync()";
+
+    /** Called only from inside {@link #SYNC}'s lambda. */
+    static final String WRAP_LOG = "a.Wrap#log()";
+
+    static final String WRAPPED = "a.Api#wrapped()";
+
     /** A method annotated {@code @Test} that calls {@code documented()}. */
     static final String TEST_DOCUMENTS = "a.ServiceTest#documents()";
 
@@ -167,6 +177,29 @@ public final class CodeFixture {
         for (int i = 1; i <= 8; i++) {
             at.method(deep(i), DEEP_PATH, 2 + 3 * i, 3 + 3 * i).call(deep(i), deep(i - 1), DEEP_PATH, 3 + 3 * i);
         }
+        // A wrapper of one REST entry point, whose lambda calls log() (GRF-2)
+        at.type("a.Wrap", WRAP_PATH, 1, 20)
+                .method(SYNC, WRAP_PATH, 2, 8)
+                .symbol(SymbolKind.LAMBDA, SYNC + "$lambda1", WRAP_PATH, 4, 6)
+                .method(WRAP_LOG, WRAP_PATH, 10, 12)
+                .reference(new ReferenceFact(
+                        SymbolId.of(SYNC),
+                        SymbolId.of(SYNC + "$lambda1"),
+                        ReferenceKind.CONTAINS_LAMBDA,
+                        RepoPath.of(WRAP_PATH),
+                        4,
+                        10,
+                        4,
+                        20,
+                        Confidence.RESOLVED))
+                .call(SYNC + "$lambda1", WRAP_LOG, WRAP_PATH, 5)
+                .method(WRAPPED, ADDED, 14, 16)
+                .entryPoint(new EntryPointFact(
+                        SymbolId.of(WRAPPED),
+                        EntryPointKind.REST,
+                        "GET /api/wrapped",
+                        false,
+                        Map.of("verb", "GET", "wrapper", SYNC)));
         // A JUnit test of documented(): the index records no TEST entry points, so it is a test by its annotation
         at.type("a.ServiceTest", TEST_PATH, 1, 20)
                 .symbol(new SymbolFact(
