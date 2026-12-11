@@ -102,6 +102,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | in-progress |  | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
+| UX-13 | UX |  | in-progress |  | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
 | THR-1 | THR |  | in-progress |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
@@ -123,7 +124,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-5 | M4 |  | todo |  |  |
 | WF-6 | M4 |  | todo |  |  |
 | APP-7 | M4 |  | todo |  |  |
-| UI-5 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
+| UI-5 | M4 |  | in-progress |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-8 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 
@@ -190,3 +191,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - JOB-2 follow-ups (2026-12-10): the UI shows run time beside wall time, "paused while the Mac slept for N min" and the INTERRUPTED reasons with resume (noting the user's own jobs resume by themselves); `RunDirectoryCleanup` and `PreflightService` take the wake gate and the stall timeout; check the network-loss patterns and the claim that `nanoTime` stops in sleep once on a real drop and a real sleep.
 - M2 exit check done (2026-12-11): `docs/reviews/m2-exit.md`. All three milestones M1 to M3 have passed their exit checks.
 - THR-6 requests (2026-12-11): `askModel`, `askEffort`, `askBudgetUsd` in `MOCK_META` (`mocks/meta.ts`), a row slot in `FindingsList` (THR-6 copied it as `thread/FindingRows.tsx`), a `frontend/README.md` line for `features/thread`. THR-1 requests: workflows handlers pass their actors to the event log (review and re-merge, carry with `CARRIED_FORWARD`, export), `NoUnattributedEvents` installed in the workflows and app suites with `History.seed`, `testFixtures(project(":findings"))` for them. ANA-3: an `analyse` README section on signals.
+- Decided (user, 2026-12-11): read-only access to `~/IdeaProjects/repo-overlays` and its builder for the overlay format design note. Explain mode decisions in `docs/design/explain-mode.md`.

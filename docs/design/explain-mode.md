@@ -82,3 +82,10 @@ Placement: a finding or hint goes on the node whose symbol range contains its pr
 - **Q2.** "Fixes": add a `FIX` hint kind, or leave fixes to the Summary text?
 - **Q3.** Should Explain be the PR page's default view for PRs above a size (for example more than 10 changed symbols), or always opt-in?
 - **Q4.** Non-Java changes (frontend, config, migrations) have no call graph yet (DESIGN §9.7). Show them as one "Not on any path" story per layer, or wait for the TypeScript index?
+
+## Decisions (user, 2026-12-11)
+
+- **Q1:** stories are named by their entry point, with the agent's intent hint as a subtitle, marked as agent-written.
+- **Q3:** Explain is always opt-in, one click from the PR page. The diff stays the default view.
+- **Q4:** non-Java changes appear as one "Not on any path" story per layer (frontend, config, migrations and so on), marked as not traced.
+- **Q2** (a `FIX` hint kind) stays open, defaulting to fixes in the Summary text.
