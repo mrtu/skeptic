@@ -1,6 +1,7 @@
 package dev.joao.skeptic.ai.rundir;
 
 import dev.joao.skeptic.ai.internal.rundir.AskDirectoryBuilderImpl;
+import dev.joao.skeptic.ai.internal.rundir.ExplainDirectoryBuilderImpl;
 import dev.joao.skeptic.ai.internal.rundir.RunDirectoryBuilders;
 import java.io.IOException;
 import java.io.InputStream;
@@ -110,6 +111,36 @@ public final class RunDirectories {
      */
     public static List<String> askMcpTools(InputStream mcpTools) throws IOException {
         return AskDirectoryBuilderImpl.askTools(mcpTools).stream()
+                .map(name -> "mcp__skeptic__" + name)
+                .toList();
+    }
+
+    /**
+     * Creates the builder of an explanation's run directory (AI-9): the ask's read-only settings validated against the
+     * given schema, and the explanation's tools from the given contract.
+     *
+     * @param settingsSchema the Claude settings JSON schema, for example {@link #settingsSchema()}
+     * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
+     * @param writingStyle the Writing Style section for the addendum, or an empty string
+     * @throws IOException if the schema, contract or bundled templates cannot be read
+     * @throws IllegalStateException if the contract has no {@code submit_explanation} or its {@code reads} names a
+     *     tool that is not a read tool
+     */
+    public static ExplainDirectoryBuilder explainBuilder(
+            InputStream settingsSchema, InputStream mcpTools, String writingStyle) throws IOException {
+        return ExplainDirectoryBuilderImpl.create(settingsSchema, mcpTools, writingStyle);
+    }
+
+    /**
+     * The MCP tools an explanation is served (AI-9), as {@code system/init} lists them ({@code mcp__skeptic__<name>}):
+     * the read tools {@code submit_explanation}'s {@code reads} names, in contract order, then
+     * {@code submit_explanation}. For {@code StartupExpectations.explain}.
+     *
+     * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
+     * @throws IOException if the contract cannot be read
+     */
+    public static List<String> explainMcpTools(InputStream mcpTools) throws IOException {
+        return ExplainDirectoryBuilderImpl.explainTools(mcpTools).stream()
                 .map(name -> "mcp__skeptic__" + name)
                 .toList();
     }

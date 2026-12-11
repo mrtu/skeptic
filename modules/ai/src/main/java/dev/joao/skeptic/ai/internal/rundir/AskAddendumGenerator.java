@@ -61,8 +61,19 @@ final class AskAddendumGenerator {
     }
 
     String generate() {
-        Map<String, String> values =
-                Map.of("TOOLS", toolList(), "DATA_RULE", DATA_RULE, "WRITING_STYLE", writingStyleSection());
+        return fill(
+                template,
+                Map.of("TOOLS", toolList(), "DATA_RULE", DATA_RULE, "WRITING_STYLE", writingStyleSection()),
+                "ask");
+    }
+
+    /**
+     * {@code template} with every {@code {{NAME}}} replaced by its value, stripped and ending in one newline.
+     *
+     * @param kind {@code ask} or {@code explain}, for the message
+     * @throws IllegalStateException when the template has a placeholder {@code values} lacks
+     */
+    static String fill(String template, Map<String, String> values, String kind) {
         List<String> unknown = PLACEHOLDER
                 .matcher(template)
                 .results()
@@ -70,7 +81,7 @@ final class AskAddendumGenerator {
                 .filter(name -> !values.containsKey(name))
                 .toList();
         if (!unknown.isEmpty()) {
-            throw new IllegalStateException("ask addendum template has unresolved placeholders: " + unknown);
+            throw new IllegalStateException(kind + " addendum template has unresolved placeholders: " + unknown);
         }
         String out = PLACEHOLDER.matcher(template).replaceAll(m -> Matcher.quoteReplacement(values.get(m.group(1))));
         return out.strip() + "\n";
@@ -106,7 +117,7 @@ final class AskAddendumGenerator {
     }
 
     /** The contract's description up to its first full stop, from Skeptic's own repository. */
-    private static String firstSentence(JsonNode tool) {
+    static String firstSentence(JsonNode tool) {
         String description = tool.path("description").asString().strip();
         int stop = description.indexOf(". ");
         String first = stop < 0 ? description : description.substring(0, stop);
@@ -114,6 +125,11 @@ final class AskAddendumGenerator {
     }
 
     private String writingStyleSection() {
+        return writingStyleSection(writingStyle);
+    }
+
+    /** The {@code ## Writing Style} section, empty when the user has none. */
+    static String writingStyleSection(String writingStyle) {
         if (writingStyle.isBlank()) {
             return "";
         }

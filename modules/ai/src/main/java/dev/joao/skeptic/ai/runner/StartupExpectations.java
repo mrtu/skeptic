@@ -58,6 +58,15 @@ public record StartupExpectations(Optional<String> skill, Optional<String> skill
                 Optional.empty(), Optional.empty(), Optional.of(new Mcp(MCP_SERVER, mcpTools, true)));
     }
 
+    /**
+     * An explanation (AI-9): as an ask, no skill and the {@code skeptic} server connected with exactly {@code
+     * mcpTools}, the explanation's tool set as {@code mcp__skeptic__<name>}. The built-in tools are checked against
+     * {@link Invocations#ASK_TOOLS}, the read-only context run's.
+     */
+    public static StartupExpectations explain(List<String> mcpTools) {
+        return ask(mcpTools);
+    }
+
     /** Only the model, permission mode and tool surface are checked. */
     public static StartupExpectations none() {
         return new StartupExpectations(Optional.empty(), Optional.empty(), Optional.empty());

@@ -3,10 +3,10 @@ package dev.joao.skeptic.ai.rundir;
 import java.nio.file.Path;
 
 /**
- * A prepared run directory the runner launches {@code claude} in: a review's ({@link RunDirectory}) or an ask's
- * ({@link AskDirectory}). Every path is absolute.
+ * A prepared run directory the runner launches {@code claude} in: a review's ({@link RunDirectory}) or a read-only
+ * context run's ({@link ContextWorkspace}: an ask or an explanation). Every path is absolute.
  */
-public sealed interface RunWorkspace permits RunDirectory, AskDirectory {
+public sealed interface RunWorkspace permits RunDirectory, ContextWorkspace {
     /** The run root, {@code ~/.skeptic/runs/<job-id>}, which holds {@code trace.jsonl}. */
     Path root();
 

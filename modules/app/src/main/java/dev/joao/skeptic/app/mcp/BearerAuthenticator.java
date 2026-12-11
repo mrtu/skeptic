@@ -5,13 +5,14 @@ import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenScope;
+import dev.joao.skeptic.mcp.explain.ExplainScope;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
  * Resolves the {@code Authorization} header of an MCP request to the job's {@link TokenScope} (DESIGN §8): a review
- * job's {@link ReviewScope} or, since THR-5, an ask job's {@link AskScope}, never both.
+ * job's {@link ReviewScope}, since THR-5 an ask job's {@link AskScope}, or since AI-9 an explain job's scope, one only.
  *
  * <p>Exactly one header, scheme {@code Bearer} (any case), one space, and a 43 character base64url token. Anything
  * else, and any token the issuer doesn't know (never issued, expired or revoked), resolves to nothing. The outcome
@@ -54,6 +55,12 @@ public final class BearerAuthenticator {
         /** The ask's scope of an ask token, empty for a review token or a refusal. */
         public Optional<AskScope> ask() {
             return resolved.flatMap(r -> r instanceof TokenScope.Ask ask ? Optional.of(ask.scope()) : Optional.empty());
+        }
+
+        /** The explanation's scope of an explain token (AI-9), empty for any other token or a refusal. */
+        public Optional<ExplainScope> explain() {
+            return resolved.flatMap(
+                    r -> r instanceof TokenScope.Explain explain ? Optional.of(explain.scope()) : Optional.empty());
         }
     }
 

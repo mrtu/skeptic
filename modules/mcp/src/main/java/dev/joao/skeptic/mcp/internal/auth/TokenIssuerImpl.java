@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.mcp.auth.BearerToken;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenScope;
+import dev.joao.skeptic.mcp.explain.ExplainScope;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Arrays;
@@ -17,7 +18,7 @@ import java.util.function.LongSupplier;
 /**
  * Token issuer that stores SHA-256 hashes of tokens, never the raw tokens. Constant-time lookup via hash table.
  *
- * <p>Each token is stored with the one {@link TokenScope} it was issued for, a review's or an ask's, so a token
+ * <p>Each token is stored with the one {@link TokenScope} it was issued for, a review's, an ask's or an explanation's, so a token
  * resolves to one kind only (THR §2.3).
  *
  * <p>Validity is measured on a monotonic source in nanoseconds, the one the runner measures a run's maximum duration
@@ -44,6 +45,23 @@ public final class TokenIssuerImpl implements TokenIssuer {
     @Override
     public BearerToken issueAsk(AskScope scope, Duration validity) {
         return store(new TokenScope.Ask(scope), validity);
+    }
+
+    @Override
+    public BearerToken issueExplain(ExplainScope scope, Duration validity) {
+        return store(new TokenScope.Explain(scope), validity);
+    }
+
+    @Override
+    public Optional<ExplainScope> validateExplain(BearerToken token) {
+        return resolve(token).filter(TokenScope.Explain.class::isInstance).map(s -> ((TokenScope.Explain) s).scope());
+    }
+
+    @Override
+    public void revokeExplain(ExplainScope scope) {
+        tokens.entrySet()
+                .removeIf(e -> e.getValue().scope instanceof TokenScope.Explain x
+                        && x.scope().job().equals(scope.job()));
     }
 
     private BearerToken store(TokenScope scope, Duration validity) {

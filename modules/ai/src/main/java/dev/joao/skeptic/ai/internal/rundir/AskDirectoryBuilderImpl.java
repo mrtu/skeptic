@@ -14,7 +14,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
@@ -41,8 +40,8 @@ public final class AskDirectoryBuilderImpl implements AskDirectoryBuilder {
     /** A builder over the bundled templates. */
     public static AskDirectoryBuilder create(InputStream settingsSchema, InputStream mcpTools, String writingStyle)
             throws IOException {
-        try (InputStream template = resource("/ai/rundir/settings-template.json");
-                InputStream addendumTemplate = resource("/ai/rundir/ask-addendum-template.md")) {
+        try (InputStream template = ContextDirectories.resource("/ai/rundir/settings-template.json");
+                InputStream addendumTemplate = ContextDirectories.resource("/ai/rundir/ask-addendum-template.md")) {
             JsonNode contract = AskAddendumGenerator.contract(mcpTools);
             return new AskDirectoryBuilderImpl(
                     new SettingsGenerator(template, settingsSchema),
@@ -56,21 +55,13 @@ public final class AskDirectoryBuilderImpl implements AskDirectoryBuilder {
         return AskAddendumGenerator.tools(AskAddendumGenerator.contract(mcpTools));
     }
 
-    private static InputStream resource(String name) throws IOException {
-        InputStream in = AskDirectoryBuilderImpl.class.getResourceAsStream(name);
-        if (in == null) {
-            throw new IOException(name + " is not on the classpath");
-        }
-        return in;
-    }
-
     @Override
     public AskDirectoryResult build(AskSpec spec, GitObjects git) {
         AskDirectory dir = AskDirectory.under(spec.runRoot());
         try {
-            if (Files.exists(dir.work(), LinkOption.NOFOLLOW_LINKS)) {
-                return new AskDirectoryResult.Invalid(
-                        List.of("the run directory has a work/ already: an ask is built once, in a new directory"));
+            Optional<String> built = ContextDirectories.existing(dir, "an ask");
+            if (built.isPresent()) {
+                return new AskDirectoryResult.Invalid(List.of(built.get()));
             }
             Optional<byte[]> review = Optional.empty();
             if (spec.reviewFile().isPresent()) {
@@ -81,15 +72,11 @@ public final class AskDirectoryBuilderImpl implements AskDirectoryBuilder {
                 review = Optional.of(read(spec.reviewFile().get()));
             }
 
-            Files.createDirectories(dir.control());
-            Files.createDirectories(dir.config());
-            Files.createDirectories(dir.context());
-
-            if (settings.generateAsk(dir.root(), dir.settingsFile()) instanceof SettingsResult.Invalid invalid) {
-                return new AskDirectoryResult.Invalid(invalid.reasons());
+            Optional<List<String>> refused =
+                    ContextDirectories.prepare(dir, settings, mcp, spec.mcpUrl(), spec.mcpToken(), addendum.generate());
+            if (refused.isPresent()) {
+                return new AskDirectoryResult.Invalid(refused.get());
             }
-            mcp.generate(spec.mcpUrl(), spec.mcpToken(), dir.mcpConfigFile());
-            Files.writeString(dir.addendumFile(), addendum.generate(), StandardCharsets.UTF_8);
 
             Files.writeString(dir.context().resolve("finding.md"), AskContext.finding(spec), StandardCharsets.UTF_8);
             Files.writeString(dir.context().resolve("code.md"), AskContext.code(spec, git), StandardCharsets.UTF_8);
@@ -98,7 +85,7 @@ public final class AskDirectoryBuilderImpl implements AskDirectoryBuilder {
             if (review.isPresent()) {
                 Files.write(dir.context().resolve("review.md"), review.get());
             }
-            readOnly(dir);
+            ContextDirectories.readOnly(dir);
             return new AskDirectoryResult.Valid(dir);
         } catch (IOException | RuntimeException e) {
             return new AskDirectoryResult.Invalid(
@@ -134,16 +121,5 @@ public final class AskDirectoryBuilderImpl implements AskDirectoryBuilder {
             }
             return java.util.Arrays.copyOf(buffer.array(), buffer.position());
         }
-    }
-
-    /** {@code work/} and everything in it read-only on disk: files {@code r--------}, directories {@code r-x------}. */
-    private static void readOnly(AskDirectory dir) throws IOException {
-        try (var files = Files.list(dir.context())) {
-            for (Path file : files.toList()) {
-                Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("r--------"));
-            }
-        }
-        Files.setPosixFilePermissions(dir.context(), PosixFilePermissions.fromString("r-x------"));
-        Files.setPosixFilePermissions(dir.work(), PosixFilePermissions.fromString("r-x------"));
     }
 }

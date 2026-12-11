@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -93,9 +94,10 @@ public final class JobQueueImpl implements JobQueue {
     /**
      * The lane of the {@code ASK} worker. An ask is never resumed (each reply is a fresh session), and its own
      * handler decides its budget: it may run on what remains under the cap, however little, and says so in the thread
-     * when nothing does.
+     * when nothing does. An {@code EXPLAIN} (AI-9) shares the lane on the same terms: read-only, never resumed, its
+     * budget its handler's.
      */
-    private static final Set<JobType> ASK_LANE = Set.of(JobType.ASK);
+    private static final Set<JobType> ASK_LANE = Set.of(JobType.ASK, JobType.EXPLAIN);
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -235,6 +237,11 @@ public final class JobQueueImpl implements JobQueue {
 
     @Override
     public Enqueued submit(EnqueueRequest request) {
+        return submit(request, job -> {});
+    }
+
+    @Override
+    public Enqueued submit(EnqueueRequest request, Consumer<JobId> bind) {
         queueLock.lock();
         try {
             String paramsHash = hashParams(request.params());
@@ -266,8 +273,11 @@ public final class JobQueueImpl implements JobQueue {
                         request.headSha());
                 return new Enqueued(existing.get(), false);
             }
-            if (ASK_LANE.contains(request.type()) && request.prNumber().isPresent()) {
+            if (request.type() == JobType.ASK && request.prNumber().isPresent()) {
                 refuseOverAskLimits(request, request.prNumber().getAsInt());
+            }
+            if (request.type() == JobType.EXPLAIN && request.prNumber().isPresent()) {
+                refuseSecondExplain(request.prNumber().getAsInt());
             }
 
             JobId jobId = JobId.of(ulidGenerator.next());
@@ -290,6 +300,8 @@ public final class JobQueueImpl implements JobQueue {
                         .param(now.toString())
                         .update();
                 events.emit(jobId, "queued", "Job queued");
+                // In the insert's transaction and under the queue lock: no worker sees the job before this
+                bind.accept(jobId);
             });
             log.info(
                     "Enqueued job {} type={} pr={} head={}",
@@ -326,6 +338,27 @@ public final class JobQueueImpl implements JobQueue {
             throw new JobRefusedException(
                     ASK_QUEUE_FULL,
                     "PR " + pr + " already has " + live.size() + " replies queued or running, the most it may have");
+        }
+    }
+
+    /**
+     * At most one {@code EXPLAIN} queued or running per PR (AI-9). Called holding {@code queueLock}, so two submits
+     * can't both pass.
+     */
+    private void refuseSecondExplain(int pr) {
+        Optional<String> live = jdbc.sql("""
+                        SELECT id FROM job
+                        WHERE type = ? AND pr_number = ? AND status IN ('QUEUED', 'RUNNING')
+                        ORDER BY created_at, id LIMIT 1
+                        """)
+                .param(JobType.EXPLAIN.name())
+                .param(pr)
+                .query(String.class)
+                .optional();
+        if (live.isPresent()) {
+            throw new JobRefusedException(
+                    EXPLAIN_RUNNING,
+                    "PR " + pr + " already has an explanation queued or running (job " + live.get() + "): wait for it");
         }
     }
 

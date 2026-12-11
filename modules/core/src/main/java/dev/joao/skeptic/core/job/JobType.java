@@ -14,7 +14,12 @@ public enum JobType {
      * Moves a review to a rebase-only head with no AI: a {@code human pass} log entry, the linter and the byte-checked
      * promotion (UX §3.3, DESIGN §7.8 step 3).
      */
-    CARRY_FORWARD(false);
+    CARRY_FORWARD(false),
+    /**
+     * An agent's explanation of a PR's impacted flows, one paragraph per story and a note per stage
+     * ({@code docs/design/explain-mode.md} §7.1). Only ever started by the user, read-only, one per PR at a time.
+     */
+    EXPLAIN(true);
 
     private final boolean ai;
 

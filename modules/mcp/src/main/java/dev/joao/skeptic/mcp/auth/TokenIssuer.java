@@ -2,13 +2,14 @@ package dev.joao.skeptic.mcp.auth;
 
 import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.core.finding.ReviewScope;
+import dev.joao.skeptic.mcp.explain.ExplainScope;
 import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Issues and validates bearer tokens scoped to review jobs (DESIGN §8) or to one finding of an ask job (THR §2.3). A
- * token resolves to the kind it was issued for and only to it: {@link #validate} never answers an ask token and
- * {@link #validateAsk} never answers a review token.
+ * Issues and validates bearer tokens scoped to review jobs (DESIGN §8), to one finding of an ask job (THR §2.3) or to
+ * one PR of an explain job (AI-9). A token resolves to the kind it was issued for and only to it: {@link #validate}
+ * answers review tokens only, {@link #validateAsk} ask tokens only and {@link #validateExplain} explain tokens only.
  *
  * <p>Implementation: {@code TokenIssuerImpl}. Fake: in-memory test fixture.
  */
@@ -72,7 +73,41 @@ public interface TokenIssuer {
      */
     default Optional<TokenScope> resolve(BearerToken token) {
         Optional<TokenScope> review = validate(token).map(TokenScope.Review::new);
-        return review.isPresent() ? review : validateAsk(token).map(TokenScope.Ask::new);
+        if (review.isPresent()) {
+            return review;
+        }
+        Optional<TokenScope> ask = validateAsk(token).map(TokenScope.Ask::new);
+        return ask.isPresent() ? ask : validateExplain(token).map(TokenScope.Explain::new);
+    }
+
+    /**
+     * Issues a new bearer token for one PR of an explain job (AI-9), valid for the given duration. It resolves to
+     * {@code scope} only through {@link #validateExplain} and {@link #resolve}.
+     *
+     * <p>The default refuses: an issuer written before explain jobs issues none.
+     *
+     * @throws UnsupportedOperationException when this issuer issues no explain tokens
+     */
+    default BearerToken issueExplain(ExplainScope scope, Duration validity) {
+        throw new UnsupportedOperationException("this issuer issues no explain tokens");
+    }
+
+    /**
+     * Validates an explain token and returns its scope if valid and not expired. Empty for a review or ask token.
+     *
+     * <p>The default answers empty: an issuer that issues no explain tokens knows none.
+     */
+    default Optional<ExplainScope> validateExplain(BearerToken token) {
+        return Optional.empty();
+    }
+
+    /**
+     * Revokes every explain token of the scope's job, for the job's end however it ends.
+     *
+     * @throws UnsupportedOperationException when this issuer issues no explain tokens
+     */
+    default void revokeExplain(ExplainScope scope) {
+        throw new UnsupportedOperationException("this issuer issues no explain tokens");
     }
 
     /**

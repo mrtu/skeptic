@@ -114,6 +114,11 @@ const TYPES: Record<JobType, { label: string; icon: IconName; meaning: string }>
   ASK: { label: 'Ask', icon: 'comment-discussion', meaning: 'A question to the agent' },
   OVERLAY_APPLY: { label: 'Overlay', icon: 'workflow', meaning: 'Applies overlay proposals' },
   INDEX: { label: 'Index', icon: 'search', meaning: 'Indexes a commit for code navigation' },
+  EXPLAIN: {
+    label: 'Explain',
+    icon: 'workflow',
+    meaning: 'The agent explains the PR’s impacted flows, stage by stage',
+  },
 }
 
 export const JOB_TYPES = Object.keys(TYPES) as JobType[]

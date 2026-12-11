@@ -3,6 +3,7 @@ package dev.joao.skeptic.ai.internal.runner;
 import dev.joao.skeptic.ai.internal.stream.LineReader;
 import dev.joao.skeptic.ai.internal.stream.StreamParserImpl;
 import dev.joao.skeptic.ai.rundir.AskDirectory;
+import dev.joao.skeptic.ai.rundir.ExplainDirectory;
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.ai.runner.ClaudeSettings;
 import dev.joao.skeptic.ai.runner.Invocation;
@@ -203,6 +204,9 @@ public final class RunExecution implements RunHandle {
                 case AskDirectory ask ->
                     Invocations.ask(
                             settings, ask, request.model(), request.effort(), request.budgetUsd(), canary.port());
+                case ExplainDirectory explain ->
+                    Invocations.explain(
+                            settings, explain, request.model(), request.effort(), request.budgetUsd(), canary.port());
             };
             trace = TraceWriters.create(tracePath);
             ProcessSpec spec = ProcessSpec.of(ProcessGroups.wrap(invocation.argv()))
@@ -313,8 +317,8 @@ public final class RunExecution implements RunHandle {
 
     private void onInit(SystemInitEvent init) {
         StartupExpectations expected = request.expectations();
-        // An ask's surface is its own (THR §2.2): Read, Grep and Glob, exactly the ask's MCP tools, no skill
-        StartupAssertions.Expected expectedInit = request.isAsk()
+        // A context run's surface is its own (THR §2.2, AI-9): Read, Grep and Glob, exactly its MCP tools, no skill
+        StartupAssertions.Expected expectedInit = request.isContextRun()
                 ? StartupAssertions.Expected.ask(
                         expected.mcp().map(m -> Set.copyOf(m.tools())).orElse(Set.of()),
                         request.model(),

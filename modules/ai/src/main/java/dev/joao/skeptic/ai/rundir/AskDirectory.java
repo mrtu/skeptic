@@ -1,7 +1,6 @@
 package dev.joao.skeptic.ai.rundir;
 
 import java.nio.file.Path;
-import java.util.List;
 
 /**
  * Paths of a built ask run directory (THR §2.2). Narrower than a review's: no {@code repo/} clone, no skill in
@@ -23,27 +22,11 @@ public record AskDirectory(
         Path settingsFile,
         Path mcpConfigFile,
         Path addendumFile)
-        implements RunWorkspace {
+        implements ContextWorkspace {
 
     public AskDirectory {
-        for (Path p : List.of(root, work, config, control, context, settingsFile, mcpConfigFile, addendumFile)) {
-            if (!p.isAbsolute()) {
-                throw new IllegalArgumentException("ask directory paths must be absolute: " + p);
-            }
-        }
-        for (Path p : List.of(work, config, control, context, settingsFile, mcpConfigFile, addendumFile)) {
-            if (!p.normalize().startsWith(root.normalize()) || p.normalize().equals(root.normalize())) {
-                throw new IllegalArgumentException("ask directory path outside its root: " + p);
-            }
-        }
-        if (!context.normalize().startsWith(work.normalize())) {
-            throw new IllegalArgumentException("context must be under work: " + context);
-        }
-        for (Path p : List.of(settingsFile, mcpConfigFile, addendumFile)) {
-            if (p.normalize().startsWith(work.normalize())) {
-                throw new IllegalArgumentException("control files must be outside work: " + p);
-            }
-        }
+        ContextWorkspace.checkLayout(
+                "ask", root, work, config, control, context, settingsFile, mcpConfigFile, addendumFile);
     }
 
     /** The layout of THR §2.2 under {@code root}. */

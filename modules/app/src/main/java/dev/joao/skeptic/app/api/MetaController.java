@@ -1,6 +1,7 @@
 package dev.joao.skeptic.app.api;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.joao.skeptic.app.api.explain.ExplainProperties;
 import dev.joao.skeptic.app.api.findings.HumanPassGate;
 import dev.joao.skeptic.app.config.SkepticProperties;
 import java.math.BigDecimal;
@@ -22,10 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class MetaController {
 
     private final SkepticProperties properties;
+    private final ExplainProperties explain;
     private final HumanPassGate gate;
 
-    public MetaController(SkepticProperties properties, HumanPassGate gate) {
+    public MetaController(SkepticProperties properties, ExplainProperties explain, HumanPassGate gate) {
         this.properties = properties;
+        this.explain = explain;
         this.gate = gate;
     }
 
@@ -41,6 +44,9 @@ public class MetaController {
      * @param askModel the model of an agent's reply on a finding thread, {@code skeptic.ask.model} (THR-5)
      * @param askEffort the effort of a reply, {@code skeptic.ask.effort}
      * @param askBudgetUsd the most one reply may spend, {@code skeptic.ask.budget-usd}
+     * @param explainModel the model of the explanation of a PR's flows, {@code skeptic.explain.model} (AI-9)
+     * @param explainEffort the effort of an explanation, {@code skeptic.explain.effort}
+     * @param explainBudgetUsd the most one explanation may spend, {@code skeptic.explain.budget-usd}
      */
     @JsonInclude(JsonInclude.Include.NON_ABSENT)
     public record Meta(
@@ -55,7 +61,10 @@ public class MetaController {
             BigDecimal reviewBudgetUsd,
             String askModel,
             String askEffort,
-            BigDecimal askBudgetUsd) {}
+            BigDecimal askBudgetUsd,
+            String explainModel,
+            String explainEffort,
+            BigDecimal explainBudgetUsd) {}
 
     @GetMapping("/api/meta")
     public Meta meta() {
@@ -73,7 +82,10 @@ public class MetaController {
                 properties.review().budgetUsd(),
                 properties.ask().model(properties.review()),
                 properties.ask().effortOrDefault(),
-                properties.ask().budgetOrDefault());
+                properties.ask().budgetOrDefault(),
+                explain.model(properties.review()),
+                explain.effortOrDefault(),
+                explain.budgetOrDefault());
     }
 
     /**

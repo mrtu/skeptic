@@ -27,7 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
  * answer whatever was wrong with it), be a POST (405), have a JSON body (415) no larger than the limit (413). Only
  * then is the body parsed, and the token's scope is the only scope passed to tools: a review token's {@link
  * ReviewScope} goes to the review's tools, an ask token's {@code AskScope} to that job's own registry from {@link
- * AskRegistries} (THR-5), so neither kind reaches the other's tools. {@code
+ * AskRegistries} (THR-5), and an explain token's {@code ExplainScope} to that job's own registry from {@link
+ * ExplainRegistries} (AI-9), so no kind reaches another's tools. {@code
  * LoopbackOnlyFilter} has already checked {@code Host}, {@code Origin} and {@code Sec-Fetch-Site}, and
  * {@code SessionTokenFilter} leaves {@code /mcp} to this class.
  *
@@ -42,6 +43,7 @@ public class McpController {
     private final BearerAuthenticator authenticator;
     private final McpProtocol protocol;
     private final AskRegistries asks;
+    private final ExplainRegistries explains;
     private final McpJson json;
     private final long maxRequestBytes;
 
@@ -49,11 +51,13 @@ public class McpController {
             BearerAuthenticator authenticator,
             McpProtocol protocol,
             AskRegistries asks,
+            ExplainRegistries explains,
             McpJson json,
             SkepticProperties properties) {
         this.authenticator = authenticator;
         this.protocol = protocol;
         this.asks = asks;
+        this.explains = explains;
         this.json = json;
         this.maxRequestBytes = properties.mcp().maxRequestSize().toBytes();
     }
@@ -89,6 +93,13 @@ public class McpController {
                 body -> protocol.handleAsk(
                         ask.scope(),
                         asks.of(ask.scope()),
+                        body,
+                        header(request, "Mcp-Method"),
+                        header(request, "Mcp-Name"));
+            case TokenScope.Explain explain ->
+                body -> protocol.handleExplain(
+                        explain.scope(),
+                        explains.of(explain.scope()),
                         body,
                         header(request, "Mcp-Method"),
                         header(request, "Mcp-Name"));

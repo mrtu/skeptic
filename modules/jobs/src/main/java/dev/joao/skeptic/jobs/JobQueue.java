@@ -21,6 +21,9 @@ public interface JobQueue extends AutoCloseable {
     /** The most {@code ASK} jobs of one PR queued or running at once (finding-threads §1). */
     int MAX_ASKS_PER_PR = 3;
 
+    /** The problem code of an {@code EXPLAIN} refused because one of the same PR is queued or running (AI-9). */
+    String EXPLAIN_RUNNING = "EXPLAIN_RUNNING";
+
     /**
      * Enqueue a job. If a job with the same (type, PR, head SHA, params hash) is queued or running, returns that job.
      * Otherwise creates a new one. Jobs that ended, {@code CANCELLED}, {@code NEEDS_ATTENTION}, {@code INTERRUPTED}
@@ -31,10 +34,27 @@ public interface JobQueue extends AutoCloseable {
      * {@code finding}) is queued or running ({@link #ASK_RUNNING}), or when {@link #MAX_ASKS_PER_PR} of its PR are
      * ({@link #ASK_QUEUE_FULL}).
      *
+     * <p>An {@code EXPLAIN} that is not a duplicate is refused when another {@code EXPLAIN} of the same PR is queued or
+     * running ({@link #EXPLAIN_RUNNING}): one explanation per PR at a time (AI-9).
+     *
      * @return the job and whether it was created
-     * @throws JobRefusedException when an {@code ASK} is refused, storing nothing
+     * @throws JobRefusedException when an {@code ASK} or an {@code EXPLAIN} is refused, storing nothing
      */
     Enqueued submit(EnqueueRequest request);
+
+    /**
+     * {@link #submit}, with {@code bind} given the new job's id in the transaction that stores the job, before any
+     * worker can see it: what {@code bind} writes to {@code skeptic.db} commits with the job, and its exception stores
+     * neither. Not called for a duplicate, which is returned as {@link #submit} returns it. For a job that must find a
+     * row bound to it when it runs, such as an {@code EXPLAIN} and its request (AI-9).
+     *
+     * <p>The default refuses: a queue written before this method can't bind atomically.
+     *
+     * @throws UnsupportedOperationException when this queue can't bind in the job's transaction
+     */
+    default Enqueued submit(EnqueueRequest request, java.util.function.Consumer<JobId> bind) {
+        throw new UnsupportedOperationException("this queue can't bind a job atomically");
+    }
 
     /** {@link #submit} without saying whether the job is new. */
     default Job enqueue(EnqueueRequest request) {
@@ -66,8 +86,8 @@ public interface JobQueue extends AutoCloseable {
     /**
      * Resume a {@code BUDGET_EXCEEDED} job, or an AI job left {@code INTERRUPTED} by a shutdown, when at least 1 USD
      * remains under the PR head's cap. The job is queued again with the next attempt number, and its handler runs
-     * again with the same job id. Refused while the job's handler still runs, and always for an {@code ASK}: each
-     * reply is a fresh session, so the user asks again instead (finding-threads §2.2).
+     * again with the same job id. Refused while the job's handler still runs, and always for an {@code ASK} or an
+     * {@code EXPLAIN}: each is a fresh session, so the user asks again instead (finding-threads §2.2).
      *
      * @return true if the job was re-queued, false otherwise
      */

@@ -71,6 +71,7 @@ public class JobsWiring {
             "review-file",
             "carry-outcome",
             "ask-outcome",
+            "explain-outcome",
             "review-log-entry",
             "since-last-review",
             "index-report");

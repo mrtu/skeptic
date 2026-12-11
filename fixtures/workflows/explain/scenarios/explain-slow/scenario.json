@@ -1,0 +1,35 @@
+{
+  "exit_code": 0,
+  "mcp_calls": [
+    {
+      "tool": "submit_explanation",
+      "arguments": {
+        "stories": [
+          {
+            "story": "S1",
+            "flowSummary": "Saving goes through Svc.run, which now widens b to a long before it reaches save.",
+            "stageNotes": [
+              {
+                "symbol": "io.example.core.Calculator#add(int,int)",
+                "note": "Entry of the flow: the PR changes the type of b it copies."
+              },
+              {
+                "symbol": "io.example.core.Calculator#subtract(int,int)",
+                "note": "Stores the value. Unchanged."
+              },
+              {
+                "symbol": "io.example.core.Other#elsewhere()",
+                "note": "Not in this story: dropped."
+              }
+            ]
+          },
+          {
+            "story": "S9",
+            "flowSummary": "A story that does not exist: dropped.",
+            "stageNotes": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -27,6 +27,7 @@ GET /api/prs/{n}/activity
 GET /api/prs/{n}/closed-edits
 GET /api/prs/{n}/diff
 GET /api/prs/{n}/draft
+GET /api/prs/{n}/explain
 GET /api/prs/{n}/files
 GET /api/prs/{n}/findings
 GET /api/prs/{n}/hints
@@ -53,6 +54,7 @@ POST /api/overlay/proposals/{id}/reject
 POST /api/overlay/proposals/{id}/replace
 POST /api/preflight
 POST /api/prs/{n}/draft/regenerate
+POST /api/prs/{n}/explain
 POST /api/prs/{n}/export
 POST /api/prs/{n}/findings
 POST /api/session

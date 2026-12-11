@@ -2,8 +2,6 @@ package dev.joao.skeptic.app.mcp;
 
 import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.mcp.ask.AskToolRegistry;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -20,18 +18,10 @@ public final class AskRegistries {
     /** How many registries are kept. One ask runs at a time, the rest is slack for a job ending as the next starts. */
     static final int KEPT = 4;
 
-    private final Optional<Function<AskScope, AskToolRegistry>> factory;
-    private final Map<AskScope, AskToolRegistry> registries = new LinkedHashMap<>(KEPT, 0.75f, true) {
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<AskScope, AskToolRegistry> eldest) {
-            return size() > KEPT;
-        }
-    };
+    private final ScopedRegistries<AskScope, AskToolRegistry> registries;
 
     private AskRegistries(Optional<Function<AskScope, AskToolRegistry>> factory) {
-        this.factory = factory;
+        this.registries = new ScopedRegistries<>(factory, KEPT);
     }
 
     /** Registries built by {@code factory}, as {@code AskTools.createRegistry} over the app's ports. */
@@ -45,10 +35,7 @@ public final class AskRegistries {
     }
 
     /** The registry of the job {@code scope} names, built on first use. Empty when the tools are unavailable. */
-    public synchronized Optional<AskToolRegistry> of(AskScope scope) {
-        if (factory.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(registries.computeIfAbsent(scope, factory.get()));
+    public Optional<AskToolRegistry> of(AskScope scope) {
+        return registries.of(scope);
     }
 }

@@ -1,6 +1,8 @@
 package dev.joao.skeptic.ai.runner;
 
 import dev.joao.skeptic.ai.rundir.AskDirectory;
+import dev.joao.skeptic.ai.rundir.ContextWorkspace;
+import dev.joao.skeptic.ai.rundir.ExplainDirectory;
 import dev.joao.skeptic.ai.rundir.RunDirectory;
 import dev.joao.skeptic.core.model.PrNumber;
 import java.math.BigDecimal;
@@ -170,6 +172,48 @@ public final class Invocations {
             String effort,
             BigDecimal budgetUsd,
             int canaryPort) {
+        return context(settings, directory, ASK_PROMPT, model, effort, budgetUsd, canaryPort);
+    }
+
+    /**
+     * The fixed prompt of an explanation (AI-9). Every variable text is in {@code context/}, which the addendum calls
+     * data.
+     */
+    public static final String EXPLAIN_PROMPT =
+            "Explain the impacted flows in `context/stories.md` with `submit_explanation`";
+
+    /**
+     * An explanation of a PR's impacted flows (AI-9): {@link #EXPLAIN_PROMPT} in exactly an ask's envelope, {@code
+     * --tools Read,Grep,Glob} each allowed on the run's {@code work/} only, the {@code skeptic} MCP server and {@code
+     * --add-dir} of {@code work/} alone. Always a fresh session.
+     */
+    public static Invocation explain(
+            ClaudeSettings settings,
+            ExplainDirectory directory,
+            String model,
+            String effort,
+            BigDecimal budgetUsd,
+            int canaryPort) {
+        return context(settings, directory, EXPLAIN_PROMPT, model, effort, budgetUsd, canaryPort);
+    }
+
+    /** The fixed prompt of a read-only context run's kind. */
+    public static String prompt(ContextWorkspace directory) {
+        return switch (directory) {
+            case AskDirectory ask -> ASK_PROMPT;
+            case ExplainDirectory explain -> EXPLAIN_PROMPT;
+        };
+    }
+
+    /** A read-only context run: the envelope every kind shares, with the kind's fixed prompt. */
+    private static Invocation context(
+            ClaudeSettings settings,
+            ContextWorkspace directory,
+            String prompt,
+            String model,
+            String effort,
+            BigDecimal budgetUsd,
+            int canaryPort) {
         requireToken("model", model);
         requireToken("effort", effort);
         if (budgetUsd.signum() <= 0) {
@@ -183,7 +227,7 @@ public final class Invocations {
         List<String> argv = new ArrayList<>();
         argv.add(settings.claudeExecutable().toString());
         argv.add("-p");
-        argv.add(ASK_PROMPT);
+        argv.add(prompt);
         argv.addAll(List.of("--model", model, "--effort", effort));
         argv.addAll(List.of("--output-format", "stream-json", "--verbose"));
         argv.addAll(List.of("--settings", directory.settingsFile().toString(), "--setting-sources", "user"));

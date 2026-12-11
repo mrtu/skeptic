@@ -1,5 +1,5 @@
 {
-  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. Ask tools (kind and feature `ask`: thread_reply and propose_*) are served only to a token scoped to one finding of one ask job (THR §2.3), never to a review token, and take no PR, commit or finding argument. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
+  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. Ask tools (kind and feature `ask`: thread_reply and propose_*) are served only to a token scoped to one finding of one ask job (THR §2.3), never to a review token, and take no PR, commit or finding argument. The explain tool (kind and feature `explain`: submit_explanation, AI-9) is served only to a token scoped to one PR of one explain job, beside the read tools its `reads` names and no other, and takes no PR or commit argument. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
   "server": "skeptic",
   "version": 2,
   "tools": [
@@ -2116,6 +2116,83 @@
         "properties": {
           "status": {"type": "string", "description": "accepted or rejected"},
           "id": {"type": "string", "description": "The stored reply's or proposal's id, when accepted"},
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_explanation",
+      "kind": "explain",
+      "feature": "explain",
+      "description": "Submit your explanation of the PR's impacted flows: for each story in context/stories.md, one paragraph on what the flow does and what the PR changes in it, then one or two sentences for each stage (a symbol of the story's tree) on what it does in the flow and what the PR changes there. Required once: a second call replaces the first. Plain text, shown as text. Applies to the PR this run explains: no argument names a PR or commit. A story id that is not in context/stories.md, or a note on a symbol that is not in its story's tree, is dropped and counted in the result.",
+      "reads": ["source", "grep", "symbol", "definition", "callers", "callees", "overrides", "paths_to_entry_points", "call_graph_diff", "tests_for"],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stories": {
+            "type": "array",
+            "description": "One entry per story you explain (1-40), each keyed by its story id",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "story": {"type": "string", "description": "The story id from context/stories.md, such as S1"},
+                "flowSummary": {
+                  "type": "string",
+                  "description": "What the flow does and what the PR changes in it, one paragraph (1-1500 characters)"
+                },
+                "stageNotes": {
+                  "type": "array",
+                  "description": "Notes on the story's stages (at most 100), each keyed by a symbol id of its tree",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "symbol": {"type": "string", "description": "The symbol id exactly as context/stories.md shows it"},
+                      "note": {
+                        "type": "string",
+                        "description": "What the stage does in this flow and what the PR changes there, one or two sentences (1-600 characters)"
+                      }
+                    },
+                    "required": ["symbol", "note"]
+                  }
+                }
+              },
+              "required": ["story", "flowSummary", "stageNotes"]
+            }
+          }
+        },
+        "required": ["stories"],
+        "validation": {
+          "stories": {"minItems": 1, "maxItems": 40},
+          "stories[].story": {"pattern": "S[1-9][0-9]{0,3}"},
+          "stories[].flowSummary": {"minLength": 1, "maxLength": 1500},
+          "stories[].stageNotes": {"maxItems": 100},
+          "stories[].stageNotes[].symbol": {"minLength": 1, "maxLength": 1000},
+          "stories[].stageNotes[].note": {"minLength": 1, "maxLength": 600}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted or rejected"},
+          "stories": {"type": "integer", "description": "How many story summaries were kept, when accepted"},
+          "notes": {"type": "integer", "description": "How many stage notes were kept, when accepted"},
+          "dropped": {
+            "type": "integer",
+            "description": "How many summaries and notes were dropped: an unknown story, a symbol outside its story's tree, or a repeat"
+          },
+          "droppedReasons": {
+            "type": "array",
+            "description": "Why each was dropped, at most 20",
+            "items": {"type": "string"}
+          },
           "errors": {
             "type": "array",
             "description": "When rejected, what to fix before calling again",

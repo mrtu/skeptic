@@ -3,6 +3,8 @@ package dev.joao.skeptic.app.mcp;
 import dev.joao.skeptic.core.finding.AskScope;
 import dev.joao.skeptic.core.finding.ReviewScope;
 import dev.joao.skeptic.mcp.ask.AskToolRegistry;
+import dev.joao.skeptic.mcp.explain.ExplainScope;
+import dev.joao.skeptic.mcp.explain.ExplainToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolRegistry;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.Optional;
@@ -113,6 +115,34 @@ public final class McpProtocol {
         }
     }
 
+    /** An explain job's tools (AI-9), bound to its scope, which the registry checks again on every call. */
+    private record Explain(ExplainToolRegistry tools, ExplainScope scope) implements Served {
+        @Override
+        public String job() {
+            return scope.job().value();
+        }
+
+        @Override
+        public Set<String> listTools() {
+            return tools.listTools();
+        }
+
+        @Override
+        public Optional<JsonNode> inputSchema(String tool) {
+            return tools.getInputSchema(tool);
+        }
+
+        @Override
+        public Optional<JsonNode> outputSchema(String tool) {
+            return tools.getOutputSchema(tool);
+        }
+
+        @Override
+        public ToolResult call(String tool, JsonNode args) {
+            return tools.call(scope, tool, args);
+        }
+    }
+
     private final Optional<ToolRegistry> registry;
     private final McpToolCatalog catalog;
     private final ToolCallRunner runner;
@@ -155,6 +185,21 @@ public final class McpProtocol {
             Optional<String> mcpName) {
         tools.ifPresent(t -> catalog.requireDescribed(t.listTools()));
         return handle(tools.map(t -> new Ask(t, scope)), body, mcpMethod, mcpName);
+    }
+
+    /**
+     * Handles one request of an explain job (AI-9): the same protocol, served the job's own registry.
+     *
+     * @param tools the job's registry, empty when the app lacks the ports to build it: every request then gets 503
+     */
+    public Response handleExplain(
+            ExplainScope scope,
+            Optional<ExplainToolRegistry> tools,
+            byte[] body,
+            Optional<String> mcpMethod,
+            Optional<String> mcpName) {
+        tools.ifPresent(t -> catalog.requireDescribed(t.listTools()));
+        return handle(tools.map(t -> new Explain(t, scope)), body, mcpMethod, mcpName);
     }
 
     private Response handle(

@@ -173,13 +173,23 @@ public class JobsController {
         return queue.latest(filter, limit).stream().map(JobJson::of).toList();
     }
 
+    /** The problem code of an {@code EXPLAIN} posted here: it starts only through its own API (AI-9). */
+    public static final String EXPLAIN_VIA_PR_API = "EXPLAIN_VIA_PR_API";
+
     /**
      * Enqueues a job, 202. An identical job (type, PR, head and params) that is still queued or running is
      * returned instead, 200, as the queue reports it. Types without a registered handler are refused with the
-     * problem code {@code NO_HANDLER}.
+     * problem code {@code NO_HANDLER}, and an {@code EXPLAIN} with {@code EXPLAIN_VIA_PR_API}.
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<JobJson> create(@RequestBody NewJob body) {
+        if (body.type() == JobType.EXPLAIN) {
+            // An explanation costs money and runs only on a request its own API binds to its job (AI-9)
+            throw ApiProblems.coded(
+                    HttpStatus.BAD_REQUEST,
+                    EXPLAIN_VIA_PR_API,
+                    "Start an explanation with POST /api/prs/{n}/explain, not as a job");
+        }
         AskSubmitter ask = asks.getIfAvailable();
         if (body.type() == JobType.ASK && ask != null) {
             // A reply costs money: the limits of a thread's Send, which pins it to the PR's latest synced head (THR-5)
