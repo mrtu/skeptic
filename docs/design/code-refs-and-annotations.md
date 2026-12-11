@@ -283,3 +283,17 @@ At most two backend builds at once: REF-0, then REF-1 alone, then REF-4. The fro
 - **Q6.** Can the user write graph notes, and should graph notes become overlay proposals? Recommendation: user notes yes (REF-5), overlay only through an explicit "Propose to the overlay" action, never automatically.
 - **Q7.** Signals and overlay notes in the diff: gutter only, or zones too? Recommendation: gutter only by default, zones through the filter.
 - **Q8.** Inline citations in finding bodies and thread replies, like Explain's `[[n]]`? Recommendation: later, through the same structured `refs[]` on the submit tools, never by parsing text.
+
+## Decisions (user, 2026-12-11)
+
+All recommendations in §8 are accepted:
+- **Q1:** no `repo` field in v1.
+- **Q2:** a click on an unchanged file opens it in the centre pane. ⌘-click and "Open in code screen" open the full screen.
+- **Q3:** stale finding zones sit at their re-mapped lines with a "moved" label. Lost ones go above the file.
+- **Q4:** graph notes are on in full reviews, capped at 30.
+- **Q5:** read tools may return `ref` strings, in output only.
+- **Q6:** users can write graph notes. Overlay proposals come only from an explicit action.
+- **Q7:** signals and overlay notes show as gutter marks by default, and as zones through the filter.
+- **Q8:** citations in finding bodies and replies come later, through structured `refs[]`.
+
+The phases REF-0 to REF-5 go ahead.
