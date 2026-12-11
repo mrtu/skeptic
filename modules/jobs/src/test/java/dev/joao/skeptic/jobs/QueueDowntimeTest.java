@@ -1,6 +1,7 @@
 package dev.joao.skeptic.jobs;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.job.JobId;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -192,6 +194,41 @@ class QueueDowntimeTest {
         assertThat(resumed.status()).isEqualTo(JobStatus.SUCCEEDED);
         assertThat(resumed.attempt()).isEqualTo(2);
         assertThat(resumed.runMs()).hasValue(Duration.ofMinutes(15).toMillis());
+    }
+
+    /**
+     * FIX-32: the ending commits the run time with the status while the handler's context is still registered as
+     * running. A read in that window, here a listener of the committed ending, which runs on the worker before it
+     * returns, must not add the attempt's live run time a second time. Before the fix every such read did, and the
+     * test's poll caught one now and then: {@code runMs} 1200000 for 900000.
+     */
+    @Test
+    void aJobReadJustAsItsEndingCommitsCountsItsRunTimeOnce() {
+        JobQueue queue = newQueue();
+        AtomicInteger attempts = new AtomicInteger();
+        queue.registerHandler(JobType.REVIEW, Handlers.ai((job, params, context) -> {
+            awake(Duration.ofMinutes(attempts.incrementAndGet() == 1 ? 10 : 5));
+            if (attempts.get() == 1) {
+                throw new JobOutcomeException(JobOutcome.interrupted(JobOutcome.PAUSED_BY_SLEEP + ": slept"));
+            }
+        }));
+        List<Job> seenAtEnding = new CopyOnWriteArrayList<>();
+        events.subscribe(event -> {
+            if (event.type().equals("interrupted") || event.type().equals("succeeded")) {
+                seenAtEnding.add(queue.findById(event.job()).orElseThrow());
+            }
+        });
+        queue.start();
+        Job job = queue.enqueue(review(JobPriority.POLLER));
+        awaitTerminal(queue, job.id());
+        assertThat(queue.resume(job.id())).isTrue();
+        awaitStatus(queue, job.id(), JobStatus.SUCCEEDED);
+
+        assertThat(seenAtEnding)
+                .extracting(Job::status, j -> j.runMs().orElseThrow())
+                .containsExactly(
+                        tuple(JobStatus.INTERRUPTED, Duration.ofMinutes(10).toMillis()),
+                        tuple(JobStatus.SUCCEEDED, Duration.ofMinutes(15).toMillis()));
     }
 
     @Test

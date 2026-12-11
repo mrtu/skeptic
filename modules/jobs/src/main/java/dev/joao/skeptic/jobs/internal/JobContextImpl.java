@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -38,6 +39,7 @@ final class JobContextImpl implements JobContext {
     private final long startNanos;
     private final Duration sleptAtStart;
     private final AtomicBoolean runTimeRecorded = new AtomicBoolean(false);
+    private final ReentrantLock runTimeLock = new ReentrantLock();
 
     /**
      * @param startNanos the monotonic reading when the attempt started
@@ -155,6 +157,19 @@ final class JobContextImpl implements JobContext {
     /** Marks this attempt's run time as written to the row. True the first time only. */
     boolean markRunTimeRecorded() {
         return runTimeRecorded.compareAndSet(false, true);
+    }
+
+    /** Undoes {@link #markRunTimeRecorded()} when the transaction that wrote the run time did not commit. */
+    void unmarkRunTimeRecorded() {
+        runTimeRecorded.set(false);
+    }
+
+    /**
+     * Held while the attempt's run time is written with its flag, and while a read adds the live run time, so a read
+     * sees either the row without this attempt and the flag unset, or both written (FIX-32).
+     */
+    ReentrantLock runTimeLock() {
+        return runTimeLock;
     }
 
     /** Whether this attempt's run time is in the row already. */

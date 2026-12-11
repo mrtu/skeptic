@@ -40,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -47,8 +48,11 @@ import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -372,12 +376,30 @@ public final class JobQueueImpl implements JobQueue {
      * A running job's run time and sleep so far: what earlier attempts recorded plus this attempt's. Read after the
      * query, never inside it, since the clocks' check may record a sleep.
      */
-    private Job withLiveRunTime(Job job) {
-        JobContextImpl context = runningContexts.get(job.id());
+    private Job withLiveRunTime(Job read) {
+        JobContextImpl context = runningContexts.get(read.id());
         if (context == null || context.isRunTimeRecorded()) {
-            return job;
+            return read;
         }
-        RunTime attempt = runTimeOf(context);
+        // The ending may have written this attempt's run time since the row was read, with the context still
+        // registered: read the row again under the lock the ending holds, so the attempt counts once (FIX-32)
+        context.runTimeLock().lock();
+        try {
+            Job job = jdbc.sql("SELECT * FROM job WHERE id = ?")
+                    .param(read.id().value())
+                    .query(this::mapJob)
+                    .optional()
+                    .orElse(read);
+            if (context.isRunTimeRecorded()) {
+                return job;
+            }
+            return withAttempt(job, runTimeOf(context));
+        } finally {
+            context.runTimeLock().unlock();
+        }
+    }
+
+    private static Job withAttempt(Job job, RunTime attempt) {
         return new Job(
                 job.id(),
                 job.type(),
@@ -988,14 +1010,15 @@ public final class JobQueueImpl implements JobQueue {
      * while its handler ran.
      */
     private void recordRunTime(JobId id, JobContextImpl context) {
-        if (context.isRunTimeRecorded()) {
-            return;
-        }
-        RunTime attempt = runTimeOf(context);
-        if (!context.markRunTimeRecorded()) {
-            return;
-        }
+        context.runTimeLock().lock();
         try {
+            if (context.isRunTimeRecorded()) {
+                return;
+            }
+            RunTime attempt = runTimeOf(context);
+            if (!context.markRunTimeRecorded()) {
+                return;
+            }
             jdbc.sql("""
                             UPDATE job SET run_ms = COALESCE(run_ms, 0) + ?, slept_ms = COALESCE(slept_ms, 0) + ?
                             WHERE id = ?
@@ -1006,6 +1029,8 @@ public final class JobQueueImpl implements JobQueue {
                     .update();
         } catch (RuntimeException e) {
             log.warn("Could not record the run time of job {}", id, e);
+        } finally {
+            context.runTimeLock().unlock();
         }
     }
 
@@ -1031,30 +1056,79 @@ public final class JobQueueImpl implements JobQueue {
             String summary,
             Optional<JobContextImpl> context) {
         String placeholders = from.stream().map(s -> "?").collect(Collectors.joining(", "));
-        Optional<RunTime> attempt = context.filter(c -> !c.isRunTimeRecorded()).map(this::runTimeOf);
-        Boolean changed = transactions.execute(status -> {
-            JdbcClient.StatementSpec spec = jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ?,"
-                            + " run_ms = COALESCE(run_ms, 0) + ?, slept_ms = COALESCE(slept_ms, 0) + ?"
-                            + " WHERE id = ? AND status IN (" + placeholders + ")")
-                    .param(to.name())
-                    .param(clock.instant().toString())
-                    .param(error.orElse(null))
-                    .param(attempt.map(RunTime::runMs).orElse(0L))
-                    .param(attempt.map(RunTime::sleptMs).orElse(0L))
-                    .param(id.value());
-            for (JobStatus s : from) {
-                spec = spec.param(s.name());
-            }
-            if (spec.update() == 0) {
-                return false;
-            }
-            events.emit(id, JobOutcome.eventType(to), summary);
-            return true;
-        });
-        if (Boolean.TRUE.equals(changed) && attempt.isPresent()) {
-            context.orElseThrow().markRunTimeRecorded();
+        // The attempt's run time is written with the status and marked recorded in the same commit, under the
+        // context's lock, so a read never finds it in the row and still live, which counted it twice (FIX-32). The
+        // lock is released first thing after the commit, before the event's listeners run.
+        Optional<RunLock> lock = context.filter(c -> !c.isRunTimeRecorded()).map(RunLock::take);
+        try {
+            Optional<RunTime> attempt =
+                    lock.filter(l -> !l.context().isRunTimeRecorded()).map(l -> runTimeOf(l.context()));
+            Boolean changed = transactions.execute(status -> {
+                JdbcClient.StatementSpec spec = jdbc.sql("UPDATE job SET status = ?, finished_at = ?, error = ?,"
+                                + " run_ms = COALESCE(run_ms, 0) + ?, slept_ms = COALESCE(slept_ms, 0) + ?"
+                                + " WHERE id = ? AND status IN (" + placeholders + ")")
+                        .param(to.name())
+                        .param(clock.instant().toString())
+                        .param(error.orElse(null))
+                        .param(attempt.map(RunTime::runMs).orElse(0L))
+                        .param(attempt.map(RunTime::sleptMs).orElse(0L))
+                        .param(id.value());
+                for (JobStatus s : from) {
+                    spec = spec.param(s.name());
+                }
+                if (spec.update() == 0) {
+                    return false;
+                }
+                if (attempt.isPresent()) {
+                    lock.orElseThrow().markWithCommit();
+                }
+                events.emit(id, JobOutcome.eventType(to), summary);
+                return true;
+            });
+            return Boolean.TRUE.equals(changed);
+        } finally {
+            lock.ifPresent(RunLock::release);
         }
-        return Boolean.TRUE.equals(changed);
+    }
+
+    /**
+     * An attempt's run-time lock held by a transition. Released when the transition returns at the latest, or first
+     * thing once the transaction that marks the run time recorded completes, which unmarks it on a rollback.
+     */
+    private record RunLock(JobContextImpl context, AtomicBoolean held) {
+        static RunLock take(JobContextImpl context) {
+            context.runTimeLock().lock();
+            return new RunLock(context, new AtomicBoolean(true));
+        }
+
+        void markWithCommit() {
+            context.markRunTimeRecorded();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public int getOrder() {
+                    return Ordered.HIGHEST_PRECEDENCE;
+                }
+
+                @Override
+                public void afterCommit() {
+                    release();
+                }
+
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        context.unmarkRunTimeRecorded();
+                    }
+                    release();
+                }
+            });
+        }
+
+        void release() {
+            if (held.getAndSet(false)) {
+                context.runTimeLock().unlock();
+            }
+        }
     }
 
     /** What remains under the PR head's cap after every job's spend, this one's included. */
