@@ -1,0 +1,110 @@
+/*
+ * Syntax colours of the stacked diff (UX-14): GitHub's palette, as tokens in the same four blocks as
+ * styles/tokens.css (the default light, the system dark unless Light was chosen, and the two explicit choices).
+ * highlight.test.ts keeps the blocks equal and each colour at WCAG AA on the diff's backgrounds.
+ */
+
+:root {
+  --sk-syntax-comment: #59636e;
+  --sk-syntax-constant: #0550ae;
+  --sk-syntax-entity: #6639ba;
+  --sk-syntax-entity-tag: #116329;
+  --sk-syntax-keyword: #cf222e;
+  --sk-syntax-string: #0a3069;
+  --sk-syntax-variable: #953800;
+  --sk-syntax-invalid: #82071e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --sk-syntax-comment: #9198a1;
+    --sk-syntax-constant: #79c0ff;
+    --sk-syntax-entity: #d2a8ff;
+    --sk-syntax-entity-tag: #7ee787;
+    --sk-syntax-keyword: #ff7b72;
+    --sk-syntax-string: #a5d6ff;
+    --sk-syntax-variable: #ffa657;
+    --sk-syntax-invalid: #ffa198;
+  }
+}
+
+:root[data-theme='light'] {
+  --sk-syntax-comment: #59636e;
+  --sk-syntax-constant: #0550ae;
+  --sk-syntax-entity: #6639ba;
+  --sk-syntax-entity-tag: #116329;
+  --sk-syntax-keyword: #cf222e;
+  --sk-syntax-string: #0a3069;
+  --sk-syntax-variable: #953800;
+  --sk-syntax-invalid: #82071e;
+}
+
+:root[data-theme='dark'] {
+  --sk-syntax-comment: #9198a1;
+  --sk-syntax-constant: #79c0ff;
+  --sk-syntax-entity: #d2a8ff;
+  --sk-syntax-entity-tag: #7ee787;
+  --sk-syntax-keyword: #ff7b72;
+  --sk-syntax-string: #a5d6ff;
+  --sk-syntax-variable: #ffa657;
+  --sk-syntax-invalid: #ffa198;
+}
+
+/* The token classes engine.ts gives the runs of a line */
+
+.light-diff .tok-comment {
+  color: var(--sk-syntax-comment);
+}
+
+.light-diff .tok-constant,
+.light-diff .tok-heading {
+  color: var(--sk-syntax-constant);
+}
+
+.light-diff .tok-function {
+  color: var(--sk-syntax-entity);
+}
+
+.light-diff .tok-tag,
+.light-diff .tok-regexp {
+  color: var(--sk-syntax-entity-tag);
+}
+
+.light-diff .tok-keyword {
+  color: var(--sk-syntax-keyword);
+}
+
+.light-diff .tok-string,
+.light-diff .tok-link {
+  color: var(--sk-syntax-string);
+}
+
+.light-diff .tok-type {
+  color: var(--sk-syntax-variable);
+}
+
+.light-diff .tok-invalid {
+  color: var(--sk-syntax-invalid);
+}
+
+.light-diff .tok-heading,
+.light-diff .tok-strong {
+  font-weight: var(--sk-weight-semibold);
+}
+
+.light-diff .tok-emphasis {
+  font-style: italic;
+}
+
+.light-diff .tok-link {
+  text-decoration: underline;
+}
+
+/* A file left plain for its size says so where the colours would be */
+
+.light-diff-plain-note {
+  display: block;
+  padding: 0 var(--sk-space-2);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// Components use tokens only (UX §1.3). tokens.css and tokens.ts are where the colours live, so they are not here
+// Components use tokens only (UX §1.3). tokens.css, tokens.ts and features/diff/highlight/highlight.css (the syntax palette) are where the colours live, so they are not here
 const SRC = resolve(process.cwd(), 'src')
 
 function filesUnder(dir: string): string[] {
