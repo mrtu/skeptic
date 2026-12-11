@@ -10,6 +10,7 @@ owns:
   - "contracts/openapi.yaml"
   - "contracts/CHANGELOG.md"
   - "bin/skeptic"
+  - "modules/app/src/test/resources/api/implemented-operations.txt"
 sec: false
 status: ready
 ---
