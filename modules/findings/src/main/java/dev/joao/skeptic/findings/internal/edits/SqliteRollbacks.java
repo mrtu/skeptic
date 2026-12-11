@@ -4,6 +4,7 @@ import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.Anchor;
 import dev.joao.skeptic.core.model.AnchorRole;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.FindingKey;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.findings.edits.EditId;
@@ -69,17 +70,18 @@ public final class SqliteRollbacks implements Rollbacks {
             Optional<String> what,
             Optional<String> failure,
             Optional<String> rule,
-            Optional<FindingSnapshot.SnapshotAnchor> anchor) {
+            Optional<FindingSnapshot.SnapshotAnchor> anchor,
+            List<FindingSnapshot.SnapshotAnchor> related) {
 
         State with(EditPayload payload) {
             return switch (payload) {
                 case EditPayload.SeverityChange s ->
-                    new State(status, s.to(), title, where, what, failure, rule, anchor);
+                    new State(status, s.to(), title, where, what, failure, rule, anchor, related);
                 case EditPayload.VoidFinding v ->
-                    new State(FindingStatus.VOIDED, severity, title, where, what, failure, rule, anchor);
+                    new State(FindingStatus.VOIDED, severity, title, where, what, failure, rule, anchor, related);
                 case EditPayload.Accept a
                 when a.reopens().isPresent() ->
-                    new State(FindingStatus.OPEN, severity, title, where, what, failure, rule, anchor);
+                    new State(FindingStatus.OPEN, severity, title, where, what, failure, rule, anchor, related);
                 case EditPayload.Text t ->
                     new State(
                             status,
@@ -89,9 +91,14 @@ public final class SqliteRollbacks implements Rollbacks {
                             t.what().or(() -> what),
                             t.failure().or(() -> failure),
                             t.rule().or(() -> rule),
-                            t.primary().map(SqliteRollbacks::snapshot).or(() -> anchor));
+                            t.primary().map(SqliteRollbacks::snapshot).or(() -> anchor),
+                            related);
                 default -> this;
             };
+        }
+
+        State withAnchor(Optional<FindingSnapshot.SnapshotAnchor> to) {
+            return new State(status, severity, title, where, what, failure, rule, to, related);
         }
     }
 
@@ -128,6 +135,9 @@ public final class SqliteRollbacks implements Rollbacks {
         }
         List<PendingEdit> pendingNow = edits.pending(finding);
         State target = state(then);
+        // §5.1: the anchor then, re-mapped to the head as the re-reviews since carried it (THR review T2-4)
+        Optional<FindingSnapshot.SnapshotAnchor> carried = carried(finding, toEvent, then.anchor());
+        target = target.withAnchor(carried);
         for (EditId id : then.pendingEdits().orElse(List.of())) {
             Optional<EditPayload> payload = payload(id);
             if (payload.isPresent()) {
@@ -194,7 +204,20 @@ public final class SqliteRollbacks implements Rollbacks {
                         + sameId.detail() + ")");
                 return Optional.of(plan(finding, toEvent, steps, approximations));
             }
-            steps.add(new RollbackPlan.Step.Create(EditPayload.Accept.reopen(text.get(), "Reverted to " + event)));
+            EditPayload.Accept reopenStep = EditPayload.Accept.reopen(text.get(), "Reverted to " + event);
+            List<String> wrong = checks(s, reopenStep);
+            if (!wrong.isEmpty()) {
+                approximations.add("the text Skeptic kept of " + s.fileId().get() + " cannot be written back as it"
+                        + " is (" + String.join(", ", wrong) + "), so it cannot be reopened: add it again");
+                return Optional.of(plan(finding, toEvent, steps, approximations));
+            }
+            steps.add(new RollbackPlan.Step.Create(reopenStep));
+            if (FileText.block(s.fileText().orElse(null)).isEmpty()) {
+                approximations.add(
+                        "Skeptic kept only the fields of " + s.fileId().get() + ", not its block as the"
+                                + " review file had it, so it comes back without its formatting, code blocks and continuation"
+                                + " lines");
+            }
         }
 
         if (target.severity() != current.severity()) {
@@ -206,6 +229,38 @@ public final class SqliteRollbacks implements Rollbacks {
         Optional<String> rule = changed(target.rule(), current.rule());
         boolean anchorMoved = target.anchor().isPresent() && !sameAnchor(target.anchor(), current.anchor());
         Optional<String> where = changed(target.where(), current.where());
+        if (then.truncated()
+                && (title.isPresent()
+                        || what.isPresent()
+                        || failure.isPresent()
+                        || rule.isPresent()
+                        || where.isPresent())) {
+            // Text cut to fit the history is never written back: it would replace the whole with a part (T1-2)
+            approximations.add(
+                    "the text then was cut to fit the history, so the title and fields are left as they" + " are");
+            title = Optional.empty();
+            what = Optional.empty();
+            failure = Optional.empty();
+            rule = Optional.empty();
+            where = Optional.empty();
+        }
+        title = checked(
+                s, "the title", title, v -> text(Optional.of(v), none(), none(), none(), none()), approximations);
+        where = checked(s, "Where", where, v -> text(none(), Optional.of(v), none(), none(), none()), approximations);
+        what = checked(s, "What", what, v -> text(none(), none(), Optional.of(v), none(), none()), approximations);
+        failure = checked(
+                s, "Failure", failure, v -> text(none(), none(), none(), Optional.of(v), none()), approximations);
+        rule = checked(s, "Rule", rule, v -> text(none(), none(), none(), none(), Optional.of(v)), approximations);
+        Optional<CommitSha> head = current.anchor().map(FindingSnapshot.SnapshotAnchor::commit);
+        if (anchorMoved
+                && carried.isPresent()
+                && head.isPresent()
+                && !carried.get().commit().equals(head.get())) {
+            // A re-review moved the finding to a new head since, and the anchor then is not on the way it carried
+            approximations.add("the anchor then is at " + carried.get().commit().shortHex() + " and could not be"
+                    + " re-mapped to the head, so it is left where it is");
+            anchorMoved = false;
+        }
         Optional<Anchor> restored = Optional.empty();
         if (anchorMoved) {
             restored = target.anchor().flatMap(SqliteRollbacks::anchor);
@@ -217,15 +272,28 @@ public final class SqliteRollbacks implements Rollbacks {
             }
         }
         if (restored.isPresent()) {
-            steps.add(new RollbackPlan.Step.Create(
-                    EditPayload.Text.reanchor(target.where().orElseThrow(), restored.get())));
+            EditPayload.Text move = EditPayload.Text.reanchor(target.where().orElseThrow(), restored.get());
+            List<String> wrong = checks(s, move);
+            if (wrong.isEmpty()) {
+                steps.add(new RollbackPlan.Step.Create(move));
+            } else {
+                approximations.add("the Where then cannot be written back as it is (" + String.join(", ", wrong)
+                        + "), so the anchor is left where it is");
+            }
             where = Optional.empty();
         }
         if (title.isPresent() || where.isPresent() || what.isPresent() || failure.isPresent() || rule.isPresent()) {
             steps.add(new RollbackPlan.Step.Create(new EditPayload.Text(title, where, what, failure, rule)));
+            // The history keeps a field's words, the view's, not its Markdown (T2-2)
+            approximations.add("the old text is written back as words, without the Markdown formatting and"
+                    + " continuation lines it may have had");
         }
         if (target.what().isEmpty() && current.what().isPresent()) {
             approximations.add("What, Failure and Rule then are not known, so they are left as they are");
+        }
+        if (!sameRelated(target.related(), current.related()) && !then.related().isEmpty()) {
+            approximations.add("the related anchors then differ from now, and a human pass cannot set them, so they"
+                    + " are left as they are");
         }
         return Optional.of(plan(finding, toEvent, steps, approximations));
     }
@@ -324,8 +392,120 @@ public final class SqliteRollbacks implements Rollbacks {
         if (earlier.isPresent() && payload instanceof EditPayload.Text t) {
             p = t.over((EditPayload.Text) earlier.get().payload());
         }
+        // Checked as the user's own edit of the kind would be, before anything is closed (T2-3, X-2)
+        List<String> wrong = checks(s.get(), p);
+        if (!wrong.isEmpty()) {
+            return new EditOutcome.Refused(EditOutcome.Refusal.INVALID, wrong);
+        }
         earlier.ifPresent(e -> edits.close(e.id(), "REPLACED", by));
-        return edits.record(scope, EventOperation.ROLLBACK_REQUESTED, s.get(), p, by, EditOrigin.ROLLBACK);
+        return HumanTextInverse.record(
+                edits, scope, EventOperation.ROLLBACK_REQUESTED, s.get(), p, by, EditOrigin.ROLLBACK);
+    }
+
+    /** What the user's own edit of the payload's kind would refuse in it. */
+    private List<String> checks(SqlitePendingEdits.Subject s, EditPayload payload) {
+        return HumanTextInverse.check(s.pr(), payload, knownIds(s));
+    }
+
+    /** The ids of the PR's findings that are in a review file, which an edit's text may name. */
+    private java.util.Set<String> knownIds(SqlitePendingEdits.Subject s) {
+        return new HashSet<>(
+                jdbc.sql("""
+                        SELECT file_id FROM finding
+                        WHERE pr_number = ? AND file_id IS NOT NULL AND status <> 'DRAFT'
+                        """).param(s.pr().value()).query(String.class).list());
+    }
+
+    /**
+     * The value to restore, when it passes the checks of the user's own edit. One that does not is left as it is, and
+     * the plan says so (T2-3).
+     */
+    private Optional<String> checked(
+            SqlitePendingEdits.Subject s,
+            String name,
+            Optional<String> value,
+            java.util.function.Function<String, EditPayload.Text> as,
+            List<String> approximations) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        List<String> wrong = checks(s, as.apply(value.get()));
+        if (wrong.isEmpty()) {
+            return value;
+        }
+        approximations.add(name + " then cannot be written back as it is (" + String.join(", ", wrong)
+                + "), so it is left as it is");
+        return Optional.empty();
+    }
+
+    private static EditPayload.Text text(
+            Optional<String> title,
+            Optional<String> where,
+            Optional<String> what,
+            Optional<String> failure,
+            Optional<String> rule) {
+        return new EditPayload.Text(title, where, what, failure, rule);
+    }
+
+    private static Optional<String> none() {
+        return Optional.empty();
+    }
+
+    /**
+     * The anchor {@code then} had at the event, carried along the events since: each carry by a merge or a re-review
+     * that moved the anchor from where the walk has it takes it on, as the re-review mapped it to its head. A move the
+     * user made, or an event that moved another anchor, leaves the walk where it is (THR review T2-4).
+     */
+    private Optional<FindingSnapshot.SnapshotAnchor> carried(
+            FindingKey finding, String toEvent, Optional<FindingSnapshot.SnapshotAnchor> then) {
+        if (then.isEmpty()) {
+            return then;
+        }
+        List<Carry> since = jdbc.sql("""
+                        SELECT operation, before_json, after_json FROM finding_event
+                        WHERE finding_key = ? AND id > ? ORDER BY id
+                        """)
+                .param(finding.value())
+                .param(toEvent)
+                .query((rs, row) -> new Carry(
+                        rs.getString("operation"),
+                        Optional.ofNullable(rs.getString("before_json")).map(SnapshotJson::decode),
+                        Optional.ofNullable(rs.getString("after_json")).map(SnapshotJson::decode)))
+                .list();
+        Optional<FindingSnapshot.SnapshotAnchor> at = then;
+        for (Carry c : since) {
+            if (!CARRIES.contains(c.operation())
+                    || c.before().isEmpty()
+                    || c.after().isEmpty()) {
+                continue;
+            }
+            Optional<FindingSnapshot.SnapshotAnchor> from = c.before().get().anchor();
+            Optional<FindingSnapshot.SnapshotAnchor> to = c.after().get().anchor();
+            if (to.isPresent() && sameAnchor(from, at) && !sameAnchor(from, to)) {
+                at = to;
+            }
+        }
+        return at;
+    }
+
+    /** One event after the target, as {@link #carried} reads it. */
+    private record Carry(String operation, Optional<FindingSnapshot> before, Optional<FindingSnapshot> after) {}
+
+    /** The operations that carry anchors to a new head: a review's merge, a carry, and what they record it as. */
+    private static final java.util.Set<String> CARRIES = java.util.Set.of(
+            EventOperation.MERGED.name(), EventOperation.CARRIED_FORWARD.name(), EventOperation.REANCHORED.name());
+
+    /** The same related anchors: the same lines at the same commits, in the same order. */
+    private static boolean sameRelated(List<FindingSnapshot.SnapshotAnchor> a, List<FindingSnapshot.SnapshotAnchor> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            if (!sameAnchor(Optional.of(a.get(i)), Optional.of(b.get(i)))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Optional<String> newestEvent(FindingKey finding) {
@@ -344,7 +524,16 @@ public final class SqliteRollbacks implements Rollbacks {
     }
 
     private static State state(FindingSnapshot s) {
-        return new State(s.status(), s.severity(), s.title(), s.where(), s.what(), s.failure(), s.rule(), s.anchor());
+        return new State(
+                s.status(),
+                s.severity(),
+                s.title(),
+                s.where(),
+                s.what(),
+                s.failure(),
+                s.rule(),
+                s.anchor(),
+                s.related());
     }
 
     private State current(SqlitePendingEdits.Subject s) {
@@ -363,6 +552,20 @@ public final class SqliteRollbacks implements Rollbacks {
                                 .map(dev.joao.skeptic.findings.anchors.AnchorStatus::valueOf),
                         Optional.of(rs.getString("quoted_sha256"))))
                 .optional();
+        List<FindingSnapshot.SnapshotAnchor> related = jdbc.sql("""
+                        SELECT commit_sha, path, side, line_start, line_end, quoted_sha256, status
+                        FROM finding_anchor WHERE finding_key = ? AND role <> 'PRIMARY' ORDER BY position
+                        """)
+                .param(s.key().value())
+                .query((rs, row) -> new FindingSnapshot.SnapshotAnchor(
+                        dev.joao.skeptic.core.model.CommitSha.of(rs.getString("commit_sha")),
+                        dev.joao.skeptic.core.model.RepoPath.of(rs.getString("path")),
+                        dev.joao.skeptic.core.model.Side.valueOf(rs.getString("side")),
+                        dev.joao.skeptic.core.model.LineRange.of(rs.getInt("line_start"), rs.getInt("line_end")),
+                        Optional.ofNullable(rs.getString("status"))
+                                .map(dev.joao.skeptic.findings.anchors.AnchorStatus::valueOf),
+                        Optional.of(rs.getString("quoted_sha256"))))
+                .list();
         String title = jdbc.sql("SELECT title FROM finding WHERE key = ?")
                 .param(s.key().value())
                 .query(String.class)
@@ -379,7 +582,8 @@ public final class SqliteRollbacks implements Rollbacks {
                 FileText.field(json, "what"),
                 FileText.field(json, "failure"),
                 FileText.field(json, "rule"),
-                primary);
+                primary,
+                related);
     }
 
     /** The same state as the user sees it, what a re-review said of the anchor aside. */

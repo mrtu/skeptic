@@ -68,6 +68,25 @@ public final class ReviewFileEditor {
         return FindingEditor.insert(file, finding);
     }
 
+    /**
+     * Writes a closed finding back into the Findings section under its own id, from the text of its block as the file
+     * last had it, kept as it is: Markdown, code fences and continuation lines included. It goes at the end of the
+     * section of the id's letter, as an id keeps its letter's section for life (R014) whatever its severity now, with
+     * {@code Status: Open}. Refused unless the text reads as exactly one finding block with that id, and the file has
+     * no finding with it.
+     */
+    public static EditResult<ReviewFile> reinsertFinding(ReviewFile file, FindingFileId id, String block) {
+        return FindingEditor.reinsert(file, id, block);
+    }
+
+    /**
+     * The block {@link #insertFinding} would write for {@code finding}, given the id {@code id}, for {@link
+     * #reinsertFinding} when the finding's own block is not known. Refused when a field cannot be written as one line.
+     */
+    public static EditResult<String> findingBlock(FindingFileId id, NewFinding finding) {
+        return FindingEditor.blockText(id, finding);
+    }
+
     /** The id {@link #insertFinding} would assign, or empty if the metadata has no PR number. */
     public static Optional<FindingFileId> nextFreeId(ReviewFile file, Severity severity) {
         return FindingEditor.nextFreeId(file, severity);

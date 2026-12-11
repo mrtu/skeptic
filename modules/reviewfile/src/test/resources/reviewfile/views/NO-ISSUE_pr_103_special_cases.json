@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "Authentication can be bypassed.",
     "failure" : "System allows unauthenticated access.",
-    "rule" : "Security - Authentication required"
+    "rule" : "Security - Authentication required",
+    "block" : "##### 103-B1 - Critical authentication bypass\n- **Where:** `src/main/java/io/example/AuthService.java:45`\n- **Raised:** 2026-01-12 · **Status:** Open\n- **What:** Authentication can be bypassed.\n- **Failure:** System allows unauthenticated access.\n- **Rule:** Security - Authentication required\n"
   }, {
     "id" : {
       "pr" : {
@@ -43,7 +44,8 @@
     "status" : "Open",
     "what" : "Method lacks overflow protection.",
     "failure" : "Integer overflow causes corruption.",
-    "rule" : "Correctness - Validate inputs"
+    "rule" : "Correctness - Validate inputs",
+    "block" : "##### 103-W1 - Bare basename example\n- **Where:** `Calculator.java`\n- **Raised:** 2026-01-12 · **Status:** Open\n- **What:** Method lacks overflow protection.\n- **Failure:** Integer overflow causes corruption.\n- **Rule:** Correctness - Validate inputs\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-12",

@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "The subtract method does not validate for integer overflow.",
     "failure" : "subtract(Integer.MIN_VALUE, 1) wraps to Integer.MAX_VALUE without detection, causing silent data corruption.",
-    "rule" : "Backend Correctness - Validate inputs"
+    "rule" : "Backend Correctness - Validate inputs",
+    "block" : "##### 101-W1 - Missing overflow protection in Calculator.subtract\n- **Where:** `src/main/java/io/example/core/Calculator.java:9`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The subtract method does not validate for integer overflow.\n- **Failure:** `subtract(Integer.MIN_VALUE, 1)` wraps to `Integer.MAX_VALUE` without detection, causing silent data corruption.\n- **Rule:** Backend Correctness - Validate inputs\n"
   }, {
     "id" : {
       "pr" : {
@@ -43,7 +44,8 @@
     "status" : "Open",
     "what" : "The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.",
     "failure" : "Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.",
-    "rule" : "Backend Correctness - Override equals/hashCode for data classes"
+    "rule" : "Backend Correctness - Override equals/hashCode for data classes",
+    "block" : "##### 101-W2 - User class lacks equals and hashCode\n- **Where:** `src/main/java/io/example/model/User.java:5-21`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.\n- **Failure:** Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.\n- **Rule:** Backend Correctness - Override equals/hashCode for data classes\n"
   }, {
     "id" : {
       "pr" : {
@@ -59,7 +61,8 @@
     "status" : "Open",
     "what" : "Since User is a simple immutable data class, it could be implemented as a Java record to reduce boilerplate.",
     "failure" : "The current implementation requires 15 lines of manual getters and constructor that a record would generate in one line.",
-    "rule" : "Code Quality - Use modern Java features"
+    "rule" : "Code Quality - Use modern Java features",
+    "block" : "##### 101-S1 - Consider using record for User class\n- **Where:** `src/main/java/io/example/model/User.java:5`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** Since User is a simple immutable data class, it could be implemented as a Java record to reduce boilerplate.\n- **Failure:** The current implementation requires 15 lines of manual getters and constructor that a record would generate in one line.\n- **Rule:** Code Quality - Use modern Java features\n"
   }, {
     "id" : {
       "pr" : {
@@ -75,7 +78,8 @@
     "status" : "Open",
     "what" : "The README file does not end with a newline character, which may cause issues with some tools.",
     "failure" : "git diff shows \"No newline at end of file\" warning, and some editors append one on save, causing spurious diffs.",
-    "rule" : "Code Quality - Files should end with newline"
+    "rule" : "Code Quality - Files should end with newline",
+    "block" : "##### 101-S2 - README missing newline at end of file\n- **Where:** `README.txt:1`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The README file does not end with a newline character, which may cause issues with some tools.\n- **Failure:** `git diff` shows \"No newline at end of file\" warning, and some editors append one on save, causing spurious diffs.\n- **Rule:** Code Quality - Files should end with newline\n"
   }, {
     "id" : {
       "pr" : {
@@ -91,7 +95,8 @@
     "status" : "Open",
     "what" : "The package name helpers is very generic. Consider text or string for better clarity.",
     "failure" : null,
-    "rule" : "Code Style - Meaningful package names"
+    "rule" : "Code Style - Meaningful package names",
+    "block" : "##### 101-N1 - Package name could be more specific\n- **Where:** `src/main/java/io/example/helpers/StringHelper.java:1`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The package name `helpers` is very generic. Consider `text` or `string` for better clarity.\n- **Rule:** Code Style - Meaningful package names\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-10",

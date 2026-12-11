@@ -26,6 +26,8 @@ import java.util.Optional;
  * @param truncated some text was cut to keep the snapshot within 16 KiB
  * @param pendingEdits the ids of the finding's pending edits then, oldest first, which a rollback reads as part of its
  *     state (THR-2). Empty when unknown: a snapshot from before THR-2
+ * @param related the related anchors, evidence included, in position order (FIX-34, THR review T1-2), so an event that
+ *     only adds or drops one shows a change. Empty for a finding with none, and in a snapshot from before FIX-34
  */
 public record FindingSnapshot(
         FindingStatus status,
@@ -39,10 +41,42 @@ public record FindingSnapshot(
         Optional<String> rule,
         Optional<SnapshotAnchor> anchor,
         boolean truncated,
-        Optional<List<EditId>> pendingEdits) {
+        Optional<List<EditId>> pendingEdits,
+        List<SnapshotAnchor> related) {
 
     public FindingSnapshot {
         pendingEdits = pendingEdits.map(List::copyOf);
+        related = List.copyOf(related);
+    }
+
+    /** A snapshot without related anchors. */
+    public FindingSnapshot(
+            FindingStatus status,
+            Severity severity,
+            Optional<FindingFileId> fileId,
+            FindingOrigin origin,
+            String title,
+            Optional<String> where,
+            Optional<String> what,
+            Optional<String> failure,
+            Optional<String> rule,
+            Optional<SnapshotAnchor> anchor,
+            boolean truncated,
+            Optional<List<EditId>> pendingEdits) {
+        this(
+                status,
+                severity,
+                fileId,
+                origin,
+                title,
+                where,
+                what,
+                failure,
+                rule,
+                anchor,
+                truncated,
+                pendingEdits,
+                List.of());
     }
 
     /** A snapshot that does not say which edits were pending. */
@@ -83,7 +117,7 @@ public record FindingSnapshot(
         }
     }
 
-    /** The same state but for the primary anchor. */
+    /** The same state but for the anchors, primary and related: what a carry to a new head moves. */
     public boolean sameButAnchor(FindingSnapshot other) {
         return withoutAnchor().equals(other.withoutAnchor());
     }
@@ -101,6 +135,7 @@ public record FindingSnapshot(
                 rule,
                 Optional.empty(),
                 truncated,
-                pendingEdits);
+                pendingEdits,
+                List.of());
     }
 }

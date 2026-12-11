@@ -32,8 +32,10 @@ import java.util.regex.Pattern;
  * as skill edit 2 (SKL-2, DESIGN §7.9) says: the same row rules as {@code re-review}. Unit tests lint a human pass with
  * it until the real lint accepts the kind. Counts every call, and the files it saw.
  */
-final class DocumentedRulesLint implements ExportLint {
+public final class DocumentedRulesLint implements ExportLint {
     private static final Pattern ID = Pattern.compile("\\b(\\d{3,6})-([BWSN])(\\d+)\\b");
+    private static final Pattern HEADING = Pattern.compile("^(#{1,6})\\s+(.*)$");
+    private static final Pattern FINDING = Pattern.compile("^#{4,6}\\s+((\\d{3,6})-([BWSN])\\d+)\\b");
     private static final Set<String> KINDS = Set.of("initial review", "re-review", "human pass");
 
     final List<String> seen = new ArrayList<>();
@@ -47,7 +49,7 @@ final class DocumentedRulesLint implements ExportLint {
         return v.isEmpty() ? LintResult.passed("ok") : LintResult.failed(v, v.toString());
     }
 
-    static List<LintViolation> check(String text, PrNumber pr) {
+    public static List<LintViolation> check(String text, PrNumber pr) {
         List<LintViolation> v = new ArrayList<>();
         ReviewFile file = ReviewFileParser.create()
                 .parse(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
@@ -80,6 +82,7 @@ final class DocumentedRulesLint implements ExportLint {
                 }
             }
         }
+        sections(text, v);
         List<LogEntry> log = view.logEntries();
         if (log.isEmpty()) {
             v.add(LintViolation.of("R020", "no log entry"));
@@ -116,6 +119,49 @@ final class DocumentedRulesLint implements ExportLint {
             }
         });
         return v;
+    }
+
+    /**
+     * R014: a finding sits under the severity heading of its id's letter, which it keeps for life, as {@code
+     * review_lint.py} reads it: a heading of level 3 or more that starts with Blockers, Warnings, Suggestions or
+     * Nitpicks opens the section, up to the Review log.
+     */
+    private static void sections(String text, List<LintViolation> v) {
+        Optional<Character> section = Optional.empty();
+        for (String line : text.split("\n", -1)) {
+            Matcher heading = HEADING.matcher(line);
+            if (!heading.matches()) {
+                continue;
+            }
+            if (heading.group(2).strip().toLowerCase(java.util.Locale.ROOT).startsWith("review log")) {
+                return;
+            }
+            Optional<Character> severity = severitySection(heading.group(2));
+            if (severity.isPresent() && heading.group(1).length() >= 3) {
+                section = severity;
+                continue;
+            }
+            Matcher id = FINDING.matcher(line);
+            if (id.lookingAt()) {
+                char letter = id.group(3).charAt(0);
+                if (section.isEmpty()) {
+                    v.add(LintViolation.of("R014", id.group(1) + " is not under a severity heading"));
+                } else if (section.get() != letter) {
+                    v.add(LintViolation.of(
+                            "R014", id.group(1) + " sits under " + section.get() + " but its id says " + letter));
+                }
+            }
+        }
+    }
+
+    private static Optional<Character> severitySection(String heading) {
+        String flat = heading.replace("*", "").strip().toLowerCase(java.util.Locale.ROOT);
+        for (String s : List.of("Blockers", "Warnings", "Suggestions", "Nitpicks")) {
+            if (flat.startsWith(s.toLowerCase(java.util.Locale.ROOT))) {
+                return Optional.of(s.charAt(0));
+            }
+        }
+        return Optional.empty();
     }
 
     private static void history(String previous, String now, List<LintViolation> v) {

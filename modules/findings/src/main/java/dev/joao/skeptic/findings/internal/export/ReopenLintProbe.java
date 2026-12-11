@@ -121,7 +121,11 @@ public final class ReopenLintProbe implements ReopenProbe {
         return probe.humanPass(wait);
     }
 
-    /** {@link #BASE} with {@code 100-W2} reopened, as an export writes it. */
+    /**
+     * {@link #BASE} with {@code 100-W2} reopened, as an export writes it. Its severity is a Blocker now, so the probe also
+     * asks the linter about a reopen under a letter its severity no longer has (THR review T2-1): it stays under
+     * Warnings.
+     */
     static byte[] reopenFile() {
         ReviewFile base = ReviewFileParser.create()
                 .parse(BASE.getBytes(StandardCharsets.UTF_8))
@@ -148,7 +152,8 @@ public final class ReopenLintProbe implements ReopenProbe {
                 Optional.of(id),
                 FindingStatus.FIXED,
                 "FILE",
-                Severity.WARNING,
+                // A severity changed while it was open: the reopen still goes under the id's letter (R014, T2-1)
+                Severity.BLOCKER,
                 "Second probe finding",
                 Optional.of(LocalDate.of(2026, 1, 2)));
         ExportPass.Outcome built = ExportPass.build(

@@ -30,6 +30,7 @@ import dev.joao.skeptic.findings.export.ReopenProbe;
 import dev.joao.skeptic.findings.internal.AnchorRows;
 import dev.joao.skeptic.findings.internal.FileText;
 import dev.joao.skeptic.findings.internal.edits.ProposalLapses;
+import dev.joao.skeptic.findings.internal.events.EventScope;
 import dev.joao.skeptic.findings.internal.events.EventScopes;
 import dev.joao.skeptic.findings.internal.events.EventSpec;
 import dev.joao.skeptic.reviewfile.Finding;
@@ -310,7 +311,7 @@ public final class ExporterImpl implements Exporter {
         recordAttempt(request, built, staged, previous);
         try {
             ExportResult done = tx.execute(status -> events.within(spec(request, actor), history -> {
-                markAndStore(request, built);
+                markAndStore(request, built, history);
                 ExportBackups.write(request.reviewFile(), request.job(), previous);
                 Promoter.PromotionResult promoted =
                         promoter.promote(staged, request.reviewFile(), Optional.of(previous));
@@ -319,7 +320,9 @@ public final class ExporterImpl implements Exporter {
                     throw new Abort(new ExportResult.Conflict(diff));
                 }
                 attemptState(request.job(), "DONE");
-                return new ExportResult.Exported(built.applied(), built.newIds(), lapsed);
+                List<ExportResult.Lapsed> all = new ArrayList<>(lapsed);
+                all.addAll(built.lapsed());
+                return new ExportResult.Exported(built.applied(), built.newIds(), all);
             }));
             if (done == null) {
                 throw new IllegalStateException("the export transaction returned nothing");
@@ -332,7 +335,7 @@ public final class ExporterImpl implements Exporter {
     }
 
     /** Marks the built edits exported by the request's job and stores what they changed. Runs in a transaction. */
-    private void markAndStore(ExportRequest request, ExportPass.Built built) {
+    private void markAndStore(ExportRequest request, ExportPass.Built built, EventScope history) {
         int marked = 0;
         for (EditId id : built.applied()) {
             if (markExported(request, id)) {
@@ -344,6 +347,63 @@ public final class ExporterImpl implements Exporter {
                     List.of("an edit was undone while the export ran, so nothing was written: export again")));
         }
         storeChanges(request, built);
+        lapseMoot(request, built, history);
+    }
+
+    /**
+     * What this export makes moot, closed in its scope (THR review T2-6): a void of a finding it reopens, and the
+     * agent's proposals of a finding it closes (a reopen excepted) or reopens (a reopen), by the rule a merge follows.
+     */
+    private void lapseMoot(ExportRequest request, ExportPass.Built built, EventScope history) {
+        String now = clock.instant().toString();
+        for (ExportResult.Lapsed l : built.lapsed()) {
+            jdbc.sql("SELECT finding_key FROM pending_edit WHERE id = ? AND state = 'PENDING'")
+                    .param(l.edit().value())
+                    .query((rs, row) -> FindingKey.of(rs.getString(1)))
+                    .optional()
+                    .ifPresent(finding -> history.note(
+                            finding,
+                            Optional.of(EventOperation.LAPSED),
+                            Optional.of(l.reason()),
+                            EventRefs.edit(l.edit())));
+            jdbc.sql("""
+                            UPDATE pending_edit SET state = 'REPLACED', closed_by = ?, closed_at = ?, closed_reason = ?
+                            WHERE id = ? AND state = 'PENDING'
+                            """)
+                    .param(request.job().value())
+                    .param(now)
+                    .param(l.reason())
+                    .param(l.edit().value())
+                    .update();
+        }
+        for (ExportPass.Change c : built.changes()) {
+            boolean closes = ProposalLapses.closed(c.status());
+            if (!closes && !c.reopened()) {
+                continue;
+            }
+            for (ProposalLapses.Row r : ProposalLapses.proposed(jdbc, c.key())) {
+                boolean reopen = r.kind().equals(EditKind.REOPEN.name());
+                if (closes && !reopen) {
+                    ProposalLapses.lapse(
+                            jdbc,
+                            history,
+                            c.key(),
+                            r.id(),
+                            "your export closed the finding (" + c.logged().label() + "), so this proposal lapsed",
+                            request.job().value(),
+                            now);
+                } else if (c.reopened() && reopen) {
+                    ProposalLapses.lapse(
+                            jdbc,
+                            history,
+                            c.key(),
+                            r.id(),
+                            "your export reopened the finding, so this reopen lapsed",
+                            request.job().value(),
+                            now);
+                }
+            }
+        }
     }
 
     /**
@@ -624,7 +684,7 @@ public final class ExporterImpl implements Exporter {
                 newIds.put(key, id);
             }
         });
-        return new ExportPass.Built(onDisk, built.applied(), newIds, changes);
+        return new ExportPass.Built(onDisk, built.applied(), newIds, changes, built.lapsed());
     }
 
     /** Marks one edit exported by the request's job, if it is still pending. */
@@ -803,7 +863,8 @@ public final class ExporterImpl implements Exporter {
                             rs.getString("origin"),
                             Severity.valueOf(rs.getString("current_severity")),
                             rs.getString("title"),
-                            FileText.raised(rs.getString("file_text_json"))))
+                            FileText.raised(rs.getString("file_text_json")),
+                            FileText.block(rs.getString("file_text_json"))))
                     .optional()
                     .ifPresent(s -> out.put(e.finding(), s));
         }

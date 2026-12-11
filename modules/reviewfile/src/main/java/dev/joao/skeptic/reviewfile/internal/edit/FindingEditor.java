@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -51,24 +52,7 @@ public final class FindingEditor {
     }
 
     public static EditResult<InsertedFinding> insert(ReviewFile file, NewFinding finding) {
-        List<String> problems = new ArrayList<>();
-        Blocks.singleLineProblem("title", finding.title()).ifPresent(problems::add);
-        Blocks.singleLineProblem("Where", finding.where()).ifPresent(problems::add);
-        Blocks.singleLineProblem("What", finding.what()).ifPresent(problems::add);
-        Blocks.singleLineProblem("Rule", finding.rule()).ifPresent(problems::add);
-        finding.failure()
-                .flatMap(failure -> Blocks.singleLineProblem("Failure", failure))
-                .ifPresent(problems::add);
-        // Where is written before Raised and Status, so a marker in it would become the finding's Status
-        Blocks.fieldMarkerProblem("Where", finding.where()).ifPresent(problems::add);
-        Blocks.fieldMarkerProblem("What", finding.what()).ifPresent(problems::add);
-        finding.failure()
-                .flatMap(failure -> Blocks.fieldMarkerProblem("Failure", failure))
-                .ifPresent(problems::add);
-        Blocks.fieldMarkerProblem("Rule", finding.rule()).ifPresent(problems::add);
-        if (finding.failure().isEmpty() && finding.severity() != Severity.NIT) {
-            problems.add("R012: a " + Blocks.singular(finding.severity()) + " needs a Failure line");
-        }
+        List<String> problems = new ArrayList<>(textProblems(finding));
         Optional<PrNumber> pr = Blocks.pr(file);
         if (pr.isEmpty()) {
             problems.add("the metadata table has no PR row, so the new id has no PR number");
@@ -89,33 +73,132 @@ public final class FindingEditor {
         }
 
         FindingFileId id = nextFreeId(file, pr.get(), finding.severity());
-        Blocks.Area findings = area.get();
-        Optional<Integer> section = IntStream.range(findings.heading() + 1, findings.end())
-                .filter(i -> Blocks.severitySection(blocks.get(i)).equals(Optional.of(finding.severity())))
+        place(blocks, area.get(), finding.severity(), blank -> render(id, finding, blank));
+        return EditResult.applied(new InsertedFinding(new ReviewFile(blocks), id));
+    }
+
+    /** What makes a new finding's fields unfit to be written as one line each. */
+    private static List<String> textProblems(NewFinding finding) {
+        List<String> problems = new ArrayList<>();
+        Blocks.singleLineProblem("title", finding.title()).ifPresent(problems::add);
+        Blocks.singleLineProblem("Where", finding.where()).ifPresent(problems::add);
+        Blocks.singleLineProblem("What", finding.what()).ifPresent(problems::add);
+        Blocks.singleLineProblem("Rule", finding.rule()).ifPresent(problems::add);
+        finding.failure()
+                .flatMap(failure -> Blocks.singleLineProblem("Failure", failure))
+                .ifPresent(problems::add);
+        // Where is written before Raised and Status, so a marker in it would become the finding's Status
+        Blocks.fieldMarkerProblem("Where", finding.where()).ifPresent(problems::add);
+        Blocks.fieldMarkerProblem("What", finding.what()).ifPresent(problems::add);
+        finding.failure()
+                .flatMap(failure -> Blocks.fieldMarkerProblem("Failure", failure))
+                .ifPresent(problems::add);
+        Blocks.fieldMarkerProblem("Rule", finding.rule()).ifPresent(problems::add);
+        if (finding.failure().isEmpty() && finding.severity() != Severity.NIT) {
+            problems.add("R012: a " + Blocks.singular(finding.severity()) + " needs a Failure line");
+        }
+        return problems;
+    }
+
+    /**
+     * Adds the block {@code make} gives, told whether to end with a blank line, at the end of the section of {@code
+     * section}, creating that section in severity order when the file has none.
+     */
+    private static void place(
+            List<Block> blocks, Blocks.Area findings, Severity section, Function<Boolean, FindingBlock> make) {
+        Optional<Integer> existing = IntStream.range(findings.heading() + 1, findings.end())
+                .filter(i -> Blocks.severitySection(blocks.get(i)).equals(Optional.of(section)))
                 .boxed()
                 .findFirst();
 
-        if (section.isPresent()) {
-            int at = section.get() + 1;
+        if (existing.isPresent()) {
+            int at = existing.get() + 1;
             while (at < findings.end() && Blocks.inSection(blocks.get(at))) {
                 at++;
             }
             boolean blank = Blocks.endsWithBlankLine(blocks.get(at - 1));
-            blocks.add(at, render(id, finding, blank));
+            blocks.add(at, make.apply(blank));
         } else {
             // Severity sections run Blockers, Warnings, Suggestions, Nitpicks: go before the first lower one
             int at = IntStream.range(findings.heading() + 1, findings.end())
                     .filter(i -> Blocks.severitySection(blocks.get(i))
-                            .filter(s -> s.compareTo(finding.severity()) > 0)
+                            .filter(s -> s.compareTo(section) > 0)
                             .isPresent())
                     .findFirst()
                     .orElse(findings.end());
             boolean blank = Blocks.endsWithBlankLine(blocks.get(at - 1));
-            String heading = Blocks.sectionHeading(finding.severity());
+            String heading = Blocks.sectionHeading(section);
             blocks.add(at, Blocks.reparse(heading + (blank ? "\n" : ""), SectionBlock.class));
-            blocks.add(at + 1, render(id, finding, blank));
+            blocks.add(at + 1, make.apply(blank));
         }
-        return EditResult.applied(new InsertedFinding(new ReviewFile(blocks), id));
+    }
+
+    /**
+     * The block {@link #insert} would write for {@code finding} under {@code id}, without a blank line after it, or why
+     * its fields cannot be written as one line each.
+     */
+    public static EditResult<String> blockText(FindingFileId id, NewFinding finding) {
+        List<String> problems = textProblems(finding);
+        if (!problems.isEmpty()) {
+            return EditResult.rejected(problems);
+        }
+        return EditResult.applied(render(id, finding, false).rawText());
+    }
+
+    /**
+     * Writes a finding back under its own id from the text of its block: at the end of the section of the id's letter,
+     * as R014 keeps an id under its letter for life whatever its severity now, with {@code Status: Open}. The text must
+     * read as exactly one finding block with that id, and the file must have no finding with it.
+     */
+    public static EditResult<ReviewFile> reinsert(ReviewFile file, FindingFileId id, String block) {
+        List<Block> blocks = new ArrayList<>(file.blocks());
+        if (blocks.stream().anyMatch(b -> b instanceof FindingBlock f && f.id().equals(id))) {
+            return EditResult.rejected("R011: finding " + id + " is already in the Findings section");
+        }
+        Optional<Blocks.Area> area = Blocks.findingsArea(blocks);
+        if (area.isEmpty()) {
+            return EditResult.rejected("the file has no Findings section");
+        }
+        String text = body(block);
+        FindingBlock parsed;
+        try {
+            parsed = Blocks.reparse(text, FindingBlock.class);
+        } catch (IllegalStateException notOneBlock) {
+            return EditResult.rejected("the text of " + id + " does not read as one finding block");
+        }
+        if (!parsed.id().equals(id)) {
+            return EditResult.rejected("the text of " + id + " is the block of " + parsed.id());
+        }
+        EditResult<FindingBlock> open = withStatus(parsed, Disposition.OPEN);
+        if (!(open instanceof EditResult.Applied<FindingBlock>(FindingBlock opened))) {
+            return EditResult.rejected(open.reasons());
+        }
+        place(
+                blocks,
+                area.get(),
+                id.letter(),
+                blank -> blank ? Blocks.reparse(opened.rawText() + "\n", FindingBlock.class) : opened);
+        return EditResult.applied(new ReviewFile(blocks));
+    }
+
+    /**
+     * A finding block's own text: from its heading to its last line, without the blank lines and the text written
+     * after it ({@link #tail}), ending with one line break.
+     */
+    public static String body(String raw) {
+        String core = raw.substring(0, raw.length() - tail(raw).length());
+        int end = core.length();
+        while (end > 0) {
+            int lineStart = core.lastIndexOf('\n', end - 1) + 1;
+            if (core.charAt(end - 1) == '\n') {
+                end--;
+            } else if (core.substring(lineStart, end).isBlank()) {
+                end = lineStart;
+            } else {
+                break;
+            }
+        }
+        return core.substring(0, end) + "\n";
     }
 
     private static FindingBlock render(FindingFileId id, NewFinding finding, boolean blank) {

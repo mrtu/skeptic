@@ -192,7 +192,9 @@ class BackfillTest {
         assertThat(events(fileOnly)).singleElement().satisfies(e -> {
             assertThat(e.operation()).isEqualTo(EventOperation.CREATED);
             assertThat(e.actor()).isEqualTo(Actor.system());
-            assertThat(e.at()).isEqualTo(clock.instant());
+            // Dated by its key, made when the row was, not by the migration's clock (THR review T1-3)
+            assertThat(e.at()).isEqualTo(dev.joao.skeptic.core.id.Ulid.timestamp(fileOnly.value()));
+            assertThat(e.at()).isBefore(clock.instant());
         });
     }
 

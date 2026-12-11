@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "The subtract method does not validate for integer overflow.",
     "failure" : "subtract(Integer.MIN_VALUE, 1) wraps to Integer.MAX_VALUE without detection, causing silent data corruption.",
-    "rule" : "Backend Correctness - Validate inputs"
+    "rule" : "Backend Correctness - Validate inputs",
+    "block" : "##### 101-W1 - Missing overflow protection in Calculator.subtract\n- **Where:** `src/main/java/io/example/core/Calculator.java:9`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The subtract method does not validate for integer overflow.\n- **Failure:** `subtract(Integer.MIN_VALUE, 1)` wraps to `Integer.MAX_VALUE` without detection, causing silent data corruption.\n- **Rule:** Backend Correctness - Validate inputs\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-10",

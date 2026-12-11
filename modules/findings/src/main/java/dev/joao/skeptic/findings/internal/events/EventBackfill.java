@@ -41,7 +41,7 @@ public final class EventBackfill {
     /**
      * Writes the events not written yet.
      *
-     * @param clock the time of a creation no record dates: a finding only a file ever had, with no disposition
+     * @param clock the clock the event ids are made with
      * @return the events written
      */
     public static int run(JdbcClient jdbc, Clock clock) {
@@ -54,7 +54,7 @@ public final class EventBackfill {
             FindingKey key = FindingKey.of(finding.get("key").asString());
             int pr = finding.get("pr_number").asInt();
             List<Pending> events = new ArrayList<>();
-            created(jdbc, clock, finding, key, pr).ifPresent(events::add);
+            created(jdbc, finding, key, pr).ifPresent(events::add);
             events.addAll(edits(jdbc, key, pr));
             events.addAll(dispositions(jdbc, finding, key, pr));
             events.sort(Comparator.comparing(Pending::at));
@@ -94,7 +94,7 @@ public final class EventBackfill {
      * The finding's first submission or merge, with the finding as it is now: the only state known. A finding the user
      * added is created by its {@code ADD} edit, below.
      */
-    private static Optional<Pending> created(JdbcClient jdbc, Clock clock, JsonNode finding, FindingKey key, int pr) {
+    private static Optional<Pending> created(JdbcClient jdbc, JsonNode finding, FindingKey key, int pr) {
         if ("HUMAN".equals(finding.path("origin").asString())) {
             return Optional.empty();
         }
@@ -109,7 +109,9 @@ public final class EventBackfill {
                         .single());
         Optional<JobId> first = submitted.or(() -> disposed);
         Actor actor = first.map(Actor::reviewJob).orElseGet(Actor::system);
-        Instant at = first.map(j -> Ulid.timestamp(j.value())).orElseGet(clock::instant);
+        // A submitted finding is created by its first submission. Any other is dated by its key, a ULID made when the
+        // row was: its first merged disposition can be a later job's, and the migration's clock is later still (T1-3)
+        Instant at = submitted.map(j -> Ulid.timestamp(j.value())).orElseGet(() -> Ulid.timestamp(key.value()));
         List<JsonNode> anchors = jdbc.sql("SELECT * FROM finding_anchor WHERE finding_key = ? ORDER BY position")
                 .param(key.value())
                 .query((rs, row) -> EventScopes.rowNode(rs))

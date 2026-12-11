@@ -18,6 +18,9 @@ import java.util.Optional;
  * @param what the What field content
  * @param failure the Failure field content (optional for Nitpicks)
  * @param rule the Rule field content
+ * @param block the finding's block as the file has it, from its heading to its last line, without the blank lines and
+ *     text written after it: Markdown, code fences and continuation lines as they are (FIX-34, THR review T2-2). Empty
+ *     for a finding not read from a file
  */
 public record Finding(
         FindingFileId id,
@@ -28,4 +31,20 @@ public record Finding(
         Optional<String> status,
         Optional<String> what,
         Optional<String> failure,
-        Optional<String> rule) {}
+        Optional<String> rule,
+        Optional<String> block) {
+
+    /** A finding with no block text: one not read from a file. */
+    public Finding(
+            FindingFileId id,
+            Severity severity,
+            String title,
+            Optional<String> where,
+            Optional<LocalDate> raised,
+            Optional<String> status,
+            Optional<String> what,
+            Optional<String> failure,
+            Optional<String> rule) {
+        this(id, severity, title, where, raised, status, what, failure, rule, Optional.empty());
+    }
+}

@@ -35,6 +35,8 @@ final class FieldEditor {
     /** A middle dot that ends a field: another field's marker follows it on the line. */
     private static final Pattern SEPARATOR = Pattern.compile("·[ \\t]*\\*\\*[A-Za-z][A-Za-z ]*:\\*\\*");
 
+    private static final Pattern NOT_ONE_LINE = Pattern.compile("\\R|[\\p{Cc}&&[^\\t]]");
+
     private static final ReviewFileWriter WRITER = ReviewFileWriter.create();
 
     private FieldEditor() {}
@@ -56,6 +58,18 @@ final class FieldEditor {
         }
         if (index < 0) {
             return EditResult.rejected("no finding " + id + " in the Findings section");
+        }
+        // Each value is written as one line: a line break would end the field, and what follows would read as the
+        // block's next line, another field included (THR review T2-3)
+        List<String> broken = new ArrayList<>();
+        title.filter(FieldEditor::notOneLine).ifPresent(t -> broken.add("the title of " + id + " is not one line"));
+        fields.forEach((name, value) -> {
+            if (notOneLine(value)) {
+                broken.add(name + " of " + id + " is not one line");
+            }
+        });
+        if (!broken.isEmpty()) {
+            return EditResult.rejected(broken);
         }
         String raw = ((FindingBlock) blocks.get(index)).rawText();
         List<String> lines = new ArrayList<>(List.of(raw.split("\n", -1)));
@@ -84,6 +98,11 @@ final class FieldEditor {
             return EditResult.rejected("the new text of " + id + " does not read back as the same finding");
         }
         return EditResult.applied(result.get());
+    }
+
+    /** A line break, or another control character a line cannot hold. A tab is allowed. */
+    private static boolean notOneLine(String value) {
+        return NOT_ONE_LINE.matcher(value).find();
     }
 
     private static void setField(List<String> lines, String name, String value) {

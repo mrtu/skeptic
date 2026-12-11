@@ -64,7 +64,13 @@ public final class SnapshotJson {
                     text.flatMap(t -> FileText.field(t, "rule")),
                     primary.map(SnapshotJson::anchor),
                     truncated,
-                    pending);
+                    pending,
+                    anchors.stream()
+                            .filter(a -> !"PRIMARY".equals(text(a, "role").orElse("")))
+                            .sorted(Comparator.comparingInt(
+                                    a -> a.path("position").asInt()))
+                            .map(SnapshotJson::anchor)
+                            .toList());
         });
     }
 
@@ -83,7 +89,7 @@ public final class SnapshotJson {
         FindingSnapshot s = snapshot;
         int limit = 8_000;
         String json = write(s);
-        while (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
+        while (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES && limit > 0) {
             s = cut(snapshot, limit);
             json = write(s);
             limit /= 2;
@@ -111,7 +117,9 @@ public final class SnapshotJson {
                                 a.state(),
                                 a.quotedSha256())),
                 true,
-                s.pendingEdits());
+                s.pendingEdits(),
+                // About 200 bytes each: fewer as the text is cut harder, none at the last
+                s.related().subList(0, Math.min(s.related().size(), limit / 64)));
     }
 
     /** At most {@code limit} code points. */
@@ -133,24 +141,29 @@ public final class SnapshotJson {
         s.what().ifPresent(v -> root.put("what", v));
         s.failure().ifPresent(v -> root.put("failure", v));
         s.rule().ifPresent(v -> root.put("rule", v));
-        s.anchor().ifPresent(a -> {
-            ObjectNode n = root.putObject("anchor");
-            n.put("commit", a.commit().hex());
-            n.put("path", a.path().value());
-            n.put("side", a.side().name());
-            n.put("start", a.lines().start());
-            n.put("end", a.lines().end());
-            a.state().ifPresent(st -> n.put("state", st.name()));
-            a.quotedSha256().ifPresent(h -> n.put("sha256", h));
-        });
+        s.anchor().ifPresent(a -> anchor(root.putObject("anchor"), a));
         if (s.truncated()) {
             root.put("truncated", true);
+        }
+        if (!s.related().isEmpty()) {
+            var related = root.putArray("related");
+            s.related().forEach(a -> anchor(related.addObject(), a));
         }
         s.pendingEdits().ifPresent(ids -> {
             var pending = root.putArray("pending");
             ids.forEach(id -> pending.add(id.value()));
         });
         return JSON.writeValueAsString(root);
+    }
+
+    private static void anchor(ObjectNode n, FindingSnapshot.SnapshotAnchor a) {
+        n.put("commit", a.commit().hex());
+        n.put("path", a.path().value());
+        n.put("side", a.side().name());
+        n.put("start", a.lines().start());
+        n.put("end", a.lines().end());
+        a.state().ifPresent(st -> n.put("state", st.name()));
+        a.quotedSha256().ifPresent(h -> n.put("sha256", h));
     }
 
     public static FindingSnapshot decode(String json) {
@@ -167,7 +180,18 @@ public final class SnapshotJson {
                 text(root, "rule"),
                 root.has("anchor") ? Optional.of(storedAnchor(root.get("anchor"))) : Optional.empty(),
                 root.path("truncated").asBoolean(false),
-                pending(root));
+                pending(root),
+                related(root));
+    }
+
+    private static List<FindingSnapshot.SnapshotAnchor> related(JsonNode root) {
+        JsonNode related = root.get("related");
+        if (related == null || !related.isArray()) {
+            return List.of();
+        }
+        List<FindingSnapshot.SnapshotAnchor> out = new java.util.ArrayList<>();
+        related.forEach(n -> out.add(storedAnchor(n)));
+        return out;
     }
 
     private static Optional<List<EditId>> pending(JsonNode root) {

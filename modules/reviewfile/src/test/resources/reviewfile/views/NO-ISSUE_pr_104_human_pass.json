@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "Input validation is missing.",
     "failure" : "Invalid input could cause runtime errors.",
-    "rule" : "Correctness - Validate inputs"
+    "rule" : "Correctness - Validate inputs",
+    "block" : "##### 104-W1 - Missing validation\n- **Where:** `src/main/java/io/example/Service.java:25-30`\n- **Raised:** 2026-01-15 · **Status:** Open\n- **What:** Input validation is missing.\n- **Failure:** Invalid input could cause runtime errors.\n- **Rule:** Correctness - Validate inputs\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-16",

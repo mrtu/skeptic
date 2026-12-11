@@ -14,15 +14,14 @@ import dev.joao.skeptic.findings.edits.FindingText;
 import dev.joao.skeptic.findings.edits.PendingEdit;
 import dev.joao.skeptic.findings.export.ExportResult;
 import dev.joao.skeptic.findings.internal.FileStatuses;
+import dev.joao.skeptic.findings.internal.edits.HumanTextInverse;
 import dev.joao.skeptic.reviewfile.Block;
 import dev.joao.skeptic.reviewfile.Finding;
 import dev.joao.skeptic.reviewfile.FindingBlock;
 import dev.joao.skeptic.reviewfile.LogEntry;
 import dev.joao.skeptic.reviewfile.Metadata;
 import dev.joao.skeptic.reviewfile.ReviewFile;
-import dev.joao.skeptic.reviewfile.ReviewFileParser;
 import dev.joao.skeptic.reviewfile.ReviewFileView;
-import dev.joao.skeptic.reviewfile.ReviewFileWriter;
 import dev.joao.skeptic.reviewfile.edit.EditResult;
 import dev.joao.skeptic.reviewfile.edit.InsertedFinding;
 import dev.joao.skeptic.reviewfile.edit.LogEntryKind;
@@ -31,7 +30,6 @@ import dev.joao.skeptic.reviewfile.edit.NewFinding;
 import dev.joao.skeptic.reviewfile.edit.NewLogEntry;
 import dev.joao.skeptic.reviewfile.edit.ReviewFileEditor;
 import dev.joao.skeptic.reviewfile.edit.Verdict;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,6 +52,8 @@ final class ExportPass {
      * A finding with pending edits, as the store has it.
      *
      * @param raised the {@code Raised} date the review file last gave it, which a reopen writes back
+     * @param block the finding's block as the review file last had it, which a reopen writes back as it is (FIX-34).
+     *     Empty for a finding stored before: a reopen then writes its fields
      */
     record Subject(
             FindingKey key,
@@ -62,7 +62,19 @@ final class ExportPass {
             String origin,
             Severity severity,
             String title,
-            Optional<LocalDate> raised) {
+            Optional<LocalDate> raised,
+            Optional<String> block) {
+        Subject(
+                FindingKey key,
+                Optional<FindingFileId> fileId,
+                FindingStatus status,
+                String origin,
+                Severity severity,
+                String title,
+                Optional<LocalDate> raised) {
+            this(key, fileId, status, origin, severity, title, raised, Optional.empty());
+        }
+
         Subject(
                 FindingKey key,
                 Optional<FindingFileId> fileId,
@@ -70,7 +82,7 @@ final class ExportPass {
                 String origin,
                 Severity severity,
                 String title) {
-            this(key, fileId, status, origin, severity, title, Optional.empty());
+            this(key, fileId, status, origin, severity, title, Optional.empty(), Optional.empty());
         }
 
         boolean inFile() {
@@ -124,9 +136,29 @@ final class ExportPass {
 
     sealed interface Outcome {}
 
-    /** The edited file, and what it means for the store. */
-    record Built(ReviewFile file, List<EditId> applied, Map<FindingKey, FindingFileId> newIds, List<Change> changes)
-            implements Outcome {}
+    /**
+     * The edited file, and what it means for the store.
+     *
+     * @param lapsed pending edits the export closes without writing them: a void of a finding it reopens (THR review
+     *     T2-6)
+     */
+    record Built(
+            ReviewFile file,
+            List<EditId> applied,
+            Map<FindingKey, FindingFileId> newIds,
+            List<Change> changes,
+            List<ExportResult.Lapsed> lapsed)
+            implements Outcome {
+        Built {
+            applied = List.copyOf(applied);
+            changes = List.copyOf(changes);
+            lapsed = List.copyOf(lapsed);
+        }
+
+        Built(ReviewFile file, List<EditId> applied, Map<FindingKey, FindingFileId> newIds, List<Change> changes) {
+            this(file, applied, newIds, changes, List.of());
+        }
+    }
 
     /** No edit can be written now. */
     record Nothing(int waiting) implements Outcome {}
@@ -143,12 +175,14 @@ final class ExportPass {
             Optional<EditPayload.SeverityChange> severity,
             Optional<EditPayload.Text> text,
             Optional<EditPayload.Text> anchor,
-            Optional<EditPayload.Accept> reopen) {
+            Optional<EditPayload.Accept> reopen,
+            Optional<EditId> voidEdit) {
 
         Folded(Subject subject) {
             this(
                     subject,
                     List.of(),
+                    Optional.empty(),
                     Optional.empty(),
                     Optional.empty(),
                     Optional.empty(),
@@ -269,7 +303,7 @@ final class ExportPass {
             Folded f = byKey.getOrDefault(e.finding(), new Folded(s));
             List<EditId> ids = new ArrayList<>(f.ids());
             ids.add(e.id());
-            byKey.put(e.finding(), fold(f, ids, e.payload()));
+            byKey.put(e.finding(), fold(f, ids, e));
         }
         List<Folded> exportable = new ArrayList<>();
         for (Folded f : byKey.values()) {
@@ -518,136 +552,110 @@ final class ExportPass {
         if (!(logged instanceof EditResult.Applied<ReviewFile>(ReviewFile done))) {
             return new Refused(logged.reasons());
         }
+        // A void of a finding this export reopens is not written: it lapses (THR review T2-6)
+        List<ExportResult.Lapsed> lapsed = new ArrayList<>();
+        for (Folded f : exportable) {
+            if (f.reopening() && f.voidEdit().isPresent()) {
+                lapsed.add(new ExportResult.Lapsed(
+                        f.voidEdit().get(),
+                        f.subject().fileId().orElseThrow() + " is reopened by this export, so this void lapsed"));
+            }
+        }
+        Set<EditId> notApplied = new HashSet<>();
+        lapsed.forEach(l -> notApplied.add(l.edit()));
         List<EditId> applied = exportable.stream()
                 .flatMap(f -> f.ids().stream())
+                .filter(id -> !notApplied.contains(id))
                 .sorted((a, b) -> a.value().compareTo(b.value()))
                 .toList();
-        return new Built(done, applied, newIds, changes);
+        return new Built(done, applied, newIds, changes, lapsed);
     }
 
-    private static Folded fold(Folded f, List<EditId> ids, EditPayload payload) {
-        return switch (payload) {
-            case EditPayload.Add a ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        Optional.of(a),
-                        f.accept(),
-                        f.voided(),
-                        f.severity(),
-                        f.text(),
-                        f.anchor(),
-                        f.reopen());
-            case EditPayload.Accept a
-            when a.reopens().isPresent() ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        f.accept(),
-                        f.voided(),
-                        f.severity(),
-                        f.text(),
-                        f.anchor(),
-                        Optional.of(a));
-            case EditPayload.Accept a ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        Optional.of(a),
-                        f.voided(),
-                        f.severity(),
-                        f.text(),
-                        f.anchor(),
-                        f.reopen());
-            case EditPayload.VoidFinding v ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        f.accept(),
-                        Optional.of(v),
-                        f.severity(),
-                        f.text(),
-                        f.anchor(),
-                        f.reopen());
-            case EditPayload.SeverityChange s ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        f.accept(),
-                        f.voided(),
-                        Optional.of(s),
-                        f.text(),
-                        f.anchor(),
-                        f.reopen());
+    private static Folded fold(Folded f, List<EditId> ids, PendingEdit edit) {
+        Optional<EditPayload.Add> add = f.add();
+        Optional<EditPayload.Accept> accept = f.accept();
+        Optional<EditPayload.VoidFinding> voided = f.voided();
+        Optional<EditPayload.SeverityChange> severity = f.severity();
+        Optional<EditPayload.Text> text = f.text();
+        Optional<EditPayload.Text> anchor = f.anchor();
+        Optional<EditPayload.Accept> reopen = f.reopen();
+        Optional<EditId> voidEdit = f.voidEdit();
+        switch (edit.payload()) {
+            case EditPayload.Add a -> add = Optional.of(a);
+            case EditPayload.Accept a when a.reopens().isPresent() -> reopen = Optional.of(a);
+            case EditPayload.Accept a -> accept = Optional.of(a);
+            case EditPayload.VoidFinding v -> {
+                voided = Optional.of(v);
+                voidEdit = Optional.of(edit.id());
+            }
+            case EditPayload.SeverityChange c -> severity = Optional.of(c);
             case EditPayload.Text t
             when t.kind() == EditKind.ANCHOR ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        f.accept(),
-                        f.voided(),
-                        f.severity(),
-                        f.text(),
-                        Optional.of(f.anchor().map(t::over).orElse(t)),
-                        f.reopen());
-            case EditPayload.Text t ->
-                new Folded(
-                        f.subject(),
-                        ids,
-                        f.add(),
-                        f.accept(),
-                        f.voided(),
-                        f.severity(),
-                        Optional.of(f.text().map(t::over).orElse(t)),
-                        f.anchor(),
-                        f.reopen());
-        };
+                anchor = Optional.of(f.anchor().map(t::over).orElse(t));
+            case EditPayload.Text t -> text = Optional.of(f.text().map(t::over).orElse(t));
+        }
+        return new Folded(f.subject(), ids, add, accept, voided, severity, text, anchor, reopen, voidEdit);
     }
 
     /**
-     * Writes a closed finding back into the Findings section under its own id: inserted from its stored text, its text
-     * and anchor edits applied, at the end of the section of its severity, then given back its id, which no other
-     * block has. {@code Status: Open}, and the log row says "Reopened by the reviewer".
+     * Writes a closed finding back into the Findings section under its own id (THR-2): its block as the review file
+     * last had it, kept as it is, else a block written from the reopen's text. It goes under the section of the id's
+     * letter, which an id keeps for life (R014), whatever its severity now (THR review T2-1). Then its text and anchor
+     * edits are applied to it. Text the user did not type passes {@link HumanTextInverse}'s checks first (T2-3, X-2).
+     * {@code Status: Open}, and the log row says "Reopened by the reviewer".
      */
     private static ReviewFile reopen(ReviewFile file, Folded f, LocalDate today, List<String> problems) {
         FindingFileId id = f.subject().fileId().orElseThrow();
-        FindingText t = f.reopen().orElseThrow().text();
-        Optional<EditPayload.Text> edit = f.text();
-        NewFinding finding = new NewFinding(
-                f.subject().severity(),
-                edit.flatMap(EditPayload.Text::title)
-                        .orElse(t.title().isBlank() ? f.subject().title() : t.title()),
-                f.where().orElse(t.where()),
-                f.subject().raised().orElse(today),
-                edit.flatMap(EditPayload.Text::what).orElse(t.what()),
-                edit.flatMap(EditPayload.Text::failure).or(t::failure),
-                edit.flatMap(EditPayload.Text::rule).orElse(t.rule()));
-        EditResult<InsertedFinding> inserted = ReviewFileEditor.insertFinding(file, finding);
-        if (!(inserted instanceof EditResult.Applied<InsertedFinding>(InsertedFinding value))) {
+        Set<String> known = new HashSet<>();
+        ReviewFileEditor.idsNeedingRows(file).forEach(i -> known.add(i.toString()));
+        known.add(id.toString());
+        Optional<String> stored = f.subject().block();
+        String block;
+        if (stored.isPresent()) {
+            List<String> wrong = HumanTextInverse.checkBlock(id.pr(), stored.get(), known);
+            if (!wrong.isEmpty()) {
+                wrong.forEach(w -> problems.add("the reopened " + id + "'s text as the file had it: " + w));
+                return file;
+            }
+            block = stored.get();
+        } else {
+            FindingText t = f.reopen().orElseThrow().text();
+            List<String> wrong = HumanTextInverse.checkReopen(id.pr(), t, known);
+            if (!wrong.isEmpty()) {
+                wrong.forEach(w -> problems.add("the reopened " + id + "'s stored text: " + w));
+                return file;
+            }
+            NewFinding finding = new NewFinding(
+                    id.letter(),
+                    t.title().isBlank() ? f.subject().title() : t.title(),
+                    t.where(),
+                    f.subject().raised().orElse(today),
+                    t.what(),
+                    t.failure(),
+                    t.rule());
+            EditResult<String> rendered = ReviewFileEditor.findingBlock(id, finding);
+            if (!(rendered instanceof EditResult.Applied<String>(String text))) {
+                problems.addAll(rendered.reasons());
+                return file;
+            }
+            block = text;
+        }
+        EditResult<ReviewFile> inserted = ReviewFileEditor.reinsertFinding(file, id, block);
+        if (!(inserted instanceof EditResult.Applied<ReviewFile>(ReviewFile reopened))) {
             problems.addAll(inserted.reasons());
             return file;
         }
-        String text = new String(ReviewFileWriter.create().write(value.file()), StandardCharsets.UTF_8);
-        String placeholder = "##### " + value.id() + " - ";
-        int at = text.indexOf(placeholder);
-        if (at < 0 || text.indexOf(placeholder, at + 1) >= 0) {
-            problems.add("the reopened " + id + " could not be given back its id");
-            return file;
+        Optional<EditPayload.Text> edit = f.text();
+        Map<String, String> fields = new LinkedHashMap<>();
+        f.where().ifPresent(v -> fields.put("Where", v));
+        edit.flatMap(EditPayload.Text::what).ifPresent(v -> fields.put("What", v));
+        edit.flatMap(EditPayload.Text::failure).ifPresent(v -> fields.put("Failure", v));
+        edit.flatMap(EditPayload.Text::rule).ifPresent(v -> fields.put("Rule", v));
+        Optional<String> title = edit.flatMap(EditPayload.Text::title);
+        if (fields.isEmpty() && title.isEmpty()) {
+            return reopened;
         }
-        String back = text.substring(0, at) + "##### " + id + " - " + text.substring(at + placeholder.length());
-        Optional<ReviewFile> parsed = ReviewFileParser.create()
-                .parse(back.getBytes(StandardCharsets.UTF_8))
-                .file();
-        if (parsed.isEmpty()) {
-            problems.add("the review file with " + id + " reopened does not parse");
-            return file;
-        }
-        return parsed.get();
+        return apply(FieldEditor.replace(reopened, id, title, fields), file, problems);
     }
 
     /** The finding an added or accepted draft is written as, its text edits applied. */

@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.",
     "failure" : "Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.",
-    "rule" : "Backend Correctness - Override equals/hashCode for data classes"
+    "rule" : "Backend Correctness - Override equals/hashCode for data classes",
+    "block" : "##### 101-W2 - User class lacks equals and hashCode\n- **Where:** `src/main/java/io/example/model/User.java:5-21`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The User class is a data class but does not override equals() and hashCode(). This will cause problems if User instances are used in collections.\n- **Failure:** Two User instances with identical username and email would not be equal in a HashSet, causing duplicate entries and broken lookups.\n- **Rule:** Backend Correctness - Override equals/hashCode for data classes\n"
   }, {
     "id" : {
       "pr" : {
@@ -43,7 +44,8 @@
     "status" : "Regressed",
     "what" : "The divide method includes a zero check, but it was previously removed and has now reappeared in a slightly different form.",
     "failure" : "The check logic is duplicated with the subtract overflow check, adding maintenance burden.",
-    "rule" : "Code Quality - Avoid duplication"
+    "rule" : "Code Quality - Avoid duplication",
+    "block" : "##### 101-W3 - Division by zero check is duplicated\n- **Where:** `src/main/java/io/example/core/Calculator.java:17`\n- **Raised:** 2026-01-12 · **Status:** Regressed\n- **What:** The divide method includes a zero check, but it was previously removed and has now reappeared in a slightly different form.\n- **Failure:** The check logic is duplicated with the subtract overflow check, adding maintenance burden.\n- **Rule:** Code Quality - Avoid duplication\n"
   }, {
     "id" : {
       "pr" : {
@@ -59,7 +61,8 @@
     "status" : "Open",
     "what" : "The README file does not end with a newline character, which may cause issues with some tools.",
     "failure" : "git diff shows \"No newline at end of file\" warning, and some editors append one on save, causing spurious diffs.",
-    "rule" : "Code Quality - Files should end with newline"
+    "rule" : "Code Quality - Files should end with newline",
+    "block" : "##### 101-S2 - README missing newline at end of file\n- **Where:** `README.txt:1`\n- **Raised:** 2026-01-10 · **Status:** Open\n- **What:** The README file does not end with a newline character, which may cause issues with some tools.\n- **Failure:** `git diff` shows \"No newline at end of file\" warning, and some editors append one on save, causing spurious diffs.\n- **Rule:** Code Quality - Files should end with newline\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-12",

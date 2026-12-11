@@ -5,6 +5,7 @@ import dev.joao.skeptic.core.model.FindingFileId;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
 import dev.joao.skeptic.reviewfile.*;
+import dev.joao.skeptic.reviewfile.internal.edit.FindingEditor;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -92,7 +93,8 @@ public final class ReviewFileViewBuilder {
                                     f.status(),
                                     f.what(),
                                     f.failure(),
-                                    f.rule());
+                                    f.rule(),
+                                    f.block());
                 })
                 .toList();
     }
@@ -244,7 +246,8 @@ public final class ReviewFileViewBuilder {
                 Optional.ofNullable(fields.get("Status")),
                 Optional.ofNullable(fields.get("What")),
                 Optional.ofNullable(fields.get("Failure")),
-                Optional.ofNullable(fields.get("Rule"))));
+                Optional.ofNullable(fields.get("Rule")),
+                Optional.of(FindingEditor.body(block.rawText()))));
     }
 
     /** The severity a {@code - **Severity:** Blocker (changed from Warning on ...)} line names. */

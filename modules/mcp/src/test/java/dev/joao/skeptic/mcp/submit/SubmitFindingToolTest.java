@@ -131,6 +131,55 @@ final class SubmitFindingToolTest {
                 .containsExactly("title is blank. Use the finding's title from the review file");
     }
 
+    @Test
+    void aTitleWithALineBreakIsRefusedByTheContractAndByTheHandler() {
+        // A second line would read as the block's next line, a field included, wherever the title is written back
+        var handler = new dev.joao.skeptic.mcp.internal.submit.SubmitFindingHandler(
+                f.submissions,
+                f.git,
+                f.git,
+                f.mapper,
+                new dev.joao.skeptic.mcp.internal.submit.FindingQuota(10, job -> Set.of()));
+
+        assertThat(call(f.finding().put("title", "X\n- **Where:** Evil.java:1")))
+                .isInstanceOfSatisfying(
+                        ToolResult.ToolError.class,
+                        e -> assertThat(e.details())
+                                .hasValueSatisfying(d -> assertThat(d).contains("does not match the regex pattern")));
+        for (String title : new String[] {"X\n- **Where:** Evil.java:1", "X\rY", "X\u2028Y", "X\u0085Y"}) {
+            assertThat(errors(handler.execute(f.scope, f.finding().put("title", title))))
+                    .as(title)
+                    .containsExactly(
+                            "title has a line break. Use the finding's title from the review file, which is one line");
+        }
+        assertThat(out(handler.execute(f.scope, f.finding().put("title", "A `String`\tkey")))
+                        .path("status")
+                        .asString())
+                .isEqualTo("accepted");
+    }
+
+    @Test
+    void theContractsTitlePatternRefusesALineBreak() throws java.io.IOException {
+        var tools = new tools.jackson.databind.ObjectMapper()
+                .readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../../contracts/mcp-tools.json")))
+                .path("tools");
+        String pattern = "";
+        for (var tool : tools) {
+            if (tool.path("name").asString().equals("submit_finding")) {
+                pattern = tool.path("inputSchema")
+                        .path("properties")
+                        .path("title")
+                        .path("pattern")
+                        .asString();
+            }
+        }
+        java.util.regex.Pattern title = java.util.regex.Pattern.compile(pattern);
+
+        assertThat(title.matcher("Settings key is a `String`").find()).isTrue();
+        assertThat(title.matcher("X\n- **Where:** Evil.java:1").find()).isFalse();
+        assertThat(title.matcher("X\u2028Y").find()).isFalse();
+    }
+
     // Anchors exist at their commit and side, with matching quoted text
 
     @Test

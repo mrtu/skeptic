@@ -17,6 +17,7 @@ import dev.joao.skeptic.mcp.read.ToolResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -27,6 +28,9 @@ import tools.jackson.databind.ObjectMapper;
  * {@link FindingQuota}'s number of distinct findings (F3-5).
  */
 public final class SubmitFindingHandler implements ToolHandler {
+    // A line break, as the contract's title pattern refuses: a heading is one line
+    private static final Pattern LINE_BREAK = Pattern.compile("\\R");
+
     private final SubmissionSink sink;
     private final GitObjects git;
     private final DiffSource diffs;
@@ -87,6 +91,10 @@ public final class SubmitFindingHandler implements ToolHandler {
         String title = Args.required(args, "title");
         if (title.isBlank()) {
             errors.add("title is blank. Use the finding's title from the review file");
+        } else if (LINE_BREAK.matcher(title).find()) {
+            // A title is a heading's one line: a line break would let the rest read as the block's next line, a field
+            // included, wherever the title is written back (THR review T2-3)
+            errors.add("title has a line break. Use the finding's title from the review file, which is one line");
         }
         Optional<Introduced> introduced = introduced(Args.required(args, "introduced"));
         if (introduced.isEmpty()) {

@@ -1278,7 +1278,8 @@
           },
           "title": {
             "type": "string",
-            "description": "Finding title (1-200 characters)"
+            "pattern": "^[^\\n\\u000b\\u000c\\r\\u0085\\u2028\\u2029]*$",
+            "description": "Finding title (1-200 characters), one line: no line break"
           },
           "introduced": {
             "type": "string",

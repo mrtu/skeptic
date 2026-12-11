@@ -27,7 +27,8 @@
     "status" : "Open",
     "what" : "The divide method throws IllegalArgumentException for division by zero. This is an unchecked exception that callers may not handle, potentially crashing the application. Should return Optional or a Result type instead.",
     "failure" : "A service endpoint calling divide(10, 0) without a catch block would return HTTP 500 and crash the request thread, as confirmed by production logs showing similar IllegalArgumentException crashes.",
-    "rule" : "Backend Correctness - Use checked exceptions or result types for expected failures"
+    "rule" : "Backend Correctness - Use checked exceptions or result types for expected failures",
+    "block" : "##### 102-W1 - Division by zero throws unchecked exception\n- **Where:** `src/main/java/io/example/core/Division.java:5-9`\n- **Raised:** 2026-01-13 · **Status:** Open\n- **What:** The divide method throws IllegalArgumentException for division by zero. This is an unchecked exception that callers may not handle, potentially crashing the application. Should return Optional or a Result type instead.\n- **Failure:** A service endpoint calling `divide(10, 0)` without a catch block would return HTTP 500 and crash the request thread, as confirmed by production logs showing similar IllegalArgumentException crashes.\n- **Rule:** Backend Correctness - Use checked exceptions or result types for expected failures\n- **Note:** Severity promoted from Warning to Blocker on 2026-01-14 after production impact assessment\n"
   } ],
   "logEntries" : [ {
     "date" : "2026-01-13",

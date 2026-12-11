@@ -321,7 +321,13 @@ public final class FindingMergerImpl implements FindingMerger {
                 if (submitted != null
                         && submitted.head().isPresent()
                         && submitted.mergeBase().isPresent()) {
-                    // The submission's anchors and flow, which the sink left alone on a merged finding (F5-1)
+                    // The submission's anchors and flow, which the sink left alone on a merged finding (F5-1). Evidence
+                    // the user accepted is replaced too, by decision (THR review T2-8): the agent read the code again
+                    // at
+                    // this head, and evidence anchored at an older one is not carried as if it were current. The
+                    // merge's
+                    // event keeps the related anchors before and after (FindingSnapshot.related, T1-2), so the timeline
+                    // shows what went. A finding the agent does not submit again keeps its anchors, carried
                     AnchorRows.replace(
                             jdbc,
                             merged.key(),
