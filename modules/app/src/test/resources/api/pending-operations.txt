@@ -1,1 +1,3 @@
 # Contract operations not served yet. A WP that implements one moves its line to implemented-operations.txt.
+GET /api/code/{sha}/symbol
+GET /api/prs/{n}/annotations

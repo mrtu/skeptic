@@ -361,6 +361,73 @@ paths:
                 items: { $ref: '#/components/schemas/ReviewThread' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/prs/{n}/annotations:
+    parameters:
+      - $ref: '#/components/parameters/PrNumber'
+      - $ref: '#/components/parameters/HeadQuery'
+    get:
+      tags: [findings]
+      operationId: listAnnotations
+      summary: Every item on code for a head, of every kind, in one shape
+      description: >
+        Read-only and loopback, no session header (docs/design/code-refs-and-annotations.md §3.4). Findings and their
+        flow steps, hints, GitHub threads, graph notes, signals, story nodes and impacted points, stage notes, overlay
+        notes and flags and proposal evidence, each with its targets resolved against `head` (a ref from another
+        commit is carried there, `resolved` says how). A provider that is off, has nothing at this head or fails is a
+        `sources` entry, never a failed page. At most 5,000 items: what was cut is counted by kind in `cut`. Answers
+        304 to an `If-None-Match` that matches its `ETag`. The kind endpoints stay the place to edit and act
+        (§3.3). Clients render a kind they do not know with a generic renderer
+      parameters:
+        - name: kinds
+          in: query
+          description: Only these kinds. Every kind when absent
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 20
+            items: { $ref: '#/components/schemas/AnnotationKind' }
+        - name: sources
+          in: query
+          description: Only these sources. Every source when absent
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 10
+            items: { $ref: '#/components/schemas/AnnotationSource' }
+        - name: paths
+          in: query
+          description: >
+            Only annotations with a target in one of these files, resolved at `head` (a symbol ref counts in the file
+            of its declaration). Every file when absent
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 50
+            items: { $ref: '#/components/schemas/RepoPath' }
+        - name: If-None-Match
+          in: header
+          description: The `ETag` of a page the client holds
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag:
+              description: >
+                Over the head, the findings' latest event, the hints' and graph notes' latest ids, the threads snapshot,
+                the plan, the overlay commits and the explanation
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnnotationPage' }
+        '304':
+          description: Not modified, the page for `If-None-Match` is still current
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/prs/{n}/review-file:
     parameters:
       - $ref: '#/components/parameters/PrNumber'
@@ -1435,6 +1502,29 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/IndexNotReady' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /api/code/{sha}/symbol:
+    parameters:
+      - $ref: '#/components/parameters/Sha'
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [code]
+      operationId: getSymbol
+      summary: The declaration of a symbol by id
+      description: >
+        For a symbol-only code ref (docs/design/code-refs-and-annotations.md §2.4): the symbol's declaration, with
+        its path and lines, at the commit. `symbol` is absent when the ready index has no declaration of that id (a
+        JDK, library or unresolved symbol) or when the commit's index is not `READY`, which `index` says. Only
+        commits a synced PR pinned are read, any other commit is a 404, as for every code endpoint
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Definition' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
   # ---------------------------------------------------------------- overlay
@@ -4242,3 +4332,327 @@ components:
         symbol: { type: string, deprecated: true, description: Before version 1 (now `id`). Refused }
         path: { type: string, deprecated: true, description: Before version 1 (now `file`). Refused }
         computed: { type: boolean, deprecated: true, description: Before version 1. Refused }
+
+    # -------------------------------------------------- code refs and annotations (REF)
+    CodeRefText:
+      type: string
+      description: >
+        A code ref's canonical text form (docs/design/code-refs-and-annotations.md §2.2),
+        `skeptic:<sha>:<h|b>:[<path>][:L<start>[-<end>]][:S<symbol>[:C<callee>]]`, percent-encoded so it travels in a
+        URL unchanged. Parse it only with `core`'s `CodeRefs.parse` or its TypeScript twin, both tested against
+        `contracts/code-ref-vectors.json`. For URLs, copy, logs and MCP output, never for display
+      minLength: 51
+      maxLength: 4096
+      pattern: '^skeptic:[0-9a-f]{40}:[hb]:[A-Za-z0-9._~%/$(),\[\]:-]*$'
+      examples:
+        - 'skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:polymon/src/main/java/io/netspring/exp/ExperimentService.java:L201-212'
+    CodeRef:
+      type: object
+      additionalProperties: false
+      description: >
+        A place in code at a commit: lines in a file, a symbol, or a call edge (§2.1). `text` is its canonical text
+        form and the other fields are the same ref spelt out. A ref has a path or a symbol. Lines need a path, a callee
+        needs a symbol: `symbol` calls `callee`, and `lines`, when present, are the call site. Lines are at most 5,000
+        and at most line 10,000,000, a path at most 1,024 code points and a symbol 2,048
+      required: [text, commit, side]
+      properties:
+        text: { $ref: '#/components/schemas/CodeRefText' }
+        commit:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: The commit whose blob the lines are in, the head for HEAD and the merge-base for BASE
+        side: { $ref: '#/components/schemas/Side' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        lines: { $ref: '#/components/schemas/LineRange' }
+        symbol: { $ref: '#/components/schemas/SymbolId' }
+        callee: { $ref: '#/components/schemas/SymbolId' }
+    ResolvedRef:
+      type: object
+      additionalProperties: false
+      description: >
+        A target's ref resolved against the requested head (§2.4, §2.6). `at` is the ref there, a symbol ref given its
+        declaration's path and lines when the index has them: present unless `state` is `LOST` or `UNRESOLVED`, which
+        always carry a `reason`. `inDiff` is true when `at` is in a file the PR changes on its side, so a click
+        reveals it in the diff
+      required: [state, inDiff]
+      properties:
+        state:
+          type: string
+          enum: [CURRENT, UNCHANGED, MOVED, CODE_CHANGED, LOST, UNRESOLVED]
+          description: >
+            `CURRENT` already at the head. Carried from another commit - `UNCHANGED` at the same lines, `MOVED` at
+            others, `CODE_CHANGED` inside a changed hunk. `LOST` gone at the head (the lines, the symbol or the call).
+            `UNRESOLVED` no declaration in the index, or the index is not ready
+        at: { $ref: '#/components/schemas/CodeRef' }
+        inDiff: { type: boolean }
+        reason: { type: string, maxLength: 200, description: 'For the tooltip' }
+    AnnotationTarget:
+      type: object
+      additionalProperties: false
+      required: [ref, role, resolved]
+      properties:
+        ref: { $ref: '#/components/schemas/CodeRef' }
+        role:
+          type: string
+          enum: [PRIMARY, RELATED, SITE, STEP]
+          description: The first target of an annotation is its primary one
+        resolved: { $ref: '#/components/schemas/ResolvedRef' }
+    AnnotationKind:
+      type: string
+      description: >
+        The registry key of an annotation's kind (§3.2). The list grows additively: a client renders a kind it does not
+        know with a generic renderer (icon, title, link), never fails
+      enum:
+        - finding
+        - hint
+        - github-thread
+        - graph-note
+        - flow-step
+        - impacted-point
+        - story-node
+        - stage-note
+        - signal
+        - overlay-note
+        - overlay-flag
+        - proposal-evidence
+    AnnotationSource:
+      type: string
+      enum: [AGENT, USER, GITHUB, OVERLAY, INDEX, ANALYSIS]
+    AnnotationStatus:
+      type: object
+      additionalProperties: false
+      required: [state, tone]
+      properties:
+        state:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The kind's own state, as the kind spells it (`OPEN`, `resolved`, `stale`, `proposed`)
+        tone:
+          type: string
+          enum: [danger, attention, accent, neutral, done]
+          description: The colour family to draw the status in
+    AnnotationProvenance:
+      type: object
+      additionalProperties: false
+      required: [commit, at]
+      properties:
+        job: { $ref: '#/components/schemas/Ulid' }
+        commit:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: The head the annotation was made at
+        at: { type: string, format: date-time }
+        by: { type: string, maxLength: 100, description: 'Who made it: a GitHub login, the user, a model. Untrusted text' }
+        outOfDate:
+          type: string
+          enum: [HEAD_CHANGED, OVERLAY_CHANGED]
+          description: Why it may no longer hold at the requested head. Show it dimmed with the reason, never regenerate it unasked
+    AnnotationOwner:
+      type: object
+      additionalProperties: false
+      description: The native object the annotation stands for, whose own panel holds its actions (§3.3)
+      required: [kind, id]
+      properties:
+        kind: { type: string, pattern: '^[a-z][a-z-]{0,39}$', examples: [finding, hint, thread, plan, explanation] }
+        id: { type: string, minLength: 1, maxLength: 256 }
+    AnnotationData:
+      description: The kind-specific part of an annotation, small. `kind` is the annotation's own
+      oneOf:
+        - $ref: '#/components/schemas/FindingAnnotationData'
+        - $ref: '#/components/schemas/HintAnnotationData'
+        - $ref: '#/components/schemas/GithubThreadAnnotationData'
+        - $ref: '#/components/schemas/GraphNoteAnnotationData'
+        - $ref: '#/components/schemas/FlowStepAnnotationData'
+        - $ref: '#/components/schemas/ImpactedPointAnnotationData'
+        - $ref: '#/components/schemas/StoryNodeAnnotationData'
+        - $ref: '#/components/schemas/StageNoteAnnotationData'
+        - $ref: '#/components/schemas/SignalAnnotationData'
+        - $ref: '#/components/schemas/OverlayNoteAnnotationData'
+        - $ref: '#/components/schemas/OverlayFlagAnnotationData'
+        - $ref: '#/components/schemas/ProposalEvidenceAnnotationData'
+      discriminator:
+        propertyName: kind
+        mapping:
+          finding: '#/components/schemas/FindingAnnotationData'
+          hint: '#/components/schemas/HintAnnotationData'
+          github-thread: '#/components/schemas/GithubThreadAnnotationData'
+          graph-note: '#/components/schemas/GraphNoteAnnotationData'
+          flow-step: '#/components/schemas/FlowStepAnnotationData'
+          impacted-point: '#/components/schemas/ImpactedPointAnnotationData'
+          story-node: '#/components/schemas/StoryNodeAnnotationData'
+          stage-note: '#/components/schemas/StageNoteAnnotationData'
+          signal: '#/components/schemas/SignalAnnotationData'
+          overlay-note: '#/components/schemas/OverlayNoteAnnotationData'
+          overlay-flag: '#/components/schemas/OverlayFlagAnnotationData'
+          proposal-evidence: '#/components/schemas/ProposalEvidenceAnnotationData'
+    AnnotationToken:
+      type: string
+      description: A name from a store (a story id, a module, a signal kind), printable ASCII without spaces
+      pattern: '^[!-~]{1,100}$'
+    FindingAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, severity]
+      properties:
+        kind: { type: string, const: finding }
+        severity: { $ref: '#/components/schemas/Severity' }
+        fileId: { $ref: '#/components/schemas/FindingFileId' }
+    HintAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, hint]
+      properties:
+        kind: { type: string, const: hint }
+        hint: { type: string, enum: [INTENT, RISK, QUESTION, USE_CASE, TEST_GAP] }
+    GithubThreadAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, resolved, outdated, comments]
+      properties:
+        kind: { type: string, const: github-thread }
+        resolved: { type: boolean }
+        outdated: { type: boolean }
+        comments: { type: integer, minimum: 1 }
+    GraphNoteAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, note]
+      properties:
+        kind: { type: string, const: graph-note }
+        note: { type: string, enum: [CONDITION, GUARD, EFFECT, NOTE] }
+        confidence:
+          allOf: [{ $ref: '#/components/schemas/Confidence' }]
+          description: On a note on a call, how sure the index is of the edge
+    FlowStepAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, step, computed]
+      properties:
+        kind: { type: string, const: flow-step }
+        step: { type: integer, minimum: 1, description: '1-based, in the finding''s flow order' }
+        computed: { type: boolean }
+    ImpactedPointAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, story, changeKinds]
+      properties:
+        kind: { type: string, const: impacted-point }
+        story: { $ref: '#/components/schemas/AnnotationToken' }
+        changeKinds:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/AnnotationToken' }
+    StoryNodeAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, story, index]
+      properties:
+        kind: { type: string, const: story-node }
+        story: { $ref: '#/components/schemas/AnnotationToken' }
+        index: { type: integer, minimum: 0, description: "The node's index in the story's preorder" }
+        edge: { type: string, enum: [RESOLVED, BY_NAME, OVERLAY], description: 'Absent for a root' }
+    StageNoteAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, story, order]
+      properties:
+        kind: { type: string, const: stage-note }
+        story: { $ref: '#/components/schemas/AnnotationToken' }
+        order: { type: integer, minimum: 1 }
+    SignalAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, signal, weight]
+      properties:
+        kind: { type: string, const: signal }
+        signal: { $ref: '#/components/schemas/AnnotationToken' }
+        weight: { type: number }
+    OverlayNoteAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, module, note, byName]
+      properties:
+        kind: { type: string, const: overlay-note }
+        module: { $ref: '#/components/schemas/AnnotationToken' }
+        note: { $ref: '#/components/schemas/AnnotationToken' }
+        byName: { type: boolean, description: 'Joined by type and member name only, a guess (FIX-27)' }
+    OverlayFlagAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, module, flag]
+      properties:
+        kind: { type: string, const: overlay-flag }
+        module: { $ref: '#/components/schemas/AnnotationToken' }
+        flag: { $ref: '#/components/schemas/AnnotationToken' }
+    ProposalEvidenceAnnotationData:
+      type: object
+      additionalProperties: false
+      required: [kind, proposal, proposalKind]
+      properties:
+        kind: { type: string, const: proposal-evidence }
+        proposal: { $ref: '#/components/schemas/AnnotationToken' }
+        proposalKind: { $ref: '#/components/schemas/AnnotationToken' }
+    Annotation:
+      type: object
+      additionalProperties: false
+      description: >
+        An item on code of a registered kind (§3.1). The registry decides which sources and target anchorings a kind
+        may have. `title` and `excerpt` are untrusted: text only, or sanitised Markdown with raw HTML off for an
+        excerpt (DESIGN §11.4). The full body stays on the kind's own endpoint
+      required: [id, kind, source, targets, title, status, data, provenance, owner]
+      properties:
+        id:
+          type: string
+          pattern: '^[a-z][a-z-]*:[!-~]+$'
+          maxLength: 512
+          description: '`<kind>:<native id>[:<n>]`, stable across requests'
+        kind: { $ref: '#/components/schemas/AnnotationKind' }
+        source: { $ref: '#/components/schemas/AnnotationSource' }
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/AnnotationTarget' }
+        title: { type: string, minLength: 1, maxLength: 200, description: 'Untrusted. At most 200 code points' }
+        excerpt: { type: string, maxLength: 500, description: 'Untrusted. At most 500 code points, never the full body' }
+        status: { $ref: '#/components/schemas/AnnotationStatus' }
+        data: { $ref: '#/components/schemas/AnnotationData' }
+        provenance: { $ref: '#/components/schemas/AnnotationProvenance' }
+        owner: { $ref: '#/components/schemas/AnnotationOwner' }
+    AnnotationSourceState:
+      type: object
+      additionalProperties: false
+      description: One provider's state for the page. Anything but `OK` means its kinds say nothing, not that there are none
+      required: [source, kinds, state]
+      properties:
+        source:
+          type: string
+          pattern: '^[a-z][a-z-]{0,39}$'
+          description: The provider, one per store (`findings`, `hints`, `threads`, `plan`, `overlay`, `explanation`, `graph-notes`)
+          examples: [findings]
+        kinds:
+          type: array
+          items: { $ref: '#/components/schemas/AnnotationKind' }
+        state:
+          type: string
+          enum: [OK, OFF, NOT_RUN, FAILED]
+          description: '`OFF` turned off in the configuration, `NOT_RUN` nothing to read at this head yet, `FAILED` reading failed'
+        detail: { type: string, maxLength: 300, description: 'Why, when not `OK`' }
+    AnnotationPage:
+      type: object
+      additionalProperties: false
+      required: [pr, head, mergeBase, items, sources, cut]
+      properties:
+        pr: { type: integer, minimum: 1 }
+        head: { $ref: '#/components/schemas/CommitSha' }
+        mergeBase: { $ref: '#/components/schemas/CommitSha' }
+        items:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/Annotation' }
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/AnnotationSourceState' }
+        cut:
+          type: object
+          description: Annotations left out by the 5,000 cap, counted by kind. Empty when nothing was cut
+          additionalProperties: { type: integer, minimum: 1 }

@@ -1,0 +1,1128 @@
+{
+  "description": "Shared vectors for the CodeRef text form (docs/design/code-refs-and-annotations.md, sections 2.2 and 2.3). core's CodeRefs (Java) and features/refs (TypeScript) must both pass every entry. `valid`: parse(text) is ref, format(ref) is text, and the ref has the anchoring given. `invalid`: parse(text) is empty, never an error. `unbuildable`: a ref that cannot be built, which the constructor refuses. Before use, every string of an entry (text and ref fields) has each `repeat` marker replaced by `unit` repeated `times` times. A path or symbol length counts code points, the text form's counts UTF-16 units (it is ASCII). Decoded paths and symbols may hold no character of the general categories Cc, Cf, Zl, Zp, Co and Cs.",
+  "version": 1,
+  "scheme": "skeptic",
+  "valid": [
+    {
+      "name": "lines, a range",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:polymon/src/main/java/io/netspring/exp/ExperimentService.java:L201-212",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "polymon/src/main/java/io/netspring/exp/ExperimentService.java",
+        "lines": {
+          "start": 201,
+          "end": 212
+        }
+      },
+      "anchoring": "LINES"
+    },
+    {
+      "name": "one line on the base side",
+      "text": "skeptic:0000000000000000000000000000000000000001:b:README.md:L7",
+      "ref": {
+        "commit": "0000000000000000000000000000000000000001",
+        "side": "BASE",
+        "path": "README.md",
+        "lines": {
+          "start": 7,
+          "end": 7
+        }
+      },
+      "anchoring": "LINES"
+    },
+    {
+      "name": "a whole file",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:build.gradle.kts",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "build.gradle.kts"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "a symbol only",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.netspring.exp.ExperimentService%23save(io.netspring.exp.Experiment)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.netspring.exp.ExperimentService#save(io.netspring.exp.Experiment)"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "a symbol at its declaration",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:polymon/src/main/java/io/netspring/exp/ExperimentService.java:L198-230:Sio.netspring.exp.ExperimentService%23save(io.netspring.exp.Experiment)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "polymon/src/main/java/io/netspring/exp/ExperimentService.java",
+        "lines": {
+          "start": 198,
+          "end": 230
+        },
+        "symbol": "io.netspring.exp.ExperimentService#save(io.netspring.exp.Experiment)"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "a symbol with a path and no lines",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:polymon/src/main/java/io/netspring/exp/ExperimentService.java:Sio.netspring.exp.ExperimentService%23save(io.netspring.exp.Experiment)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "polymon/src/main/java/io/netspring/exp/ExperimentService.java",
+        "symbol": "io.netspring.exp.ExperimentService#save(io.netspring.exp.Experiment)"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "an edge without its call site",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.netspring.exp.ExperimentService%23save(io.netspring.exp.Experiment):Cio.netspring.exp.ExperimentDao%23save(io.netspring.exp.Experiment)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.netspring.exp.ExperimentService#save(io.netspring.exp.Experiment)",
+        "callee": "io.netspring.exp.ExperimentDao#save(io.netspring.exp.Experiment)"
+      },
+      "anchoring": "EDGE"
+    },
+    {
+      "name": "an edge at its call site",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:polymon/src/main/java/io/netspring/exp/ExperimentService.java:L204:Sio.netspring.exp.ExperimentService%23save(io.netspring.exp.Experiment):Cio.netspring.exp.ExperimentDao%23save(io.netspring.exp.Experiment)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "polymon/src/main/java/io/netspring/exp/ExperimentService.java",
+        "lines": {
+          "start": 204,
+          "end": 204
+        },
+        "symbol": "io.netspring.exp.ExperimentService#save(io.netspring.exp.Experiment)",
+        "callee": "io.netspring.exp.ExperimentDao#save(io.netspring.exp.Experiment)"
+      },
+      "anchoring": "EDGE"
+    },
+    {
+      "name": "# ? & space % : + and quotes in a path are encoded",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:dir/a%23b%3Fc%26d%20e%25f%3Ag%2Bh%27i%22j%3Ck%3E.java",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "dir/a#b?c&d e%f:g+h'i\"j<k>.java"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "$ ( ) , [ ] in a path are encoded",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%24b%28c%29%2Cd%5Be%5D.txt",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a$b(c),d[e].txt"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "non-ASCII path, UTF-8 percent-encoded",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:docs/%E6%97%A5%E6%9C%AC%E8%AA%9E/na%C3%AFve%20r%C3%A9sum%C3%A9.md:L3-4",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "docs/\u65e5\u672c\u8a9e/na\u00efve r\u00e9sum\u00e9.md",
+        "lines": {
+          "start": 3,
+          "end": 4
+        }
+      },
+      "anchoring": "LINES"
+    },
+    {
+      "name": "an astral character in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:emoji/%F0%9F%98%80.txt",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "emoji/\ud83d\ude00.txt"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "a backslash is an ordinary character in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:..%5Cx/a%5Cb.txt",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "..\\x/a\\b.txt"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "dot segments that are not . or ..",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:.github/.../..x/x..y/workflows.yml",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": ".github/.../..x/x..y/workflows.yml"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "nested type, array and varargs in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.Foo$Inner%23bar(java.lang.String[],int[][],java.lang.Object[])",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.Foo$Inner#bar(java.lang.String[],int[][],java.lang.Object[])"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "a lambda symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.Foo%23run()$lambda1",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.Foo#run()$lambda1"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "a type symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.Foo",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.Foo"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "an unresolved callee",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.Foo%23run():C%3F%23find(2)",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.Foo#run()",
+        "callee": "?#find(2)"
+      },
+      "anchoring": "EDGE"
+    },
+    {
+      "name": "a constructor and erased generics",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.Foo%23Foo(java.util.List,java.util.Map):Cio.x.Bar%23Bar()",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.Foo#Foo(java.util.List,java.util.Map)",
+        "callee": "io.x.Bar#Bar()"
+      },
+      "anchoring": "EDGE"
+    },
+    {
+      "name": "/ : % and & in a symbol are encoded",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sa%2Fb%3Ac%25d%26e",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "a/b:c%d&e"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "the last line and the widest span",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L9995001-10000000",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 9995001,
+          "end": 10000000
+        }
+      },
+      "anchoring": "LINES"
+    },
+    {
+      "name": "a path ending in an escape",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:dir/a%23",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "dir/a#"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "a span of two",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1-2",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 1,
+          "end": 2
+        }
+      },
+      "anchoring": "LINES"
+    },
+    {
+      "name": "a path of 1,024 code points",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "a",
+          "times": 1024
+        }
+      ],
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "{P}"
+      },
+      "anchoring": "FILE"
+    },
+    {
+      "name": "a symbol of 2,048 code points",
+      "repeat": [
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2048
+        }
+      ],
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::S{S}",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "{S}"
+      },
+      "anchoring": "SYMBOL"
+    },
+    {
+      "name": "a text form of exactly 4,096 characters",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "p",
+          "times": 1024
+        },
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2048
+        },
+        {
+          "marker": "{C}",
+          "unit": "c",
+          "times": 969
+        }
+      ],
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}:S{S}:C{C}",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "{P}",
+        "symbol": "{S}",
+        "callee": "{C}"
+      },
+      "anchoring": "EDGE"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "empty",
+      "text": ""
+    },
+    {
+      "name": "the scheme alone",
+      "text": "skeptic:"
+    },
+    {
+      "name": "the scheme in upper case",
+      "text": "Skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt"
+    },
+    {
+      "name": "another scheme",
+      "text": "skeptic2:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt"
+    },
+    {
+      "name": "a URL scheme",
+      "text": "https://example.com/3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt"
+    },
+    {
+      "name": "a leading space",
+      "text": " skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt"
+    },
+    {
+      "name": "a trailing space",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt "
+    },
+    {
+      "name": "a trailing line feed",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt\n"
+    },
+    {
+      "name": "no side",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a"
+    },
+    {
+      "name": "no path field",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h"
+    },
+    {
+      "name": "an upper case sha",
+      "text": "skeptic:3F9C0A7B5E2D4C6F8A1B3D5E7F9A0B2C4D6E8F1A:h:a.txt"
+    },
+    {
+      "name": "a short sha",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1:h:a.txt"
+    },
+    {
+      "name": "a long sha",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a0:h:a.txt"
+    },
+    {
+      "name": "an abbreviated sha",
+      "text": "skeptic:3f9c0a7b5e:h:a.txt"
+    },
+    {
+      "name": "a side in upper case",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:H:a.txt"
+    },
+    {
+      "name": "a side spelt out",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:head:a.txt"
+    },
+    {
+      "name": "an empty side",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a::a.txt"
+    },
+    {
+      "name": "neither path nor symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:"
+    },
+    {
+      "name": "lines without a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::L3:Sio.x.Foo"
+    },
+    {
+      "name": "lines alone",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::L3"
+    },
+    {
+      "name": "a callee without a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:Cio.x.Foo"
+    },
+    {
+      "name": "a callee alone",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Cio.x.Foo"
+    },
+    {
+      "name": "symbol before lines",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:Sio.x.Foo:L3"
+    },
+    {
+      "name": "callee before symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Cio.x.B:Sio.x.A"
+    },
+    {
+      "name": "lines twice",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1:L2"
+    },
+    {
+      "name": "symbol twice",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A:Sio.x.B"
+    },
+    {
+      "name": "an unknown field",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:X1"
+    },
+    {
+      "name": "a trailing colon",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L3:"
+    },
+    {
+      "name": "an empty field",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt::L3"
+    },
+    {
+      "name": "too many fields",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1:Sa:Cb:Cc"
+    },
+    {
+      "name": "line zero",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L0"
+    },
+    {
+      "name": "a leading zero",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L01"
+    },
+    {
+      "name": "a leading zero in the end",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1-02"
+    },
+    {
+      "name": "an end equal to the start",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L5-5"
+    },
+    {
+      "name": "an end before the start",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L5-4"
+    },
+    {
+      "name": "a span of 5,001",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1-5001"
+    },
+    {
+      "name": "a line past 10,000,000",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L10000001"
+    },
+    {
+      "name": "an end past 10,000,000",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L9999999-10000001"
+    },
+    {
+      "name": "an int overflow",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L4294967297"
+    },
+    {
+      "name": "a negative line",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L-5"
+    },
+    {
+      "name": "an open range",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L5-"
+    },
+    {
+      "name": "a plus sign",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L+5"
+    },
+    {
+      "name": "an exponent",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L1e3"
+    },
+    {
+      "name": "Arabic-Indic digits",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L\u0663"
+    },
+    {
+      "name": "an empty L",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt:L"
+    },
+    {
+      "name": "an empty symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::S"
+    },
+    {
+      "name": "an empty callee",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A:C"
+    },
+    {
+      "name": "a .. segment",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a/../b.txt"
+    },
+    {
+      "name": "a leading ..",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:../etc/passwd"
+    },
+    {
+      "name": ".. alone",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:.."
+    },
+    {
+      "name": ". alone",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:."
+    },
+    {
+      "name": "a . segment",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a/./b.txt"
+    },
+    {
+      "name": "an encoded .. (not canonical, and an escape)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:%2E%2E/etc/passwd"
+    },
+    {
+      "name": "an encoded / (not canonical)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%2F..%2Fb"
+    },
+    {
+      "name": "an absolute path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:/etc/passwd"
+    },
+    {
+      "name": "an encoded leading /",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:%2Fetc/passwd"
+    },
+    {
+      "name": "an empty segment",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a//b.txt"
+    },
+    {
+      "name": "a trailing slash",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a/"
+    },
+    {
+      "name": "an encoded NUL",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%00b.txt"
+    },
+    {
+      "name": "a raw NUL",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a\u0000b.txt"
+    },
+    {
+      "name": "an encoded NUL in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%00"
+    },
+    {
+      "name": "an encoded line feed",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%0Ab.txt"
+    },
+    {
+      "name": "an encoded escape sequence",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%1B%5B31mb.txt"
+    },
+    {
+      "name": "an encoded DEL",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%7Fb.txt"
+    },
+    {
+      "name": "an encoded C1 control (U+0085)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%C2%85b.txt"
+    },
+    {
+      "name": "an encoded right-to-left override (U+202E) in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:evil%E2%80%AEtxt.exe"
+    },
+    {
+      "name": "an encoded right-to-left override (U+202E) in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%E2%80%AE"
+    },
+    {
+      "name": "an encoded right-to-left override (U+202E) in a callee",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A:Cio.x.B%E2%80%AE"
+    },
+    {
+      "name": "a raw right-to-left override",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:evil\u202etxt.exe"
+    },
+    {
+      "name": "an encoded first strong isolate (U+2068)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%81%A8b.txt"
+    },
+    {
+      "name": "an encoded Arabic letter mark (U+061C)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%D8%9Cb.txt"
+    },
+    {
+      "name": "an encoded left-to-right mark (U+200E)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%80%8Eb.txt"
+    },
+    {
+      "name": "an encoded zero-width space (U+200B)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%80%8Bb.txt"
+    },
+    {
+      "name": "an encoded zero-width joiner (U+200D)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%80%8Db.txt"
+    },
+    {
+      "name": "an encoded byte order mark",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:%EF%BB%BFa.txt"
+    },
+    {
+      "name": "an encoded tag character (U+E0041)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%F3%A0%81%81.txt"
+    },
+    {
+      "name": "an encoded line separator (U+2028)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%80%A8b.txt"
+    },
+    {
+      "name": "an encoded paragraph separator (U+2029)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E2%80%A9b.txt"
+    },
+    {
+      "name": "an encoded private use character (U+E000)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%EE%80%80b.txt"
+    },
+    {
+      "name": "an encoded surrogate (CESU-8)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%ED%A0%80b.txt"
+    },
+    {
+      "name": "an overlong . (C0 AE)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:%C0%AE%C0%AE/etc/passwd"
+    },
+    {
+      "name": "an overlong NUL (C0 80)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%C0%80b.txt"
+    },
+    {
+      "name": "an overlong / (E0 80 AF)",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E0%80%AFb"
+    },
+    {
+      "name": "a truncated UTF-8 sequence",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%E6%97.txt"
+    },
+    {
+      "name": "a lone continuation byte",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%80.txt"
+    },
+    {
+      "name": "an invalid UTF-8 byte",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%FF.txt"
+    },
+    {
+      "name": "a code point past U+10FFFF",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%F4%90%80%80.txt"
+    },
+    {
+      "name": "a lone %",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%.txt"
+    },
+    {
+      "name": "a % at the end",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt%"
+    },
+    {
+      "name": "one hex digit",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%2.txt"
+    },
+    {
+      "name": "one hex digit at the end",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt%2"
+    },
+    {
+      "name": "one hex digit at the end of a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%2"
+    },
+    {
+      "name": "not hex",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%G0.txt"
+    },
+    {
+      "name": "lower case hex",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:docs/%e6%97%a5.md"
+    },
+    {
+      "name": "lower case hex for an encoded ASCII character",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%3ab.txt"
+    },
+    {
+      "name": "an encoded kept letter",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:%41.txt"
+    },
+    {
+      "name": "an encoded kept -",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%2Db.txt"
+    },
+    {
+      "name": "an encoded kept ~",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a%7Eb.txt"
+    },
+    {
+      "name": "an encoded kept $ in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%24B"
+    },
+    {
+      "name": "an encoded kept ( in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%23b%28)"
+    },
+    {
+      "name": "a raw # in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a#b.txt"
+    },
+    {
+      "name": "a fragment",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt#L3"
+    },
+    {
+      "name": "a raw ? in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a.txt?x=1"
+    },
+    {
+      "name": "a raw & in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a&b.txt"
+    },
+    {
+      "name": "a raw space in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a b.txt"
+    },
+    {
+      "name": "a raw + in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a+b.txt"
+    },
+    {
+      "name": "a raw $ in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a$b.txt"
+    },
+    {
+      "name": "a raw ( in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a(b).txt"
+    },
+    {
+      "name": "a raw quote in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a\"b.txt"
+    },
+    {
+      "name": "a raw < in a path",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a<script>.txt"
+    },
+    {
+      "name": "a raw non-ASCII character",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:\u65e5\u672c.txt"
+    },
+    {
+      "name": "a full-width colon",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:a\uff1ab.txt"
+    },
+    {
+      "name": "a raw # in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A#b()"
+    },
+    {
+      "name": "a raw / in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio/x/A"
+    },
+    {
+      "name": "a raw : inside a path splits it",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:C:/x.txt"
+    },
+    {
+      "name": "an encoded space in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%20B"
+    },
+    {
+      "name": "an encoded tab in a symbol",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::Sio.x.A%09B"
+    },
+    {
+      "name": "a path of 1,025 code points",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "a",
+          "times": 1025
+        }
+      ]
+    },
+    {
+      "name": "a symbol of 2,049 code points",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h::S{S}",
+      "repeat": [
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2049
+        }
+      ]
+    },
+    {
+      "name": "a text form of 4,097 characters",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}:S{S}:C{C}",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "p",
+          "times": 1024
+        },
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2048
+        },
+        {
+          "marker": "{C}",
+          "unit": "c",
+          "times": 970
+        }
+      ]
+    },
+    {
+      "name": "a non-ASCII path whose text form is too long",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "%E6%97%A5",
+          "times": 450
+        }
+      ]
+    },
+    {
+      "name": "a megabyte of input",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "a",
+          "times": 1048576
+        }
+      ]
+    },
+    {
+      "name": "a megabyte of escapes",
+      "text": "skeptic:3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a:h:{P}",
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "%E6%97%A5",
+          "times": 400000
+        }
+      ]
+    }
+  ],
+  "unbuildable": [
+    {
+      "name": "neither path nor symbol",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD"
+      }
+    },
+    {
+      "name": "lines without a path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "lines": {
+          "start": 1,
+          "end": 1
+        },
+        "symbol": "io.x.A"
+      }
+    },
+    {
+      "name": "a callee without a symbol",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "callee": "io.x.A"
+      }
+    },
+    {
+      "name": "line zero",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 0,
+          "end": 0
+        }
+      }
+    },
+    {
+      "name": "an end before the start",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 5,
+          "end": 4
+        }
+      }
+    },
+    {
+      "name": "a span of 5,001",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 1,
+          "end": 5001
+        }
+      }
+    },
+    {
+      "name": "a line past 10,000,000",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a.txt",
+        "lines": {
+          "start": 10000001,
+          "end": 10000001
+        }
+      }
+    },
+    {
+      "name": "a .. segment",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a/../b"
+      }
+    },
+    {
+      "name": "an absolute path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "/etc/passwd"
+      }
+    },
+    {
+      "name": "an empty path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": ""
+      }
+    },
+    {
+      "name": "a NUL in a path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a\u0000b"
+      }
+    },
+    {
+      "name": "a right-to-left override in a path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "evil\u202etxt.exe"
+      }
+    },
+    {
+      "name": "a zero-width space in a symbol",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.A\u200b"
+      }
+    },
+    {
+      "name": "a line separator in a callee",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.A",
+        "callee": "io.x.B\u2028"
+      }
+    },
+    {
+      "name": "a control character in a path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a\u001bb"
+      }
+    },
+    {
+      "name": "a private use character in a path",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "a\ue000b"
+      }
+    },
+    {
+      "name": "whitespace in a symbol",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "io.x.A B"
+      }
+    },
+    {
+      "name": "an empty symbol",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": ""
+      }
+    },
+    {
+      "name": "a short sha",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1",
+        "side": "HEAD",
+        "path": "a.txt"
+      }
+    },
+    {
+      "name": "a path of 1,025 code points",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "{P}"
+      },
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "a",
+          "times": 1025
+        }
+      ]
+    },
+    {
+      "name": "a symbol of 2,049 code points",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "symbol": "{S}"
+      },
+      "repeat": [
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2049
+        }
+      ]
+    },
+    {
+      "name": "a text form of 4,097 characters",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "{P}",
+        "symbol": "{S}",
+        "callee": "{C}"
+      },
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "p",
+          "times": 1024
+        },
+        {
+          "marker": "{S}",
+          "unit": "s",
+          "times": 2048
+        },
+        {
+          "marker": "{C}",
+          "unit": "c",
+          "times": 970
+        }
+      ]
+    },
+    {
+      "name": "a non-ASCII path whose text form is too long",
+      "ref": {
+        "commit": "3f9c0a7b5e2d4c6f8a1b3d5e7f9a0b2c4d6e8f1a",
+        "side": "HEAD",
+        "path": "{P}"
+      },
+      "repeat": [
+        {
+          "marker": "{P}",
+          "unit": "\u65e5",
+          "times": 455
+        }
+      ]
+    }
+  ]
+}
