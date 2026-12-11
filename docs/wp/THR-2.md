@@ -7,7 +7,7 @@ owns:
   - "modules/findings/**"
   - "fixtures/findings/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** threads and proposals in the findings store (`docs/design/finding-threads.md` §1, §3, §5.1): messages per finding, the agent's proposals as pending edits in a `PROPOSED` state the user accepts or rejects, the `ANCHOR` and `REOPEN` edit kinds through the export, proposals kept honest across merges, and the rollback planner. Text from the agent and from PR content is stored here and later rendered, so it is security-sensitive.

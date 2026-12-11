@@ -62,7 +62,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | WF-4 | M3 |  | done | 60677f1 |  |
 | APP-4 | M3 | yes | done | 30ecc7d |  |
 | UI-4 | M3 |  | done | a469207 |  |
-| IDX-2 | M4 |  | in-progress |  |  |
+| IDX-2 | M4 |  | done | ad1f233 |  |
 | GRF-2 | M4 |  | in-progress |  |  |
 | ANA-1 | M4 |  | done | 5855216 |  |
 | ANA-2 | M4 |  | todo |  |  |
@@ -103,8 +103,8 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | in-progress |  | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
 | UX-13 | UX |  | in-progress |  | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
-| THR-1 | THR |  | in-progress |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
-| THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
+| THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
+| THR-2 | THR | yes | in-progress |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
