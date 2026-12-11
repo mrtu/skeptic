@@ -17,6 +17,11 @@ owns:
   - "modules/jobs/src/main/java/dev/joao/skeptic/jobs/JobType.java"
   - "fixtures/workflows/explain/**"
   - "fixtures/app/explain-claude/**"
+  - "modules/mcp/src/*/java/dev/joao/skeptic/mcp/auth/**"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/auth/**"
+  - "modules/app/src/*/java/dev/joao/skeptic/app/mcp/**"
+  - "modules/ai/src/*/java/dev/joao/skeptic/ai/**"
+  - "modules/ai/src/main/resources/**"
   - "contracts/openapi.yaml"
   - "contracts/mcp-tools.json"
   - "contracts/CHANGELOG.md"
@@ -70,3 +75,5 @@ status: ready
   - a sleep doesn't count against the timeout
 
 **Checks:** `bin/build-slot bin/check`, `bin/check-ownership AI-9`.
+
+**Coordinator grant (2026-12-11):** `mcp.auth`, `app/mcp` and `ai`, for an explain token kind, routing at `/mcp`, and a read-only run kind. Generalise rather than copy. A read-only "context run" (workspace, prompt and addendum per kind, settings) serves both ASK and EXPLAIN. The ask's behaviour, prompts and tests stay as they are: every existing `ai`, `mcp` and app ask test passes unchanged. Any test you have to change is named in your report with the reason.
