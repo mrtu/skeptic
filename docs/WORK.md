@@ -114,7 +114,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
 | UX-13 | UX |  | done | f04811a | Frontend follow-ups: ask fields in the mock meta, a FindingsList row slot, README lines, no theme flash on load |
-| UX-14 | UX |  | in-progress |  | Syntax colouring in the stacked diff with Lezer, lazily, for files in view, CSP-safe spans (user, 2026-12-11) |
+| UX-14 | UX |  | done | 0e92b30b | Syntax colouring in the stacked diff with Lezer, lazily, for files in view, CSP-safe spans (user, 2026-12-11) |
 | THR-1 | THR |  | done | b174a58 | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | done | b012f7f | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
 | THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
@@ -238,3 +238,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - AI-9 follow-ups (2026-12-11): a `FindingQuery.hints(pr)` port in place of `SqliteExplainHints` reading the table directly, explain sections in the ai, mcp, workflows and app READMEs. FIX-33 follow-ups: `AskWiring` to pass the review grant to `AskHandler`, `JobQueueImpl` to reserve running grants for reviews too, FIX-35's composer to send `staleDigest`. `AskEndToEndTest` failed once on a deadline across a sleep (20:45 to 20:47) and passes awake: make its wait sleep-aware. `contracts/CHANGELOG.md` merges as a union (`.gitattributes`).
 - FIX-34 follow-ups (2026-12-11): pass an `AnchorService` from `FindingsModule.rollbacks` to `SqliteRollbacks` for a true git remap (T2-4 carries anchors through events today), the findings README notes (raw block, `reinsertFinding`, `HumanTextInverse`, V15, the T2-8 decision). THR review fixes complete: FIX-33, FIX-34, FIX-35.
 - Reinstalled at 83e798b4 (2026-12-11, user-approved): THR review fixes, the Plan panel with real plans, Activity, overlay endpoints, the Explain job. REF-0 core README rows still to add.
+- UX-14 follow-ups (2026-12-11): Kotlin and GraphQL stay plain (no Lezer parser in that family), the "too large" note moves into the file header with REF-3.
