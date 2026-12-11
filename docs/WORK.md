@@ -63,7 +63,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | APP-4 | M3 | yes | done | 30ecc7d |  |
 | UI-4 | M3 |  | done | a469207 |  |
 | IDX-2 | M4 |  | in-progress |  |  |
-| GRF-2 | M4 |  | todo |  |  |
+| GRF-2 | M4 |  | in-progress |  |  |
 | ANA-1 | M4 |  | done | 5855216 |  |
 | ANA-2 | M4 |  | todo |  |  |
 | ANA-3 | M4 |  | in-progress |  |  |
@@ -104,10 +104,10 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UX-12 | UX |  | in-progress |  | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
 | THR-1 | THR |  | in-progress |  | Per-finding event log: triggers record every change, who made it, backfill, coverage tests |
 | THR-2 | THR | yes | todo |  | Threads and proposals (PROPOSED, REJECTED), ANCHOR and REOPEN edits, stale and lapsed proposals, rollback planner |
-| THR-3 | THR | yes | in-progress |  | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
+| THR-3 | THR | yes | done | 9cb3d04 | The agent's finding-scoped MCP tools (thread_reply, propose_*), its run directory and start-up checks |
 | THR-4 | THR | yes | todo |  | The ASK handler for finding replies, cost cap, system messages |
 | THR-5 | THR | yes | todo |  | Thread, proposal, event, activity and rollback endpoints, MCP routing by token kind |
-| THR-6 | THR | yes | in-progress |  | Frontend: finding detail, thread, composer, proposal cards |
+| THR-6 | THR | yes | done | d0fee01 | Frontend: finding detail, thread, composer, proposal cards |
 | THR-7 | THR |  | todo |  | Frontend: timeline, Activity tab, Revert to here |
 | THR-8 | THR | yes | deferred |  | Whole-file restore from export backups (if wanted) |
 | UX-1 | UX | yes | done | cc8e284 |  |
@@ -189,3 +189,4 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - M3 exit check done (2026-12-10): `docs/reviews/m3-exit.md`.
 - JOB-2 follow-ups (2026-12-10): the UI shows run time beside wall time, "paused while the Mac slept for N min" and the INTERRUPTED reasons with resume (noting the user's own jobs resume by themselves); `RunDirectoryCleanup` and `PreflightService` take the wake gate and the stall timeout; check the network-loss patterns and the claim that `nanoTime` stops in sleep once on a real drop and a real sleep.
 - M2 exit check done (2026-12-11): `docs/reviews/m2-exit.md`. All three milestones M1 to M3 have passed their exit checks.
+- THR-6 requests (2026-12-11): `askModel`, `askEffort`, `askBudgetUsd` in `MOCK_META` (`mocks/meta.ts`), a row slot in `FindingsList` (THR-6 copied it as `thread/FindingRows.tsx`), a `frontend/README.md` line for `features/thread`. THR-1 requests: workflows handlers pass their actors to the event log (review and re-merge, carry with `CARRIED_FORWARD`, export), `NoUnattributedEvents` installed in the workflows and app suites with `History.seed`, `testFixtures(project(":findings"))` for them. ANA-3: an `analyse` README section on signals.
