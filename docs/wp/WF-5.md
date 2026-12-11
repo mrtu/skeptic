@@ -18,6 +18,11 @@ owns:
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/AnalyseWiring*.java"
   - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/McpPlan*.java"
   - "fixtures/workflows/analyse/**"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/mcp/McpToolsListTest.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/ReviewWiringTest.java"
+  - "modules/app/src/test/java/dev/joao/skeptic/app/wiring/SyncMcpSeamTest.java"
+  - "contracts/mcp-tools.json"
+  - "contracts/CHANGELOG.md"
 sec: false
 status: ready
 ---
