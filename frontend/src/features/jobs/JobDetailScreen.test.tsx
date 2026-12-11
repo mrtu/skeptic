@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,9 @@ import {
   CARRY_FORWARD,
   FINISHED_EXTRA_READS,
   FINISHED_REVIEW,
+  NETWORK_REVIEW,
   RUNNING_REVIEW,
+  SLEPT_REVIEW,
   STOPPED_REVIEW,
   storedEvents,
 } from '../../mocks/jobs'
@@ -192,6 +194,59 @@ describe('the job page', () => {
     expect(failed).toHaveTextContent('stopped at its cost budget after 96 turns')
     expect(screen.getByText(/BUDGET_EXCEEDED: the review reached its budget/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  })
+
+  it('a review the Mac’s sleep paused: run time, the sleep, why, and Resume (JOB-2)', async () => {
+    const resumed: string[] = []
+    server.use(
+      http.post('/api/jobs/:id/resume', ({ params }) => {
+        resumed.push(String(params.id))
+        return undefined
+      }),
+    )
+    mountJob(SLEPT_REVIEW)
+    await screen.findByRole('heading', { level: 1 })
+    const duration = screen
+      .getByText('Duration', { selector: 'dt' })
+      .closest('.sk-stat') as HTMLElement
+    expect(within(duration).getByTestId('job-duration')).toHaveTextContent('18m 00s')
+    expect(duration).toHaveTextContent('paused while the Mac slept for 47 min')
+    // The agent's header says the same
+    const trace = screen.getByRole('region', { name: 'Agent trace' })
+    expect(within(trace).getByTestId('job-duration')).toHaveTextContent('18m 00s')
+
+    const ending = document.querySelector('.sk-job-ending') as HTMLElement
+    expect(ending).toHaveTextContent('Paused: the Mac slept')
+    expect(within(ending).getByTestId('paused-note')).toHaveTextContent(
+      /resumes by itself once the Mac has been awake a minute with the network up/,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    // The test environment's interceptors may see one request twice: what counts is which job it resumed
+    await waitFor(() => expect(resumed.length).toBeGreaterThan(0))
+    expect(new Set(resumed)).toEqual(new Set([SLEPT_REVIEW]))
+  })
+
+  it('a nightly review a lost network paused waits for Resume (JOB-2)', async () => {
+    mountJob(NETWORK_REVIEW)
+    await screen.findByRole('heading', { level: 1 })
+    const ending = document.querySelector('.sk-job-ending') as HTMLElement
+    expect(ending).toHaveTextContent('Paused: the network was lost')
+    expect(within(ending).getByTestId('paused-note')).toHaveTextContent(
+      'waits for you to resume it',
+    )
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    expect(document.querySelector('.sk-job-facts')).not.toHaveTextContent('slept')
+  })
+
+  it('shows the wall time of a finished job from before JOB-2, with no sleep', async () => {
+    mountJob(FINISHED_REVIEW)
+    await screen.findByRole('heading', { level: 1 })
+    const duration = screen
+      .getByText('Duration', { selector: 'dt' })
+      .closest('.sk-stat') as HTMLElement
+    expect(duration).toHaveTextContent('15m 25s')
+    expect(duration).not.toHaveTextContent('slept')
+    expect(screen.queryByTestId('paused-note')).toBeNull()
   })
 
   it('counts denials, canary attempts and replay misses in their sections', async () => {

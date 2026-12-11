@@ -6,7 +6,9 @@ import { handlers } from '../../mocks/handlers'
 import {
   CARRY_FORWARD,
   FINISHED_REVIEW,
+  NETWORK_REVIEW,
   RUNNING_REVIEW,
+  SLEPT_REVIEW,
   STOPPED_REVIEW,
   SYNC,
 } from '../../mocks/jobs'
@@ -90,6 +92,48 @@ describe('the jobs list', () => {
         'An AI review of the PR with /code-review',
       ),
     )
+  })
+
+  it('shows run time, with the wall time in its tooltip and how long the Mac slept (JOB-2)', async () => {
+    mountScreen(JobListScreen)
+    await waitFor(() => expect(screen.getAllByRole('row').length).toBeGreaterThan(1))
+    const slept = cellOf(rowOf(SLEPT_REVIEW), 'Duration')
+    // 18 minutes of run time against 1h 05m on the wall clock, 47 minutes of it asleep
+    expect(within(slept).getByTestId('job-duration')).toHaveTextContent('18m 00s')
+    expect(slept).toHaveTextContent('paused while the Mac slept for 47 min')
+    focus(within(slept).getByTestId('job-duration'))
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'Run time: how long the job ran, the Mac awake. Wall time 1h 05m, from start to end. Paused while the Mac slept for 47 min',
+      ),
+    )
+    // Awake throughout: no sleep note
+    const network = cellOf(rowOf(NETWORK_REVIEW), 'Duration')
+    expect(network).toHaveTextContent('6m 08s')
+    expect(network).not.toHaveTextContent('slept')
+  })
+
+  it('shows the wall time of a job from before JOB-2, as before', async () => {
+    mountScreen(JobListScreen)
+    await waitFor(() => expect(screen.getAllByRole('row').length).toBeGreaterThan(1))
+    const finished = cellOf(rowOf(FINISHED_REVIEW), 'Duration')
+    expect(finished).toHaveTextContent('15m 25s')
+    expect(finished).not.toHaveTextContent('slept')
+    focus(within(finished).getByTestId('job-duration'))
+    await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('From start to end'))
+  })
+
+  it('says why sleep or a lost network paused an interrupted job', async () => {
+    mountScreen(JobListScreen)
+    await waitFor(() => expect(screen.getAllByRole('row').length).toBeGreaterThan(1))
+    const sleep = cellOf(rowOf(SLEPT_REVIEW), 'Status')
+    expect(sleep).toHaveTextContent('Interrupted')
+    expect(sleep).toHaveTextContent('paused: the Mac slept')
+    expect(cellOf(rowOf(NETWORK_REVIEW), 'Status')).toHaveTextContent(
+      'paused: the network was lost',
+    )
+    // Only those codes: a budget stop says nothing of a pause
+    expect(cellOf(rowOf(STOPPED_REVIEW), 'Status')).not.toHaveTextContent('paused')
   })
 
   it('filters by status on the server and by type here', async () => {

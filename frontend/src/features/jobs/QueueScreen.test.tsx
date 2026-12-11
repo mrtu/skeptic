@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { forgetSessionToken } from '../../api/client'
 import type { components } from '../../api/schema'
 import { handlers } from '../../mocks/handlers'
+import { NETWORK_REVIEW, RUNNING_REVIEW, SLEPT_REVIEW, STOPPED_REVIEW } from '../../mocks/jobs'
 import { filterCounts, primaryFor, QueueScreen, statusTooltip } from './QueueScreen'
 import { expectInert, HOSTILE, mountScreen, press } from './test-utils'
 
@@ -111,6 +112,53 @@ describe('the queue', () => {
     )
   })
 
+  it('shows a running review’s run time and says when the Mac slept during it (JOB-2)', async () => {
+    server.use(
+      http.get(`/api/jobs/${RUNNING_REVIEW}`, () =>
+        HttpResponse.json({
+          id: RUNNING_REVIEW,
+          type: 'REVIEW',
+          pr: 18288,
+          status: 'RUNNING',
+          attempt: 1,
+          createdAt: '2026-12-10T10:00:00Z',
+          startedAt: '2026-12-10T10:00:00Z',
+          runMs: 125_000,
+          sleptMs: 47 * 60_000,
+          stages: [],
+        }),
+      ),
+    )
+    await mountQueue()
+    const status = cellOf(rowOf(18288), 'Status')
+    await waitFor(() =>
+      expect(within(status).getByTestId('job-duration')).toHaveTextContent('2m 05s'),
+    )
+    expect(status).toHaveTextContent('paused while the Mac slept for 47 min')
+  })
+
+  it('shows no run time for a running review from before JOB-2', async () => {
+    server.use(
+      http.get(`/api/jobs/${RUNNING_REVIEW}`, () =>
+        HttpResponse.json({
+          id: RUNNING_REVIEW,
+          type: 'REVIEW',
+          pr: 18288,
+          status: 'RUNNING',
+          attempt: 1,
+          turns: 2,
+          createdAt: '2026-12-10T10:00:00Z',
+          startedAt: '2026-12-10T10:00:00Z',
+          stages: [],
+        }),
+      ),
+    )
+    await mountQueue()
+    const status = cellOf(rowOf(18288), 'Status')
+    await waitFor(() => expect(status).toHaveTextContent('2 turns'))
+    expect(within(status).queryByTestId('job-duration')).toBeNull()
+  })
+
   describe('a status the PR page resolves (U7-4)', () => {
     const withReview = (number: number, review: Partial<PrSummary['review']>) =>
       server.use(
@@ -149,6 +197,43 @@ describe('the queue', () => {
       fireEvent.click(primary)
       await waitFor(() => expect(router.state.location.pathname).toBe('/prs/18301'))
       expect(posted).toEqual([])
+    })
+
+    it('a review sleep or a lost network paused says so, and still reads Resume (JOB-2)', async () => {
+      withReview(18305, { resumeJob: SLEPT_REVIEW })
+      await mountQueue()
+      const status = cellOf(rowOf(18305), 'Status')
+      await waitFor(() => expect(status).toHaveTextContent('paused: the Mac slept'))
+      const primary = within(cellOf(rowOf(18305), 'Action')).getAllByRole('button')[0]
+      expect(primary).toHaveTextContent('Resume')
+      act(() => primary.focus())
+      await waitFor(() =>
+        expect(screen.getByRole('tooltip')).toHaveTextContent(
+          'The last review paused: the Mac slept: resume or dismiss it on the PR page',
+        ),
+      )
+    })
+
+    it('a review the network paused says so, a budget stop says nothing of a pause', async () => {
+      withReview(18306, { resumeJob: NETWORK_REVIEW })
+      const view = await mountQueue()
+      await waitFor(() =>
+        expect(cellOf(rowOf(18306), 'Status')).toHaveTextContent('paused: the network was lost'),
+      )
+      view.unmount()
+      withReview(18301, { resumeJob: STOPPED_REVIEW })
+      let read = 0
+      server.use(
+        http.get(`/api/jobs/${STOPPED_REVIEW}`, () => {
+          read++
+          return undefined
+        }),
+      )
+      await mountQueue()
+      await waitFor(() => expect(read).toBeGreaterThan(0))
+      // The stopped job's answer lands after its request
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      expect(cellOf(rowOf(18301), 'Status')).not.toHaveTextContent('paused')
     })
 
     it('a rebased file that fails lint reads Fix lint and offers no carry forward', async () => {

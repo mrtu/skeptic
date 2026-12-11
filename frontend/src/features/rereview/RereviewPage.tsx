@@ -391,6 +391,8 @@ function useRereview(
                 ...(counters.costUsd !== undefined ? { costUsd: counters.costUsd } : {}),
                 estimated: counters.estimated,
                 carry: shown.data?.type === 'CARRY_FORWARD',
+                ...(shown.data?.runMs !== undefined ? { runMs: shown.data.runMs } : {}),
+                ...(shown.data?.sleptMs !== undefined ? { sleptMs: shown.data.sleptMs } : {}),
               }
             : undefined
         }

@@ -3,7 +3,7 @@ import { apiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { Button, Icon, Tooltip } from '../../ui'
 import { IndexAgain } from './IndexAgain'
-import { reasonLabel } from './labels'
+import { pausedNote, pausedReason, reasonLabel } from './labels'
 
 type Job = components['schemas']['Job']
 type Problem = components['schemas']['Problem']
@@ -97,10 +97,24 @@ export function JobActions({ job }: { job: Job }) {
   )
 }
 
-/** How the job ended: its error, what the error's code means, and the handler's outcome. All text. */
-export function JobEnding({ error, outcome }: { error?: string; outcome?: string }) {
+/**
+ * How the job ended: its error, what the error's code means, and the handler's outcome. All text. An interrupted job
+ * that paused for sleep or the network says whether it resumes by itself (JOB-2).
+ */
+export function JobEnding({
+  error,
+  outcome,
+  status,
+  priority,
+}: {
+  error?: string
+  outcome?: string
+  status?: Job['status']
+  priority?: Job['priority']
+}) {
   if (!error && !outcome) return null
   const label = reasonLabel(error)
+  const paused = status === 'INTERRUPTED' && pausedReason(error) !== undefined
   return (
     <div className="sk-job-ending" data-error={error ? true : undefined}>
       {error && (
@@ -111,6 +125,12 @@ export function JobEnding({ error, outcome }: { error?: string; outcome?: string
         </p>
       )}
       {label && <p className="sk-job-reason">{label}</p>}
+      {paused && (
+        <p className="sk-job-reason" data-testid="paused-note">
+          <Icon name="sync" size={14} />
+          <span>{pausedNote(priority)}</span>
+        </p>
+      )}
       {outcome && (
         <p className="sk-job-outcome">
           <strong>Outcome </strong>

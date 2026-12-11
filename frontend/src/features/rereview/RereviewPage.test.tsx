@@ -382,6 +382,32 @@ describe('the Agent tab (P4)', () => {
     ).toHaveAttribute('href', `/jobs/${RUNNING_REVIEW}`)
   })
 
+  it('the bar shows the running review’s run time and the Mac’s sleep, from its job (JOB-2)', async () => {
+    server.use(
+      http.get(`/api/jobs/${RUNNING_REVIEW}`, () =>
+        HttpResponse.json({
+          id: RUNNING_REVIEW,
+          type: 'REVIEW',
+          pr: RUNNING,
+          status: 'RUNNING',
+          priority: 'user',
+          attempt: 1,
+          createdAt: '2026-12-10T10:00:00Z',
+          startedAt: '2026-12-10T10:00:00Z',
+          runMs: 125_000,
+          sleptMs: 47 * 60_000,
+          stages: [],
+        }),
+      ),
+    )
+    mount(`/prs/${RUNNING}`)
+    const freshness = await bar()
+    await waitFor(() =>
+      expect(freshness.querySelector('.rr-bar-progress')).toHaveTextContent(/2m 05s$/),
+    )
+    expect(freshness).toHaveTextContent('Paused while the Mac slept for 47 min.')
+  })
+
   it('falls back to the last review when none runs', async () => {
     mount(`/prs/${CURRENT}?tab=agent`)
     expect(await screen.findByText('Last run: Review')).toBeInTheDocument()

@@ -11,9 +11,7 @@ import {
 } from '../../ui'
 import { useJobs, type Job, type JobStatus, type JobType } from './api'
 import {
-  elapsedMs,
   formatCount,
-  formatDuration,
   formatTokens,
   JOB_TYPES,
   jobTypeIcon,
@@ -21,7 +19,9 @@ import {
   jobTypeMeaning,
   modelAndEffort,
 } from './format'
+import { JobDuration } from './JobDuration'
 import './jobs.css'
+import { pausedReason } from './labels'
 
 const STATUSES: readonly JobStatus[] = [
   'QUEUED',
@@ -192,13 +192,17 @@ function JobTable({ jobs }: { jobs: readonly Job[] }) {
             <Th label="Turns" tooltip="Agent turns so far" numeric />
             <Th label="Tokens" tooltip="Tokens in and out so far" numeric />
             <Th label="Cost" tooltip="What the job cost, or has cost so far" numeric />
-            <Th label="Duration" tooltip="From start to end, or so far" numeric />
+            <Th
+              label="Duration"
+              tooltip="Run time, the Mac awake, from start to end or so far. The wall time is in its tooltip"
+              numeric
+            />
             <Th label="Started" tooltip="When the job started, or was queued if it has not" />
           </tr>
         </thead>
         <tbody>
           {jobs.map((job) => {
-            const duration = elapsedMs(job.startedAt, job.finishedAt, now)
+            const paused = job.status === 'INTERRUPTED' ? pausedReason(job.error) : undefined
             const model = modelAndEffort(job.model, job.effort)
             return (
               <tr key={job.id} className="sk-job-row" data-status={job.status}>
@@ -233,6 +237,7 @@ function JobTable({ jobs }: { jobs: readonly Job[] }) {
                     status={job.status}
                     tooltip={job.error ? `${jobStatusLabel(job.status)}: ${job.error}` : undefined}
                   />
+                  {paused && <span className="sk-job-paused">{paused}</span>}
                 </td>
                 <Cell value={model} numeric={false} />
                 <Cell value={job.turns !== undefined ? String(job.turns) : undefined} />
@@ -252,10 +257,9 @@ function JobTable({ jobs }: { jobs: readonly Job[] }) {
                       : undefined
                   }
                 />
-                <Cell
-                  value={Number.isNaN(duration) ? undefined : formatDuration(duration)}
-                  tooltip={job.finishedAt ? undefined : job.startedAt ? 'Still running' : undefined}
-                />
+                <td className="sk-col-num">
+                  <JobDuration job={job} now={now} />
+                </td>
                 <td>
                   <RelativeTime date={job.startedAt ?? job.createdAt} />
                 </td>

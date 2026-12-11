@@ -13,7 +13,8 @@ import {
   type IconName,
 } from '../../ui'
 import type { Job, JobEvent } from './api'
-import { elapsedMs, formatCount, formatDuration, formatTokens, modelAndEffort } from './format'
+import { formatCount, formatTokens, modelAndEffort } from './format'
+import { JobDuration, useReceivedAt } from './JobDuration'
 import { eventLabel } from './labels'
 import { buildTrace, toolName, type Outcome, type TraceCounters, type TraceRow } from './trace'
 import { loadStepDetail, STEP_DETAIL_BYTES, type Capped } from './traceSlice'
@@ -118,7 +119,8 @@ function TraceHeader({
     tokensIn !== undefined || tokensOut !== undefined
       ? (tokensIn ?? 0) + (tokensOut ?? 0)
       : job.tokens
-  const elapsed = elapsedMs(job.startedAt, job.finishedAt, time)
+  // A running job's run time is the app's figure when the page received it, plus the time since (JOB-2)
+  const receivedAt = useReceivedAt(job.runMs, now)
   const { findings, hints, dispositions } = counters.submissions
   const model = modelAndEffort(job.model, job.effort)
 
@@ -187,9 +189,15 @@ function TraceHeader({
       </Stat>
       <Stat
         label="Elapsed"
-        tooltip={finished ? 'How long the run took' : 'Time since the job started'}
+        tooltip={
+          job.runMs !== undefined
+            ? 'Run time: how long the run has taken, the Mac awake. Its own tooltip has the wall time'
+            : finished
+              ? 'How long the run took'
+              : 'Time since the job started'
+        }
       >
-        <span className="sk-num">{Number.isNaN(elapsed) ? '-' : formatDuration(elapsed)}</span>
+        <JobDuration job={job} now={time} sinceMs={live ? time - receivedAt : 0} />
       </Stat>
     </dl>
   )

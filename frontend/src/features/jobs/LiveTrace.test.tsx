@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { useState } from 'react'
@@ -282,6 +282,36 @@ describe('LiveTrace', () => {
     const cost = await screen.findByTestId('trace-cost')
     expect(cost).toHaveTextContent('$2.45')
     expect(cost).not.toHaveTextContent('est.')
+  })
+
+  it('times a run by its run time, ticking on from when the page received it (JOB-2)', async () => {
+    let clock = Date.parse('2026-12-10T10:04:05Z')
+    const now = () => clock
+    // 2 minutes of run time though 4m 05s passed on the wall clock: the Mac slept for the rest
+    const job: Job = { ...JOB, runMs: 120_000, sleptMs: 125_000 }
+    mountScreen(() => <LiveTrace job={job} events={recorded()} now={now} />)
+    const trace = await screen.findByRole('region', { name: 'Agent trace' })
+    const elapsed = within(trace).getByText('Elapsed').closest('div')!
+    expect(within(elapsed).getByTestId('job-duration')).toHaveTextContent('2m 00s')
+    expect(elapsed).toHaveTextContent('paused while the Mac slept for 2 min')
+    clock += 3_000
+    await waitFor(
+      () => expect(within(elapsed).getByTestId('job-duration')).toHaveTextContent('2m 03s'),
+      { timeout: 3_000 },
+    )
+  })
+
+  it('times a run from before JOB-2 by the wall clock', async () => {
+    mountScreen(() => (
+      <Harness
+        job={{ ...JOB, status: 'SUCCEEDED', finishedAt: '2026-12-10T10:10:00Z' }}
+        events={recorded()}
+      />
+    ))
+    const trace = await screen.findByRole('region', { name: 'Agent trace' })
+    const elapsed = within(trace).getByText('Elapsed').closest('div')!
+    expect(elapsed).toHaveTextContent('10m 00s')
+    expect(elapsed).not.toHaveTextContent('slept')
   })
 
   it('opens a step’s input and result from the trace, as plain text and never its thinking', async () => {

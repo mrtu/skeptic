@@ -52,6 +52,12 @@
   overflow-wrap: anywhere;
 }
 
+.rr-bar-slept {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
 .rr-bar-progress {
   margin-left: var(--sk-space-1);
   font-weight: 400;

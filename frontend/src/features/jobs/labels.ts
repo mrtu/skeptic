@@ -18,6 +18,33 @@ const REASON_LABELS: Record<string, string> = {
   // FIX-22: named INDEX_BUSY before, which the code API now keeps for a busy read pool
   INDEX_RUNNING:
     'Another index was running: one index runs at a time. This run left no index behind, so the next sync or nightly indexes the commit, or use Index again once that one ends.',
+  // JOB-2: an AI job's call lost to sleep or the network ends INTERRUPTED, resumable and charged once
+  PAUSED_BY_SLEEP:
+    'Paused: the Mac slept, so the agent’s call stopped. Resume it to carry on: what it did is kept and nothing is charged twice.',
+  NETWORK_LOST:
+    'Paused: the network was lost, so the agent’s call stopped. Resume it to carry on: what it did is kept and nothing is charged twice.',
+}
+
+/** Why a job paused, in a few words (JOB-2): the Mac slept or the network was lost. */
+const PAUSED: Record<string, string> = {
+  PAUSED_BY_SLEEP: 'paused: the Mac slept',
+  NETWORK_LOST: 'paused: the network was lost',
+}
+
+/** "paused: the Mac slept" or "paused: the network was lost" for a job those stopped, else undefined. */
+export function pausedReason(error: string | undefined): string | undefined {
+  const code = reasonCode(error)
+  return code ? PAUSED[code] : undefined
+}
+
+/**
+ * What happens next to a paused job (DESIGN §5): one the user started resumes by itself once the Mac has been awake a
+ * minute with the network up, at most three times, if the app has not restarted since. Others wait for Resume.
+ */
+export function pausedNote(priority: string | undefined): string {
+  return priority === 'user'
+    ? 'You started it, so it resumes by itself once the Mac has been awake a minute with the network up, unless Skeptic restarted since. Or resume it now.'
+    : 'Skeptic started this job itself, so it waits for you to resume it.'
 }
 
 /** The code a job error starts with, `CODE: reason`, or undefined. */

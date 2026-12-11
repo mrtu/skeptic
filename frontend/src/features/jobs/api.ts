@@ -107,7 +107,7 @@ export function useJob(id: string) {
  * A running review's turns and cost so far (UX §1.4), from its job's latest events: the run's own figures come only
  * when a `claude` call ends, so the PR's `lastRun` has none for most of a run.
  */
-export function useRunningFigures(id: string | undefined): { turns?: number; costUsd?: number } {
+export function useRunningFigures(id: string | undefined): RunningFigures {
   const { data } = useQuery({
     queryKey: ['jobs', id],
     queryFn: () => fetchJob(id!),
@@ -119,8 +119,30 @@ export function useRunningFigures(id: string | undefined): { turns?: number; cos
     const { counters } = buildTrace(data.recentEvents ?? [])
     const turns = Math.max(counters.turns, data.turns ?? 0)
     const costUsd = counters.costUsd ?? data.costUsd
-    return { ...(turns > 0 ? { turns } : {}), ...(costUsd !== undefined ? { costUsd } : {}) }
+    return {
+      ...(turns > 0 ? { turns } : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(data.runMs !== undefined ? { runMs: data.runMs } : {}),
+      ...(data.sleptMs !== undefined ? { sleptMs: data.sleptMs } : {}),
+    }
   }, [data])
+}
+
+/** A running review's figures so far: turns and cost, and its run time and time asleep (JOB-2). */
+export interface RunningFigures {
+  turns?: number
+  costUsd?: number
+  runMs?: number
+  sleptMs?: number
+}
+
+/** A stopped review's job, read once, for why it stopped (JOB-2): the queue says when sleep or the network paused it. */
+export function useStoppedJob(id: string | undefined) {
+  return useQuery({
+    queryKey: ['jobs', id],
+    queryFn: () => fetchJob(id!),
+    enabled: id !== undefined,
+  }).data
 }
 
 /** Enqueues a job. A refusal throws the app's problem detail as the error's message. */

@@ -9,6 +9,8 @@ test.describe.configure({ retries: 0 })
 const RUNNING = '01JEX0RVNG00000000000000R1'
 const FINISHED = '01JDJOB1234567890ABCDEFG'
 const STOPPED = '01JDJOB1234567890ABCDEFJ'
+const SLEPT = '01JEX0S1EPT0000000000000S1'
+const NETWORK = '01JEX0NETW0RK00000000000N1'
 
 for (const theme of ['light', 'dark'] as const) {
   test(`jobs in the ${theme} theme: the list, a running review's live trace, a finished one`, async ({
@@ -21,7 +23,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/jobs')
     await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible()
     const table = page.getByRole('table')
-    await expect(table.locator('tbody tr')).toHaveCount(5)
+    await expect(table.locator('tbody tr')).toHaveCount(7)
+    // JOB-2: run time, the Mac's sleep and why a job paused
+    const slept = table.locator('tr', { has: page.locator(`a[href="/jobs/${SLEPT}"]`) })
+    await expect(slept.getByTestId('job-duration')).toHaveText('18m 00s')
+    await expect(slept).toContainText('paused while the Mac slept for 47 min')
+    await expect(slept).toContainText('paused: the Mac slept')
+    await expect(
+      table.locator('tr', { has: page.locator(`a[href="/jobs/${NETWORK}"]`) }),
+    ).toContainText('paused: the network was lost')
     await page.getByLabel('Type').selectOption('CARRY_FORWARD')
     await expect(table.locator('tbody tr')).toHaveCount(1)
     await expect(page).toHaveURL(/type=CARRY_FORWARD/)
@@ -55,6 +65,15 @@ for (const theme of ['light', 'dark'] as const) {
       'background-color',
       theme === 'light' ? 'rgb(209, 36, 47)' : 'rgb(248, 81, 73)',
     )
+
+    // A review the Mac's sleep paused: why, what happens next, and Resume
+    await page.goto(`/jobs/${SLEPT}`)
+    await expect(page.locator('.sk-job-facts')).toContainText(
+      'paused while the Mac slept for 47 min',
+    )
+    await expect(page.locator('.sk-job-ending')).toContainText('Paused: the Mac slept')
+    await expect(page.getByTestId('paused-note')).toContainText('resumes by itself')
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible()
 
     expect(await violations()).toEqual([])
     expect(serverErrors).toEqual([])

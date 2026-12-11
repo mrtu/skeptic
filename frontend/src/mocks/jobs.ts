@@ -21,6 +21,10 @@ export const FINISHED_REVIEW = '01JDJOB1234567890ABCDEFG'
 export const STOPPED_REVIEW = '01JDJOB1234567890ABCDEFJ'
 export const CARRY_FORWARD = '01JEX0CARRY0000000000000C1'
 export const SYNC = '01JDJOB1234567890ABCDEFH'
+/** JOB-2: a review the Mac's sleep paused, after 18 minutes of run time and 47 asleep. */
+export const SLEPT_REVIEW = '01JEX0S1EPT0000000000000S1'
+/** JOB-2: a review a lost network paused. Skeptic's own job, so it waits for Resume. */
+export const NETWORK_REVIEW = '01JEX0NETW0RK00000000000N1'
 
 const ROOT = 'polymon/src/main/java/io/netspring/polymon'
 
@@ -317,6 +321,9 @@ add({
     // No turns, tokens or cost: the app has them for finished calls only, and this one runs its first
     createdAt: iso(runningStart - 2000),
     startedAt: iso(runningStart),
+    // JOB-2: live while it runs (`sent`), the Mac awake throughout
+    runMs: 0,
+    sleptMs: 0,
     params: { effort: 'high', context: 'Focus on the org scoping of archived experiments.' },
     stages: [
       { stage: 'preflight', status: 'succeeded', durationMs: 2_400 },
@@ -446,6 +453,76 @@ add({
   },
 })
 
+// JOB-2: AI jobs the Mac's sleep or a lost network stopped, INTERRUPTED and resumable. Jobs from before JOB-2 (the
+// ones above but the running review) have no `runMs` or `sleptMs`, as the app sends them
+add({
+  job: {
+    id: SLEPT_REVIEW,
+    type: 'REVIEW',
+    pr: 18305,
+    head: 'f8a3d9c1234567890abcdef1234567890abcdef6',
+    status: 'INTERRUPTED',
+    priority: 'user',
+    attempt: 1,
+    model: 'opus',
+    effort: 'high',
+    turns: 22,
+    tokens: 412_000,
+    costUsd: 3.1,
+    createdAt: '2026-12-10T03:24:58Z',
+    startedAt: '2026-12-10T03:25:00Z',
+    finishedAt: '2026-12-10T04:30:00Z',
+    runMs: 18 * MINUTE,
+    sleptMs: 47 * MINUTE,
+    error: 'PAUSED_BY_SLEEP: the claude call stalled while the Mac slept',
+    stages: [
+      { stage: 'preflight', status: 'succeeded', durationMs: 2_200 },
+      { stage: 'export', status: 'succeeded', durationMs: 700 },
+      { stage: 'skill', status: 'failed', durationMs: 1_075_000, error: 'paused by sleep' },
+      { stage: 'lint', status: 'skipped' },
+      { stage: 'promote', status: 'skipped' },
+    ],
+    permissionDenials: [],
+  },
+})
+
+add({
+  job: {
+    id: NETWORK_REVIEW,
+    type: 'REVIEW',
+    pr: 18306,
+    head: 'a9b4e0d1234567890abcdef1234567890abcdef7',
+    status: 'INTERRUPTED',
+    priority: 'nightly',
+    attempt: 1,
+    model: 'opus',
+    effort: 'high',
+    turns: 9,
+    tokens: 120_500,
+    costUsd: 0.92,
+    createdAt: '2026-12-10T06:00:00Z',
+    startedAt: '2026-12-10T06:00:02Z',
+    finishedAt: '2026-12-10T06:06:10Z',
+    runMs: 368_000,
+    sleptMs: 0,
+    error: 'NETWORK_LOST: the claude call lost the network: connection reset',
+    stages: [
+      { stage: 'preflight', status: 'succeeded', durationMs: 2_000 },
+      { stage: 'export', status: 'succeeded', durationMs: 600 },
+      { stage: 'skill', status: 'failed', durationMs: 365_000, error: 'network lost' },
+      { stage: 'lint', status: 'skipped' },
+      { stage: 'promote', status: 'skipped' },
+    ],
+    permissionDenials: [],
+  },
+})
+
+/** As the app sends a job: a running one's `runMs` is live, its earlier attempts' run time plus this one's. */
+function sent<T extends Job>(job: T): T {
+  if (job.status !== 'RUNNING' || job.runMs === undefined || job.startedAt === undefined) return job
+  return { ...job, runMs: job.runMs + Math.max(0, Date.now() - Date.parse(job.startedAt)) }
+}
+
 /** The list's view of a job: `Job`, without the detail's fields. */
 function summary({ job }: MockJob): Job {
   const {
@@ -460,7 +537,7 @@ function summary({ job }: MockJob): Job {
     skillSha256: _sha,
     ...rest
   } = job
-  return rest
+  return sent(rest)
 }
 
 /** Every event a mock job's run has stored, as the app's stream replays them. For tests. */
@@ -471,7 +548,7 @@ export function storedEvents(id: string): JobEvent[] {
 /** As the app: the latest `RECENT_EVENTS` of the events so far (the first `shown` of a running script). */
 function detail(entry: MockJob): JobDetail {
   const events = (entry.run?.events ?? []).slice(0, entry.shown)
-  return { ...entry.job, recentEvents: events.slice(-RECENT_EVENTS) }
+  return { ...sent(entry.job), recentEvents: events.slice(-RECENT_EVENTS) }
 }
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'BUDGET_EXCEEDED', 'INTERRUPTED'])
@@ -654,6 +731,8 @@ export const jobsHandlers = [
             status: 'RUNNING',
             attempt: 1,
             startedAt: iso(at),
+            runMs: 0,
+            sleptMs: 0,
             model: typeof body.params?.model === 'string' ? body.params.model : 'opus',
             effort: typeof body.params?.effort === 'string' ? body.params.effort : 'high',
             stages: [{ stage: 'preflight', status: 'running', durationMs: 0 }],
@@ -664,6 +743,8 @@ export const jobsHandlers = [
             attempt: 1,
             startedAt: iso(at),
             finishedAt: iso(at + 1000),
+            runMs: 1000,
+            sleptMs: 0,
           },
       run: ai ? play(id, reviewScript(body.pr ?? 0), at) : undefined,
       shown: ai ? 4 : undefined,

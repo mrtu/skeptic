@@ -160,4 +160,25 @@ describe('JobEnding', () => {
     ).toBeInTheDocument()
     expect(document.querySelector('b, i')).toBeNull()
   })
+
+  it('says a paused job the user started resumes by itself, only while it is interrupted (JOB-2)', () => {
+    const error = 'PAUSED_BY_SLEEP: the claude call stalled while the Mac slept'
+    const view = render(<JobEnding error={error} status="INTERRUPTED" priority="user" />)
+    expect(screen.getByText(/^Paused: the Mac slept/)).toBeInTheDocument()
+    expect(screen.getByTestId('paused-note')).toHaveTextContent(/resumes by itself/)
+    view.unmount()
+
+    // Resumed and running again, or another ending: no note
+    const running = render(<JobEnding error={error} status="RUNNING" priority="user" />)
+    expect(screen.queryByTestId('paused-note')).toBeNull()
+    running.unmount()
+    render(<JobEnding error="BUDGET_EXCEEDED: x" status="INTERRUPTED" priority="user" />)
+    expect(screen.queryByTestId('paused-note')).toBeNull()
+  })
+
+  it('offers Resume and Dismiss for a job sleep or the network paused', () => {
+    renderActions({ ...REVIEW, status: 'INTERRUPTED', error: 'NETWORK_LOST: connection reset' })
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+  })
 })

@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { components } from '../../api/schema'
 import { Badge, Button, formatCost, Icon, jobStatusLabel, Sha, type IconName } from '../../ui'
+import { formatDuration, pausedNote, pausedReason, sleptNote } from '../jobs'
 import { revealBidi } from '../review/markdown'
 import type { JobDetail, SinceResult } from './api'
 import { BAR_TONES, commitsCut, newCommits, primaryOf, type Action, type Situation } from './state'
@@ -15,6 +16,9 @@ export interface RunProgress {
   estimated: boolean
   /** A carry forward runs no agent: it has stages, not turns. */
   carry: boolean
+  /** The job's run time so far, the Mac awake, and how long the Mac slept during it (JOB-2). Absent before JOB-2. */
+  runMs?: number
+  sleptMs?: number
 }
 
 export interface FreshnessBarProps {
@@ -170,7 +174,24 @@ function words({ pr, situation, since, stopped, progress, previousShown }: Fresh
                 ? 'The rebase check could not compare the heads. Re-review to be sure.'
                 : "The review's head is not a full SHA, so no check can compare it. Re-review to be sure.",
           }
-    case 'stopped':
+    case 'stopped': {
+      // JOB-2: sleep or a lost network paused it, and a review the user started resumes by itself
+      const paused = stopped?.status === 'INTERRUPTED' ? pausedReason(stopped.error) : undefined
+      if (stopped && paused) {
+        const ran =
+          stopped.runMs !== undefined ? `It ran ${formatDuration(stopped.runMs)}` : undefined
+        const slept = sleptNote(stopped.sleptMs)
+        const figures = [ran, slept].filter(Boolean).join(', ')
+        return {
+          headline: `The last review ${paused}`,
+          detail: (
+            <>
+              {figures ? `${figures.charAt(0).toUpperCase()}${figures.slice(1)}. ` : null}
+              {pausedNote(stopped.priority)} Resume keeps its drafts, dismiss starts over.
+            </>
+          ),
+        }
+      }
       return {
         headline: stopped
           ? `The last review stopped: ${jobStatusLabel(stopped.status).toLowerCase()}`
@@ -182,19 +203,20 @@ function words({ pr, situation, since, stopped, progress, previousShown }: Fresh
           </>
         ),
       }
+    }
     case 'running': {
       const numbers = progress
-        ? progress.carry
-          ? undefined
-          : [
-              `turn ${progress.turns}`,
-              progress.costUsd !== undefined
-                ? `${formatCost(progress.costUsd)}${progress.estimated ? ' est.' : ''}`
-                : undefined,
-            ]
-              .filter(Boolean)
-              .join(' · ')
+        ? [
+            progress.carry ? undefined : `turn ${progress.turns}`,
+            !progress.carry && progress.costUsd !== undefined
+              ? `${formatCost(progress.costUsd)}${progress.estimated ? ' est.' : ''}`
+              : undefined,
+            progress.runMs !== undefined ? formatDuration(progress.runMs) : undefined,
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined
         : undefined
+      const slept = sleptNote(progress?.sleptMs)
       return {
         headline: (
           <>
@@ -206,10 +228,20 @@ function words({ pr, situation, since, stopped, progress, previousShown }: Fresh
             )}
           </>
         ),
-        detail: previousShown ? (
-          <>The findings and verdict below are the previous run&apos;s{at}, until it ends.</>
-        ) : (
-          'Findings appear as the agent submits them.'
+        detail: (
+          <>
+            {slept && (
+              <span className="rr-bar-slept">
+                <Icon name="moon" size={12} />
+                {`${slept.charAt(0).toUpperCase()}${slept.slice(1)}.`}
+              </span>
+            )}{' '}
+            {previousShown ? (
+              <>The findings and verdict below are the previous run&apos;s{at}, until it ends.</>
+            ) : (
+              'Findings appear as the agent submits them.'
+            )}
+          </>
         ),
       }
     }

@@ -526,6 +526,58 @@
   color: var(--sk-fg-muted);
 }
 
+.sk-job-reason .sk-icon {
+  margin-right: var(--sk-space-1);
+  vertical-align: text-bottom;
+}
+
+/* JOB-2: run time, with the time the Mac slept and why a job paused beneath it */
+.sk-job-duration {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sk-space-0);
+}
+
+.sk-job-facts .sk-job-duration,
+.sk-trace-stats .sk-job-duration {
+  align-items: flex-start;
+}
+
+.sk-job-slept,
+.sk-job-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  white-space: nowrap;
+}
+
+.sk-job-paused {
+  display: block;
+  margin-top: var(--sk-space-0);
+}
+
+/* A running review's run time beside its badge in the queue, a paused one's reason beside it */
+.sk-queue-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1) var(--sk-space-2);
+}
+
+.sk-queue-runtime .sk-job-duration {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+.sk-queue-status .sk-job-paused {
+  margin-top: 0;
+}
+
 .sk-job-sections {
   display: flex;
   flex-direction: column;

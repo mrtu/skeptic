@@ -26,13 +26,16 @@ import {
   useEnqueue,
   usePrs,
   useRunningFigures,
+  useStoppedJob,
   type Job,
   type PrSummary,
   type ReviewRun,
   type ReviewStatus,
 } from './api'
 import { CarryForwardDialog } from './CarryForwardDialog'
+import { JobDuration } from './JobDuration'
 import './jobs.css'
+import { pausedReason } from './labels'
 import { describeRun, ReviewHistoryPopover } from './ReviewHistory'
 import { StartReviewDialog } from './StartReviewDialog'
 
@@ -599,8 +602,19 @@ function QueueRow({
 }) {
   const review = reviewOf(pr)
   const last = review.lastRun
-  const primary = primaryOf(review)
   const figures = useRunningFigures(review.running ? last?.job : undefined)
+  // JOB-2: a review the Mac's sleep or a lost network stopped says so
+  const stopped = useStoppedJob(review.running ? undefined : review.resumeJob)
+  const paused =
+    stopped?.status === 'INTERRUPTED' && stopped.id === review.resumeJob
+      ? pausedReason(stopped.error)
+      : undefined
+  const primary = paused
+    ? {
+        ...primaryOf(review),
+        tooltip: `The last review ${paused}: resume or dismiss it on the PR page`,
+      }
+    : primaryOf(review)
   const behind =
     review.freshness === 'stale' || review.freshness === 'rebased' || review.freshness === 'unknown'
   const counts = (pr.findingCounts ?? last?.findings) as SeverityCounts | undefined
@@ -658,11 +672,25 @@ function QueueRow({
         </div>
       </td>
       <td>
-        <FreshnessBadge
-          freshness={review.freshness}
-          running={running}
-          tooltip={statusTooltip(pr)}
-        />
+        <span className="sk-queue-status">
+          <FreshnessBadge
+            freshness={review.freshness}
+            running={running}
+            tooltip={statusTooltip(pr)}
+          />
+          {running && figures.runMs !== undefined && (
+            <span className="sk-queue-runtime">
+              <JobDuration
+                job={{
+                  runMs: figures.runMs,
+                  ...(figures.sleptMs !== undefined ? { sleptMs: figures.sleptMs } : {}),
+                }}
+                now={now.getTime()}
+              />
+            </span>
+          )}
+          {paused && <span className="sk-job-paused">{paused}</span>}
+        </span>
       </td>
       <td>
         {review.verdict ? (

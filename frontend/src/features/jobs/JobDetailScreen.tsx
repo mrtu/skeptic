@@ -14,9 +14,7 @@ import {
 import { useJob, useReviewSettings, type JobDetail, type JobEvent } from './api'
 import { CanaryResultsPanel, useCanary } from './CanaryResultsPanel'
 import {
-  elapsedMs,
   formatCount,
-  formatDuration,
   formatTokens,
   jobTypeIcon,
   jobTypeLabel,
@@ -24,6 +22,7 @@ import {
   modelAndEffort,
 } from './format'
 import { JobActions, JobEnding } from './JobActions'
+import { JobDuration } from './JobDuration'
 import './jobs.css'
 import { LiveTrace } from './LiveTrace'
 import { PermissionDenialsPanel } from './PermissionDenialsPanel'
@@ -76,7 +75,12 @@ export function JobDetailView({ id }: { id: string }) {
           <blockquote className="sk-history-context">{context}</blockquote>
         </section>
       )}
-      <JobEnding error={data.error} outcome={data.outcome} />
+      <JobEnding
+        error={data.error}
+        outcome={data.outcome}
+        status={data.status}
+        priority={data.priority}
+      />
       {data.stages.length > 0 && (
         <section className="sk-job-section" aria-label="Stage timeline">
           <h2 className="sk-section-title">Stages</h2>
@@ -151,7 +155,6 @@ function Fact({
  */
 function JobFacts({ job, ai }: { job: JobDetail; ai: boolean }) {
   const githubUrl = useGithubUrl()
-  const duration = elapsedMs(job.startedAt, job.finishedAt, Date.now())
   const model = ai ? undefined : modelAndEffort(job.model, job.effort)
   return (
     <dl className="sk-job-facts">
@@ -178,8 +181,17 @@ function JobFacts({ job, ai }: { job: JobDetail; ai: boolean }) {
         </Fact>
       )}
       {!(ai && !job.finishedAt) && (
-        <Fact label="Duration" tooltip={job.finishedAt ? 'From start to end' : 'So far'}>
-          <span className="sk-num">{Number.isNaN(duration) ? '-' : formatDuration(duration)}</span>
+        <Fact
+          label="Duration"
+          tooltip={
+            job.runMs !== undefined
+              ? 'Run time, the Mac awake. Its own tooltip has the wall time'
+              : job.finishedAt
+                ? 'From start to end'
+                : 'So far'
+          }
+        >
+          <JobDuration job={job} now={Date.now()} />
         </Fact>
       )}
       <Fact

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { eventLabel, reasonCode, reasonLabel } from './labels'
+import { eventLabel, pausedNote, pausedReason, reasonCode, reasonLabel } from './labels'
 
 describe('job labels', () => {
   it('reads the code at the start of a job error', () => {
@@ -30,6 +30,27 @@ describe('job labels', () => {
     expect(label).not.toMatch(/not indexed again by itself/)
     // The code API's busy read pool is not a job ending
     expect(reasonLabel('INDEX_BUSY: x')).toBeUndefined()
+  })
+
+  it('says in words why sleep or a lost network paused a job (JOB-2)', () => {
+    const sleep = 'PAUSED_BY_SLEEP: the claude call stalled while the Mac slept'
+    const network = 'NETWORK_LOST: connection reset'
+    expect(reasonLabel(sleep)).toMatch(/^Paused: the Mac slept/)
+    expect(reasonLabel(sleep)).toMatch(/nothing is charged twice/)
+    expect(reasonLabel(network)).toMatch(/^Paused: the network was lost/)
+    expect(pausedReason(sleep)).toBe('paused: the Mac slept')
+    expect(pausedReason(network)).toBe('paused: the network was lost')
+    expect(pausedReason('BUDGET_EXCEEDED: x')).toBeUndefined()
+    expect(pausedReason(undefined)).toBeUndefined()
+  })
+
+  it('says a paused job the user started resumes by itself, and Skeptic’s own waits (DESIGN §5)', () => {
+    expect(pausedNote('user')).toMatch(
+      /resumes by itself once the Mac has been awake a minute with the network up/,
+    )
+    expect(pausedNote('nightly')).toMatch(/waits for you to resume it/)
+    expect(pausedNote('poller')).not.toMatch(/by itself/)
+    expect(pausedNote(undefined)).not.toMatch(/by itself/)
   })
 
   it('names the events of a dismiss, a settle and a superseded review', () => {
