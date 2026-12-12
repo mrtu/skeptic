@@ -142,7 +142,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-8 | M4 |  | done | 79242736 | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
-| UI-9 | M4 |  | in-progress |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
+| UI-9 | M4 |  | done | 5481ca8d | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
 
 ## M1 exit
 
