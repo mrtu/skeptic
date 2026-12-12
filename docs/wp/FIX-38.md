@@ -19,7 +19,7 @@ owns:
   - "modules/workflows/src/*/java/dev/joao/skeptic/workflows/internal/annotation/**"
   - "fixtures/**"
 sec: true
-status: todo
+status: ready
 ---
 
 **Goal:** finish REF-4's wiring, so graph notes work in the running app as the user decided (Q4: on in full reviews, capped at 30).
