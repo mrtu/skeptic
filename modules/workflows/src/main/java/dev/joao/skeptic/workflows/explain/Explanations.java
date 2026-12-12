@@ -93,6 +93,8 @@ public interface Explanations {
      * @param budgetUsd the {@code --max-budget-usd} the call was given, once the job ran
      * @param stories the agent's explanation, empty until it ended with one
      * @param dropped how many summaries and notes {@code submit_explanation} dropped
+     * @param refs the citations kept (REF-4, V024), each a ref Skeptic built, numbered as the texts cite them
+     * @param refsDropped how many refs and stage-note edges were dropped because they did not resolve
      */
     record Stored(
             String id,
@@ -117,11 +119,14 @@ public interface Explanations {
             List<String> droppedReasons,
             Instant requestedAt,
             Optional<Instant> startedAt,
-            Optional<Instant> finishedAt) {
+            Optional<Instant> finishedAt,
+            List<Explanation.Citation> refs,
+            int refsDropped) {
         public Stored {
             overlay = List.copyOf(overlay);
             stories = List.copyOf(stories);
             droppedReasons = List.copyOf(droppedReasons);
+            refs = List.copyOf(refs);
         }
     }
 }

@@ -19,6 +19,8 @@ import dev.joao.skeptic.core.plan.PlanSource;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.auth.TokenIssuers;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteTools;
 import dev.joao.skeptic.mcp.nav.CompileErrorSource;
 import dev.joao.skeptic.mcp.nav.NavTools;
 import dev.joao.skeptic.mcp.plan.PlanTools;
@@ -54,6 +56,18 @@ public class McpWiring {
     @Bean
     TokenIssuer mcpTokenIssuer() {
         return TokenIssuers.inMemory();
+    }
+
+    /**
+     * The feature flag of {@code submit_graph_note} in reviews (REF-4). Off until the fake-claude fixtures and the
+     * tool-set tests that count the review's tools list it, as unfinished features merge (IMPLEMENTATION §5). The
+     * Decisions (Q4) want it on in full reviews, capped at 30.
+     */
+    static final String GRAPH_NOTES_FLAG = "graph-notes";
+
+    /** True when {@code skeptic.features.graph-notes} is {@code true}. */
+    static boolean graphNotes(SkepticProperties properties) {
+        return Boolean.TRUE.equals(properties.features().get(GRAPH_NOTES_FLAG));
     }
 
     @Bean
@@ -92,7 +106,8 @@ public class McpWiring {
             Optional<CompileErrorSource> compileErrorSource,
             Optional<PlanSource> planSource,
             Optional<OverlayQuery> overlayQuery,
-            Optional<PlanTools.UserContexts> userContexts) {
+            Optional<PlanTools.UserContexts> userContexts,
+            Optional<GraphNoteSink> graphNoteSink) {
         return new Ports(
                 prSnapshots.orElse(null),
                 factsStore.orElse(null),
@@ -105,7 +120,8 @@ public class McpWiring {
                 compileErrorSource,
                 navigation(properties),
                 planSource.map(plans ->
-                        PlanTools.Sources.of(plans, overlayQuery, userContexts.orElse(PlanTools.UserContexts.NONE))));
+                        PlanTools.Sources.of(plans, overlayQuery, userContexts.orElse(PlanTools.UserContexts.NONE))),
+                graphNotes(properties) ? graphNoteSink : Optional.empty());
     }
 
     /** The ports without a plan source, as before WF-5: {@code plan}, {@code unit} and {@code overlay} are not served. */
@@ -131,6 +147,7 @@ public class McpWiring {
                 codeIntel,
                 codeFacts,
                 compileErrorSource,
+                Optional.empty(),
                 Optional.empty(),
                 Optional.empty(),
                 Optional.empty());
@@ -162,6 +179,8 @@ public class McpWiring {
      * @param navigation {@code skeptic.features.navigation}: off, the navigation tools are not served
      * @param plans what the plan, unit and overlay tools read (WF-5): the stored plans, the overlay when
      *     APP-7 gives an {@code OverlayQuery} bean, and each review's own context. Absent, the three are not served
+     * @param graphNotes where {@code submit_graph_note} stores (REF-4), present only with the {@code graph-notes}
+     *     flag on. Served with the navigation tools, since it checks every note against the code index
      */
     record Ports(
             @Nullable PrSnapshots snapshots,
@@ -174,7 +193,36 @@ public class McpWiring {
             @Nullable CodeFacts code,
             Optional<CompileErrorSource> compileErrors,
             boolean navigation,
-            Optional<PlanTools.Sources> plans) {
+            Optional<PlanTools.Sources> plans,
+            Optional<GraphNoteSink> graphNotes) {
+
+        /** The ports without graph notes. */
+        Ports(
+                @Nullable PrSnapshots snapshots,
+                @Nullable FactsStore facts,
+                @Nullable GitObjects git,
+                @Nullable SubmissionSink submissions,
+                @Nullable DiffSource diffs,
+                ProposalSink proposals,
+                @Nullable CodeIntel intel,
+                @Nullable CodeFacts code,
+                Optional<CompileErrorSource> compileErrors,
+                boolean navigation,
+                Optional<PlanTools.Sources> plans) {
+            this(
+                    snapshots,
+                    facts,
+                    git,
+                    submissions,
+                    diffs,
+                    proposals,
+                    intel,
+                    code,
+                    compileErrors,
+                    navigation,
+                    plans,
+                    Optional.empty());
+        }
 
         /** The ports without the plan tools. */
         Ports(
@@ -284,6 +332,14 @@ public class McpWiring {
             }
         } else {
             log.warn("MCP navigation tools off: no CodeIntel or CodeFacts bean");
+        }
+        // submit_graph_note checks every note against the index, so it is served with the navigation tools (REF-4)
+        if (ports.navigation()
+                && intel != null
+                && code != null
+                && ports.graphNotes().isPresent()) {
+            GraphNoteTools.register(
+                    registry, GraphNoteSink.Run.REVIEW, ports.graphNotes().get(), intel, code, json.mapper());
         }
         // The plan tools read no index, so they are served with the navigation tools off too (WF-5)
         if (ports.plans().isPresent() && !registry.listTools().containsAll(PlanTools.TOOLS)) {

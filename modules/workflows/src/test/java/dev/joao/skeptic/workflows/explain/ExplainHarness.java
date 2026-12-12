@@ -215,6 +215,11 @@ final class ExplainHarness implements AutoCloseable {
         env.put("FAKE_CLAUDE_SCENARIO", scenarioPath(name).toString());
     }
 
+    /** A scenario a test wrote, in a directory of its own. */
+    void scenario(Path dir) {
+        env.put("FAKE_CLAUDE_SCENARIO", dir.toString());
+    }
+
     /** Saves a snapshot of PR 101 at {@code head}, as a sync would. */
     void synced(CommitSha head) {
         PrContext context = new PrContext(
@@ -358,7 +363,11 @@ final class ExplainHarness implements AutoCloseable {
 
     List<String> expectedMcpTools() throws IOException {
         try (InputStream tools = Files.newInputStream(repoRoot().resolve("contracts/mcp-tools.json"))) {
-            return RunDirectories.explainMcpTools(tools);
+            List<String> expected = new java.util.ArrayList<>(RunDirectories.explainMcpTools(tools));
+            if (mcp.graphNotes.isPresent()) {
+                expected.add("mcp__skeptic__" + dev.joao.skeptic.mcp.graphnote.GraphNoteTools.TOOL);
+            }
+            return List.copyOf(expected);
         }
     }
 

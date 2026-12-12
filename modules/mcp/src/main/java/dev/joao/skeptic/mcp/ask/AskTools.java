@@ -10,6 +10,8 @@ import dev.joao.skeptic.core.finding.ProposalKind;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.pr.PrSnapshots;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteTools;
 import dev.joao.skeptic.mcp.internal.schema.ToolContract;
 import dev.joao.skeptic.mcp.internal.submit.AskHandlers;
 import dev.joao.skeptic.mcp.internal.submit.BoundAskRegistry;
@@ -97,6 +99,25 @@ public final class AskTools {
      */
     public static AskToolRegistry createRegistry(
             AskScope scope, AskSink sink, Sources sources, ObjectMapper mapper, int outputBudgetBytes) {
+        return createRegistry(scope, sink, sources, Optional.empty(), mapper, outputBudgetBytes);
+    }
+
+    /** {@link #TOOLS} and {@code submit_graph_note}: the tools of an ask that may leave graph notes (REF-4). */
+    public static final Set<String> TOOLS_WITH_GRAPH_NOTES =
+            Stream.concat(TOOLS.stream(), Stream.of(GraphNoteTools.TOOL)).collect(Collectors.toUnmodifiableSet());
+
+    /**
+     * The registry of one ask job, as {@link #createRegistry(AskScope, AskSink, Sources, ObjectMapper, int)}, and
+     * with {@code graphNotes} also {@code submit_graph_note}, whose notes go there as a reply's (at most 10 per job).
+     * The served set is then {@link #TOOLS_WITH_GRAPH_NOTES}, which the run's start-up check must expect.
+     */
+    public static AskToolRegistry createRegistry(
+            AskScope scope,
+            AskSink sink,
+            Sources sources,
+            Optional<GraphNoteSink> graphNotes,
+            ObjectMapper mapper,
+            int outputBudgetBytes) {
         ToolRegistry tools = ReadTools.createRegistry(
                 sources.snapshots(), sources.factsStore(), sources.git(), mapper, outputBudgetBytes);
         NavTools.register(
@@ -113,10 +134,13 @@ public final class AskTools {
                     : AskHandlers.propose(kind(name), scope, sink, sources.git(), cached, mapper);
             tools.register(name, definition.path("inputSchema"), definition.path("outputSchema"), handler);
         }
-        if (!tools.listTools().equals(TOOLS)) {
+        graphNotes.ifPresent(notes -> GraphNoteTools.register(
+                tools, GraphNoteSink.Run.ASK, notes, sources.intel(), sources.codeFacts(), mapper));
+        Set<String> expected = graphNotes.isPresent() ? TOOLS_WITH_GRAPH_NOTES : TOOLS;
+        if (!tools.listTools().equals(expected)) {
             Set<String> difference = new TreeSet<>(tools.listTools());
-            difference.removeAll(TOOLS);
-            Set<String> missing = new TreeSet<>(TOOLS);
+            difference.removeAll(expected);
+            Set<String> missing = new TreeSet<>(expected);
             missing.removeAll(tools.listTools());
             throw new IllegalStateException(
                     "ask tools differ from the set: extra " + difference + ", missing " + missing);

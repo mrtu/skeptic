@@ -4,15 +4,14 @@ import dev.joao.skeptic.analyse.annotation.PlanAnnotations;
 import dev.joao.skeptic.analyse.annotation.PlanAnnotations.StoredPlan;
 import dev.joao.skeptic.app.api.annotations.AnnotationPages;
 import dev.joao.skeptic.app.api.annotations.AnnotationSourceSpec;
-import dev.joao.skeptic.app.api.annotations.NotServed;
 import dev.joao.skeptic.app.api.overlay.OverlayFeature;
 import dev.joao.skeptic.app.wiring.StoreWiring.MigratedSchema;
-import dev.joao.skeptic.core.annotation.AnnotationKind;
 import dev.joao.skeptic.core.code.CodeFacts;
 import dev.joao.skeptic.core.finding.FindingQuery;
 import dev.joao.skeptic.core.git.DiffSource;
 import dev.joao.skeptic.core.git.GitObjects;
 import dev.joao.skeptic.core.git.LineMapper;
+import dev.joao.skeptic.core.id.UlidGenerator;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.SymbolId;
@@ -20,18 +19,25 @@ import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.anchors.AnchorService;
 import dev.joao.skeptic.findings.annotation.FindingAnnotations;
+import dev.joao.skeptic.findings.annotation.GraphNoteAnnotations;
 import dev.joao.skeptic.findings.annotation.HintAnnotations;
 import dev.joao.skeptic.findings.edits.PendingEdits;
+import dev.joao.skeptic.findings.graphnote.GraphNotes;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
 import dev.joao.skeptic.overlay.annotation.OverlayAnnotations;
 import dev.joao.skeptic.overlay.read.OverlayReader;
 import dev.joao.skeptic.workflows.analyse.AnalysedPlan;
 import dev.joao.skeptic.workflows.analyse.StoredPlans;
 import dev.joao.skeptic.workflows.annotation.ThreadAnnotations;
+import dev.joao.skeptic.workflows.explain.ExplainAnnotations;
+import dev.joao.skeptic.workflows.explain.ExplainOverlay;
+import dev.joao.skeptic.workflows.explain.Explanations;
+import dev.joao.skeptic.workflows.explain.GraphNoteStore;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -41,14 +47,32 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The annotation page's providers ({@code docs/design/code-refs-and-annotations.md} §3.4), one per store, in page
- * order: findings (with flow steps and proposal evidence), hints, threads, the plan, the overlay, and the graph notes
- * and explanation REF-4 adds, listed as not run until then. Each with the version token its cache and {@code ETag}
- * are keyed by. Every provider is read-only.
+ * order: findings (with flow steps and proposal evidence), hints, threads, the plan, the overlay, the graph notes
+ * and the explanation's stage notes (REF-4). Each with the version token its cache and {@code ETag} are keyed by.
+ * Every provider is read-only.
  */
 @Configuration(proxyBeanMethods = false)
 public class AnnotationWiring {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /**
+     * The graph notes (REF-4, findings V16): what {@code submit_graph_note} stores and the annotation page reads. The
+     * store enforces each run's cap and drops repeats.
+     */
+    @Bean
+    GraphNotes graphNotes(DataSource dataSource, MigratedSchema migrated, UlidGenerator ids, Clock clock) {
+        return GraphNotes.sqlite(dataSource, ids, clock);
+    }
+
+    /**
+     * {@code submit_graph_note}'s sink over {@link #graphNotes}, for review, ask and explain runs alike. The MCP
+     * wiring takes it as optional, so a context without the store serves no graph-note tool.
+     */
+    @Bean
+    GraphNoteSink graphNoteSink(GraphNotes notes) {
+        return GraphNoteStore.of(notes);
+    }
 
     @Bean
     AnnotationPages annotationPages(
@@ -63,7 +87,10 @@ public class AnnotationWiring {
             GitObjects git,
             DiffSource diffs,
             LineMapper lines,
-            CodeFacts facts) {
+            CodeFacts facts,
+            GraphNotes graphNotes,
+            Explanations explanations,
+            ExplainOverlay explainOverlay) {
         AnchorService anchors = AnchorService.create(git, diffs, lines);
         FindingAnnotations findingAnnotations = FindingAnnotations.sqlite(dataSource, findings, edits, anchors);
         HintAnnotations hints = HintAnnotations.sqlite(
@@ -73,6 +100,8 @@ public class AnnotationWiring {
         PlanAnnotations plan = new PlanAnnotations(planReader);
         OverlayAnnotations overlay =
                 overlay(overlayFeature, Optional.ofNullable(overlayReader.getIfAvailable()), planReader);
+        GraphNoteAnnotations notes = new GraphNoteAnnotations(graphNotes);
+        ExplainAnnotations stages = new ExplainAnnotations(explanations, explainOverlay);
         return new AnnotationPages(
                 List.of(
                         new AnnotationSourceSpec(findingAnnotations, (pr, head) -> findingAnnotations.version(pr)),
@@ -80,18 +109,8 @@ public class AnnotationWiring {
                         new AnnotationSourceSpec(threads, (pr, head) -> threads.version(pr)),
                         new AnnotationSourceSpec(plan, plan::version),
                         new AnnotationSourceSpec(overlay, overlay::version),
-                        new AnnotationSourceSpec(
-                                new NotServed(
-                                        "graph-notes",
-                                        Set.of(AnnotationKind.GRAPH_NOTE),
-                                        "Skeptic does not keep graph notes yet"),
-                                (pr, head) -> "none"),
-                        new AnnotationSourceSpec(
-                                new NotServed(
-                                        "explanation",
-                                        Set.of(AnnotationKind.STAGE_NOTE),
-                                        "Skeptic does not serve the explanation's stage notes here yet"),
-                                (pr, head) -> "none")),
+                        new AnnotationSourceSpec(notes, (pr, head) -> notes.version(pr)),
+                        new AnnotationSourceSpec(stages, stages::version)),
                 lines,
                 git,
                 diffs,

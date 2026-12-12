@@ -1,5 +1,5 @@
 {
-  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. Ask tools (kind and feature `ask`: thread_reply and propose_*) are served only to a token scoped to one finding of one ask job (THR §2.3), never to a review token, and take no PR, commit or finding argument. The explain tool (kind and feature `explain`: submit_explanation, AI-9) is served only to a token scoped to one PR of one explain job, beside the read tools its `reads` names and no other, and takes no PR or commit argument. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
+  "$comment": "MCP tools Skeptic serves at /mcp (DESIGN §8). Read tools are scoped to the job's PR and pinned commits. Submit and propose tools validate and store only. Ask tools (kind and feature `ask`: thread_reply and propose_*) are served only to a token scoped to one finding of one ask job (THR §2.3), never to a review token, and take no PR, commit or finding argument. The explain tool (kind and feature `explain`: submit_explanation, AI-9) is served only to a token scoped to one PR of one explain job, beside the read tools its `reads` names and no other, and takes no PR or commit argument. The graph-note tool (kind `note`: submit_graph_note, REF-4) writes a note on a method or a call, checked against the code index at the run's pinned commit, and is served to the runs its `runs` names. It takes no PR or commit argument either. The addendum generator and the mcp conformance tests read this file. VALIDATION RULE: enum and maxLength in input schemas cause MCP protocol errors instead of tool errors (S3 finding). Put enumerations and limits in descriptions and a separate validation block. The tool handler validates and returns tool errors.",
   "server": "skeptic",
   "version": 2,
   "tools": [
@@ -2129,7 +2129,7 @@
       "name": "submit_explanation",
       "kind": "explain",
       "feature": "explain",
-      "description": "Submit your explanation of the PR's impacted flows: for each story in context/stories.md, one paragraph on what the flow does and what the PR changes in it, then one or two sentences for each stage (a symbol of the story's tree) on what it does in the flow and what the PR changes there. Required once: a second call replaces the first. Plain text, shown as text. Applies to the PR this run explains: no argument names a PR or commit. A story id that is not in context/stories.md, or a note on a symbol that is not in its story's tree, is dropped and counted in the result.",
+      "description": "Submit your explanation of the PR's impacted flows: for each story in context/stories.md, one paragraph on what the flow does and what the PR changes in it, then one or two sentences for each stage (a symbol of the story's tree) on what it does in the flow and what the PR changes there. Required once: a second call replaces the first. Plain text, shown as text. Applies to the PR this run explains: no argument names a PR or commit. A story id that is not in context/stories.md, or a note on a symbol that is not in its story's tree, is dropped and counted in the result. Optionally, a stage note may sit on one call its symbol makes (`edge`), and the texts may cite code as [[1]], [[2]] and so on, numbering the entries of `refs` from 1: a symbol, lines of a file, or a call. Skeptic checks each edge and ref against the code index and the files at the pinned commits: one that does not resolve is dropped and counted, and its marker shows as \"(reference dropped)\". A file:line written in the text stays text.",
       "reads": ["source", "grep", "symbol", "definition", "callers", "callees", "overrides", "paths_to_entry_points", "call_graph_diff", "tests_for"],
       "inputSchema": {
         "type": "object",
@@ -2158,6 +2158,16 @@
                       "note": {
                         "type": "string",
                         "description": "What the stage does in this flow and what the PR changes there, one or two sentences (1-600 characters)"
+                      },
+                      "edge": {
+                        "type": "object",
+                        "description": "Optional: the note is on one call this symbol makes, not on the method. callee is the called symbol's id as the callees tool shows it, line the call's line in the symbol's file",
+                        "additionalProperties": false,
+                        "properties": {
+                          "callee": {"type": "string"},
+                          "line": {"type": "integer", "description": "The call's line (>= 1), within the symbol's declaration"}
+                        },
+                        "required": ["callee"]
                       }
                     },
                     "required": ["symbol", "note"]
@@ -2165,6 +2175,23 @@
                 }
               },
               "required": ["story", "flowSummary", "stageNotes"]
+            }
+          },
+          "refs": {
+            "type": "array",
+            "description": "Optional citations (at most 50), cited in the texts as [[1]] for the first, [[2]] for the second. Each is exactly one of: {symbol}, a declaration; {path, start, end, side}, lines of a file; {caller, callee}, a call",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "symbol": {"type": "string", "description": "A symbol id, as the symbol tool shows it"},
+                "path": {"type": "string", "description": "A file path from the repository root"},
+                "start": {"type": "integer", "description": "First line (>= 1)"},
+                "end": {"type": "integer", "description": "Last line (>= start, at most 5,000 lines)"},
+                "side": {"type": "string", "description": "BASE or HEAD, for lines and symbols. HEAD when absent"},
+                "caller": {"type": "string", "description": "The calling symbol's id"},
+                "callee": {"type": "string", "description": "The called symbol's id"}
+              }
             }
           }
         },
@@ -2175,7 +2202,17 @@
           "stories[].flowSummary": {"minLength": 1, "maxLength": 1500},
           "stories[].stageNotes": {"maxItems": 100},
           "stories[].stageNotes[].symbol": {"minLength": 1, "maxLength": 1000},
-          "stories[].stageNotes[].note": {"minLength": 1, "maxLength": 600}
+          "stories[].stageNotes[].note": {"minLength": 1, "maxLength": 600},
+          "stories[].stageNotes[].edge.callee": {"minLength": 1, "maxLength": 2048},
+          "stories[].stageNotes[].edge.line": {"minimum": 1, "maximum": 10000000},
+          "refs": {"maxItems": 50},
+          "refs[].symbol": {"minLength": 1, "maxLength": 2048},
+          "refs[].path": {"minLength": 1, "maxLength": 1024},
+          "refs[].start": {"minimum": 1, "maximum": 10000000},
+          "refs[].end": {"minimum": 1, "maximum": 10000000},
+          "refs[].side": {"allowedValues": ["BASE", "HEAD"]},
+          "refs[].caller": {"minLength": 1, "maxLength": 2048},
+          "refs[].callee": {"minLength": 1, "maxLength": 2048}
         }
       },
       "outputSchema": {
@@ -2191,9 +2228,66 @@
           },
           "droppedReasons": {
             "type": "array",
-            "description": "Why each was dropped, at most 20",
+            "description": "Why each was dropped, at most 20, with why each edge or ref was dropped",
             "items": {"type": "string"}
           },
+          "refs": {"type": "integer", "description": "How many refs were kept, when accepted"},
+          "refsDropped": {
+            "type": "integer",
+            "description": "How many refs and stage-note edges were dropped because they do not resolve at the pinned commits. A dropped edge keeps its note on the symbol"
+          },
+          "errors": {
+            "type": "array",
+            "description": "When rejected, what to fix before calling again",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_graph_note",
+      "kind": "note",
+      "feature": "core",
+      "runs": ["review", "ask", "explain"],
+      "description": "Leave a short note on a method or on one call it makes, for a reader following the flow: a condition (\"when x is true\"), a guard (\"only reached on a cache miss\"), an effect, or a plain note. Target a method with {symbol}, or a call with {caller, callee, line?}, using ids as the symbol and callees tools show them. The run's pinned commit for the side is used: no argument names a PR or commit. Skeptic checks that the symbol is in the code index, that the index has the call (a call, dispatch or method reference, at any confidence, which it keeps) and that the line falls inside the caller, and refuses what it can't find with what to fix. At most 30 notes per review, 10 per reply and 200 per explanation, and a repeat of the same target and text is dropped. Plain text, one line, shown as text.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "object",
+            "description": "Exactly one of {symbol} for a note on a method, or {caller, callee} with an optional line for a note on a call",
+            "additionalProperties": false,
+            "properties": {
+              "symbol": {"type": "string", "description": "The method's symbol id"},
+              "caller": {"type": "string", "description": "The calling method's symbol id"},
+              "callee": {"type": "string", "description": "The called method's symbol id"},
+              "line": {"type": "integer", "description": "The call's line (>= 1) in the caller's file. When absent, the first call site the index has"}
+            }
+          },
+          "side": {"type": "string", "description": "BASE or HEAD: the side whose index the target is in"},
+          "note": {"type": "string", "description": "condition, guard, effect or note"},
+          "text": {"type": "string", "description": "The note, one line (1-300 characters)"}
+        },
+        "required": ["target", "side", "note", "text"],
+        "validation": {
+          "target.symbol": {"minLength": 1, "maxLength": 2048},
+          "target.caller": {"minLength": 1, "maxLength": 2048},
+          "target.callee": {"minLength": 1, "maxLength": 2048},
+          "target.line": {"minimum": 1, "maximum": 10000000},
+          "side": {"allowedValues": ["BASE", "HEAD"]},
+          "note": {"allowedValues": ["condition", "guard", "effect", "note"]},
+          "text": {"minLength": 1, "maxLength": 300}
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "description": "accepted, duplicate or rejected"},
+          "id": {"type": "string", "description": "The note's id, when accepted or a duplicate"},
+          "ref": {"type": "string", "description": "The note's target as a skeptic: code reference, for logs. Never needed as input"},
+          "confidence": {"type": "string", "description": "On a call, how sure the index is of it: resolved, dispatch or name"},
           "errors": {
             "type": "array",
             "description": "When rejected, what to fix before calling again",

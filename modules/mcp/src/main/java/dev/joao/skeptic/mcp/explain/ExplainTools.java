@@ -1,6 +1,8 @@
 package dev.joao.skeptic.mcp.explain;
 
 import dev.joao.skeptic.mcp.ask.AskTools;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteTools;
 import dev.joao.skeptic.mcp.internal.explain.BoundExplainRegistry;
 import dev.joao.skeptic.mcp.internal.explain.SubmitExplanationHandler;
 import dev.joao.skeptic.mcp.internal.read.OutputBudget;
@@ -86,8 +88,36 @@ public final class ExplainTools {
             AskTools.Sources sources,
             ObjectMapper mapper,
             int outputBudgetBytes) {
+        return createRegistry(scope, sink, sources, Optional.empty(), mapper, outputBudgetBytes);
+    }
+
+    /**
+     * {@link #tools()} and {@code submit_graph_note}, the tools of an explain job that may leave graph notes (REF-4).
+     */
+    public static Set<String> toolsWithGraphNotes() {
+        Set<String> out = new LinkedHashSet<>(tools());
+        out.add(GraphNoteTools.TOOL);
+        return Set.copyOf(out);
+    }
+
+    /**
+     * The registry of one explain job, as {@link #createRegistry(ExplainScope, ExplainSink, AskTools.Sources,
+     * ObjectMapper, int)}, and with {@code graphNotes} also {@code submit_graph_note}, whose notes go there as an
+     * explanation's (at most 200 per run). The served set is then {@link #toolsWithGraphNotes()}, which the run's
+     * start-up check must expect.
+     */
+    public static ExplainToolRegistry createRegistry(
+            ExplainScope scope,
+            ExplainSink sink,
+            AskTools.Sources sources,
+            Optional<GraphNoteSink> graphNotes,
+            ObjectMapper mapper,
+            int outputBudgetBytes) {
         Map<String, JsonNode> contract = ToolContract.tools(mapper);
-        Set<String> expected = tools(contract);
+        Set<String> expected = new LinkedHashSet<>(tools(contract));
+        if (graphNotes.isPresent()) {
+            expected.add(GraphNoteTools.TOOL);
+        }
 
         ToolRegistry all = ReadTools.createRegistry(
                 sources.snapshots(), sources.factsStore(), sources.git(), mapper, outputBudgetBytes);
@@ -96,7 +126,7 @@ public final class ExplainTools {
         ToolRegistry served =
                 new ToolRegistryImpl(new OutputBudget(outputBudgetBytes, OutputBudget.DEFAULT_LINE_CHARS));
         for (String name : expected) {
-            if (name.equals(SUBMIT)) {
+            if (name.equals(SUBMIT) || name.equals(GraphNoteTools.TOOL)) {
                 continue;
             }
             JsonNode input = all.getInputSchema(name)
@@ -110,7 +140,13 @@ public final class ExplainTools {
                 SUBMIT,
                 submit.path("inputSchema"),
                 submit.path("outputSchema"),
-                SubmitExplanationHandler.of(scope, sink, mapper));
+                SubmitExplanationHandler.of(
+                        scope,
+                        sink,
+                        new SubmitExplanationHandler.Index(sources.intel(), sources.codeFacts(), sources.git()),
+                        mapper));
+        graphNotes.ifPresent(notes -> GraphNoteTools.register(
+                served, GraphNoteSink.Run.EXPLAIN, notes, sources.intel(), sources.codeFacts(), mapper));
 
         if (!served.listTools().equals(expected)) {
             Set<String> extra = new TreeSet<>(served.listTools());

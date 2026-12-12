@@ -2,6 +2,8 @@ package dev.joao.skeptic.workflows.internal.explain;
 
 import dev.joao.skeptic.core.job.JobId;
 import dev.joao.skeptic.core.job.JobStatus;
+import dev.joao.skeptic.core.model.CodeRef;
+import dev.joao.skeptic.core.model.CodeRefs;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.mcp.explain.Explanation;
@@ -138,19 +140,28 @@ public final class ExplanationRepository implements Explanations {
             Instant at) {
         ArrayNode stories = JSON.createArrayNode();
         ArrayNode dropped = JSON.createArrayNode();
+        ArrayNode refs = JSON.createArrayNode();
         explanation.ifPresent(e -> {
             for (Explanation.Story s : e.stories()) {
                 ObjectNode story = stories.addObject().put("story", s.story()).put("flowSummary", s.flowSummary());
                 ArrayNode notes = story.putArray("stageNotes");
-                s.stageNotes()
-                        .forEach(
-                                n -> notes.addObject().put("symbol", n.symbol()).put("note", n.note()));
+                for (Explanation.StageNote n : s.stageNotes()) {
+                    ObjectNode note =
+                            notes.addObject().put("symbol", n.symbol()).put("note", n.note());
+                    n.edge()
+                            .ifPresent(edge -> note.putObject("edge")
+                                    .put("callee", edge.callee())
+                                    .put("path", edge.path())
+                                    .put("line", edge.line())
+                                    .put("confidence", edge.confidence()));
+                }
             }
             e.droppedReasons().forEach(dropped::add);
+            e.refs().forEach(c -> refs.addObject().put("n", c.n()).put("ref", CodeRefs.format(c.ref())));
         });
         jdbc.sql("""
                         UPDATE explanation SET status = ?, reason_code = ?, reason = ?, stories_json = ?, dropped = ?,
-                            dropped_json = ?, finished_at = ?
+                            dropped_json = ?, refs_json = ?, refs_dropped = ?, finished_at = ?
                         WHERE job_id = ? AND status = 'RUNNING'
                         """)
                 .param(status.name())
@@ -159,6 +170,8 @@ public final class ExplanationRepository implements Explanations {
                 .param(JSON.writeValueAsString(stories))
                 .param(explanation.map(Explanation::dropped).orElse(0))
                 .param(JSON.writeValueAsString(dropped))
+                .param(JSON.writeValueAsString(refs))
+                .param(explanation.map(Explanation::refsDropped).orElse(0))
                 .param(at.toString())
                 .param(job.value())
                 .update();
@@ -219,7 +232,43 @@ public final class ExplanationRepository implements Explanations {
                 strings(rs.getString("dropped_json")),
                 Instant.parse(rs.getString("requested_at")),
                 Optional.ofNullable(rs.getString("started_at")).map(Instant::parse),
-                Optional.ofNullable(rs.getString("finished_at")).map(Instant::parse));
+                Optional.ofNullable(rs.getString("finished_at")).map(Instant::parse),
+                refs(rs.getString("refs_json")),
+                rs.getInt("refs_dropped"));
+    }
+
+    /** The citations read back. One that no longer parses, or repeats a number, is left out. */
+    private static List<Explanation.Citation> refs(String json) {
+        List<Explanation.Citation> out = new ArrayList<>();
+        java.util.Set<Integer> numbers = new java.util.HashSet<>();
+        for (JsonNode r : JSON.readTree(json)) {
+            int n = r.path("n").asInt(0);
+            Optional<CodeRef> ref = CodeRefs.parse(r.path("ref").asString(""));
+            if (ref.isPresent()
+                    && n >= 1
+                    && n <= Explanation.MAX_REFS
+                    && numbers.add(n)
+                    && out.size() < Explanation.MAX_REFS) {
+                out.add(new Explanation.Citation(n, ref.get()));
+            }
+        }
+        return out;
+    }
+
+    /** A stage note's edge read back, empty when it has none or it is not one. */
+    private static Optional<Explanation.StageEdge> edge(JsonNode node) {
+        if (!node.isObject()
+                || !node.path("callee").isString()
+                || !node.path("path").isString()
+                || !node.path("confidence").isString()
+                || node.path("line").asInt(0) < 1) {
+            return Optional.empty();
+        }
+        return Optional.of(new Explanation.StageEdge(
+                node.path("callee").asString(),
+                node.path("path").asString(),
+                node.path("line").asInt(),
+                node.path("confidence").asString()));
     }
 
     private static List<ModuleCommit> overlay(String json) {
@@ -238,7 +287,7 @@ public final class ExplanationRepository implements Explanations {
             List<Explanation.StageNote> notes = new ArrayList<>();
             for (JsonNode n : s.path("stageNotes")) {
                 notes.add(new Explanation.StageNote(
-                        n.path("symbol").asString(), n.path("note").asString()));
+                        n.path("symbol").asString(), n.path("note").asString(), edge(n.path("edge"))));
             }
             out.add(new Explanation.Story(
                     s.path("story").asString(), s.path("flowSummary").asString(), notes));

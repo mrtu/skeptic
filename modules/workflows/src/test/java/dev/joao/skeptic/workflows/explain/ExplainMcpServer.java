@@ -10,6 +10,7 @@ import dev.joao.skeptic.mcp.explain.ExplainScope;
 import dev.joao.skeptic.mcp.explain.ExplainSink;
 import dev.joao.skeptic.mcp.explain.ExplainToolRegistry;
 import dev.joao.skeptic.mcp.explain.ExplainTools;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.mcp.read.ToolResult;
 import java.io.IOException;
@@ -60,6 +61,9 @@ final class ExplainMcpServer implements AutoCloseable {
     private final Map<JobId, ExplainToolRegistry> registries = new ConcurrentHashMap<>();
     private final List<Received> received = new ArrayList<>();
 
+    /** Where {@code submit_graph_note} stores, when set: the registry then serves it (REF-4). */
+    volatile Optional<GraphNoteSink> graphNotes = Optional.empty();
+
     ExplainMcpServer(TokenIssuer tokens, ExplainSink sink, AskTools.Sources sources) throws IOException {
         this.tokens = tokens;
         this.sink = sink;
@@ -104,7 +108,7 @@ final class ExplainMcpServer implements AutoCloseable {
             ExplainToolRegistry registry = registries.computeIfAbsent(
                     scope.get().job(),
                     job -> ExplainTools.createRegistry(
-                            scope.get(), sink, sources, JSON, ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
+                            scope.get(), sink, sources, graphNotes, JSON, ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
             ToolResult result = registry.call(scope.get(), tool, arguments);
             synchronized (received) {
                 received.add(new Received(Optional.of(scope.get().job()), tool, arguments, Optional.of(result)));

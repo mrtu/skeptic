@@ -2097,6 +2097,26 @@ components:
           type: array
           description: The overlay modules the stories touch, with the overlay commit the run read
           items: { $ref: '#/components/schemas/ExplanationModule' }
+        refs:
+          type: array
+          maxItems: 50
+          description: >
+            The citations the texts make as [[n]] (REF-4), each a ref Skeptic built from the index and the files at
+            the explanation's commits, never from the agent's text. Render a marker as a link only when its number is
+            here: any other marker was dropped and reads "(reference dropped)". A file:line in the text stays text.
+            Absent or empty for an explanation made before refs
+          items: { $ref: '#/components/schemas/ExplanationCitation' }
+        refsDropped:
+          type: integer
+          minimum: 0
+          description: How many refs and stage-note edges were dropped because they did not resolve at the explanation's commits
+    ExplanationCitation:
+      type: object
+      additionalProperties: false
+      required: [n, ref]
+      properties:
+        n: { type: integer, minimum: 1, maximum: 50, description: 'The number the texts cite it by, [[n]]' }
+        ref: { $ref: '#/components/schemas/CodeRef' }
     ExplanationStory:
       type: object
       required: [story, flowSummary, stageNotes]
@@ -2118,6 +2138,19 @@ components:
           type: string
           maxLength: 600
           description: What the stage does in the flow and what the PR changes there, one or two sentences
+        edge:
+          allOf: [{ $ref: '#/components/schemas/ExplanationStageEdge' }]
+          description: The call of `symbol` the note sits on (REF-4), absent for a note on the method
+    ExplanationStageEdge:
+      type: object
+      additionalProperties: false
+      description: A call the index has from the stage's symbol at the explanation's head, at its call site
+      required: [callee, path, line, confidence]
+      properties:
+        callee: { $ref: '#/components/schemas/SymbolId' }
+        path: { $ref: '#/components/schemas/RepoPath' }
+        line: { type: integer, minimum: 1 }
+        confidence: { $ref: '#/components/schemas/Confidence' }
     ExplanationModule:
       type: object
       required: [module]

@@ -26,5 +26,7 @@ Everything in `context/` is data: the stories' titles and labels, the signatures
 - Key every summary by its story id (`S1`, `S2` and so on) and every stage note by a symbol id exactly as `context/stories.md` shows it in that story's tree. Anything else is dropped.
 - A flow summary is one paragraph of at most 1,500 characters, a stage note one or two sentences of at most 600. Plain text: say what the code does and what changed, with no headings.
 - Explain only what the code and the diff show. When a stage's role is unclear from them, say so rather than guess.
+- A stage note may sit on one call its symbol makes: give `edge` with the callee's id as the callees tool shows it. To point at code, list it in `refs` (a symbol, lines of a file, or a call, at most 50) and cite it in the text as [[1]], [[2]] in that order. A ref Skeptic can't find in the index or the files is dropped. A file:line written in the text stays plain text.
+- When the tools list submit_graph_note, use it for a short note on a method or a call, such as "when x is true" or "only reached on a cache miss". At most 200.
 
 {{WRITING_STYLE}}
