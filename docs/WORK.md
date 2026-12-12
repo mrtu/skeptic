@@ -111,7 +111,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-35 | THR |  | done | 0a02311b | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
 | FIX-36 | UX |  | done | 4a5913d0 (in REF-2) |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
 | FIX-37 | REF |  | done | 13821465 | GitHub threads keep their commit and side (skill change user-approved 2026-12-11), so thread refs move or go stale correctly. After REF-1 |
-| FIX-38 | REF |  | in-progress |  | REF-4 wiring: graph notes on in reviews (Q4), served in asks and explanations, Explain refs and edges in the API, FIX-37 shims removed. After REF-4 |
+| FIX-38 | REF |  | done | c44fff50 | REF-4 wiring: graph notes on in reviews (Q4), served in asks and explanations, Explain refs and edges in the API, FIX-37 shims removed. After REF-4 |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
 | UX-12 | UX |  | done | 6229511 | Start a review of a never-synced PR from the UI: Sync and review, Sync only, Add PR on the queue |
