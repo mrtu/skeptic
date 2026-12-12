@@ -6,6 +6,7 @@ import { clearHighlightCache } from '../highlight/highlightFile'
 import { readSource } from '../highlight/source'
 import type { HighlightSource } from '../highlight/types'
 import type { DiffLine, FileDiff, Hunk } from '../types'
+import { annotation, linesTarget } from '../../annotations/testing'
 import { placeZones } from '../model/zones'
 import { FakeIntersectionObserver } from '../testing'
 import { LARGE_DIFF_LINES, LightDiff } from './LightDiff'
@@ -47,6 +48,7 @@ describe('LightDiff', () => {
     expect([...removed.querySelectorAll('td')].map((td) => td.textContent)).toEqual([
       '13',
       '',
+      '',
       '-',
       'old 13',
     ])
@@ -54,6 +56,7 @@ describe('LightDiff', () => {
     expect([...added.querySelectorAll('td')].map((td) => td.textContent)).toEqual([
       '',
       '13',
+      '',
       '+',
       'new 13',
     ])
@@ -64,9 +67,11 @@ describe('LightDiff', () => {
     const row = screen.getByText('old 13').closest('tr')!
     expect([...row.querySelectorAll('td')].map((td) => td.textContent)).toEqual([
       '13',
+      '',
       '-',
       'old 13',
       '13',
+      '',
       '+',
       'new 13',
     ])
@@ -246,16 +251,15 @@ describe('LightDiff colours', () => {
           start: 5,
           end: 5,
           item: {
-            kind: 'thread',
-            id: 't1',
-            thread: {
+            id: 'thread:t1',
+            target: 0,
+            surface: 'zone',
+            annotation: annotation({
+              kind: 'github-thread',
               id: 't1',
-              path: 'A.java',
-              line: 5,
-              side: 'HEAD',
-              resolved: false,
-              comments: [{ author: 'alice', body: 'A comment in a coloured hunk' }],
-            },
+              title: 'A comment in a coloured hunk',
+              targets: [linesTarget('A.java', 'HEAD', 5)],
+            }),
           },
         },
       ],

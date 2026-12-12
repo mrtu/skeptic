@@ -111,10 +111,41 @@ describe('the whole repository (P5)', () => {
   })
 
   it('shows the findings count with the worst severity', async () => {
-    setup({ findings: new Map([[CHANGED[0].path, { count: 2, worst: 'BLOCKER' }]]) })
+    setup({
+      badges: new Map([
+        [CHANGED[0].path, [{ kind: 'finding', count: 2, worst: 'BLOCKER', tone: 'danger' }]],
+      ]),
+    })
     await waitFor(() => expect(maybeItem(CHANGED[0].path)).toBeDefined())
     const count = within(item(CHANGED[0].path)).getByLabelText('2 findings')
     expect(count).toHaveClass('sk-tone-danger')
+  })
+
+  it('shows a badge per kind through the annotation registry, and names them in the tooltip (REF-3)', async () => {
+    setup({
+      badges: new Map([
+        [
+          CHANGED[0].path,
+          [
+            { kind: 'finding', count: 1, worst: 'NIT', tone: 'neutral' },
+            { kind: 'hint', count: 3, tone: 'accent' },
+            { kind: 'github-thread', count: 2, tone: 'attention' },
+            { kind: 'signal', count: 4, tone: 'neutral' },
+            { kind: 'from-the-future', count: 1, tone: 'neutral' },
+          ],
+        ],
+      ]),
+    })
+    await waitFor(() => expect(maybeItem(CHANGED[0].path)).toBeDefined())
+    const row = within(item(CHANGED[0].path))
+    expect(row.getByLabelText('1 finding')).toHaveClass('sk-tone-neutral')
+    expect(row.getByRole('img', { name: '3 hints' })).toHaveClass('tree-ann-dot', 'sk-tone-accent')
+    expect(row.getByRole('img', { name: '2 github threads' })).toHaveTextContent('2')
+    // Signals and unknown kinds have no tree badge
+    expect(row.queryByRole('img', { name: /signals|future/ })).toBeNull()
+    // The list's own count gives way to the badges
+    expect(item(CHANGED[0].path).querySelectorAll('.tree-findings')).toHaveLength(1)
+    expect(item(CHANGED[0].path).title).toContain('3 hints')
   })
 
   it('places a deleted file where it was, and a folder that only held deleted files', async () => {

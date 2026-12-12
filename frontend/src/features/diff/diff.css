@@ -185,6 +185,27 @@
   width: 2ch;
 }
 
+/* The gutter of annotation marks (REF-3): never selected, never copied */
+.light-diff col.col-mark {
+  width: 28px;
+}
+
+.light-diff .mark {
+  padding: 0 var(--sk-space-0);
+  text-align: center;
+  user-select: none;
+}
+
+.light-diff-peek td {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-top: var(--sk-border-width) solid var(--sk-border-muted);
+  background: var(--sk-bg-subtle);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-ui);
+  line-height: var(--sk-leading);
+  white-space: normal;
+}
+
 .light-diff-line.added,
 .light-diff .added {
   background: var(--sk-diff-add-bg);

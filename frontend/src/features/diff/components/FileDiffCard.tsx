@@ -1,21 +1,33 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { Badge, Button, buttonClass, Icon, IconButton, Tooltip, type BadgeTone } from '../../../ui'
 import { revealBidi } from '../../review/markdown'
-import { useFileDiff } from '../api'
-import { editorZones } from '../model/placements'
 import {
-  placeZones,
-  slotKey,
-  type FindingSummary,
-  type PlacedZones,
-  type ZoneTarget,
-} from '../model/zones'
+  AnnotationRows,
+  GutterMark,
+  markLabel,
+  type FileAnnotations,
+  type KindCount,
+} from '../../annotations'
+import { useFileDiff } from '../api'
+import type { HighlightStatus } from '../highlight/types'
+import { editorZones } from '../model/placements'
+import { placeZones, slotKey, type PlacedZones } from '../model/zones'
 import type { ChangedFile, DiffMode, Side } from '../types'
 import { useNearViewport } from '../useNearViewport'
 import { codeHref } from '../../code/location'
 import { useDiffActions } from './DiffActions'
 import { LightDiff } from './LightDiff'
 import { ZoneList } from './ZoneList'
+import type { ZoneItem } from '../model/zones'
 
 // Monaco only loads when a file is focused
 const FocusedDiff = lazy(() => import('./FocusedDiff'))
@@ -36,6 +48,8 @@ const CHANGE_TONES: Record<ChangedFile['change'], BadgeTone> = {
   COPIED: 'accent',
 }
 
+type FindingSummary = Required<Pick<KindCount, 'count' | 'worst'>>
+
 const SEVERITY_TONES: Record<FindingSummary['worst'], BadgeTone> = {
   BLOCKER: 'danger',
   WARNING: 'attention',
@@ -48,8 +62,10 @@ interface FileDiffCardProps {
   head?: string
   mergeBase?: string
   file: ChangedFile
-  targets: readonly ZoneTarget[]
-  findings?: FindingSummary
+  /** The file's annotations under the filter (REF-3): lines, lost ones and whole-file ones. */
+  annotations: FileAnnotations
+  /** The file's findings badge: how many, the worst severity. Absent until the annotations load. */
+  findings?: KindCount
   mode: DiffMode
   focused: boolean
   onFocus: (path: string | undefined) => void
@@ -78,7 +94,7 @@ export function FileDiffCard({
   head,
   mergeBase,
   file,
-  targets,
+  annotations,
   findings,
   mode,
   focused,
@@ -114,7 +130,13 @@ export function FileDiffCard({
   })
   const diff = useFileDiff(pr, head, file.path, mounted && !file.binary)
   const { navigateCode } = useDiffActions()
-  const zones = useMemo(() => placeZones(diff.data?.hunks ?? [], targets), [diff.data, targets])
+  const zones = useMemo(
+    () => placeZones(diff.data?.hunks ?? [], annotations),
+    [diff.data, annotations],
+  )
+  // How far the light diff's colours are: a file too large to colour says so in its header (UX-14)
+  const [highlight, setHighlight] = useState<HighlightStatus>()
+  const onHighlightStatus = useCallback((status: HighlightStatus) => setHighlight(status), [])
   const lightZones = useMemo(() => pinLines(zones, revealLines), [zones, revealLines])
 
   // Whether the body has mounted and laid out its zones, said to the workspace (FIX-31). The light diff renders its
@@ -196,6 +218,13 @@ export function FileDiffCard({
           <span className="additions">+{file.additions}</span>{' '}
           <span className="deletions">-{file.deletions}</span>
         </span>
+        {highlight === 'large' && mounted && !focused && (
+          <Tooltip content="Over 512 KiB or 20,000 lines, so the diff shows it plain">
+            <span className="light-diff-plain-note" tabIndex={0}>
+              Not coloured: too large
+            </span>
+          </Tooltip>
+        )}
         {findingCount > 0 && (
           <Badge
             tone={SEVERITY_TONES[findings?.worst ?? 'NIT']}
@@ -270,6 +299,7 @@ export function FileDiffCard({
             lightZones={lightZones}
             mode={mode}
             focused={focused}
+            onHighlightStatus={onHighlightStatus}
           />
         )}
       </div>
@@ -288,8 +318,10 @@ function FileBody({
   mode,
   focused,
   onFocus,
+  onHighlightStatus,
 }: {
   onFocus: () => void
+  onHighlightStatus: (status: HighlightStatus) => void
   pr: number
   head?: string
   mergeBase?: string
@@ -308,6 +340,14 @@ function FileBody({
   if (!diff.data) return <p className="diff-note">Loading diff...</p>
   return (
     <>
+      {zones.lost.length > 0 && (
+        // Q3: a zone whose lines are gone at the head sits above the file, labelled lost, until the next review
+        <div className="ann-lost-list">
+          <p className="diff-note">Lost at this head: the lines are gone</p>
+          <ZoneList items={zones.lost} />
+        </div>
+      )}
+      {zones.file.length > 0 && <FileMarks items={zones.file} />}
       {zones.unplaced.length > 0 && (
         <div className="file-diff-unplaced">
           <p className="diff-note">Outside the changed lines</p>
@@ -339,9 +379,28 @@ function FileBody({
       ) : diff.data.hunks.length === 0 ? (
         <p className="diff-note">No changed lines</p>
       ) : (
-        <LightDiff hunks={diff.data.hunks} zones={lightZones} mode={mode} flash={flashHere} />
+        <LightDiff
+          hunks={diff.data.hunks}
+          zones={lightZones}
+          mode={mode}
+          flash={flashHere}
+          onHighlightStatus={onHighlightStatus}
+        />
       )}
     </>
+  )
+}
+
+/** Annotations on the whole file, with no lines (a signal on a file): a mark above the hunks that opens their rows. */
+function FileMarks({ items }: { items: ZoneItem[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="ann-file-marks">
+      <span className="diff-note">
+        <GutterMark items={items} open={open} onToggle={() => setOpen(!open)} /> On the whole file
+      </span>
+      {open && <AnnotationRows items={items} label={markLabel(items)} />}
+    </div>
   )
 }
 

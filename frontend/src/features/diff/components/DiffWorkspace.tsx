@@ -8,8 +8,20 @@ import {
   usePrThreads,
   useSetViewed,
 } from '../api'
+import {
+  AnnotationActionsContext,
+  AnnotationFilterControl,
+  AnnotationStatus,
+  annotationsByPath,
+  annotationsOfFile,
+  badgesByPath,
+  DEFAULT_FILTER,
+  findingsNotOnPage,
+  useAnnotationPage,
+  type AnnotationActions,
+  type AnnotationFilter,
+} from '../../annotations'
 import { buildTree, filesInTreeOrder } from '../model/tree'
-import { findingSummaryByPath, targetsForPath, type ZoneTarget } from '../model/zones'
 import type { DiffMode } from '../types'
 import {
   DiffActionsContext,
@@ -39,9 +51,19 @@ export interface DiffWorkspaceProps {
   onRevealMissed?: (request: RevealRequest) => void
   /** Controls at the start of the toolbar, such as the pane toggles. */
   toolbarStart?: ReactNode
+  /**
+   * The annotation filter (REF-3), kept by the page in its URL. Without it the diff keeps its own, from the defaults.
+   */
+  annotationFilter?: AnnotationFilter
+  onAnnotationFilter?: (filter: AnnotationFilter) => void
 }
 
-const NO_TARGETS: readonly ZoneTarget[] = []
+/** Lookups of the kind endpoints' objects by id, for zones that show a finding's body or a thread's comments. */
+function byId<T>(items: readonly T[] | undefined, id: (item: T) => string): Map<string, T> {
+  return new Map((items ?? []).map((item) => [id(item), item]))
+}
+const NO_ANNOTATIONS = { lines: [], lost: [], file: [] }
+
 /**
  * How long a jump waits for a file that never reports it has laid out its zones, before it says the zone could not
  * be shown. A file that reports it is waited for however long it takes (FIX-31): this only ends a jump that is stuck.
@@ -140,11 +162,18 @@ export function DiffWorkspace({
   reveal,
   onRevealMissed,
   toolbarStart,
+  annotationFilter,
+  onAnnotationFilter,
 }: DiffWorkspaceProps) {
   const files = usePrFiles(pr, head)
+  // The annotation page places every zone and mark (REF-3). The kind endpoints give the zones their full text
+  const annotations = useAnnotationPage(pr, head)
   const findings = usePrFindings(pr)
   const hints = usePrHints(pr, head)
   const threads = usePrThreads(pr, head)
+  const [ownFilter, setOwnFilter] = useState<AnnotationFilter>(DEFAULT_FILTER)
+  const filter = annotationFilter ?? ownFilter
+  const setFilter = onAnnotationFilter ?? setOwnFilter
   const setViewed = useSetViewed(pr, head)
   const [mode, setMode] = useState<DiffMode>('unified')
   const [focusedPath, setFocusedPath] = useState<string>()
@@ -157,21 +186,35 @@ export function DiffWorkspace({
   const root = useRef<HTMLDivElement>(null)
 
   const ordered = useMemo(() => filesInTreeOrder(buildTree(files.data ?? [])), [files.data])
-  const summaries = useMemo(() => findingSummaryByPath(findings.data ?? []), [findings.data])
-  const targets = useMemo(() => {
-    const byPath = new Map<string, readonly ZoneTarget[]>()
-    for (const file of ordered) {
-      byPath.set(
-        file.path,
-        targetsForPath(file.path, findings.data ?? [], hints.data ?? [], threads.data ?? []),
-      )
-    }
-    return byPath
-  }, [ordered, findings.data, hints.data, threads.data])
+  // The page's items, and any finding /findings has that the page does not carry yet (one just added)
+  const items = useMemo(
+    () =>
+      annotations.page
+        ? [...annotations.page.items, ...findingsNotOnPage(annotations.page, findings.data, head)]
+        : undefined,
+    [annotations.page, findings.data, head],
+  )
+  const badges = useMemo(() => badgesByPath(items ?? [], filter), [items, filter])
+  const placed = useMemo(() => {
+    const byPath = annotationsByPath(items ?? [], filter)
+    return new Map(
+      ordered.map((file) => [file.path, annotationsOfFile(byPath, file.path, file.basePath)]),
+    )
+  }, [items, filter, ordered])
 
   const actions = useMemo<DiffActions>(
     () => ({ selectedFindingKey, openFinding: onOpenFinding, flash, ...code }),
     [selectedFindingKey, onOpenFinding, flash, code],
+  )
+  const owners = useMemo<AnnotationActions>(
+    () => ({
+      ...(selectedFindingKey ? { selectedFindingKey } : {}),
+      openFinding: onOpenFinding,
+      findings: byId(findings.data, (f) => f.key),
+      hints: byId(hints.data, (h) => h.id),
+      threads: byId(threads.data, (t) => t.id),
+    }),
+    [selectedFindingKey, onOpenFinding, findings.data, hints.data, threads.data],
   )
 
   const markViewed = setViewed.mutate
@@ -218,8 +261,8 @@ export function DiffWorkspace({
     missed.current = onRevealMissed
   })
   const nonce = reveal?.nonce
-  // A jump to a zone waits for the findings, hints and threads too: without them a file shows none of its zones
-  const zonesKnown = !findings.isPending && !hints.isPending && !threads.isPending
+  // A jump to a zone waits for the annotation page too: without it a file shows none of its zones
+  const zonesKnown = !annotations.isPending && !findings.isPending
   const loaded = files.data !== undefined && (reveal?.zone === undefined || zonesKnown)
   useEffect(() => {
     if (!reveal || !loaded) return
@@ -367,70 +410,75 @@ export function DiffWorkspace({
 
   return (
     <DiffActionsContext.Provider value={actions}>
-      <div className="diff-workspace" ref={root} data-scroll-root>
-        <div className="diff-toolbar">
-          {toolbarStart}
-          <span className="diff-progress">
-            {viewedCount} of {ordered.length} files viewed
-          </span>
-          <span
-            className="diff-totals"
-            aria-label={`${additions} additions, ${deletions} deletions`}
-          >
-            <span className="additions">+{additions}</span>{' '}
-            <span className="deletions">−{deletions}</span>
-          </span>
-          <span className="diff-toolbar-spacer" />
-          <div className="diff-mode" role="group" aria-label="Diff layout">
-            <Button
-              size="sm"
-              variant="invisible"
-              aria-pressed={mode === 'unified'}
-              onClick={() => setMode('unified')}
+      <AnnotationActionsContext.Provider value={owners}>
+        <div className="diff-workspace" ref={root} data-scroll-root>
+          <div className="diff-toolbar">
+            {toolbarStart}
+            <AnnotationFilterControl page={annotations.page} filter={filter} onChange={setFilter} />
+            <span className="diff-progress">
+              {viewedCount} of {ordered.length} files viewed
+            </span>
+            <span
+              className="diff-totals"
+              aria-label={`${additions} additions, ${deletions} deletions`}
             >
-              Unified
-            </Button>
-            <Button
-              size="sm"
-              variant="invisible"
-              aria-pressed={mode === 'split'}
-              onClick={() => setMode('split')}
-            >
-              Split
-            </Button>
+              <span className="additions">+{additions}</span>{' '}
+              <span className="deletions">−{deletions}</span>
+            </span>
+            <span className="diff-toolbar-spacer" />
+            <div className="diff-mode" role="group" aria-label="Diff layout">
+              <Button
+                size="sm"
+                variant="invisible"
+                aria-pressed={mode === 'unified'}
+                onClick={() => setMode('unified')}
+              >
+                Unified
+              </Button>
+              <Button
+                size="sm"
+                variant="invisible"
+                aria-pressed={mode === 'split'}
+                onClick={() => setMode('split')}
+              >
+                Split
+              </Button>
+            </div>
+          </div>
+          <AnnotationStatus page={annotations.page} failed={annotations.isError} />
+          {unavailable.length > 0 && (
+            <p className="diff-error" role="status">
+              Could not load the {unavailable.join(' and ')}. Their zones show what the annotations
+              carry, without their full text.
+            </p>
+          )}
+          {setViewed.isError && (
+            <p className="diff-error" role="status">
+              Could not save the viewed state
+            </p>
+          )}
+          {ordered.length === 0 && <p className="diff-note">No changed files</p>}
+          <div className="diff-stack">
+            {ordered.map((file) => (
+              <FileDiffCard
+                key={file.path}
+                pr={pr}
+                head={head}
+                mergeBase={mergeBase}
+                file={file}
+                annotations={placed.get(file.path) ?? NO_ANNOTATIONS}
+                findings={badges.get(file.path)?.find((b) => b.kind === 'finding')}
+                mode={mode}
+                focused={focusedPath === file.path}
+                onFocus={setFocusedPath}
+                onViewed={onViewed}
+                openNonce={opened?.path === file.path ? opened.nonce : undefined}
+                revealLines={opened?.path === file.path ? opened.lines : undefined}
+              />
+            ))}
           </div>
         </div>
-        {unavailable.length > 0 && (
-          <p className="diff-error" role="status">
-            Could not load the {unavailable.join(' and ')}. The diff is shown without them.
-          </p>
-        )}
-        {setViewed.isError && (
-          <p className="diff-error" role="status">
-            Could not save the viewed state
-          </p>
-        )}
-        {ordered.length === 0 && <p className="diff-note">No changed files</p>}
-        <div className="diff-stack">
-          {ordered.map((file) => (
-            <FileDiffCard
-              key={file.path}
-              pr={pr}
-              head={head}
-              mergeBase={mergeBase}
-              file={file}
-              targets={targets.get(file.path) ?? NO_TARGETS}
-              findings={summaries.get(file.path)}
-              mode={mode}
-              focused={focusedPath === file.path}
-              onFocus={setFocusedPath}
-              onViewed={onViewed}
-              openNonce={opened?.path === file.path ? opened.nonce : undefined}
-              revealLines={opened?.path === file.path ? opened.lines : undefined}
-            />
-          ))}
-        </div>
-      </div>
+      </AnnotationActionsContext.Provider>
     </DiffActionsContext.Provider>
   )
 }

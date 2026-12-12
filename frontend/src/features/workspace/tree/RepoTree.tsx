@@ -10,6 +10,7 @@ import {
   type Ref,
 } from 'react'
 import { Icon } from '../../../ui'
+import { kindSpec, TreeBadges, type KindCount } from '../../annotations'
 import { revealBidi } from '../../review/markdown'
 import { useTreeListing } from './api'
 import {
@@ -22,18 +23,16 @@ import {
 } from './model'
 import '../workspace.css'
 
-/** A file's findings in the tree: how many, and the worst severity among them. */
-export interface TreeFindings {
-  count: number
-  worst: 'BLOCKER' | 'WARNING' | 'SUGGESTION' | 'NIT'
-}
+/** A file's annotations in the tree (REF-3): a count per kind, findings with their worst severity. */
+export type TreeBadgeCounts = readonly KindCount[]
 
 export interface RepoTreeProps {
   /** The commit to list: the PR's head, or the code screen's commit. */
   sha: string | undefined
   /** The PR's changed files, placed in the tree and marked. None on the code screen. */
   changed?: readonly ChangedFile[]
-  findings?: ReadonlyMap<string, TreeFindings>
+  /** Each file's badges by kind and severity, drawn by the annotation registry. Without them, the list's count. */
+  badges?: ReadonlyMap<string, TreeBadgeCounts>
   /** The file shown in the centre pane: selected, and kept in view when it changes. */
   selectedPath?: string
   /**
@@ -58,13 +57,6 @@ const CHANGE_WORDS: Record<ChangedFile['change'], string> = {
   COPIED: 'copied',
 }
 
-const SEVERITY_TONES: Record<TreeFindings['worst'], string> = {
-  BLOCKER: 'danger',
-  WARNING: 'attention',
-  SUGGESTION: 'accent',
-  NIT: 'neutral',
-}
-
 const NO_FILES: readonly ChangedFile[] = []
 
 /**
@@ -77,7 +69,7 @@ const NO_FILES: readonly ChangedFile[] = []
 export function RepoTree({
   sha,
   changed = NO_FILES,
-  findings,
+  badges,
   selectedPath,
   followingScroll = false,
   changedOnly = false,
@@ -226,7 +218,7 @@ export function RepoTree({
   const context: LevelContext = {
     sha,
     index,
-    findings,
+    badges,
     selectedPath,
     focusPath,
     changedOnly,
@@ -255,7 +247,7 @@ function treeItems(root: HTMLElement | null): HTMLElement[] {
 interface LevelContext {
   sha: string | undefined
   index: ChangedIndex
-  findings?: ReadonlyMap<string, TreeFindings>
+  badges?: ReadonlyMap<string, TreeBadgeCounts>
   selectedPath?: string
   focusPath?: string
   changedOnly: boolean
@@ -313,8 +305,9 @@ function Item({ row, level, context }: { row: TreeRow; level: number; context: L
   const open = isDir && context.expanded.has(row.path)
   const selected = context.selectedPath === row.path
   const change = row.change
-  const findings = change ? context.findings?.get(row.path) : undefined
-  const count = findings?.count ?? change?.findingCount ?? 0
+  // The annotations' badges once loaded, else the files list's own findings count
+  const badges = change ? context.badges?.get(row.path) : undefined
+  const count = badges ? 0 : (change?.findingCount ?? 0)
   const name = revealBidi(row.name)
   const style = { '--depth': level - 1 } as CSSProperties
 
@@ -331,6 +324,10 @@ function Item({ row, level, context }: { row: TreeRow; level: number; context: L
     revealBidi(row.path),
     change ? CHANGE_WORDS[change.change] : undefined,
     count > 0 ? `${count} ${count === 1 ? 'finding' : 'findings'}` : undefined,
+    ...(badges ?? []).map((b) => {
+      const spec = kindSpec(b.kind)
+      return `${b.count} ${(b.count === 1 ? spec.label : spec.plural).toLowerCase()}`
+    }),
     change?.viewed ? 'viewed' : undefined,
   ]
     .filter(Boolean)
@@ -358,9 +355,10 @@ function Item({ row, level, context }: { row: TreeRow; level: number; context: L
           aria-label={CHANGE_WORDS[change.change]}
         />
       )}
+      {badges && <TreeBadges counts={badges} />}
       {count > 0 && (
         <span
-          className={`tree-findings sk-tone-${SEVERITY_TONES[findings?.worst ?? 'NIT']}`}
+          className="tree-findings sk-tone-neutral"
           aria-label={`${count} ${count === 1 ? 'finding' : 'findings'}`}
         >
           {count}

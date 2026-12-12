@@ -62,6 +62,8 @@ test('the workspace loads without Monaco, and focusing a file loads it', async (
   // The mock marker is real: this is the mock build, so its chunk is among them
   expect(before.some(isMock)).toBe(true)
   const counted = before.filter((s) => !isMock(s) && !isPlan(s))
+  // REF-3 leaves the budget as it was: the annotation layer is in this sum
+  console.log(`workspace scripts: ${counted.length}, ${size(counted)} bytes of ${WORKSPACE_BUDGET}`)
   expect(size(counted)).toBeLessThan(WORKSPACE_BUDGET)
 
   // The marker is real: the editor's chunk carries it. A click on a changed file in the repository tree (UX-8)

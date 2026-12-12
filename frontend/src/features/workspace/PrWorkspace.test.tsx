@@ -531,3 +531,55 @@ describe('code references (REF-2): one click behaviour for every reference', () 
     expect(reason.closest('.ref-notice')).toHaveAttribute('data-state', 'unresolved')
   })
 })
+
+describe('annotations (REF-3)', () => {
+  it('keeps the annotation filter in the URL, so a link reopens it', async () => {
+    const { router } = mount()
+    await loaded()
+    const control = document.querySelector<HTMLElement>('.ann-filter')!
+    fireEvent.click(
+      within(control.querySelector<HTMLElement>('tr[data-kind="signal"]')!).getByRole('button', {
+        name: 'Zone',
+      }),
+    )
+    await waitFor(() => expect(search(router).ann).toBe('signal:zone'))
+    await waitFor(() => expect(document.querySelector('[data-zone^="signal:"]')).not.toBeNull())
+    fireEvent.click(within(control).getByRole('button', { name: 'Reset to defaults' }))
+    await waitFor(() => expect(search(router).ann).toBeUndefined())
+
+    cleanup()
+    mount(`/prs/${DIFF_MOCK_PR}?ann=signal%3Azone%2C-GITHUB`)
+    await loaded()
+    await waitFor(() => expect(document.querySelector('[data-zone^="signal:"]')).not.toBeNull())
+    expect(document.querySelector('[data-zone^="thread:"]')).toBeNull()
+    expect(
+      within(document.querySelector<HTMLElement>('tr[data-kind="signal"]')!).getByRole('button', {
+        name: 'Zone',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('badges the tree by kind and severity from the page, under the same filter', async () => {
+    const { ANNOTATION_MOCK_ITEMS } = await import('../../mocks/annotations')
+    const path = pathOf(0)
+    const threads = ANNOTATION_MOCK_ITEMS.filter(
+      (a) =>
+        a.kind === 'github-thread' && a.targets.some((t) => (t.resolved.at ?? t.ref).path === path),
+    ).length
+    mount()
+    await loaded()
+    await waitFor(() => expect(treeItem(path)!.querySelector('.tree-badges')).not.toBeNull())
+    const row = within(treeItem(path)!)
+    expect(row.getByLabelText(/findings?$/)).toHaveClass('sk-tone-danger')
+    if (threads > 0) {
+      expect(
+        row.getByRole('img', { name: `${threads} github thread${threads === 1 ? '' : 's'}` }),
+      ).toBeTruthy()
+    }
+    cleanup()
+    mount(`/prs/${DIFF_MOCK_PR}?ann=finding%3Aoff`)
+    await loaded()
+    await waitFor(() => expect(treeItem(path)!.querySelector('.tree-badges')).not.toBeNull())
+    expect(treeItem(path)!.querySelector('.tree-findings')).toBeNull()
+  })
+})

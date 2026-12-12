@@ -11,6 +11,8 @@ import type { DiffMode, FileDiff } from '../types'
 import { ZoneList } from './ZoneList'
 import { FLASH_MS, useDiffActions, type FlashTarget } from './DiffActions'
 import { codeHref } from '../../code/location'
+import { compareAnnotations, kindSpec, markLabel } from '../../annotations'
+import { revealInvisible } from '../../review/markdown'
 
 // The code feature's navigation module, loaded with this lazy chunk: Monaco never joins the entry bundle
 const loadDiffNavigation = () => import('../../code/monaco/diff')
@@ -52,6 +54,8 @@ export default function FocusedDiff({
     () => editorZones(zones.bySlot, mode, diff.hunks),
     [zones, mode, diff.hunks],
   )
+
+  const marks = useMemo(() => editorZones(zones.marks, mode, diff.hunks), [zones, mode, diff.hunks])
 
   // Code navigation on both sides (UI-4): F12, the context menu, the symbol panel and "Add finding here". The
   // handlers are read through a ref, so a new callback from the workspace does not attach again
@@ -148,6 +152,45 @@ export default function FocusedDiff({
     }
   }, [editor, placements])
 
+  // Gutter marks (REF-3): a glyph on each line with annotations, in the strongest tone, named in its hover
+  useEffect(() => {
+    if (!editor) return
+    const collections = (['original', 'modified'] as const).map((side) => {
+      const target = side === 'original' ? editor.getOriginalEditor() : editor.getModifiedEditor()
+      return target.createDecorationsCollection(
+        marks
+          .filter((mark) => mark.editor === side && mark.afterLineNumber >= 1)
+          .map((mark) => {
+            const sorted = [...mark.items].sort((a, b) =>
+              compareAnnotations(a.annotation, b.annotation),
+            )
+            const first = sorted[0]!
+            const tone = kindSpec(first.annotation.kind).renderers.mark(first.annotation).tone
+            return {
+              range: {
+                startLineNumber: mark.afterLineNumber,
+                startColumn: 1,
+                endLineNumber: mark.afterLineNumber,
+                endColumn: 1,
+              },
+              options: {
+                glyphMarginClassName: `ann-glyph sk-tone-${tone}`,
+                // Untrusted titles: escaped, so Monaco's Markdown shows them as text, with no HTML and no links
+                glyphMarginHoverMessage: {
+                  value: [markLabel(sorted), ...sorted.map((i) => i.annotation.title)]
+                    .map((line) => escapeMarkdown(revealInvisible(line)))
+                    .join('\n\n'),
+                  isTrusted: false,
+                  supportHtml: false,
+                },
+              },
+            }
+          }),
+      )
+    })
+    return () => collections.forEach((c) => c.clear())
+  }, [editor, marks])
+
   // A jump here reveals the lines in the side they are on and flashes them
   useEffect(() => {
     if (!editor || !flash) return
@@ -198,6 +241,7 @@ export default function FocusedDiff({
           useInlineViewWhenSpaceIsLimited: false,
           hideUnchangedRegions: { enabled: true },
           minimap: { enabled: false },
+          glyphMargin: true,
           scrollBeyondLastLine: false,
           automaticLayout: true,
         }}
@@ -205,4 +249,9 @@ export default function FocusedDiff({
       {hosts.map(({ zone, node }) => createPortal(<ZoneList items={zone.items} />, node, zone.key))}
     </div>
   )
+}
+
+/** Markdown's own characters escaped, so a title is shown as the text it is. */
+function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_{}[\]()#+\-.!|<>~&:]/g, (c) => `\\${c}`)
 }

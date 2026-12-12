@@ -1,3 +1,4 @@
+import { normaliseFilterText } from '../annotations/filter'
 import { formatCodeRef, parseCodeRef } from '../refs/codeRef'
 
 /**
@@ -31,6 +32,11 @@ export interface WorkspaceSearch {
    * reference links here, so a copied link reopens the same place. Kept only when it parses.
    */
   ref?: string
+  /**
+   * The annotation filter's URL form (REF-3, §3.2): kinds and where they show, hidden sources. Absent for the defaults,
+   * kept only in its canonical form.
+   */
+  ann?: string
 }
 
 const MAX_PATH = 4096
@@ -59,5 +65,7 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
     const ref = parseCodeRef(search.ref)
     if (ref) out.ref = formatCodeRef(ref)
   }
+  const ann = normaliseFilterText(search.ann)
+  if (ann) out.ann = ann
   return out
 }

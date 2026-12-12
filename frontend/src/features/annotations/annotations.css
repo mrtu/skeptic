@@ -1,0 +1,329 @@
+/* Typed annotations (REF-3): generic zones, gutter marks, list rows, tree badges and the filter. Tokens only. */
+
+/* A zone of a kind with no look of its own takes its status tone on the left edge */
+.diff-zone.ann-zone {
+  border-left-color: var(--sk-tone);
+}
+
+/* Made before the last push, or by an overlay that changed since: shown as it was, dimmed (§4, §5.3) */
+.diff-zone.ann-dimmed,
+.ann-row.ann-dimmed {
+  opacity: 0.72;
+}
+
+.diff-zone.ann-lost {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.ann-icon {
+  flex: none;
+  color: var(--sk-tone, var(--sk-fg-muted));
+}
+
+.ann-title {
+  font-weight: var(--sk-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.ann-excerpt {
+  margin: var(--sk-space-1) 0 0;
+  color: var(--sk-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ann-symbol {
+  font-size: var(--sk-text-meta);
+}
+
+.ann-owner {
+  margin-left: auto;
+}
+
+/* The gutter: one mark a line, in the strongest tone of what it holds */
+
+.ann-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 1px;
+  border: var(--sk-border-width) solid transparent;
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-tone-subtle);
+  color: var(--sk-tone);
+  font: inherit;
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-meta);
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.ann-mark:hover,
+.ann-mark[aria-expanded='true'] {
+  border-color: var(--sk-tone);
+}
+
+.ann-mark:focus-visible {
+  outline: var(--sk-focus-width) solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.ann-mark-count::after {
+  content: attr(data-count);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Monaco's glyph margin, in the focused file */
+.ann-glyph {
+  margin-left: 3px;
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-tone);
+}
+
+.ann-glyph::after {
+  content: '';
+}
+
+/* The rows a mark opens, and the file's own marks */
+
+.ann-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ann-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-2);
+  border-left: 3px solid var(--sk-tone);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+}
+
+.ann-row-kind {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  white-space: nowrap;
+}
+
+.ann-row-title {
+  overflow-wrap: anywhere;
+}
+
+.ann-file-marks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-bottom: var(--sk-border-width) solid var(--sk-border);
+  background: var(--sk-bg-subtle);
+}
+
+.ann-lost-list {
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-bottom: var(--sk-border-width) solid var(--sk-border);
+  background: var(--sk-danger-subtle);
+}
+
+/* Tree badges by kind */
+
+.tree-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.tree-ann {
+  flex: none;
+  color: var(--sk-tone);
+}
+
+.tree-ann-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-ann-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-tone);
+}
+
+/* The filter: a disclosure in the diff's toolbar */
+
+.ann-filter {
+  position: relative;
+}
+
+.ann-filter > summary {
+  list-style: none;
+}
+
+.ann-filter > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ann-filter[open] > summary {
+  background: var(--sk-bg-hover);
+}
+
+.ann-filter-changed {
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-pill);
+  background: var(--sk-accent-subtle);
+  color: var(--sk-accent);
+}
+
+.ann-filter-warning {
+  color: var(--sk-attention);
+}
+
+.ann-filter-panel {
+  position: absolute;
+  top: calc(100% + var(--sk-space-1));
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  width: max-content;
+  max-width: min(560px, 90vw);
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-overlay-bg);
+  box-shadow: var(--sk-shadow);
+  font-size: var(--sk-text-ui);
+  white-space: normal;
+}
+
+.ann-filter-kinds {
+  border-collapse: collapse;
+}
+
+.ann-filter-kinds caption,
+.ann-filter-heading {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: var(--sk-weight-semibold);
+  text-align: left;
+}
+
+.ann-filter-kinds th,
+.ann-filter-kinds td {
+  height: var(--sk-control);
+  border: 0;
+  background: none;
+  padding: 0 var(--sk-space-2) 0 0;
+  font-weight: normal;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ann-filter-count {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.ann-filter-state {
+  color: var(--sk-attention);
+}
+
+.ann-filter-state[data-state='FAILED'] {
+  color: var(--sk-danger);
+}
+
+.ann-filter-surfaces {
+  display: inline-flex;
+  padding: var(--sk-space-0);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.ann-filter-surface,
+.ann-filter-source {
+  height: 20px;
+  padding: 0 var(--sk-space-2);
+  border: 0;
+  border-radius: var(--sk-radius);
+  background: none;
+  color: var(--sk-fg-muted);
+  font: inherit;
+  font-size: var(--sk-text-meta);
+  cursor: pointer;
+}
+
+.ann-filter-surface[aria-pressed='true'] {
+  background: var(--sk-bg);
+  color: var(--sk-fg);
+  box-shadow: 0 0 0 var(--sk-border-width) var(--sk-border);
+}
+
+.ann-filter-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.ann-filter-source {
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius-pill);
+}
+
+.ann-filter-source[aria-pressed='true'] {
+  border-color: var(--sk-accent);
+  background: var(--sk-accent-subtle);
+  color: var(--sk-fg);
+}
+
+.ann-filter-surface:focus-visible,
+.ann-filter-source:focus-visible {
+  outline: var(--sk-focus-width) solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.ann-filter-missing {
+  margin: 0;
+  padding-left: var(--sk-space-4);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+/* The page's batch status under the toolbar */
+
+.ann-status {
+  padding: var(--sk-space-1) var(--sk-space-3);
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.ann-status-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: 0;
+  color: var(--sk-fg-muted);
+}
+
+.ann-status-line[data-state='FAILED'] {
+  color: var(--sk-danger);
+}

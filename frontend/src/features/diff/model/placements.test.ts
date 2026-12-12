@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Hunk } from '../types'
 import { editorZones, languageOf } from './placements'
+import { annotation, linesTarget } from '../../annotations/testing'
 import type { ZoneItem } from './zones'
 
 const thread = (id: string): ZoneItem => ({
-  kind: 'thread',
   id,
-  thread: { id, path: 'a', line: 1, resolved: false, comments: [] },
+  annotation: annotation({ kind: 'github-thread', id, targets: [linesTarget('a', 'HEAD', 1)] }),
+  target: 0,
+  surface: 'zone',
 })
 
 // Base 3 removed, head 3 and 4 added: everything after shifts by one

@@ -15,6 +15,8 @@ import '../highlight/highlight.css'
 import type { Highlight, HighlightSource, HighlightStatus } from '../highlight/types'
 import { useHighlight } from '../highlight/useHighlight'
 import { splitRows, unifiedRows, type Row, type SplitRow } from '../model/rows'
+import { slotsOf } from '../model/zones'
+import { AnnotationRows, GutterMark, markLabel } from '../../annotations'
 import type { PlacedZones, ZoneItem } from '../model/zones'
 import type { DiffLine, DiffMode, FileDiff, Hunk } from '../types'
 import { useNearViewport } from '../useNearViewport'
@@ -155,9 +157,19 @@ function DiffTable({
     onHighlightStatus?.(highlight.status)
   }, [highlight.status, onHighlightStatus])
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const occupied = useMemo(() => new Set(zones.bySlot.keys()), [zones])
+  // A line with a zone or a gutter mark is never folded away
+  const occupied = useMemo(() => new Set([...zones.bySlot.keys(), ...zones.marks.keys()]), [zones])
   const rows = useMemo(() => unifiedRows(hunks, occupied, expanded), [hunks, occupied, expanded])
   const expand = (key: string) => setExpanded((current) => new Set(current).add(key))
+  // The lines whose gutter mark is open: their annotations listed under them
+  const [peeks, setPeeks] = useState<ReadonlySet<string>>(() => new Set())
+  const peek = (key: string) =>
+    setPeeks((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  const gutter: Gutter = { zones, peeks, peek }
 
   return (
     <>
@@ -180,15 +192,18 @@ function DiffTable({
             <>
               <col className="col-ln" />
               <col className="col-ln" />
+              <col className="col-mark" />
               <col className="col-marker" />
               <col />
             </>
           ) : (
             <>
               <col className="col-ln" />
+              <col className="col-mark" />
               <col className="col-marker" />
               <col />
               <col className="col-ln" />
+              <col className="col-mark" />
               <col className="col-marker" />
               <col />
             </>
@@ -200,7 +215,7 @@ function DiffTable({
                 <UnifiedRow
                   key={row.key}
                   row={row}
-                  zones={zones}
+                  gutter={gutter}
                   onExpand={expand}
                   flash={flash}
                   highlight={highlight}
@@ -210,7 +225,7 @@ function DiffTable({
                 <SplitDiffRow
                   key={row.key}
                   row={row}
-                  zones={zones}
+                  gutter={gutter}
                   onExpand={expand}
                   flash={flash}
                   highlight={highlight}
@@ -231,11 +246,62 @@ function tokensOf(line: DiffLine, highlight: Highlight) {
   )
 }
 
-const UNIFIED_COLUMNS = 4
-const SPLIT_COLUMNS = 6
+const UNIFIED_COLUMNS = 5
+const SPLIT_COLUMNS = 8
 
 function zonesAt(zones: PlacedZones, slots: readonly string[]): ZoneItem[] {
   return slots.flatMap((slot) => zones.bySlot.get(slot) ?? [])
+}
+
+/** The table's gutter: the placed zones and marks, and the lines whose mark is open. */
+interface Gutter {
+  zones: PlacedZones
+  peeks: ReadonlySet<string>
+  peek: (key: string) => void
+}
+
+/** A line's marks, once each: a context line's two slots may hold the same annotation. */
+function marksAt(zones: PlacedZones, slots: readonly string[]): ZoneItem[] {
+  const byId = new Map<string, ZoneItem>()
+  for (const slot of slots) {
+    for (const item of zones.marks.get(slot) ?? []) if (!byId.has(item.id)) byId.set(item.id, item)
+  }
+  return [...byId.values()]
+}
+
+/** The gutter cell of a line: its mark, which opens the line's annotations as rows under it (§3.2). */
+function MarkCell({
+  items,
+  gutter,
+  peekKey,
+  className,
+}: {
+  items: ZoneItem[]
+  gutter: Gutter
+  peekKey: string
+  className?: string
+}) {
+  return (
+    <td className={className ? `mark ${className}` : 'mark'}>
+      <GutterMark
+        items={items}
+        open={gutter.peeks.has(peekKey)}
+        onToggle={() => gutter.peek(peekKey)}
+      />
+    </td>
+  )
+}
+
+/** The rows an open gutter mark shows under its line. */
+function PeekRow({ items, columns }: { items: ZoneItem[]; columns: number }) {
+  if (items.length === 0) return null
+  return (
+    <tr className="light-diff-peek">
+      <td colSpan={columns}>
+        <AnnotationRows items={items} label={markLabel(items)} />
+      </td>
+    </tr>
+  )
 }
 
 function SharedRow({
@@ -285,13 +351,13 @@ function ZoneRow({ items, columns }: { items: ZoneItem[]; columns: number }) {
 
 function UnifiedRow({
   row,
-  zones,
+  gutter,
   onExpand,
   flash,
   highlight,
 }: {
   row: Row
-  zones: PlacedZones
+  gutter: Gutter
   onExpand: (key: string) => void
   flash?: FlashTarget
   highlight: Highlight
@@ -300,6 +366,7 @@ function UnifiedRow({
     return <SharedRow row={row} columns={UNIFIED_COLUMNS} onExpand={onExpand} />
   const { line } = row
   const kind = line.kind.toLowerCase()
+  const marks = marksAt(gutter.zones, row.slots)
   return (
     <Fragment>
       <tr
@@ -308,25 +375,27 @@ function UnifiedRow({
       >
         <td className="ln">{line.kind === 'ADDED' ? '' : line.baseLine}</td>
         <td className="ln">{line.kind === 'REMOVED' ? '' : line.headLine}</td>
+        <MarkCell items={marks} gutter={gutter} peekKey={row.key} />
         <td className="marker">{MARKERS[line.kind]}</td>
         <td className="code">
           <CodeText text={line.text} line={tokensOf(line, highlight)} />
         </td>
       </tr>
-      <ZoneRow items={zonesAt(zones, row.slots)} columns={UNIFIED_COLUMNS} />
+      {gutter.peeks.has(row.key) && <PeekRow items={marks} columns={UNIFIED_COLUMNS} />}
+      <ZoneRow items={zonesAt(gutter.zones, row.slots)} columns={UNIFIED_COLUMNS} />
     </Fragment>
   )
 }
 
 function SplitDiffRow({
   row,
-  zones,
+  gutter,
   onExpand,
   flash,
   highlight,
 }: {
   row: SplitRow
-  zones: PlacedZones
+  gutter: Gutter
   onExpand: (key: string) => void
   flash?: FlashTarget
   highlight: Highlight
@@ -334,15 +403,45 @@ function SplitDiffRow({
   if (row.type !== 'pair')
     return <SharedRow row={row} columns={SPLIT_COLUMNS} onExpand={onExpand} />
   const { left, right } = row
+  // The base side's marks on the left, the head side's on the right
+  const leftMarks = left
+    ? marksAt(
+        gutter.zones,
+        slotsOf(left).filter((s) => s.startsWith('BASE:')),
+      )
+    : []
+  const rightMarks = right
+    ? marksAt(
+        gutter.zones,
+        slotsOf(right).filter((s) => s.startsWith('HEAD:')),
+      )
+    : []
+  const leftKey = `${row.key}:l`
+  const rightKey = `${row.key}:r`
+  const peeked = [
+    ...(gutter.peeks.has(leftKey) ? leftMarks : []),
+    ...(gutter.peeks.has(rightKey) ? rightMarks : []),
+  ]
   return (
     <Fragment>
       <tr
         className={`light-diff-line${(left && flashes(left, flash)) || (right && flashes(right, flash)) ? ' flash' : ''}`}
       >
-        <SplitCells line={left} side="left" highlight={highlight} />
-        <SplitCells line={right} side="right" highlight={highlight} />
+        <SplitCells
+          line={left}
+          side="left"
+          highlight={highlight}
+          mark={{ items: leftMarks, gutter, peekKey: leftKey }}
+        />
+        <SplitCells
+          line={right}
+          side="right"
+          highlight={highlight}
+          mark={{ items: rightMarks, gutter, peekKey: rightKey }}
+        />
       </tr>
-      <ZoneRow items={zonesAt(zones, row.slots)} columns={SPLIT_COLUMNS} />
+      <PeekRow items={peeked} columns={SPLIT_COLUMNS} />
+      <ZoneRow items={zonesAt(gutter.zones, row.slots)} columns={SPLIT_COLUMNS} />
     </Fragment>
   )
 }
@@ -351,15 +450,18 @@ function SplitCells({
   line,
   side,
   highlight,
+  mark,
 }: {
   line?: DiffLine
   side: 'left' | 'right'
   highlight: Highlight
+  mark: { items: ZoneItem[]; gutter: Gutter; peekKey: string }
 }) {
   if (!line) {
     return (
       <>
         <td className="ln empty" />
+        <td className="mark empty" />
         <td className="marker empty" />
         <td className="code empty" />
       </>
@@ -369,6 +471,7 @@ function SplitCells({
   return (
     <>
       <td className={`ln ${kind}`}>{side === 'left' ? line.baseLine : line.headLine}</td>
+      <MarkCell {...mark} className={kind} />
       <td className={`marker ${kind}`}>{MARKERS[line.kind]}</td>
       <td className={`code ${kind}`}>
         <CodeText text={line.text} line={tokensOf(line, highlight)} />

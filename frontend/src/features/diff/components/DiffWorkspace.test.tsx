@@ -1,6 +1,13 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { sessionHandlers } from '../../../mocks/session'
+import {
+  ANNOTATION_ANALYSING_PR,
+  ANNOTATION_MOCK_ITEMS,
+  annotationHandlers,
+  annotationPage,
+} from '../../../mocks/annotations'
+import { DEFAULT_FILTER, formatFilter, parseFilter } from '../../annotations'
 import { setupServer } from 'msw/node'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +26,7 @@ import {
   diffMockThreads,
   resetDiffMocks,
 } from '../../../mocks/diff'
+import { apiClient } from '../../../api/client'
 import { diffKeys } from '../api'
 import { FakeIntersectionObserver, renderWithQueries } from '../testing'
 import type { FocusedDiffProps } from './FocusedDiff'
@@ -84,7 +92,7 @@ vi.mock('./FocusedDiff', async () => {
 })
 
 // Mutating calls fetch a session token first (shared API client)
-const server = setupServer(...diffHandlers, ...sessionHandlers)
+const server = setupServer(...annotationHandlers, ...diffHandlers, ...sessionHandlers)
 // Keyed by id: with two servers listening, MSW reports a request to each listener more than once
 const seen = new Map<string, Request>()
 server.events.on('request:start', ({ request, requestId }) => {
@@ -107,6 +115,7 @@ afterEach(async () => {
   resetDiffMocks()
   FakeIntersectionObserver.reset()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   editorDelay.ms = 0
   editorUnboxed.ms = 0
   seen.clear()
@@ -130,6 +139,19 @@ function setup(props: Partial<DiffWorkspaceProps> = {}) {
   )
   client = result.client
   return { onOpenFinding, ...result }
+}
+
+/** Waits until `find` finds something, and returns it. */
+async function present<T>(find: () => T | null | undefined): Promise<T> {
+  return waitFor(() => {
+    const found = find()
+    expect(found).toBeTruthy()
+    return found!
+  })
+}
+
+function zoneOf(root: HTMLElement, id: string): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>('[data-zone]')].find((el) => el.dataset.zone === id)
 }
 
 /** Waits for the stacked files. */
@@ -196,12 +218,33 @@ describe('the stack', () => {
     expect(screen.getByText('4 of 40 files viewed')).toBeInTheDocument()
   })
 
-  it('falls back to the file list count before the findings load', async () => {
+  it('falls back to the file list count when the annotations cannot be loaded, and says so', async () => {
+    // Answered at the client: with two servers listening, an override of one is not sure to be the answer
+    const get = apiClient.GET.bind(apiClient)
+    vi.spyOn(apiClient, 'GET').mockImplementation(((path: string, init: never) =>
+      path === '/api/prs/{n}/annotations'
+        ? Promise.resolve({ error: {}, response: new Response(null, { status: 500 }) })
+        : get(path as never, init)) as never)
+    setup()
+    await screen.findByText(/Could not load the annotations/)
+    const count = within(card(0)).getByText('2 findings')
+    expect(count.closest('.sk-badge')).toHaveClass('sk-tone-neutral')
+    expect(document.querySelectorAll('[data-zone]')).toHaveLength(0)
+  })
+
+  it('shows a finding zone from its annotation when the findings cannot be loaded (REF-3)', async () => {
     server.use(http.get('/api/prs/:n/findings', () => new HttpResponse(null, { status: 500 })))
     setup()
     await screen.findByText(/Could not load the findings/)
-    const count = within(card(0)).getByText('2 findings')
-    expect(count.closest('.sk-badge')).toHaveClass('sk-tone-neutral')
+    await waitForDiff(0)
+    const blocker = diffMockFindings[0]
+    const zone = await present(() => zoneOf(card(0), `finding:${blocker.key}:0`))
+    // The annotation's title and excerpt, as text: the full body stays on /findings
+    expect(within(zone).getByRole('button', { name: blocker.title })).toBeTruthy()
+    expect(zone.querySelector('.ann-excerpt')!.textContent).toBe((blocker.body ?? '').slice(0, 500))
+    expect(within(card(0)).getByText('2 findings').closest('.sk-badge')).toHaveClass(
+      'sk-tone-danger',
+    )
   })
 
   it('shows an error when the files cannot be loaded', async () => {
@@ -463,7 +506,7 @@ describe('zones', () => {
       card(0),
       addedLine(0, diffMockFindings[0].anchors[0].lines.end),
     )
-    expect(row.querySelectorAll('td')).toHaveLength(6)
+    expect(row.querySelectorAll('td')).toHaveLength(8)
     expect(within(zone!).getByRole('button', { name: diffMockFindings[0].title })).toBeTruthy()
   })
 })
@@ -608,7 +651,8 @@ describe('focused file', () => {
 
     const editor = await within(card(12)).findByTestId('focused-diff')
     expect(editor).toHaveAttribute('data-path', pathOf(12))
-    expect(editor).toHaveTextContent('1 zone lines')
+    // The kind mocks' finding and another zone of the annotation page
+    expect(editor).toHaveTextContent('2 zone lines')
     expect(card(12)).toHaveClass('focused')
     expect(card(12).querySelector('table.light-diff')).toBeNull()
 
@@ -1089,6 +1133,132 @@ describe('pane sync (P9)', () => {
     const title = within(card(0)).getByRole('button', { name: diffMockFindings[0].title })
     fireEvent.focus(title)
     expect(onOpenFinding).toHaveBeenCalledWith(diffMockFindings[0].key, 'diff')
+  })
+})
+
+describe('annotations (REF-3)', () => {
+  const cardOf = (path: string) =>
+    [...document.querySelectorAll<HTMLElement>('section.file-diff')].find(
+      (el) => el.dataset.path === path,
+    )!
+  const pathIndex = (path: string) =>
+    Array.from({ length: DIFF_MOCK_FILE_COUNT }, (_, i) => i).find((i) => pathOf(i) === path)!
+
+  it('puts a moved finding at its carried lines, labelled, and a lost one above its file (Q3)', async () => {
+    const moved = ANNOTATION_MOCK_ITEMS.find(
+      (a) => a.kind === 'finding' && a.targets[0]!.resolved.state === 'MOVED',
+    )!
+    const lost = ANNOTATION_MOCK_ITEMS.find(
+      (a) => a.kind === 'finding' && a.targets[0]!.resolved.state === 'LOST',
+    )!
+    setup()
+    const movedPath = moved.targets[0]!.resolved.at!.path!
+    await waitForDiff(pathIndex(movedPath))
+    const zone = await present(() => zoneOf(cardOf(movedPath), `finding:${moved.owner.id}:0`))
+    expect(within(zone).getByText('moved')).toBeInTheDocument()
+    // Under the last line of its carried range that the diff shows
+    const end = moved.targets[0]!.resolved.at!.lines!.end
+    const above = zone.closest('tr')!.previousElementSibling!
+    expect(Number(above.querySelectorAll('td.ln')[1]!.textContent)).toBeLessThanOrEqual(end)
+
+    const lostPath = lost.targets[0]!.ref.path!
+    await waitForDiff(pathIndex(lostPath))
+    const list = await present(() => cardOf(lostPath).querySelector<HTMLElement>('.ann-lost-list'))
+    expect(zoneOf(list, `finding:${lost.owner.id}:0`)).toBeDefined()
+    expect(within(list).getAllByText('lost').length).toBeGreaterThan(0)
+  })
+
+  it('marks gutter-only kinds without a zone, and shows them as zones through the filter (Q7)', async () => {
+    const onAnnotationFilter = vi.fn()
+    const { rerender, client: qc } = setup({ onAnnotationFilter, annotationFilter: DEFAULT_FILTER })
+    const signal = ANNOTATION_MOCK_ITEMS.find(
+      (a) =>
+        a.kind === 'signal' &&
+        a.targets[0]!.resolved.at?.lines &&
+        a.targets[0]!.resolved.at.path === pathOf(0),
+    )
+    const path = signal?.targets[0]!.resolved.at!.path ?? pathOf(0)
+    await waitForDiff(pathIndex(path))
+    await waitFor(() => expect(cardOf(path).querySelector('.ann-mark')).not.toBeNull())
+    expect(document.querySelector('[data-zone^="signal:"]')).toBeNull()
+    expect(cardOf(path).querySelector('.ann-mark[data-kinds~="signal"]')).not.toBeNull()
+
+    // The control is in the toolbar: a change goes to the page, which keeps it in its URL
+    const control = document.querySelector<HTMLElement>('.ann-filter')!
+    fireEvent.click(
+      within(control.querySelector<HTMLElement>('tr[data-kind="signal"]')!).getByRole('button', {
+        name: 'Zone',
+      }),
+    )
+    expect(formatFilter(onAnnotationFilter.mock.lastCall![0])).toBe('signal:zone')
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <DiffWorkspace
+          pr={DIFF_MOCK_PR}
+          head={DIFF_MOCK_HEAD}
+          onOpenFinding={vi.fn()}
+          annotationFilter={parseFilter('signal:zone')}
+          onAnnotationFilter={onAnnotationFilter}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(document.querySelector('[data-zone^="signal:"]')).not.toBeNull())
+  })
+
+  it('hides a source everywhere, and keeps its own filter without a page to keep it', async () => {
+    setup()
+    await waitForDiff(1)
+    const thread = diffMockThreads[0]!
+    await waitFor(() => expect(zoneOf(document.body, `thread:${thread.id}`)).toBeDefined())
+    const sources = screen.getByRole('group', { name: 'Sources' })
+    fireEvent.click(within(sources).getByRole('button', { name: /GitHub/ }))
+    await waitFor(() => expect(zoneOf(document.body, `thread:${thread.id}`)).toBeUndefined())
+    expect(document.querySelector('.ann-mark[data-kinds~="github-thread"]')).toBeNull()
+  })
+
+  it('says a provider that did not answer plainly, never as none', async () => {
+    const get = apiClient.GET.bind(apiClient)
+    const page = annotationPage(ANNOTATION_ANALYSING_PR, new URL('http://localhost/'))
+    vi.spyOn(apiClient, 'GET').mockImplementation(((path: string, init: never) =>
+      path === '/api/prs/{n}/annotations'
+        ? Promise.resolve({ data: page, response: new Response('{}', { status: 200 }) })
+        : get(path as never, init)) as never)
+    setup()
+    const status = await present(() =>
+      document.querySelector<HTMLElement>('.ann-status[role="status"]'),
+    )
+    expect(status).toHaveTextContent('Not run at this head: Findings, Hints, Graph notes, Plan')
+    expect(status).toHaveTextContent('Off: Overlay.')
+    expect(
+      within(document.querySelector<HTMLElement>('tr[data-kind="signal"]')!).getByText(
+        'not run at this head',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps hostile annotation titles inert in every zone and mark', async () => {
+    setup()
+    for (const index of [0, 1, 2, 5, 12, 39]) await waitForDiff(index)
+    await waitFor(() => expect(document.querySelectorAll('[data-zone]').length).toBeGreaterThan(5))
+    expect(document.querySelector('.diff-workspace img, .diff-workspace script')).toBeNull()
+    expect((window as unknown as Record<string, unknown>).__annotationXss).toBeUndefined()
+    for (const mark of document.querySelectorAll('.ann-mark')) {
+      expect(mark.getAttribute('aria-label')).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
+    }
+  })
+
+  it('asks for the annotation page once, whatever the files and zones', async () => {
+    const get = vi.spyOn(apiClient, 'GET')
+    setup()
+    for (const index of [0, 1, 2]) await waitForDiff(index)
+    await waitFor(() => expect(document.querySelectorAll('[data-zone]').length).toBeGreaterThan(0))
+    const calls = get.mock.calls as unknown as [string, unknown][]
+    const asked = calls.filter(([path]) => path === '/api/prs/{n}/annotations')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]![1]).toMatchObject({
+      params: { path: { n: DIFF_MOCK_PR }, query: { head: DIFF_MOCK_HEAD } },
+    })
   })
 })
 

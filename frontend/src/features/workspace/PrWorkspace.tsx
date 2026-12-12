@@ -18,7 +18,14 @@ import { DiffWorkspace, type DiffActions } from '../diff'
 import { usePrFiles, usePrFindings, usePrHints, usePrThreads, useSetViewed } from '../diff/api'
 import type { RevealRequest, SelectionSource } from '../diff/components/DiffActions'
 import { buildTree, filesInTreeOrder } from '../diff/model/tree'
-import { findingSummaryByPath } from '../diff/model/zones'
+import {
+  badgesByPath,
+  findingsNotOnPage,
+  formatFilter,
+  parseFilter,
+  useAnnotationPage,
+  type AnnotationFilter,
+} from '../annotations'
 import { AddFindingForm, PendingEditsBar, type ReadOnlyReason, type Selection } from '../edits'
 import { useEditsBlocked } from '../flags/useFeatures'
 import { ACTIVITY_TAB, useActivityTab } from '../history'
@@ -124,7 +131,8 @@ function sameSearch(a: WorkspaceSearch, b: WorkspaceSearch): boolean {
     a.line === b.line &&
     a.finding === b.finding &&
     a.tab === b.tab &&
-    a.ref === b.ref
+    a.ref === b.ref &&
+    a.ann === b.ann
   )
 }
 
@@ -156,6 +164,8 @@ function Workspace({
   const findings = usePrFindings(number)
   const hints = usePrHints(number, head)
   const threads = usePrThreads(number, head)
+  // The annotation page (REF-3): before the code locator's hook, which then reads it rather than asking again
+  const annotations = useAnnotationPage(number, head)
   const setViewed = useSetViewed(number, head)
   const { data: reviewFile } = useQuery({
     queryKey: ['reviewFile', number],
@@ -183,7 +193,19 @@ function Workspace({
   const changed = files.data
   const changedPaths = useMemo(() => new Set((changed ?? []).map((f) => f.path)), [changed])
   const ordered = useMemo(() => filesInTreeOrder(buildTree(changed ?? [])), [changed])
-  const summaries = useMemo(() => findingSummaryByPath(findings.data ?? []), [findings.data])
+  const annotationFilter = useMemo(() => parseFilter(search.ann), [search.ann])
+  // The tree's badges by kind and severity, under the same filter as the diff (§3.2)
+  const items = useMemo(
+    () =>
+      annotations.page
+        ? [...annotations.page.items, ...findingsNotOnPage(annotations.page, findings.data, head)]
+        : undefined,
+    [annotations.page, findings.data, head],
+  )
+  const badges = useMemo(
+    () => (items ? badgesByPath(items, annotationFilter) : undefined),
+    [items, annotationFilter],
+  )
   const findingOrder = useMemo(() => inDisplayOrder(findings.data ?? []), [findings.data])
   const counts = pr.findingCounts ?? openCounts(findings.data ?? [])
   const unchangedFile =
@@ -647,6 +669,10 @@ function Workspace({
             }
           }}
           toolbarStart={paneToggles}
+          annotationFilter={annotationFilter}
+          onAnnotationFilter={(next: AnnotationFilter) =>
+            go({ ...search, ann: formatFilter(next) || undefined }, { replace: true })
+          }
         />
       </div>
     </>
@@ -671,7 +697,7 @@ function Workspace({
         <RepoTree
           sha={head}
           changed={changed}
-          findings={summaries}
+          badges={badges}
           selectedPath={unchangedFile ?? activePath}
           followingScroll={unchangedFile === undefined && scrolledTo}
           changedOnly={layout.changedOnly}

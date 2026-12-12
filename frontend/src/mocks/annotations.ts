@@ -27,6 +27,11 @@ type CodeRef = Schemas['CodeRef']
 type ResolvedRef = Schemas['ResolvedRef']
 type Definition = Schemas['Definition']
 type Side = Schemas['Side']
+type Finding = Schemas['Finding']
+type Hint = Schemas['Hint']
+type ReviewThread = Schemas['ReviewThread']
+type PrDetail = Schemas['PrDetail']
+type ChangedFile = Schemas['ChangedFile']
 
 /**
  * The annotation page of the workspace mock PR (REF-0, `docs/design/code-refs-and-annotations.md` §3.4), the 40-file
@@ -39,7 +44,9 @@ type Side = Schemas['Side']
  * markup in it (its ref text percent-encoded), a symbol with `<` and `>`. They must reach the page as text only.
  *
  * PR 18301 (analysing, no plan) answers a page whose plan provider is `NOT_RUN` and whose overlay is `OFF`. Any other PR
- * falls through to the other mocks.
+ * the mocks know answers the page REF-1 builds from the kind endpoints: its findings, hints and threads, read from the
+ * other mocks as the app serves them (`pageFromKindEndpoints`), so the two read paths agree as REF-1's contract test
+ * makes them.
  *
  * `checkAnnotationMocks` (run by `annotations.test.ts`) fails if the mock breaks its own rules: the ref texts are the
  * canonical form of their fields, the registry's sources and anchorings hold, every kind is there.
@@ -243,9 +250,13 @@ const findings: Annotation[] = diffMockFindings.map((f) =>
 const SEVERITIES = ['BLOCKER', 'WARNING', 'SUGGESTION', 'NIT'] as const
 const generatedFindings: Annotation[] = []
 const flowSteps: Annotation[] = []
+/** The file the diff smoke test focuses keeps only the kind mocks' finding, which it reads (REF-3). */
+const SMOKE_FOCUS =
+  'polymon/src/test/java/io/netspring/polymon/experiments/Experiment12Service.java'
+const findingFiles = withHeadLines.filter((i) => pathOf(i) !== SMOKE_FOCUS)
 for (let n = 0; n < 14; n++) {
-  const i = withHeadLines[(n * 3 + 2) % withHeadLines.length]
-  const j = withHeadLines[(n * 7 + 5) % withHeadLines.length]
+  const i = findingFiles[(n * 3 + 2) % findingFiles.length]
+  const j = findingFiles[(n * 7 + 5) % findingFiles.length]
   const severity = SEVERITIES[n % 4]
   const key = `01JF0REF0000000000000F${String(n).padStart(4, '0')}`
   const line = headLines(i)[0]
@@ -840,11 +851,182 @@ export function annotationPage(pr: number, url: URL): AnnotationPage {
   }
 }
 
+// ------------------------------------------------------------------ any other PR: the kind endpoints' items
+
+async function getJson<T>(base: string, path: string): Promise<T | undefined> {
+  const response = await fetch(new URL(path, base))
+  return response.ok ? ((await response.json()) as T) : undefined
+}
+
+/**
+ * The page of a PR from what the kind endpoints serve (§3.5): each finding anchor, anchored hint and thread line as a
+ * target, current at the head when made there, carried unchanged when made at another commit. Undefined for a PR the
+ * mocks do not know.
+ */
+export async function pageFromKindEndpoints(
+  pr: number,
+  url: URL,
+): Promise<AnnotationPage | undefined> {
+  const detail = await getJson<PrDetail>(url.href, `/api/prs/${pr}`)
+  if (!detail) return undefined
+  const prHead = detail.head ?? detail.heads[0]?.head
+  if (!prHead) return undefined
+  const head = url.searchParams.get('head') ?? prHead
+  const mergeBase = detail.heads.find((h) => h.head === head)?.mergeBase ?? detail.mergeBase
+  const at = `?head=${head}`
+  const [files, findingList, hintList, threadList] = await Promise.all([
+    getJson<ChangedFile[]>(url.href, `/api/prs/${pr}/files${at}`),
+    getJson<Finding[]>(url.href, `/api/prs/${pr}/findings`),
+    getJson<Hint[]>(url.href, `/api/prs/${pr}/hints${at}`),
+    getJson<ReviewThread[]>(url.href, `/api/prs/${pr}/threads${at}`),
+  ])
+  const changed = new Set(
+    (files ?? []).flatMap((f) => [f.path, ...(f.basePath ? [f.basePath] : [])]),
+  )
+  const lineTarget = (
+    commit: string,
+    side: Side,
+    path: string,
+    lines: [number, number],
+    role: AnnotationTarget['role'],
+  ): AnnotationTarget => {
+    const ref = codeRef(commit, side, { path, lines })
+    const now = side === 'HEAD' ? head : (mergeBase ?? commit)
+    const carried = codeRef(now, side, { path, lines })
+    return {
+      ref,
+      role,
+      resolved: {
+        state: commit === now ? 'CURRENT' : 'UNCHANGED',
+        at: carried,
+        inDiff: changed.has(path),
+      },
+    }
+  }
+  const items: Annotation[] = [
+    ...(findingList ?? [])
+      .filter((f) => f.anchors.length > 0)
+      .map((f) =>
+        annotation({
+          nativeId: f.key,
+          source: f.origin === 'HUMAN' ? 'USER' : 'AGENT',
+          targets: f.anchors
+            .slice(0, 20)
+            .map((a, n) =>
+              lineTarget(
+                a.commit,
+                a.side,
+                a.path,
+                [a.lines.start, a.lines.end],
+                n ? 'RELATED' : 'PRIMARY',
+              ),
+            ),
+          title: f.title.slice(0, 200) || f.key,
+          excerpt: (f.body ?? '').slice(0, 500),
+          state: f.status,
+          tone: SEVERITY_TONE[f.severity],
+          data: {
+            kind: 'finding',
+            severity: f.severity,
+            ...(f.fileId ? { fileId: f.fileId } : {}),
+          },
+          owner: { kind: 'finding', id: f.key },
+          provenance: { commit: head },
+        }),
+      ),
+    ...(hintList ?? [])
+      .filter((h) => h.anchor)
+      .map((h) =>
+        annotation({
+          nativeId: h.id,
+          source: 'AGENT',
+          targets: [
+            lineTarget(
+              h.anchor!.commit,
+              h.anchor!.side,
+              h.anchor!.path,
+              [h.anchor!.lines.start, h.anchor!.lines.end],
+              'PRIMARY',
+            ),
+          ],
+          title: h.text.slice(0, 200) || h.id,
+          state: h.state,
+          tone: 'accent',
+          data: { kind: 'hint', hint: h.kind },
+          owner: { kind: 'hint', id: h.id },
+          provenance: { commit: head },
+        }),
+      ),
+    ...(threadList ?? []).map((t) =>
+      annotation({
+        nativeId: t.id,
+        source: 'GITHUB',
+        targets: [lineTarget(head, t.side ?? 'HEAD', t.path, [t.line, t.line], 'PRIMARY')],
+        title: t.comments[0]?.body.slice(0, 200) || 'A review thread',
+        state: t.resolved ? 'resolved' : 'open',
+        tone: t.resolved ? 'done' : 'attention',
+        data: {
+          kind: 'github-thread',
+          resolved: t.resolved,
+          outdated: false,
+          comments: Math.max(1, t.comments.length),
+        },
+        owner: { kind: 'thread', id: t.id },
+        provenance: {
+          commit: head,
+          ...(t.comments[0]?.author ? { by: t.comments[0].author.slice(0, 100) } : {}),
+        },
+      }),
+    ),
+  ]
+  const answered = (list: unknown) => (list === undefined ? 'FAILED' : 'OK')
+  return {
+    pr,
+    head,
+    mergeBase: mergeBase ?? head,
+    items,
+    sources: [
+      {
+        source: 'findings',
+        kinds: ['finding', 'flow-step', 'proposal-evidence'],
+        state: answered(findingList),
+      },
+      { source: 'hints', kinds: ['hint'], state: answered(hintList) },
+      { source: 'threads', kinds: ['github-thread'], state: answered(threadList) },
+      { source: 'graph-notes', kinds: ['graph-note'], state: 'OK' },
+      {
+        source: 'plan',
+        kinds: ['signal', 'story-node', 'impacted-point'],
+        state: 'NOT_RUN',
+        detail: 'No plan at this head',
+      },
+      {
+        source: 'explanation',
+        kinds: ['stage-note'],
+        state: 'NOT_RUN',
+        detail: 'No explanation at this head',
+      },
+      {
+        source: 'overlay',
+        kinds: ['overlay-note', 'overlay-flag'],
+        state: 'OFF',
+        detail: 'No overlay is configured',
+      },
+    ],
+    cut: {},
+  }
+}
+
 export const annotationHandlers = [
-  http.get('/api/prs/:n/annotations', ({ params, request }) => {
+  http.get('/api/prs/:n/annotations', async ({ params, request }) => {
     const pr = Number(params.n)
-    if (pr !== ANNOTATION_MOCK_PR && pr !== ANNOTATION_ANALYSING_PR) return undefined
     const url = new URL(request.url)
+    if (pr !== ANNOTATION_MOCK_PR && pr !== ANNOTATION_ANALYSING_PR) {
+      if (!Number.isSafeInteger(pr) || pr < 1) return undefined
+      const page = await pageFromKindEndpoints(pr, url)
+      if (!page) return new HttpResponse(null, { status: 404 })
+      return HttpResponse.json(page)
+    }
     const known = new Set<string>(Object.keys(REGISTRY))
     const unknown = listParam(url, 'kinds').filter((k) => !known.has(k))
     if (unknown.length) {

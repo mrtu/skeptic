@@ -47,3 +47,18 @@ describe('ref in the workspace search', () => {
     })
   })
 })
+
+describe('the annotation filter in the URL (REF-3)', () => {
+  it('keeps the filter in its canonical form, beside the rest', () => {
+    expect(validateWorkspaceSearch({ ann: '-GITHUB,signal:zone', tab: 'findings' })).toEqual({
+      ann: 'signal:zone,-GITHUB',
+      tab: 'findings',
+    })
+  })
+
+  it('drops a default, malformed or hostile filter', () => {
+    for (const bad of ['', 'signal:gutter', 'x:y:z', '<script>', 42, { ann: 'signal:zone' }]) {
+      expect(validateWorkspaceSearch({ ann: bad })).toEqual({})
+    }
+  })
+})

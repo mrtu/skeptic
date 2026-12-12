@@ -12,7 +12,9 @@ import {
   diffMockHints,
   diffMockThreads,
 } from '../../../mocks/diff'
-import { placeZones, targetsForPath } from '../model/zones'
+import { ANNOTATION_MOCK_ITEMS } from '../../../mocks/annotations'
+import { annotationsByPath, annotationsOfFile, DEFAULT_FILTER } from '../../annotations'
+import { placeZones } from '../model/zones'
 import { renderWithQueries } from '../testing'
 import type { DiffMode } from '../types'
 import FocusedDiff from './FocusedDiff'
@@ -31,8 +33,18 @@ class FakeCodeEditor {
   layouts: string[] = []
   private next = 0
   focused = false
+  /** The decorations of each collection created, cleared ones emptied. */
+  decorations: { options: Record<string, unknown>; range: { startLineNumber: number } }[][] = []
   hasTextFocus() {
     return this.focused
+  }
+  createDecorationsCollection(list: FakeCodeEditor['decorations'][number]) {
+    const kept = [...list]
+    this.decorations.push(kept)
+    return { clear: () => kept.splice(0) }
+  }
+  glyphs() {
+    return this.decorations.flat().filter((d) => d.options.glyphMarginClassName)
   }
   changeViewZones(callback: (accessor: unknown) => void) {
     callback({
@@ -111,6 +123,16 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
+/** The annotations of the kind mocks' findings, hints and threads: the zones these tests count. */
+const owners = new Set([
+  ...diffMockFindings.map((f) => f.key),
+  ...diffMockHints.map((h) => h.id),
+  ...diffMockThreads.map((t) => t.id),
+])
+const KIND_MOCKS = ANNOTATION_MOCK_ITEMS.filter(
+  (a) => ['finding', 'hint', 'github-thread'].includes(a.kind) && owners.has(a.owner.id),
+)
+
 const original = () => editors.original as FakeCodeEditor
 const modified = () => editors.modified as FakeCodeEditor
 
@@ -118,7 +140,7 @@ function renderFile(index: number, mode: DiffMode = 'split') {
   const { diff } = diffMockFile(index)
   const zones = placeZones(
     diff.hunks,
-    targetsForPath(diff.path, diffMockFindings, diffMockHints, diffMockThreads),
+    annotationsOfFile(annotationsByPath(KIND_MOCKS, DEFAULT_FILTER), diff.path, diff.basePath),
   )
   return renderWithQueries(
     <FocusedDiff
@@ -187,6 +209,20 @@ describe('FocusedDiff', () => {
     // An unchanged height does not lay the zone out again
     ManualResizeObserver.callbacks.forEach((callback) => callback())
     expect(modified().layouts).toEqual([id])
+  })
+
+  it('marks each annotated line in the glyph margin, its hover escaped text (REF-3)', async () => {
+    renderFile(0)
+    await waitFor(() => expect(modified().glyphs().length).toBeGreaterThan(0))
+    expect(editors.props?.options).toMatchObject({ glyphMargin: true })
+    const blocker = diffMockFindings[0]
+    const glyph = modified()
+      .glyphs()
+      .find((d) => d.range.startLineNumber === blocker.anchors[0].lines.end)!
+    expect(glyph.options.glyphMarginClassName).toBe('ann-glyph sk-tone-danger')
+    const hover = glyph.options.glyphMarginHoverMessage as Record<string, unknown>
+    expect(hover).toMatchObject({ isTrusted: false, supportHtml: false })
+    expect(String(hover.value)).toContain('Finding, Hint')
   })
 
   it('shows its zones in hidden unchanged regions, so a finding far from a change has a place (F31-1)', async () => {
