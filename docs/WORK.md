@@ -142,7 +142,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | UI-5 | M4 |  | done | 79d9f5b | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-7 | M4 |  | todo |  | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
 | UI-8 | M4 |  | done | 79242736 | Waits for UX-10 (UX §7: shares `frontend/src`, builds on the tokens and `src/ui`) |
-| UI-9 | M4 |  | todo |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
+| UI-9 | M4 |  | in-progress |  | Explain: stories, the call tree synced with the code and the diff, the stepper, the agent explanation panel (after UI-5, UI-8, ANA-2, AI-9) |
 
 ## M1 exit
 
@@ -234,7 +234,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | REF-2 | REF |  | done | 4a5913d0 | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
 | REF-3 | REF |  | done | f2150987 | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
 | REF-4 | REF |  | done | 3b97efcc | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
-| REF-5 | REF |  | todo |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
+| REF-5 | REF |  | in-progress |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
 - Decided (user, 2026-12-11): the code locator design accepted with all of §8's recommendations. REF-0 to REF-5 planned. FIX-36 is absorbed by REF-2.
 - Coordinator incident (2026-12-11): the merge-gate script ran `bin/check` after a failed rebase, because the ownership step had been changed to `;` to tolerate its warning. FIX-33's gate then failed on a half-rebased tree (a duplicated `RejectFindingProposal` key) and FIX-34's was stopped mid-run. Nothing broken reached master. The script now stops at a rebase conflict, checks `openapi.yaml` for duplicate keys first (PyYAML ignores them), and reports the merged branch's own sha.
 - AI-9 follow-ups (2026-12-11): a `FindingQuery.hints(pr)` port in place of `SqliteExplainHints` reading the table directly, explain sections in the ai, mcp, workflows and app READMEs. FIX-33 follow-ups: `AskWiring` to pass the review grant to `AskHandler`, `JobQueueImpl` to reserve running grants for reviews too, FIX-35's composer to send `staleDigest`. `AskEndToEndTest` failed once on a deadline across a sleep (20:45 to 20:47) and passes awake: make its wait sleep-aware. `contracts/CHANGELOG.md` merges as a union (`.gitattributes`).
