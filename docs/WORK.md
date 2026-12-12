@@ -234,7 +234,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | REF-2 | REF |  | done | 4a5913d0 | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
 | REF-3 | REF |  | done | f2150987 | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
 | REF-4 | REF |  | done | 3b97efcc | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
-| REF-5 | REF |  | in-progress |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
+| REF-5 | REF |  | done | 2f6d4193 | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
 - Decided (user, 2026-12-11): the code locator design accepted with all of §8's recommendations. REF-0 to REF-5 planned. FIX-36 is absorbed by REF-2.
 - Coordinator incident (2026-12-11): the merge-gate script ran `bin/check` after a failed rebase, because the ownership step had been changed to `;` to tolerate its warning. FIX-33's gate then failed on a half-rebased tree (a duplicated `RejectFindingProposal` key) and FIX-34's was stopped mid-run. Nothing broken reached master. The script now stops at a rebase conflict, checks `openapi.yaml` for duplicate keys first (PyYAML ignores them), and reports the merged branch's own sha.
 - AI-9 follow-ups (2026-12-11): a `FindingQuery.hints(pr)` port in place of `SqliteExplainHints` reading the table directly, explain sections in the ai, mcp, workflows and app READMEs. FIX-33 follow-ups: `AskWiring` to pass the review grant to `AskHandler`, `JobQueueImpl` to reserve running grants for reviews too, FIX-35's composer to send `staleDigest`. `AskEndToEndTest` failed once on a deadline across a sleep (20:45 to 20:47) and passes awake: make its wait sleep-aware. `contracts/CHANGELOG.md` merges as a union (`.gitattributes`).
@@ -248,3 +248,15 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - REF-3 follow-ups (2026-12-12): `bin/check` leaves `dist` as a non-mock build after its ts-lint step, so running Playwright directly afterwards fails (script fix). `SyncMcpSeamTest` flaked once under load.
 - UI-9 follow-ups (2026-12-12): with Explain open, the centre diff gets narrow and code lines wrap under their numbers (layout). `Hint.kind` lacks `FIX` in the contract (decided by the user). `mocks/meta.ts` lacks the explain fields. A workspace cursor hook, a header actions slot and a `wide` option on `Panes` to replace the document listener and the `:has()` rule. `CallTree` `renderAside` and `onSelect` to replace the label portals. Expanding a tree node to callees the story didn't need (explain §7) is not done.
 - REF-5 follow-ups (2026-12-12): user-written graph notes need `POST /api/prs/{n}/graph-notes` (body `{commit, side, target: {symbol} | {caller, callee, line?}, note, text}`, 201 with the Annotation, 400 with fix-it errors, the same checks as `submit_graph_note` plus head or merge-base only, ETag changes). Until then "Add a note" is behind the `user-graph-notes` flag, off. The `/code/$sha/$` route to pass `pr` to `CodeScreen`. A `DiffActions` hook for "Add a note" in the workspace diff.
+
+## Paused (user, 2026-12-12)
+
+Development paused after REF-5 at `2f6d4193`, reinstalled and smoke-tested. Merged since the last pause point: the THR review's fixes (FIX-33 to FIX-35), AI-9 (Explain job), UX-14 (syntax colouring), REF-0 to REF-5 (code locators and annotations, graph notes), FIX-37 (thread commit and side), FIX-38 (graph-note wiring), UI-9 (the Explain screen). Nothing is running, no agent worktree is left except three old unmerged ones (S-fix `agent-a0b6a41ccd39a66d4` with 5 uncommitted files, S3b `agent-a39b6569d9dc689da`, APP-5 `agent-aea3e8f74a3cfe464`), kept for the user to decide.
+
+**Next, in order, when resuming:**
+1. WF-6 (apply approved overlay proposals to `repo-overlays`, security-sensitive: a DESIGN §14 second-reviewer pass first), then UI-7 (the overlay screen). The user's overlay builder branch `skeptic-format-v1` should be merged first.
+2. A Fable review of this wave (REF, Explain, FIX-33 to FIX-38, UX-14), triaged into FIX packages.
+3. The M4 exit checks on real PRs.
+4. Small follow-ups listed above: the user-graph-notes endpoint (then turn the flag on), `FindingQuery.hints(pr)`, `Hint.kind` FIX in the contract, the Explain narrow-diff layout, README sections (core, findings, explain, app overlay and poller), sleep-aware waits in `AskEndToEndTest`, the flaky tests noted (`ClaudeRunnerControlTest`, `SyncMcpSeamTest`, `InstallScriptTest`), `bin/check` leaving a non-mock `dist`.
+
+**Waiting on the user:** review and merge `skeptic-format-v1` (`repo-overlays`) and `skeptic-overlay-guidance` (`netspring-extra`), copy `OVERLAY_CREATION_GUIDE.md` to the canonical folder, run `tools/sync_guidance.py` and the backfills (`MAINTAINING.md`, "The Skeptic format", using `bin/skeptic export-graph`).
