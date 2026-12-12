@@ -1,0 +1,9 @@
+{"pr": 101, "title": "Fixture PR", "author": "test-author", "state": "OPEN",
+ "url": "https://github.com/netspringio/netspring/pull/101", "base_ref": "master",
+ "review_threads": [
+   {"resolved": false, "outdated": false, "author": "reviewer-a", "path": "src/Calc.java", "line": 14,
+    "snippet": "Printed by a skill before 2026-12-11, without side or commits."},
+   {"resolved": false, "author": "reviewer-b", "path": "src/Calc.java", "line": 5,
+    "snippet": "Without outdated either."}
+ ],
+ "ci": [], "linear_ids": []}

@@ -22,7 +22,6 @@ import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.core.pr.ReviewThread;
 import dev.joao.skeptic.core.pr.ThreadComment;
-import dev.joao.skeptic.workflows.internal.sync.ThreadPositions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,14 +33,22 @@ import javax.sql.DataSource;
 /**
  * The GitHub review threads of the PR's newest snapshot as annotations ({@code
  * docs/design/code-refs-and-annotations.md} §3.5): {@code github-thread:<id>}, one lines target at the thread's own
- * commit, never the requested head, so the app carries it there.
+ * commit, never the requested head, so the app carries it there through {@code LineMapper} and labels it moved,
+ * changed or lost.
  *
- * <p>The commit is GitHub's when the script printed it, else the head the snapshot was synced at, which is what a
- * thread's line refers to unless GitHub marks it outdated. An outdated thread without GitHub's commit is on a commit
- * nobody recorded, so its target comes resolved {@code LOST}, never placed at a line it does not mean. The side is
- * GitHub's when printed, else HEAD, and a BASE
- * line sits at that snapshot's merge-base. A thread on the whole PR, or on a file without a line, has no lines and is
- * left out: it stays on the threads list. Read-only.
+ * <p>Where the target sits, from what sync kept of GitHub's position ({@link ReviewThread}):
+ *
+ * <ul>
+ *   <li>A current thread: its line at GitHub's {@code commit}, else at the head the snapshot was synced at, which is
+ *       what its line refers to in snapshots from before the skill printed the commit.
+ *   <li>An outdated thread: its original line at the commit it was written on. Without that commit it is on a commit
+ *       nobody recorded, so its target comes resolved {@code LOST}, never placed at a line it does not mean.
+ *   <li>A BASE thread ({@code LEFT}): its line at the snapshot's merge-base. An outdated one is on the base of a diff
+ *       nobody recorded, so it comes {@code LOST} too.
+ * </ul>
+ *
+ * <p>A thread on the whole PR, or on a file without a line, has no lines and is left out: it stays on the threads
+ * list. Read-only.
  */
 public final class ThreadAnnotations implements AnnotationProvider {
 
@@ -49,19 +56,25 @@ public final class ThreadAnnotations implements AnnotationProvider {
     public static final String NAME = "threads";
 
     private final PrSnapshots snapshots;
-    private final BiFunction<PrNumber, CommitSha, Map<String, ThreadPosition>> positions;
 
-    /** @param positions the threads' positions at a synced head, by thread id ({@link ThreadPositions#of}) */
-    public ThreadAnnotations(
-            PrSnapshots snapshots, BiFunction<PrNumber, CommitSha, Map<String, ThreadPosition>> positions) {
+    public ThreadAnnotations(PrSnapshots snapshots) {
         this.snapshots = snapshots;
-        this.positions = positions;
     }
 
-    /** Over the snapshots, with the positions read from the snapshot JSON sync keeps in {@code skeptic.db}. */
+    /**
+     * Over the snapshots, the positions ignored: REF-1's form, which read them from the stored script output. Kept
+     * for callers outside this work package until they call {@link #ThreadAnnotations(PrSnapshots)}.
+     */
+    public ThreadAnnotations(PrSnapshots snapshots, BiFunction<PrNumber, CommitSha, ? extends Map<String, ?>> unused) {
+        this(snapshots);
+    }
+
+    /**
+     * Over the snapshots. The data source is no longer read: the snapshot keeps GitHub's commit and side (FIX-37).
+     * Kept for the wiring until it calls the constructor.
+     */
     public static ThreadAnnotations sqlite(PrSnapshots snapshots, DataSource dataSource) {
-        ThreadPositions positions = new ThreadPositions(dataSource);
-        return new ThreadAnnotations(snapshots, positions::of);
+        return new ThreadAnnotations(snapshots);
     }
 
     @Override
@@ -89,41 +102,57 @@ public final class ThreadAnnotations implements AnnotationProvider {
             return AnnotationBatch.ok(List.of());
         }
         PrSnapshot snapshot = latest.get();
-        Map<String, ThreadPosition> recorded = positions.apply(snapshot.pr(), snapshot.head());
         List<Annotation> all = new ArrayList<>();
         for (ReviewThread thread : snapshot.context().threads()) {
-            annotation(thread, snapshot, Optional.ofNullable(recorded.get(thread.id())), query)
-                    .ifPresent(all::add);
+            annotation(thread, snapshot, query).ifPresent(all::add);
         }
         return AnnotationBatch.ok(all.stream().filter(query::wants).toList());
     }
 
-    private static Optional<Annotation> annotation(
-            ReviewThread thread, PrSnapshot snapshot, Optional<ThreadPosition> position, AnnotationQuery query) {
+    /** Where a thread's target sits, and why it cannot be placed when it cannot. */
+    private record Place(CommitSha commit, int line, Optional<String> unplaceable) {}
+
+    private static Place place(ReviewThread thread, int line, PrSnapshot snapshot) {
+        if (thread.side().orElse(Side.HEAD) == Side.BASE) {
+            return new Place(
+                    snapshot.mergeBase(),
+                    line,
+                    thread.outdated()
+                            ? Optional.of("GitHub marks this thread outdated, and its line is on the base of a diff the"
+                                    + " sync did not record")
+                            : Optional.empty());
+        }
+        if (!thread.outdated()) {
+            return new Place(thread.commit().orElse(snapshot.head()), line, Optional.empty());
+        }
+        return thread.originalCommit()
+                .map(original -> new Place(original, thread.originalLine().orElse(line), Optional.<String>empty()))
+                .orElseGet(() -> new Place(
+                        snapshot.head(),
+                        line,
+                        Optional.of("GitHub marks this thread outdated, and the sync did not record the commit of its"
+                                + " line")));
+    }
+
+    private static Optional<Annotation> annotation(ReviewThread thread, PrSnapshot snapshot, AnnotationQuery query) {
         if (thread.path().isEmpty()
                 || thread.line().isEmpty()
                 || thread.line().get() < 1
                 || thread.comments().isEmpty()) {
             return Optional.empty();
         }
-        Side side = position.flatMap(ThreadPosition::side).orElse(Side.HEAD);
-        CommitSha commit = position.flatMap(ThreadPosition::commit)
-                .orElse(side == Side.HEAD ? snapshot.head() : snapshot.mergeBase());
-        boolean outdated = position.map(ThreadPosition::outdated).orElse(false);
+        Side side = thread.side().orElse(Side.HEAD);
+        Place place = place(thread, thread.line().get(), snapshot);
+        CommitSha commit = place.commit();
+        boolean outdated = thread.outdated();
         ThreadComment first = thread.comments().getFirst();
         try {
-            CodeRef ref = CodeRef.lines(
-                    commit,
-                    side,
-                    thread.path().get(),
-                    LineRange.line(thread.line().get()));
+            CodeRef ref = CodeRef.lines(commit, side, thread.path().get(), LineRange.line(place.line()));
             return Optional.of(new Annotation(
                     "github-thread:" + thread.id(),
                     AnnotationKind.GITHUB_THREAD,
                     AnnotationSource.GITHUB,
-                    List.of(target(
-                            ref,
-                            outdated && position.flatMap(ThreadPosition::commit).isEmpty())),
+                    List.of(target(ref, place.unplaceable())),
                     Annotation.cut(first.body(), Annotation.TITLE_MAX),
                     Optional.empty(),
                     thread.resolved()
@@ -147,12 +176,10 @@ public final class ThreadAnnotations implements AnnotationProvider {
         }
     }
 
-    private static AnnotationTarget target(CodeRef ref, boolean unplaceable) {
+    private static AnnotationTarget target(CodeRef ref, Optional<String> unplaceable) {
         AnnotationTarget target = AnnotationTarget.of(ref, AnnotationTarget.Role.PRIMARY);
         return unplaceable
-                ? target.withResolved(ResolvedRef.unplaced(
-                        ResolvedRef.State.LOST,
-                        "GitHub marks this thread outdated, and the sync did not record the commit of its line"))
-                : target;
+                .map(reason -> target.withResolved(ResolvedRef.unplaced(ResolvedRef.State.LOST, reason)))
+                .orElse(target);
     }
 }

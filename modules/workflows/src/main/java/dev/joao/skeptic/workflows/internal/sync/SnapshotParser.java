@@ -1,9 +1,11 @@
 package dev.joao.skeptic.workflows.internal.sync;
 
 import dev.joao.skeptic.core.InfrastructureException;
+import dev.joao.skeptic.core.model.CodeRef;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.RepoPath;
+import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.CiCheck;
 import dev.joao.skeptic.core.pr.PrContext;
 import dev.joao.skeptic.core.pr.PrSnapshot;
@@ -13,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -21,8 +24,9 @@ import tools.jackson.databind.ObjectMapper;
  * Parses the output of {@code pr_context.sh <N> --json --linear} into a {@link PrSnapshot}.
  *
  * <p>The skill's keys are snake_case: {@code pr}, {@code title}, {@code url}, {@code author}, {@code state},
- * {@code base_ref}, {@code stack.down[].number}, {@code review_threads[]} ({@code resolved}, {@code author},
- * {@code path}, {@code line}, {@code snippet}), {@code ci[]} ({@code name}, {@code conclusion}) and
+ * {@code base_ref}, {@code stack.down[].number}, {@code review_threads[]} ({@code resolved}, {@code outdated},
+ * {@code author}, {@code path}, {@code line}, {@code original_line}, {@code side}, {@code commit},
+ * {@code original_commit}, {@code snippet}), {@code ci[]} ({@code name}, {@code conclusion}) and
  * {@code linear_ids} and {@code body}. Threads carry only the first comment's snippet and no id, so ids are positional
  * and the comment time is the sync time.
  *
@@ -37,6 +41,17 @@ public final class SnapshotParser {
 
     /** Ends a body cut at {@link #BODY_MAX_CODE_POINTS}. */
     static final String BODY_CUT_NOTE = "\n\n[Skeptic cut this description at 64 KiB. Read the rest on GitHub.]";
+
+    /** The most code points of a thread's comment kept, the note on a cut one included: 16 KiB. */
+    public static final int SNIPPET_MAX_CODE_POINTS = 16 * 1024;
+
+    /** Ends a comment cut at {@link #SNIPPET_MAX_CODE_POINTS}. */
+    static final String SNIPPET_CUT_NOTE = "\n\n[Skeptic cut this comment at 16 KiB. Read the rest on GitHub.]";
+
+    /** The most code points of a comment's author kept. */
+    public static final int AUTHOR_MAX_CODE_POINTS = 256;
+
+    private static final Pattern OID = Pattern.compile("[0-9a-f]{40}");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -97,16 +112,7 @@ public final class SnapshotParser {
         int index = 0;
         for (JsonNode thread : root.path("review_threads")) {
             index++;
-            String path = text(thread, "path");
-            Optional<Integer> line = thread.path("line").isIntegralNumber()
-                    ? Optional.of(thread.path("line").asInt())
-                    : Optional.empty();
-            threads.add(new ReviewThread(
-                    "thread-" + index,
-                    path.isEmpty() ? Optional.empty() : Optional.of(RepoPath.of(path)),
-                    line,
-                    thread.path("resolved").asBoolean(false),
-                    List.of(new ThreadComment(text(thread, "author"), text(thread, "snippet"), syncedAt))));
+            threads.add(thread("thread-" + index, thread, syncedAt));
         }
 
         List<String> linearIds = new ArrayList<>();
@@ -131,14 +137,74 @@ public final class SnapshotParser {
         return new PrSnapshot(pr, title, author, url, baseRef, head, mergeBase, baseTip, syncedAt, context);
     }
 
+    /**
+     * One {@code review_threads[]} row. Its text is untrusted and cut at {@link #SNIPPET_MAX_CODE_POINTS} and
+     * {@link #AUTHOR_MAX_CODE_POINTS}. A path that is not a {@code RepoPath}, a line outside 1 to
+     * {@link CodeRef#LINE_MAX}, an oid that is not 40 lowercase hex digits and a side other than {@code RIGHT} or
+     * {@code LEFT} read as absent, as do the fields skill versions before 2026-12-11 do not print.
+     */
+    static ReviewThread thread(String id, JsonNode thread, Instant syncedAt) {
+        return new ReviewThread(
+                id,
+                path(text(thread, "path")),
+                line(thread.path("line")),
+                thread.path("resolved").asBoolean(false),
+                List.of(new ThreadComment(
+                        cut(text(thread, "author"), AUTHOR_MAX_CODE_POINTS, ""),
+                        cut(text(thread, "snippet"), SNIPPET_MAX_CODE_POINTS, SNIPPET_CUT_NOTE),
+                        syncedAt)),
+                side(text(thread, "side")),
+                oid(thread.path("commit")),
+                oid(thread.path("original_commit")),
+                line(thread.path("original_line")),
+                thread.path("outdated").isBoolean() && thread.path("outdated").asBoolean());
+    }
+
+    private static Optional<RepoPath> path(String path) {
+        if (path.isEmpty() || path.codePointCount(0, path.length()) > CodeRef.PATH_MAX) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(RepoPath.of(path));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Integer> line(JsonNode node) {
+        if (!node.isInt()) {
+            return Optional.empty();
+        }
+        int line = node.asInt();
+        return line >= 1 && line <= CodeRef.LINE_MAX ? Optional.of(line) : Optional.empty();
+    }
+
+    private static Optional<Side> side(String side) {
+        return switch (side) {
+            case "RIGHT" -> Optional.of(Side.HEAD);
+            case "LEFT" -> Optional.of(Side.BASE);
+            default -> Optional.empty();
+        };
+    }
+
+    private static Optional<CommitSha> oid(JsonNode node) {
+        return node.isString() && OID.matcher(node.asString()).matches()
+                ? Optional.of(CommitSha.of(node.asString()))
+                : Optional.empty();
+    }
+
+    /** {@code text} if it has at most {@code max} code points, else its first ones ending with {@code note}. */
+    private static String cut(String text, int max, String note) {
+        if (text.codePointCount(0, text.length()) <= max) {
+            return text;
+        }
+        int keep = max - note.codePointCount(0, note.length());
+        return text.substring(0, text.offsetByCodePoints(0, keep)) + note;
+    }
+
     /** The PR body, bounded: a longer one keeps its first code points and ends with {@link #BODY_CUT_NOTE}. */
     static String body(JsonNode root) {
-        String body = text(root, "body");
-        if (body.codePointCount(0, body.length()) <= BODY_MAX_CODE_POINTS) {
-            return body;
-        }
-        int keep = BODY_MAX_CODE_POINTS - BODY_CUT_NOTE.codePointCount(0, BODY_CUT_NOTE.length());
-        return body.substring(0, body.offsetByCodePoints(0, keep)) + BODY_CUT_NOTE;
+        return cut(text(root, "body"), BODY_MAX_CODE_POINTS, BODY_CUT_NOTE);
     }
 
     private static String text(JsonNode node, String field) {

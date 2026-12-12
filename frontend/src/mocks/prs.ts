@@ -366,6 +366,10 @@ export const prsHandlers = [
         line: 102,
         side: 'HEAD',
         resolved: false,
+        commit: 'a3b79471234567890abcdef1234567890abcdef1',
+        originalCommit: '9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c',
+        originalLine: 100,
+        outdated: false,
         comments: [
           {
             author: 'charlie',

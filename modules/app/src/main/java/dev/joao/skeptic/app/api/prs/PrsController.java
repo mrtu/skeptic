@@ -7,8 +7,10 @@ import dev.joao.skeptic.app.api.prs.ReviewStatuses.ReviewStatusJson;
 import dev.joao.skeptic.core.finding.FindingStatus;
 import dev.joao.skeptic.core.job.JobStatus;
 import dev.joao.skeptic.core.job.JobType;
+import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
 import dev.joao.skeptic.core.model.Severity;
+import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.PrSnapshots;
 import dev.joao.skeptic.findings.FindingCounts;
@@ -210,8 +212,22 @@ public class PrsController {
         return statuses.history(pr, queue.list(JobFilter.forPr(pr.value())));
     }
 
-    /** The contract's {@code ReviewThread}. Comment text is untrusted and leaves only as JSON strings. */
-    public record ThreadJson(String id, String path, int line, boolean resolved, List<CommentJson> comments) {}
+    /**
+     * The contract's {@code ReviewThread}. Comment text is untrusted and leaves only as JSON strings. GitHub's side,
+     * commits and original line are left out when sync did not keep them (FIX-37).
+     */
+    @JsonInclude(JsonInclude.Include.NON_ABSENT)
+    public record ThreadJson(
+            String id,
+            String path,
+            int line,
+            Optional<Side> side,
+            boolean resolved,
+            List<CommentJson> comments,
+            Optional<String> commit,
+            Optional<String> originalCommit,
+            Optional<Integer> originalLine,
+            boolean outdated) {}
 
     /** One comment of a {@link ThreadJson}. */
     public record CommentJson(String author, String body, Instant createdAt) {}
@@ -230,10 +246,15 @@ public class PrsController {
                         t.id(),
                         t.path().orElseThrow().value(),
                         t.line().orElseThrow(),
+                        t.side(),
                         t.resolved(),
                         t.comments().stream()
                                 .map(c -> new CommentJson(c.author(), c.body(), c.createdAt()))
-                                .toList()))
+                                .toList(),
+                        t.commit().map(CommitSha::hex),
+                        t.originalCommit().map(CommitSha::hex),
+                        t.originalLine(),
+                        t.outdated()))
                 .toList();
     }
 

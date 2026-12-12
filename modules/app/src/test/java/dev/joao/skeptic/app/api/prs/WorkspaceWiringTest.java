@@ -170,6 +170,31 @@ class WorkspaceWiringTest {
                 .get(0);
         assertThat(thread.get("path").asString()).isEqualTo(SERVICE);
         assertThat(thread.get("comments").get(0).get("body").asString()).isEqualTo("<b>keep</b> it");
+        assertThat(thread.get("side").asString()).isEqualTo("HEAD");
+        assertThat(thread.get("commit").asString()).isEqualTo(sha("head").hex());
+        assertThat(thread.get("originalCommit").asString())
+                .isEqualTo(sha("base").hex());
+        assertThat(thread.get("originalLine").asInt()).isEqualTo(21);
+        assertThat(thread.get("outdated").asBoolean()).isFalse();
+
+        // GitHub's commit for each thread, kept at sync, places it: a current thread at the head, an outdated one at
+        // the commit it was written on, carried to the head as moved or lost (FIX-37)
+        JsonNode page = api.get("/api/prs/{n}/annotations", "/api/prs/" + PR + "/annotations?sources=GITHUB")
+                .json();
+        List<String> resolved = new ArrayList<>();
+        for (JsonNode item : page.get("items")) {
+            JsonNode target = item.get("targets").get(0);
+            JsonNode at = target.get("resolved").path("at");
+            resolved.add(item.get("id").asString() + ":"
+                    + target.get("ref").get("commit").asString() + ":"
+                    + target.get("resolved").get("state").asString() + ":"
+                    + (at.isMissingNode() ? "-" : at.get("lines").get("start").asInt()));
+        }
+        assertThat(resolved)
+                .containsExactly(
+                        "github-thread:thread-1:" + sha("head").hex() + ":CURRENT:21",
+                        "github-thread:thread-3:" + sha("base").hex() + ":MOVED:23",
+                        "github-thread:thread-4:" + sha("base").hex() + ":LOST:-");
     }
 
     private static Predicate<ProcessSpec> script(String flag) {
@@ -183,9 +208,17 @@ class WorkspaceWiringTest {
                  "url": "https://github.com/netspringio/netspring/pull/%d", "base_ref": "master",
                  "ci": [], "linear_ids": [], "stack": {"down": []},
                  "review_threads": [
-                   {"path": "%s", "line": 21, "resolved": false, "author": "reviewer", "snippet": "<b>keep</b> it"},
-                   {"path": "", "resolved": true, "author": "reviewer", "snippet": "whole PR"}]}
-                """.formatted(PR, PR, SERVICE);
+                   {"path": "%3$s", "line": 21, "resolved": false, "author": "reviewer", "snippet": "<b>keep</b> it",
+                    "side": "RIGHT", "commit": "%4$s", "original_commit": "%5$s", "original_line": 21,
+                    "outdated": false},
+                   {"path": "", "resolved": true, "author": "reviewer", "snippet": "whole PR"},
+                   {"path": "%3$s", "line": 21, "original_line": 21, "resolved": false, "author": "reviewer",
+                    "snippet": "written on an older push", "side": "RIGHT", "commit": null,
+                    "original_commit": "%5$s", "outdated": true},
+                   {"path": "%6$s", "line": 3, "original_line": 3, "resolved": false, "author": "reviewer",
+                    "snippet": "on a file deleted since", "side": "RIGHT", "commit": null,
+                    "original_commit": "%5$s", "outdated": true}]}
+                """.formatted(PR, PR, SERVICE, sha("head").hex(), sha("base").hex(), GONE);
     }
 
     private static Path tempDir() {

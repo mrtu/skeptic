@@ -2445,9 +2445,30 @@ components:
       properties:
         id: { type: string }
         path: { $ref: '#/components/schemas/RepoPath' }
-        line: { type: integer, minimum: 1 }
-        side: { $ref: '#/components/schemas/Side' }
+        line:
+          type: integer
+          minimum: 1
+          description: >-
+            GitHub's line on `commit`, or for an outdated thread the original line on `originalCommit`
+        side:
+          allOf: [{ $ref: '#/components/schemas/Side' }]
+          description: GitHub's diff side (RIGHT as HEAD, LEFT as BASE). Absent when sync did not keep it
         resolved: { type: boolean }
+        commit:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: >-
+            The commit GitHub places `line` on. Absent for an outdated thread and for snapshots synced before
+            2026-12-11
+        originalCommit:
+          allOf: [{ $ref: '#/components/schemas/CommitSha' }]
+          description: The commit the thread was written on. Absent for snapshots synced before 2026-12-11
+        originalLine:
+          type: integer
+          minimum: 1
+          description: The line the thread was written on, in `originalCommit`
+        outdated:
+          type: boolean
+          description: GitHub marks the thread outdated, the code it was on has changed since
         comments:
           type: array
           items:

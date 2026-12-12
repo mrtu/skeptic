@@ -20,17 +20,11 @@ import dev.joao.skeptic.core.pr.PrSnapshot;
 import dev.joao.skeptic.core.pr.ReviewThread;
 import dev.joao.skeptic.core.pr.ThreadComment;
 import dev.joao.skeptic.core.testing.InMemoryPrSnapshots;
-import dev.joao.skeptic.jobs.JobsModule;
-import dev.joao.skeptic.store.TestDatabase;
-import dev.joao.skeptic.workflows.WorkflowsModule;
-import dev.joao.skeptic.workflows.sync.ThreadPositionsTest;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 class ThreadAnnotationsTest {
 
@@ -40,6 +34,7 @@ class ThreadAnnotationsTest {
     static final CommitSha NEWER = CommitSha.of("3".repeat(40));
     static final CommitSha BASE = CommitSha.of("4".repeat(40));
     static final CommitSha GITHUB = CommitSha.of("5".repeat(40));
+    static final CommitSha WRITTEN = CommitSha.of("6".repeat(40));
     static final Instant FIRST = Instant.parse("2026-12-10T10:00:00Z");
     static final Instant SECOND = Instant.parse("2026-12-11T10:00:00Z");
     static final RepoPath A = RepoPath.of("src/A.java");
@@ -47,6 +42,29 @@ class ThreadAnnotationsTest {
     static ReviewThread thread(
             String id, Optional<RepoPath> path, Optional<Integer> line, boolean resolved, String body) {
         return new ReviewThread(id, path, line, resolved, List.of(new ThreadComment("bob", body, FIRST)));
+    }
+
+    /** A thread on line {@code line} of A with GitHub's position as the skill prints it since 2026-12-11. */
+    static ReviewThread positioned(
+            String id,
+            int line,
+            boolean resolved,
+            Optional<Side> side,
+            Optional<CommitSha> commit,
+            Optional<CommitSha> original,
+            Optional<Integer> originalLine,
+            boolean outdated) {
+        return new ReviewThread(
+                id,
+                Optional.of(A),
+                Optional.of(line),
+                resolved,
+                List.of(new ThreadComment("bob", id, FIRST)),
+                side,
+                commit,
+                original,
+                originalLine,
+                outdated);
     }
 
     static PrSnapshot snapshot(CommitSha head, Instant at, List<ReviewThread> threads) {
@@ -63,22 +81,69 @@ class ThreadAnnotationsTest {
                 SECOND,
                 List.of(
                         thread("thread-1", Optional.of(A), Optional.of(12), false, "Is this <b>safe</b>?"),
-                        thread("thread-2", Optional.of(A), Optional.of(3), false, "Outdated"),
+                        positioned(
+                                "thread-2",
+                                3,
+                                false,
+                                Optional.of(Side.HEAD),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                true),
                         thread("thread-3", Optional.empty(), Optional.empty(), true, "On the whole PR"),
                         thread("thread-4", Optional.of(A), Optional.empty(), false, "On the file"),
-                        thread("thread-5", Optional.of(A), Optional.of(7), true, "Recorded"))));
+                        positioned(
+                                "thread-5",
+                                7,
+                                true,
+                                Optional.of(Side.HEAD),
+                                Optional.of(GITHUB),
+                                Optional.of(WRITTEN),
+                                Optional.of(5),
+                                false),
+                        positioned(
+                                "thread-6",
+                                9,
+                                false,
+                                Optional.of(Side.HEAD),
+                                Optional.empty(),
+                                Optional.of(WRITTEN),
+                                Optional.of(4),
+                                true),
+                        positioned(
+                                "thread-7",
+                                8,
+                                false,
+                                Optional.of(Side.BASE),
+                                Optional.of(GITHUB),
+                                Optional.of(GITHUB),
+                                Optional.of(8),
+                                false),
+                        positioned(
+                                "thread-8",
+                                2,
+                                false,
+                                Optional.of(Side.BASE),
+                                Optional.empty(),
+                                Optional.of(WRITTEN),
+                                Optional.of(2),
+                                true))));
         return snapshots;
     }
 
     static ThreadAnnotations provider() {
-        Map<String, ThreadPosition> recorded = Map.of(
-                "thread-2", new ThreadPosition("thread-2", true, Optional.empty(), Optional.empty()),
-                "thread-5", new ThreadPosition("thread-5", false, Optional.of(GITHUB), Optional.of(Side.BASE)));
-        return new ThreadAnnotations(snapshots(), (pr, head) -> head.equals(SYNCED) ? recorded : Map.of());
+        return new ThreadAnnotations(snapshots());
     }
 
     static AnnotationQuery at(CommitSha head) {
         return AnnotationQuery.all(PR, head, BASE);
+    }
+
+    static Annotation item(List<Annotation> items, String thread) {
+        return items.stream()
+                .filter(a -> a.id().equals("github-thread:" + thread))
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test
@@ -88,11 +153,19 @@ class ThreadAnnotationsTest {
         assertThat(items)
                 .extracting(Annotation::id)
                 .as("threads on the PR or on a file without a line are left out")
-                .containsExactly("github-thread:thread-1", "github-thread:thread-2", "github-thread:thread-5");
+                .containsExactly(
+                        "github-thread:thread-1",
+                        "github-thread:thread-2",
+                        "github-thread:thread-5",
+                        "github-thread:thread-6",
+                        "github-thread:thread-7",
+                        "github-thread:thread-8");
         Annotation first = items.get(0);
         assertThat(first.kind()).isEqualTo(AnnotationKind.GITHUB_THREAD);
         assertThat(first.source()).isEqualTo(AnnotationSource.GITHUB);
-        assertThat(first.primary().ref()).isEqualTo(CodeRef.lines(SYNCED, Side.HEAD, A, LineRange.line(12)));
+        assertThat(first.primary().ref())
+                .as("a snapshot from before the skill printed the commit")
+                .isEqualTo(CodeRef.lines(SYNCED, Side.HEAD, A, LineRange.line(12)));
         assertThat(first.primary().resolved())
                 .as("the app carries it to the head")
                 .isEmpty();
@@ -110,54 +183,50 @@ class ThreadAnnotationsTest {
     }
 
     @Test
-    void recordedPositionsGiveOutdatedAndGitHubsOwnCommitAndSide() {
-        List<Annotation> items = provider().annotations(at(SYNCED)).items();
+    void aCurrentThreadSitsOnItsLineAtGitHubsCommit() {
+        Annotation current = item(provider().annotations(at(SYNCED)).items(), "thread-5");
 
-        Annotation outdated = items.get(1);
+        assertThat(current.primary().ref()).isEqualTo(CodeRef.lines(GITHUB, Side.HEAD, A, LineRange.line(7)));
+        assertThat(current.primary().resolved()).isEmpty();
+        assertThat(current.status().state()).isEqualTo("resolved");
+        assertThat(current.provenance().commit()).isEqualTo(GITHUB);
+        assertThat(current.provenance().outOfDate()).as("at its own head").isEmpty();
+    }
+
+    @Test
+    void anOutdatedThreadSitsOnItsOriginalLineAtTheCommitItWasWrittenOn() {
+        Annotation outdated = item(provider().annotations(at(SYNCED)).items(), "thread-6");
+
+        assertThat(outdated.primary().ref())
+                .as("the app carries it from there to the head, MOVED or LOST")
+                .isEqualTo(CodeRef.lines(WRITTEN, Side.HEAD, A, LineRange.line(4)));
+        assertThat(outdated.primary().resolved()).isEmpty();
         assertThat(outdated.data()).isEqualTo(new AnnotationData.GithubThread(false, true, 1));
         assertThat(outdated.status().state()).isEqualTo("outdated");
         assertThat(outdated.provenance().outOfDate()).contains(AnnotationProvenance.OutOfDate.HEAD_CHANGED);
-        assertThat(outdated.primary().resolved().orElseThrow().state())
-                .as("an outdated line on a commit nobody recorded is never placed")
+    }
+
+    @Test
+    void anOutdatedThreadWithoutTheCommitItWasWrittenOnIsNeverPlaced() {
+        Annotation outdated = item(provider().annotations(at(SYNCED)).items(), "thread-2");
+
+        assertThat(outdated.primary().resolved().orElseThrow().state()).isEqualTo(ResolvedRef.State.LOST);
+        assertThat(outdated.status().state()).isEqualTo("outdated");
+    }
+
+    @Test
+    void aBaseThreadSitsAtTheSnapshotsMergeBaseAndAnOutdatedOneIsNeverPlaced() {
+        List<Annotation> items = provider().annotations(at(SYNCED)).items();
+
+        Annotation base = item(items, "thread-7");
+        assertThat(base.primary().ref())
+                .as("GitHub's commit is a head, a BASE line is in the merge-base's blob")
+                .isEqualTo(CodeRef.lines(BASE, Side.BASE, A, LineRange.line(8)));
+        assertThat(base.primary().resolved()).isEmpty();
+        assertThat(base.provenance().commit()).isEqualTo(SYNCED);
+
+        assertThat(item(items, "thread-8").primary().resolved().orElseThrow().state())
                 .isEqualTo(ResolvedRef.State.LOST);
-        assertThat(items.get(2).primary().resolved())
-                .as("GitHub's commit is known")
-                .isEmpty();
-
-        Annotation recorded = items.get(2);
-        assertThat(recorded.primary().ref()).isEqualTo(CodeRef.lines(GITHUB, Side.BASE, A, LineRange.line(7)));
-        assertThat(recorded.status().state()).isEqualTo("resolved");
-        assertThat(recorded.provenance().commit())
-                .as("the head it was synced at")
-                .isEqualTo(SYNCED);
-        assertThat(items.get(0).provenance().outOfDate()).as("at its own head").isEmpty();
-    }
-
-    @Test
-    void aBaseSideWithoutGitHubsCommitSitsAtTheSnapshotsMergeBase() {
-        Map<String, ThreadPosition> recorded =
-                Map.of("thread-1", new ThreadPosition("thread-1", false, Optional.empty(), Optional.of(Side.BASE)));
-        ThreadAnnotations provider = new ThreadAnnotations(snapshots(), (pr, head) -> recorded);
-
-        assertThat(provider.annotations(at(SYNCED)).items().getFirst().primary().ref())
-                .isEqualTo(CodeRef.lines(BASE, Side.BASE, A, LineRange.line(12)));
-    }
-
-    @Test
-    void readsThePositionsFromTheSnapshotJsonSyncKeeps() {
-        try (TestDatabase db = TestDatabase.create(JobsModule.SCHEMA, WorkflowsModule.SCHEMA)) {
-            ThreadPositionsTest.sync(
-                    JdbcClient.create(db.dataSource()),
-                    "01JF0000000000000000000JA1",
-                    PR,
-                    SYNCED,
-                    "{\"review_threads\": [{}, {\"outdated\": true}]}");
-            List<Annotation> items = ThreadAnnotations.sqlite(snapshots(), db.dataSource())
-                    .annotations(at(SYNCED))
-                    .items();
-
-            assertThat(items.get(1).data()).isEqualTo(new AnnotationData.GithubThread(false, true, 1));
-        }
     }
 
     @Test

@@ -3,6 +3,7 @@ package dev.joao.skeptic.workflows.internal.snapshot;
 import dev.joao.skeptic.core.InfrastructureException;
 import dev.joao.skeptic.core.model.CommitSha;
 import dev.joao.skeptic.core.model.PrNumber;
+import dev.joao.skeptic.core.model.Side;
 import dev.joao.skeptic.core.pr.CiCheck;
 import dev.joao.skeptic.core.pr.PrContext;
 import dev.joao.skeptic.core.pr.PrSnapshot;
@@ -23,7 +24,8 @@ import tools.jackson.databind.ObjectMapper;
  * SQLite implementation of {@link PrSnapshots} (DESIGN §12).
  *
  * <p>Stores PR metadata in the {@code pr} table and per-head snapshots in {@code pr_head}.
- * The {@link PrContext} is serialised to JSON.
+ * The {@link PrContext} is serialised to JSON. A thread's side, commits, original line and outdated flag (FIX-37) are
+ * null when absent, and rows written before them read as having none.
  */
 public final class SqlitePrSnapshots implements PrSnapshots {
 
@@ -182,7 +184,12 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                                                     c.author(),
                                                     c.body(),
                                                     c.createdAt().toString()))
-                                            .toList()))
+                                            .toList(),
+                                    t.side().map(Side::name).orElse(null),
+                                    t.commit().map(CommitSha::hex).orElse(null),
+                                    t.originalCommit().map(CommitSha::hex).orElse(null),
+                                    t.originalLine().orElse(null),
+                                    t.outdated() ? Boolean.TRUE : null))
                             .toList());
             return objectMapper.writeValueAsString(dto);
         } catch (Exception e) {
@@ -214,7 +221,12 @@ public final class SqlitePrSnapshots implements PrSnapshots {
                                     t.resolved,
                                     t.comments.stream()
                                             .map(c -> new ThreadComment(c.author, c.body, Instant.parse(c.createdAt)))
-                                            .toList()))
+                                            .toList(),
+                                    Optional.ofNullable(t.side).map(Side::valueOf),
+                                    Optional.ofNullable(t.commit).map(CommitSha::of),
+                                    Optional.ofNullable(t.originalCommit).map(CommitSha::of),
+                                    Optional.ofNullable(t.originalLine),
+                                    Boolean.TRUE.equals(t.outdated)))
                             .toList());
         } catch (Exception e) {
             throw new InfrastructureException("failed to deserialise PrContext", e);
@@ -241,7 +253,12 @@ public final class SqlitePrSnapshots implements PrSnapshots {
             @Nullable String path,
             @Nullable Integer line,
             boolean resolved,
-            List<ThreadCommentDto> comments) {}
+            List<ThreadCommentDto> comments,
+            @Nullable String side,
+            @Nullable String commit,
+            @Nullable String originalCommit,
+            @Nullable Integer originalLine,
+            @Nullable Boolean outdated) {}
 
     private record ThreadCommentDto(String author, String body, String createdAt) {}
 }
