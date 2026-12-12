@@ -59,15 +59,15 @@ public class McpWiring {
     }
 
     /**
-     * The feature flag of {@code submit_graph_note} in reviews (REF-4). Off until the fake-claude fixtures and the
-     * tool-set tests that count the review's tools list it, as unfinished features merge (IMPLEMENTATION §5). The
-     * Decisions (Q4) want it on in full reviews, capped at 30.
+     * The feature flag of {@code submit_graph_note} in reviews (REF-4). On unless set {@code false}, as the Decisions
+     * (Q4) want it in full reviews, capped at 30 (FIX-38). Asks and explanations serve the tool through their own
+     * registries whatever the flag.
      */
     static final String GRAPH_NOTES_FLAG = "graph-notes";
 
-    /** True when {@code skeptic.features.graph-notes} is {@code true}. */
+    /** False only when {@code skeptic.features.graph-notes} is {@code false}: absent is on. */
     static boolean graphNotes(SkepticProperties properties) {
-        return Boolean.TRUE.equals(properties.features().get(GRAPH_NOTES_FLAG));
+        return !Boolean.FALSE.equals(properties.features().get(GRAPH_NOTES_FLAG));
     }
 
     @Bean
@@ -179,8 +179,8 @@ public class McpWiring {
      * @param navigation {@code skeptic.features.navigation}: off, the navigation tools are not served
      * @param plans what the plan, unit and overlay tools read (WF-5): the stored plans, the overlay when
      *     APP-7 gives an {@code OverlayQuery} bean, and each review's own context. Absent, the three are not served
-     * @param graphNotes where {@code submit_graph_note} stores (REF-4), present only with the {@code graph-notes}
-     *     flag on. Served with the navigation tools, since it checks every note against the code index
+     * @param graphNotes where {@code submit_graph_note} stores (REF-4), present unless the {@code graph-notes} flag is
+     *     off. Served with the navigation tools, since it checks every note against the code index
      */
     record Ports(
             @Nullable PrSnapshots snapshots,

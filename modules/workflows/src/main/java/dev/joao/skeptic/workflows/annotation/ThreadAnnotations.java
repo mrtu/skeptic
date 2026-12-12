@@ -24,11 +24,8 @@ import dev.joao.skeptic.core.pr.ReviewThread;
 import dev.joao.skeptic.core.pr.ThreadComment;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.BiFunction;
-import javax.sql.DataSource;
 
 /**
  * The GitHub review threads of the PR's newest snapshot as annotations ({@code
@@ -59,22 +56,6 @@ public final class ThreadAnnotations implements AnnotationProvider {
 
     public ThreadAnnotations(PrSnapshots snapshots) {
         this.snapshots = snapshots;
-    }
-
-    /**
-     * Over the snapshots, the positions ignored: REF-1's form, which read them from the stored script output. Kept
-     * for callers outside this work package until they call {@link #ThreadAnnotations(PrSnapshots)}.
-     */
-    public ThreadAnnotations(PrSnapshots snapshots, BiFunction<PrNumber, CommitSha, ? extends Map<String, ?>> unused) {
-        this(snapshots);
-    }
-
-    /**
-     * Over the snapshots. The data source is no longer read: the snapshot keeps GitHub's commit and side (FIX-37).
-     * Kept for the wiring until it calls the constructor.
-     */
-    public static ThreadAnnotations sqlite(PrSnapshots snapshots, DataSource dataSource) {
-        return new ThreadAnnotations(snapshots);
     }
 
     @Override

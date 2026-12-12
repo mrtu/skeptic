@@ -40,7 +40,8 @@ class AskToolsTest {
     @Test
     void theSetIsWhatFakeClaudesAskScenariosList() throws IOException {
         for (String scenario : new String[] {"ask-reply", "ask-propose", "ask-no-reply", "ask-injection"}) {
-            assertThat(new HashSet<>(f.initTools(scenario))).as(scenario).isEqualTo(AskTools.TOOLS);
+            // The app serves an ask submit_graph_note too (FIX-38)
+            assertThat(new HashSet<>(f.initTools(scenario))).as(scenario).isEqualTo(AskTools.TOOLS_WITH_GRAPH_NOTES);
         }
     }
 

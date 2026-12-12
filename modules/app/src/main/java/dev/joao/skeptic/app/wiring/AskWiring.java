@@ -32,6 +32,7 @@ import dev.joao.skeptic.jobs.JobEventStream;
 import dev.joao.skeptic.jobs.JobQueue;
 import dev.joao.skeptic.mcp.ask.AskTools;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
 import dev.joao.skeptic.mcp.nav.CompileErrorSource;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.workflows.ask.AskHandler;
@@ -114,7 +115,9 @@ public class AskWiring {
 
     /**
      * The tools of each ask job, built over the review's read ports and the code intelligence once per job, bound to
-     * the job's scope. Without a port they need, an ask token's requests get 503, as a review's do.
+     * the job's scope, with {@code submit_graph_note} over the graph-note store (at most 10 a reply, FIX-38). Each job
+     * gets its own registry. Without a port they need, an ask token's requests get 503, as a review's do: the ask's
+     * start-up check expects the graph-note tool, so a registry without it is never served.
      */
     @Bean
     AskRegistries askRegistries(
@@ -125,6 +128,7 @@ public class AskWiring {
             Optional<CodeIntel> intel,
             Optional<CodeFacts> code,
             Optional<CompileErrorSource> compileErrors,
+            Optional<GraphNoteSink> graphNotes,
             AskSink sink,
             McpJson json) {
         if (snapshots.isEmpty()
@@ -132,15 +136,16 @@ public class AskWiring {
                 || git.isEmpty()
                 || diffs.isEmpty()
                 || intel.isEmpty()
-                || code.isEmpty()) {
+                || code.isEmpty()
+                || graphNotes.isEmpty()) {
             log.warn("MCP ask tools unavailable, an ask token's requests answer 503: a port has no bean");
             return AskRegistries.unavailable();
         }
         AskTools.Sources sources = new AskTools.Sources(
                 snapshots.get(), facts.get(), git.get(), diffs.get(), intel.get(), code.get(), compileErrors.map(c ->
                         (dev.joao.skeptic.core.code.CompileErrorSource) c));
-        return AskRegistries.of(scope ->
-                AskTools.createRegistry(scope, sink, sources, json.mapper(), ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
+        return AskRegistries.of(scope -> AskTools.createRegistry(
+                scope, sink, sources, graphNotes, json.mapper(), ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
     }
 
     /** The settings of the {@code ASK} job: {@code skeptic.ask.*} beside the review's. */

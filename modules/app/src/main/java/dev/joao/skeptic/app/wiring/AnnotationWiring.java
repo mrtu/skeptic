@@ -95,7 +95,7 @@ public class AnnotationWiring {
         FindingAnnotations findingAnnotations = FindingAnnotations.sqlite(dataSource, findings, edits, anchors);
         HintAnnotations hints = HintAnnotations.sqlite(
                 dataSource, (pr, head) -> snapshots.at(pr, head).map(PrSnapshot::mergeBase), anchors);
-        ThreadAnnotations threads = ThreadAnnotations.sqlite(snapshots, dataSource);
+        ThreadAnnotations threads = new ThreadAnnotations(snapshots);
         PlanAnnotations.PlanReader planReader = (pr, head) -> storedPlan(plans, pr, head);
         PlanAnnotations plan = new PlanAnnotations(planReader);
         OverlayAnnotations overlay =

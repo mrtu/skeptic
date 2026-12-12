@@ -24,6 +24,7 @@ skeptic:
   corpus-dir: ${user.home}/IdeaProjects/netspring-extra/_investigations/pr-analysis
   netspring-clone: ${user.home}/IdeaProjects/netspring
   cost-cap: 30.00
+  # graph-notes (submit_graph_note in full reviews, at most 30) is on unless set false (McpWiring, FIX-38)
   features: {}
   # The overlay is off until checkout names its netspring checkout (absolute). Write-back for WF-6 also needs
   # repo-overlays and g-commit, cli defaults to <repo-overlays>/bin/overlay (OverlayWiring)

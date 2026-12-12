@@ -248,13 +248,32 @@ class AskDirectoryBuilderTest {
         for (JsonNode tool : contract.path("tools")) {
             String name = tool.path("name").asString();
             String kind = tool.path("kind").asString();
+            boolean note = kind.equals("note")
+                    && java.util.stream.StreamSupport.stream(tool.path("runs").spliterator(), false)
+                            .anyMatch(r -> r.asString().equals("ask"));
             boolean ask = kind.equals("ask")
+                    || note
                     || (kind.equals("read")
                             && !List.of("plan", "unit", "overlay").contains(name));
             assertThat(addendum.contains("`" + name + "`")).as(name).isEqualTo(ask);
         }
         assertThat(addendum).contains("## Writing Style\n\n" + AskFixtures.WRITING_STYLE);
         assertThat(addendum).doesNotContain(AskFixtures.TOKEN, "Missing org scope", "OrgFilter");
+    }
+
+    /** The ask's start-up check expects {@code submit_graph_note}, which its registry serves (FIX-38). */
+    @Test
+    void theToolsAreTheReadAndAskToolsThenGraphNotes() throws IOException {
+        try (InputStream tools = Files.newInputStream(AskFixtures.repoRoot().resolve("contracts/mcp-tools.json"))) {
+            List<String> names = RunDirectories.askMcpTools(tools);
+            assertThat(names)
+                    .hasSize(26)
+                    .contains("mcp__skeptic__thread_reply", "mcp__skeptic__propose_reopen", "mcp__skeptic__grep")
+                    .doesNotContain("mcp__skeptic__plan", "mcp__skeptic__submit_finding")
+                    .last()
+                    .isEqualTo("mcp__skeptic__submit_graph_note");
+            assertThat(names).doesNotHaveDuplicates();
+        }
     }
 
     @Test

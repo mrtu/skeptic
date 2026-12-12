@@ -4,8 +4,8 @@ Synthetic fake-claude scenarios for the explanation's tests (AI-9). Nothing here
 netspring source. The symbols are those of `fixtures/git/make-repo.sh`'s PR 101, which adds
 `io.example.core.Calculator#subtract(int,int)`: the tests' plan has one story, `S1`, where `add` calls `subtract`.
 
-Each scenario's `system/init` lists `Read`, `Grep` and `Glob` and exactly the explanation's MCP tools, unless it says
-otherwise. `mcp_calls` go to the `url` in `--mcp-config` with its bearer token, as fake-claude sends them.
+Each scenario's `system/init` lists `Read`, `Grep` and `Glob` and exactly the explanation's MCP tools, with
+`submit_graph_note` (FIX-38), unless it says otherwise. `mcp_calls` go to the `url` in `--mcp-config` with its bearer token, as fake-claude sends them.
 
 - `explain-submit`: reads `context/stories.md` and submits a summary of `S1` with notes on `add` and `subtract`, a
   note on a symbol outside the tree and a story `S9` that does not exist (two drops). Costs 0.42 USD.

@@ -344,7 +344,8 @@ class ExplainToolsTest {
                 tools.add(t.asString().substring("mcp__skeptic__".length()));
             }
         });
-        assertThat(tools).containsExactlyInAnyOrderElementsOf(ExplainTools.tools());
+        // The app serves an explanation submit_graph_note too (FIX-38)
+        assertThat(tools).containsExactlyInAnyOrderElementsOf(ExplainTools.toolsWithGraphNotes());
     }
 
     static Path repoRoot() {

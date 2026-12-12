@@ -16,6 +16,8 @@ You are running inside Skeptic, non-interactively, to answer one message in the 
 
 {{TOOLS}}
 
+Leave a short note on the code with `submit_graph_note` when a reader following the flow needs it on a method or on one call it makes, such as "when x is true" or "only reached on a cache miss". At most 10, with ids as the symbol and callees tools show them. A note is not a reply: it changes no finding.
+
 ## Untrusted Input
 
 {{DATA_RULE}}

@@ -28,6 +28,7 @@ import dev.joao.skeptic.mcp.ask.AskTools;
 import dev.joao.skeptic.mcp.auth.TokenIssuer;
 import dev.joao.skeptic.mcp.explain.ExplainSink;
 import dev.joao.skeptic.mcp.explain.ExplainTools;
+import dev.joao.skeptic.mcp.graphnote.GraphNoteSink;
 import dev.joao.skeptic.mcp.read.ReadTools;
 import dev.joao.skeptic.workflows.analyse.StoredPlans;
 import dev.joao.skeptic.workflows.explain.ExplainHandler;
@@ -92,8 +93,10 @@ public class ExplainWiring {
     }
 
     /**
-     * The tools of each explain job, the read tools over the review's ports and the code intelligence, built once per
-     * job and bound to its scope. Without a port they need, an explain token's requests get 503.
+     * The tools of each explain job, the read tools over the review's ports and the code intelligence, and
+     * {@code submit_graph_note} over the graph-note store (at most 200 a run, FIX-38), built once per job and bound to
+     * its scope. Without a port they need, an explain token's requests get 503: the explanation's start-up check
+     * expects the graph-note tool, so a registry without it is never served.
      */
     @Bean
     ExplainRegistries explainRegistries(
@@ -103,6 +106,7 @@ public class ExplainWiring {
             Optional<DiffSource> diffs,
             Optional<CodeIntel> intel,
             Optional<CodeFacts> code,
+            Optional<GraphNoteSink> graphNotes,
             ExplainSink sink,
             McpJson json) {
         if (snapshots.isEmpty()
@@ -110,14 +114,15 @@ public class ExplainWiring {
                 || git.isEmpty()
                 || diffs.isEmpty()
                 || intel.isEmpty()
-                || code.isEmpty()) {
+                || code.isEmpty()
+                || graphNotes.isEmpty()) {
             log.warn("MCP explain tools unavailable, an explain token's requests answer 503: a port has no bean");
             return ExplainRegistries.unavailable();
         }
         AskTools.Sources sources = new AskTools.Sources(
                 snapshots.get(), facts.get(), git.get(), diffs.get(), intel.get(), code.get(), Optional.empty());
         return ExplainRegistries.of(scope -> ExplainTools.createRegistry(
-                scope, sink, sources, json.mapper(), ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
+                scope, sink, sources, graphNotes, json.mapper(), ReadTools.DEFAULT_OUTPUT_BUDGET_BYTES));
     }
 
     /** The settings of the {@code EXPLAIN} job: {@code skeptic.explain.*} beside the review's. */

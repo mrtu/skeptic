@@ -194,7 +194,9 @@ class ReviewWiringTest {
                         .toList())
                 .contains("mcp__skeptic__plan", "mcp__skeptic__unit")
                 .doesNotContain("mcp__skeptic__overlay")
-                .hasSize(12 + dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.size() + 2);
+                // submit_graph_note is on in full reviews by default (Q4, FIX-38)
+                .contains("mcp__skeptic__submit_graph_note")
+                .hasSize(12 + dev.joao.skeptic.mcp.nav.NavTools.NAV_TOOLS.size() + 2 + 1);
 
         McpWiring.Ports readAndSubmit = new McpWiring.Ports(
                 snapshots, facts, git, submissions, diffs, new dev.joao.skeptic.app.mcp.RejectingProposalSink());

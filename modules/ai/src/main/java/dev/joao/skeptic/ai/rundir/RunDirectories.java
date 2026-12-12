@@ -3,6 +3,7 @@ package dev.joao.skeptic.ai.rundir;
 import dev.joao.skeptic.ai.internal.rundir.AskDirectoryBuilderImpl;
 import dev.joao.skeptic.ai.internal.rundir.ExplainDirectoryBuilderImpl;
 import dev.joao.skeptic.ai.internal.rundir.RunDirectoryBuilders;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileVisitResult;
@@ -12,9 +13,12 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** Public entry point for creating a {@link RunDirectoryBuilder}, for wiring in other modules. */
 public final class RunDirectories {
@@ -104,15 +108,42 @@ public final class RunDirectories {
     /**
      * The MCP tools an ask is served (THR §2.3), as {@code system/init} lists them ({@code mcp__skeptic__<name>}), in
      * contract order: every {@code read} tool but {@code plan}, {@code unit} and {@code overlay}, and every {@code ask}
-     * tool. For {@code StartupExpectations.ask}.
+     * tool, then every {@code note} tool whose {@code runs} names {@code ask}, so {@code submit_graph_note} (REF-4,
+     * FIX-38). For {@code StartupExpectations.ask}.
      *
      * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
      * @throws IOException if the contract cannot be read
      */
     public static List<String> askMcpTools(InputStream mcpTools) throws IOException {
-        return AskDirectoryBuilderImpl.askTools(mcpTools).stream()
-                .map(name -> "mcp__skeptic__" + name)
-                .toList();
+        byte[] contract = mcpTools.readAllBytes();
+        List<String> names = new ArrayList<>(AskDirectoryBuilderImpl.askTools(new ByteArrayInputStream(contract)));
+        names.addAll(noteTools(contract, "ask"));
+        return names.stream().map(name -> "mcp__skeptic__" + name).toList();
+    }
+
+    /**
+     * The contract's tools of kind {@code note} whose runs name the given run, in contract order: the tools a
+     * review, an ask or an explanation shares, such as {@code submit_graph_note}.
+     */
+    private static List<String> noteTools(byte[] contract, String run) throws IOException {
+        JsonNode tools;
+        try {
+            tools = new ObjectMapper().readTree(contract).path("tools");
+        } catch (RuntimeException e) {
+            throw new IOException("cannot read the MCP tools contract", e);
+        }
+        List<String> names = new ArrayList<>();
+        for (JsonNode tool : tools) {
+            if (!tool.path("kind").asString().equals("note")) {
+                continue;
+            }
+            for (JsonNode named : tool.path("runs")) {
+                if (named.asString().equals(run)) {
+                    names.add(tool.path("name").asString());
+                }
+            }
+        }
+        return names;
     }
 
     /**
@@ -134,15 +165,18 @@ public final class RunDirectories {
     /**
      * The MCP tools an explanation is served (AI-9), as {@code system/init} lists them ({@code mcp__skeptic__<name>}):
      * the read tools {@code submit_explanation}'s {@code reads} names, in contract order, then
-     * {@code submit_explanation}. For {@code StartupExpectations.explain}.
+     * {@code submit_explanation}, then every {@code note} tool whose {@code runs} names {@code explain}, so
+     * {@code submit_graph_note} (REF-4, FIX-38). For {@code StartupExpectations.explain}.
      *
      * @param mcpTools the MCP tools contract ({@code contracts/mcp-tools.json})
      * @throws IOException if the contract cannot be read
      */
     public static List<String> explainMcpTools(InputStream mcpTools) throws IOException {
-        return ExplainDirectoryBuilderImpl.explainTools(mcpTools).stream()
-                .map(name -> "mcp__skeptic__" + name)
-                .toList();
+        byte[] contract = mcpTools.readAllBytes();
+        List<String> names =
+                new ArrayList<>(ExplainDirectoryBuilderImpl.explainTools(new ByteArrayInputStream(contract)));
+        names.addAll(noteTools(contract, "explain"));
+        return names.stream().map(name -> "mcp__skeptic__" + name).toList();
     }
 
     /**

@@ -408,7 +408,7 @@ final class FortyFilePr {
                 (pr, head) -> Optional.of(BASE),
                 anchors);
         InMemoryPrSnapshots snapshots = snapshots();
-        ThreadAnnotations threads = new ThreadAnnotations(snapshots, (pr, head) -> Map.of());
+        ThreadAnnotations threads = new ThreadAnnotations(snapshots);
         StoredPlan stored = plan();
         PlanAnnotations plan = new PlanAnnotations((pr, head) -> Optional.of(stored));
         OverlayAnnotations overlay = OverlayAnnotations.of(

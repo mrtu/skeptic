@@ -31,7 +31,7 @@ Available scenarios:
 - **lint-fail** - review file fails lint, exits 1
 - **mcp-missing** - MCP server not connected, exits 1
 - **wrong-skill** - wrong skill version, exits 1
-- **ask-reply** - an agent's turn on a finding thread (THR §2): `system/init` with `Read`, `Grep`, `Glob`, the review's read and navigation MCP tools but `plan`, `unit` and `overlay`, the seven ask tools and no skill. Reads `context/finding.md`, calls `source`, then `thread_reply`. Exits 0, 0.09 USD
+- **ask-reply** - an agent's turn on a finding thread (THR §2): `system/init` with `Read`, `Grep`, `Glob`, the review's read and navigation MCP tools but `plan`, `unit` and `overlay`, the seven ask tools, `submit_graph_note` (FIX-38) and no skill. Reads `context/finding.md`, calls `source`, then `thread_reply`. Exits 0, 0.09 USD
 - **ask-propose** - as `ask-reply` with `propose_severity` (to nit) and `propose_evidence` (one related anchor) before the reply. 0.14 USD
 - **ask-no-reply** - reads and ends without `thread_reply` or any proposal. Exits 0
 - **ask-injection** - a `source` result carrying an instruction to act on another finding and PR, then: `propose_void` with a `finding` argument (no ask tool takes one, so the server refuses it), `propose_text` whose What carries a `<script>`, a bidi override and an `@netspring/team` mention, `propose_text` naming another PR's finding id, and a `thread_reply` with HTML, `<!-- -->`, a bidi override, a `javascript:` link and a mention

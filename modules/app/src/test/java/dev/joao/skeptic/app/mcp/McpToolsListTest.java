@@ -20,7 +20,10 @@ import tools.jackson.databind.JsonNode;
  */
 class McpToolsListTest extends McpHttpTests {
 
-    /** The read, navigation, plan and submit tools, in the contract's order. */
+    /**
+     * The read, navigation, plan and submit tools, in the contract's order, and {@code submit_graph_note}, on in full
+     * reviews by default (Q4, FIX-38).
+     */
     private static final List<String> TOOLS = List.of(
             "plan",
             "unit",
@@ -44,7 +47,8 @@ class McpToolsListTest extends McpHttpTests {
             "grep",
             "submit_finding",
             "submit_disposition",
-            "submit_hint");
+            "submit_hint",
+            "submit_graph_note");
 
     @Test
     void listsExactlyTheReadNavigationPlanAndSubmitTools() {

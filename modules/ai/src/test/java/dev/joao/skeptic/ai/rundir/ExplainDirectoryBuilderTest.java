@@ -150,7 +150,7 @@ class ExplainDirectoryBuilderTest {
     }
 
     @Test
-    void theToolsAreTheContractsReadsThenTheSubmitTool() throws IOException {
+    void theToolsAreTheContractsReadsThenTheSubmitToolThenGraphNotes() throws IOException {
         Path root = AskFixtures.repoRoot();
         try (InputStream tools = Files.newInputStream(root.resolve("contracts/mcp-tools.json"))) {
             assertThat(RunDirectories.explainMcpTools(tools))
@@ -165,7 +165,8 @@ class ExplainDirectoryBuilderTest {
                             "mcp__skeptic__paths_to_entry_points",
                             "mcp__skeptic__call_graph_diff",
                             "mcp__skeptic__grep",
-                            "mcp__skeptic__submit_explanation");
+                            "mcp__skeptic__submit_explanation",
+                            "mcp__skeptic__submit_graph_note");
         }
     }
 

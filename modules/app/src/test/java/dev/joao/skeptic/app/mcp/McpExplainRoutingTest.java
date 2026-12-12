@@ -59,7 +59,8 @@ class McpExplainRoutingTest extends McpHttpTests {
 
         Set<String> tools = names(json(post(token, toolsList())));
 
-        assertThat(tools).isEqualTo(ExplainTools.tools());
+        // With submit_graph_note, through the explain job's own registry (FIX-38)
+        assertThat(tools).isEqualTo(ExplainTools.toolsWithGraphNotes()).contains("submit_graph_note");
         assertThat(tools)
                 .doesNotContain(
                         "submit_finding", "submit_hint", "thread_reply", "propose_void", "plan", "github_pr", "ci_log");

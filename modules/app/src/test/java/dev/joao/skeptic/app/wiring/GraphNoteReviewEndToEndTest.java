@@ -65,7 +65,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Graph notes in a full review end to end (REF-4), with {@code skeptic.features.graph-notes} on: the real wiring runs
+ * Graph notes in a full review end to end (REF-4), with {@code skeptic.features.graph-notes} unset, so on: the real wiring runs
  * a REVIEW job against a scripted fake-claude whose {@code mcp_calls} reach {@code /mcp} with the job's token. Injected
  * calls that name another PR or a commit are refused by the schema, an invented symbol or call by the index check, and
  * the review's cap of 30 holds in the store. The notes are then served on the annotation page, beside an
@@ -138,7 +138,7 @@ class GraphNoteReviewEndToEndTest {
                 () -> ROOT.resolve("no-claude-md").toString());
         registry.add("skeptic.review.extra-environment.FAKE_CLAUDE_SCENARIO", scenario::toString);
         registry.add("skeptic.review.extra-environment.FAKE_CLAUDE_MCP_LOG", MCP_LOG::toString);
-        registry.add("skeptic.features.graph-notes", () -> "true");
+        // No skeptic.features.graph-notes: the tool is on in full reviews by default (Q4, FIX-38)
     }
 
     /**

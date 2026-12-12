@@ -242,4 +242,15 @@ class ThreadAnnotationsTest {
         assertThat(provider.version(PR)).isEqualTo(SYNCED.hex() + "@" + SECOND);
         assertThat(provider.version(PrNumber.of(9))).isEqualTo("none");
     }
+
+    /** FIX-37's compatibility shims are gone (FIX-38): the snapshots are all the provider reads. */
+    @Test
+    void theSnapshotsAreTheOnlyWayToBuildIt() {
+        assertThat(java.util.Arrays.stream(ThreadAnnotations.class.getConstructors())
+                        .map(c -> List.of(c.getParameterTypes())))
+                .containsExactly(List.of(dev.joao.skeptic.core.pr.PrSnapshots.class));
+        assertThat(java.util.Arrays.stream(ThreadAnnotations.class.getMethods())
+                        .filter(m -> java.lang.reflect.Modifier.isStatic(m.getModifiers())))
+                .isEmpty();
+    }
 }
