@@ -8,6 +8,7 @@ import { formatCodeRef, parseCodeRef } from '../refs/codeRef'
 
 /**
  * The right pane's tabs. `activity` is the PR's time line (THR-7), opened with `6` whatever tabs come before it.
+ * `explain` is Explain mode (UI-9, explain-mode.md §3), opened with `x`.
  */
 export const RIGHT_TABS = [
   'findings',
@@ -15,6 +16,7 @@ export const RIGHT_TABS = [
   'since',
   'agent',
   'flow',
+  'explain',
   'symbol',
   'activity',
 ] as const
@@ -37,9 +39,15 @@ export interface WorkspaceSearch {
    * kept only in its canonical form.
    */
   ann?: string
+  /** Explain's story (`Story.id`, UI-9): a link reopens the same story. */
+  story?: string
+  /** The node of the story's call tree (`StoryNode.index`) Explain is on. Only with a story. */
+  node?: number
 }
 
 const MAX_PATH = 4096
+/** Above this, a number is no node of a story's tree. */
+const MAX_NODE = 10_000
 const KEY = /^[0-9A-Za-z_-]{1,64}$/
 
 /** A repository-relative path, or undefined for anything that could leave the repository. */
@@ -67,5 +75,18 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
   }
   const ann = normaliseFilterText(search.ann)
   if (ann) out.ann = ann
+  if (typeof search.story === 'string' && KEY.test(search.story)) {
+    out.story = search.story
+    const node = nodeIndex(search.node)
+    if (node !== undefined) out.node = node
+  }
   return out
+}
+
+/** A tree node's index from the URL: a whole number, written as digits only when it came as text. */
+function nodeIndex(value: unknown): number | undefined {
+  if (typeof value === 'string' && !/^\d{1,5}$/.test(value)) return undefined
+  const node = typeof value === 'string' ? Number(value) : value
+  if (typeof node !== 'number' || !Number.isSafeInteger(node)) return undefined
+  return node >= 0 && node < MAX_NODE ? node : undefined
 }

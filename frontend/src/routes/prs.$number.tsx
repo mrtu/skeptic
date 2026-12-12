@@ -2,13 +2,16 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCallback } from 'react'
 // The hook alone: the plan UI behind it is a lazy chunk (the workspace's load budget)
 import { usePlanWorkspace } from '../features/plan/usePlanWorkspace'
+// The same for Explain (UI-9): the tab and its shortcut here, the screen in its own chunk
+import { useExplainWorkspace } from '../features/explain'
 import { RereviewPage } from '../features/rereview'
 import { validateWorkspaceSearch, type WorkspaceSearch } from '../features/workspace'
 
 /**
  * `/prs/<n>?file=<path>&line=<n>&finding=<key>&tab=<tab>`: the PR workspace (UX §1.1) with re-reviews (UX §3, §4),
- * the GitHub review draft (UX §5), and behind the `impact` flag the Plan panel and the Flow tab (UI-8). The search is
- * the workspace's state, so back, forward and links work (P9).
+ * the GitHub review draft (UX §5), and behind the `impact` flag the Plan panel, the Flow tab (UI-8) and Explain
+ * (UI-9, `tab=explain&story=<id>&node=<n>`). The search is the workspace's state, so back, forward and links work
+ * (P9).
  */
 export const Route = createFileRoute('/prs/$number')({
   validateSearch: validateWorkspaceSearch,
@@ -47,13 +50,21 @@ function PrPage({
   onSearch: (next: WorkspaceSearch, options?: { replace?: boolean }) => void
 }) {
   const plan = usePlanWorkspace(pr, search, onSearch)
+  const explain = useExplainWorkspace(pr, search, onSearch)
   return (
     <RereviewPage
       number={pr}
       search={search}
       onSearch={onSearch}
-      sidebarTop={plan.sidebar}
-      extraTabs={plan.tabs}
+      sidebarTop={
+        explain.entry || plan.sidebar ? (
+          <>
+            {explain.entry}
+            {plan.sidebar}
+          </>
+        ) : undefined
+      }
+      extraTabs={[...plan.tabs, ...explain.tabs]}
     />
   )
 }

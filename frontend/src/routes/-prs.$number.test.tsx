@@ -253,3 +253,80 @@ describe('the PR route with the plan', () => {
     expect(screen.queryByRole('tab', { name: 'Flow' })).toBeNull()
   })
 })
+
+// Explain (UI-9), behind the same flag: opt-in, one click or `x` away, the diff staying the default view
+describe('the PR route with Explain', () => {
+  const explainPosts = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter(([path]) => path === '/api/prs/{n}/explain').length
+  const key = (k: string) =>
+    act(() => {
+      fireEvent.keyDown(document.body, { key: k })
+    })
+  /** The screen is a lazy chunk: its first load in a run takes a moment. */
+  const lazily = { timeout: 5000 }
+  // The story map lays out in a web worker, which happy-dom has none of: one that never answers
+  class SilentWorker {
+    postMessage() {}
+    terminate() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  const host = globalThis as { Worker?: unknown }
+  const worker = host.Worker
+  beforeEach(() => {
+    host.Worker = SilentWorker
+  })
+  afterEach(() => {
+    host.Worker = worker
+  })
+
+  it('opens Explain from its button above the plan, and Escape gives the pane back', async () => {
+    const posts = vi.spyOn(apiClient, 'POST')
+    const { router } = mountPrPage()
+    await ready()
+    const button = await screen.findByRole('button', { name: 'Explain' })
+    const plan = await screen.findByRole('region', { name: 'Plan' })
+    expect(button.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Opt-in: the page opens on the findings, with no Explain tab
+    expect(screen.queryByRole('tab', { name: 'Explain' })).toBeNull()
+    expect(screen.getByRole('tab', { name: /Findings/, selected: true })).toBeTruthy()
+
+    fireEvent.click(button)
+    expect(await screen.findByRole('tab', { name: 'Explain', selected: true })).toBeTruthy()
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'explain' }))
+    expect(await screen.findByRole('heading', { name: 'What this PR does' }, lazily)).toBeTruthy()
+    expect(await screen.findByRole('list', { name: /Call tree of/ }, lazily)).toBeTruthy()
+    // Opening it costs nothing: the explanation runs only on its own button
+    expect(explainPosts(posts)).toBe(0)
+
+    key('Escape')
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Explain' })).toBeNull())
+    expect(router.state.location.search.tab).toBeUndefined()
+    posts.mockRestore()
+  })
+
+  it('opens with x, and keeps the story it moves to in the URL', async () => {
+    const { router } = mountPrPage()
+    await ready()
+    await screen.findByRole('button', { name: 'Explain' })
+    key('x')
+    expect(await screen.findByRole('tab', { name: 'Explain', selected: true })).toBeTruthy()
+    await screen.findByRole('list', { name: /Call tree of/ }, lazily)
+    key('ArrowDown')
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ tab: 'explain', story: 'S2' }),
+    )
+    expect(document.querySelector('.explain')).toHaveAttribute('data-story', 'S2')
+  })
+
+  it('has no way in while the impact flag is off', async () => {
+    impact = false
+    const { router } = mountPrPage()
+    await ready()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('button', { name: 'Explain' })).toBeNull()
+    key('x')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(router.state.location.search.tab).toBeUndefined()
+  })
+})

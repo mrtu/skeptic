@@ -1,0 +1,540 @@
+/* Explain (UI-9, explain-mode.md §3): tokens only (UX §1.3) */
+
+/*
+ * The right pane becomes Explain's wide view while its tab is open (§3), and goes back to the width the user set when
+ * it closes. The workspace's pane width is a variable it owns: this only widens the pane that holds Explain.
+ */
+.ws-pane-right:has(.explain) {
+  flex-basis: clamp(var(--ws-right), 50%, 1000px);
+}
+
+.explain {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-3);
+  padding: var(--sk-space-2) var(--sk-space-3) var(--sk-space-4);
+  font-size: var(--sk-text-ui);
+}
+
+.explain-head,
+.explain-panel-head,
+.explain-pane-head,
+.explain-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+  min-height: var(--sk-control);
+}
+
+.explain-title {
+  margin: 0;
+  font-size: var(--sk-text-title);
+  font-weight: var(--sk-weight-semibold);
+}
+
+.explain-section,
+.explain-panel-title,
+.explain-pane-title {
+  margin: 0 0 var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-weight: var(--sk-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.explain-panel-title,
+.explain-pane-title {
+  margin: 0;
+}
+
+.explain-spacer {
+  flex: 1;
+}
+
+.explain-meta {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-error {
+  margin: var(--sk-space-1) 0;
+  color: var(--sk-danger);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-behind {
+  padding: 0 var(--sk-space-1);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-attention-subtle);
+  color: var(--sk-attention);
+  font-size: var(--sk-text-meta);
+}
+
+/* ---- The upper half: stories and the explanation, then the tree and the map */
+
+.explain-top {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: var(--sk-space-3);
+}
+
+.explain-graph {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(200px, 2fr);
+  gap: var(--sk-space-3);
+  min-width: 0;
+}
+
+/* Narrower: the stories above, the tree and the map side by side under them. Narrowest: one column */
+@container (max-width: 860px) {
+  .explain-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 520px) {
+  .explain-graph,
+  .explain-step-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.explain-left,
+.explain-tree-pane,
+.explain-map-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---- Stories */
+
+.explain-stories {
+  margin: 0 0 var(--sk-space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.explain-story {
+  padding: var(--sk-space-1) 0;
+  border-bottom: var(--sk-border-width) solid var(--sk-border-muted);
+}
+
+.explain-story-button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  width: 100%;
+  padding: var(--sk-space-1);
+  border: 0;
+  border-radius: var(--sk-radius);
+  background: none;
+  color: var(--sk-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explain-story-button:hover {
+  background: var(--sk-bg-hover);
+}
+
+.explain-story-button[aria-current='true'] {
+  background: var(--sk-accent-subtle);
+}
+
+.explain-story-button:focus-visible,
+.explain-crumb:focus-visible {
+  outline: var(--sk-focus-width) solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.explain-story-line {
+  display: flex;
+  gap: var(--sk-space-1);
+  min-width: 0;
+}
+
+.explain-story-pos {
+  flex: none;
+  color: var(--sk-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.explain-story-title {
+  overflow: hidden;
+  font-weight: var(--sk-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explain-story-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-1);
+  padding: 0 var(--sk-space-1);
+}
+
+.explain-story-intent {
+  display: flex;
+  gap: var(--sk-space-1);
+  margin: var(--sk-space-1) 0 0;
+  padding: 0 var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+/* ---- The agent's text: always marked, in the agent's colour at its edge */
+
+.explain-agent {
+  display: inline;
+}
+
+.explain-agent-mark {
+  margin-right: var(--sk-space-1);
+  color: var(--sk-done);
+  vertical-align: -2px;
+}
+
+.explain-agent-text {
+  overflow-wrap: anywhere;
+}
+
+.explain-ref-dropped {
+  color: var(--sk-fg-muted);
+  font-style: italic;
+}
+
+.explain-cite {
+  margin: 0 var(--sk-space-0);
+}
+
+/* ---- The explanation */
+
+.explain-panel {
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-left: 3px solid var(--sk-done);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.explain-running {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-2);
+  margin-top: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-stale {
+  margin-top: var(--sk-space-2);
+  padding: var(--sk-space-2);
+  border-radius: var(--sk-radius);
+  background: var(--sk-attention-subtle);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-stale-reasons {
+  margin: var(--sk-space-1) 0;
+  padding-left: var(--sk-space-4);
+}
+
+.explain-summary {
+  margin-top: var(--sk-space-2);
+}
+
+[data-stale] .explain-agent-text,
+.explain-summary[data-stale] .explain-agent-text,
+.explain-aside[data-stale] .explain-stage {
+  opacity: 0.7;
+}
+
+.explain-flow {
+  margin: 0;
+  font-size: var(--sk-text-prose);
+  line-height: var(--sk-leading-prose);
+}
+
+.explain-dropped {
+  margin: var(--sk-space-2) 0 0;
+  padding-left: var(--sk-space-4);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-confirm {
+  margin: 0;
+  line-height: var(--sk-leading-prose);
+}
+
+.explain-job {
+  color: var(--sk-accent);
+}
+
+/* ---- The call tree with what sits on its rows */
+
+.explain-tree {
+  padding: var(--sk-space-1);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+}
+
+.explain-tree .plan-tree-row {
+  flex-wrap: wrap;
+  border-radius: var(--sk-radius);
+  cursor: pointer;
+}
+
+.explain-tree .plan-tree-row[aria-current='step'] {
+  box-shadow: inset 2px 0 0 var(--sk-accent);
+  background: var(--sk-accent-subtle);
+}
+
+.explain-aside {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  padding: 0 var(--sk-space-1) var(--sk-space-1) calc(var(--sk-space-4) + var(--sk-space-1));
+}
+
+.explain-aside .tree-badges {
+  display: flex;
+  gap: var(--sk-space-1);
+}
+
+.explain-labels {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explain-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sk-space-1);
+  font-size: var(--sk-text-meta);
+  line-height: var(--sk-leading);
+}
+
+.explain-label-icon {
+  flex: none;
+  color: var(--sk-fg-muted);
+}
+
+.explain-label-call {
+  min-width: 0;
+  color: var(--sk-fg-muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* A note on a call: which call on its own line, the note under it */
+.explain-label[data-on='call'] .explain-label-text {
+  flex-basis: 100%;
+}
+
+.explain-label[data-on='call'] {
+  padding-left: var(--sk-space-1);
+  border-left: var(--sk-border-width) dashed var(--sk-border);
+}
+
+.explain-label-text {
+  display: -webkit-box;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.explain-tree-fallback {
+  margin: var(--sk-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explain-elsewhere {
+  margin-top: var(--sk-space-2);
+  font-size: var(--sk-text-meta);
+}
+
+/* ---- The map: UI-5's canvas, top to bottom */
+
+.explain-map {
+  position: relative;
+  height: 360px;
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  overflow: hidden;
+  background: var(--sk-bg);
+}
+
+/* ---- The step */
+
+.explain-step {
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+}
+
+.explain-step-pos {
+  font-weight: var(--sk-weight-semibold);
+}
+
+.explain-step-symbol {
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+}
+
+.explain-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sk-space-1);
+  margin: var(--sk-space-1) 0 var(--sk-space-2);
+  padding: 0;
+  list-style: none;
+  font-size: var(--sk-text-meta);
+}
+
+.explain-crumbs li + li::before {
+  margin-right: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  content: '›';
+}
+
+.explain-crumb {
+  padding: 0 var(--sk-space-1);
+  border: 0;
+  border-radius: var(--sk-radius-chip);
+  background: none;
+  color: var(--sk-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.explain-crumb[aria-current='step'] {
+  color: var(--sk-fg);
+  font-weight: var(--sk-weight-semibold);
+}
+
+.explain-step-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sk-space-3);
+}
+
+.explain-change,
+.explain-says {
+  min-width: 0;
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+}
+
+.explain-hunk {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-code);
+  table-layout: fixed;
+}
+
+/* Code lines, not table rows: the shared table's height, padding and dividers off */
+.explain-hunk td {
+  height: auto;
+  padding: 0 var(--sk-space-1);
+  border-bottom: 0;
+  line-height: var(--sk-leading);
+}
+
+.explain-hunk-ln {
+  padding-right: var(--sk-space-1);
+  color: var(--sk-fg-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.explain-hunk-mark {
+  color: var(--sk-fg-muted);
+}
+
+.explain-hunk-col-ln {
+  width: 48px;
+}
+
+.explain-hunk-col-mark {
+  width: 20px;
+}
+
+.explain-hunk-code {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.explain-hunk-line.added {
+  background: var(--sk-diff-add-bg);
+}
+
+.explain-hunk-line.removed {
+  background: var(--sk-diff-del-bg);
+}
+
+.explain-files {
+  margin: 0;
+  padding-left: var(--sk-space-4);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-stage-notes {
+  margin: 0 0 var(--sk-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.explain-stage-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-0);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border-left: 3px solid var(--sk-done);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-done-subtle);
+}
+
+.explain-stage-note + .explain-stage-note {
+  margin-top: var(--sk-space-1);
+}
+
+.explain-stage-kind {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.explain-rows {
+  margin: 0;
+}
+
+/* ---- The end of the tour */
+
+.explain-finish {
+  padding: var(--sk-space-2) var(--sk-space-3);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+}
+
+.explain-finish-summary {
+  display: flex;
+  gap: var(--sk-space-2);
+  font-size: var(--sk-text-prose);
+}

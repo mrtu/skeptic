@@ -1,6 +1,7 @@
 import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { components } from '../api/schema'
-import { DIFF_MOCK_BASE, DIFF_MOCK_HEAD, DIFF_MOCK_PR } from './diff'
+import { codeRef } from './annotations'
+import { DIFF_MOCK_BASE, DIFF_MOCK_HEAD, DIFF_MOCK_PR, diffMockFindings } from './diff'
 import { FLOW } from './flow'
 
 type Schemas = components['schemas']
@@ -15,19 +16,50 @@ type Problem = Schemas['Problem']
  *
  * - `GET` answers the latest explanation: SUCCEEDED, out of date because the overlay of a module its stories touch has
  *   moved on (`OVERLAY_CHANGED`), with one note dropped. One summary is hostile on purpose: the UI shows it as text.
+ *   Its texts cite three refs as `[[n]]` (REF-4) and one marker whose ref was dropped, and two of its stage notes sit
+ *   on calls (`edge`): one the tree draws, one it does not.
  * - `POST` needs the session token (403 without), answers 202 with a REQUESTED explanation and its queued job, and a
- *   second `POST` while that one is queued answers 409 `EXPLAIN_RUNNING`, as the queue refuses it. `GET` then answers
- *   the REQUESTED one.
+ *   second `POST` while that one is queued or running answers 409 `EXPLAIN_RUNNING`, as the queue refuses it. `GET`
+ *   then answers the requested one as its job moves on: REQUESTED, RUNNING, then SUCCEEDED and current.
  * - `EXPLAIN_MOCK_NO_PLAN_PR` answers 404 `PLAN_NOT_FOUND` to `POST` and 404 `EXPLANATION_NOT_FOUND` to `GET`, and
  *   `EXPLAIN_MOCK_BROKE_PR` answers 409 `BUDGET_EXHAUSTED` to `POST`. Any other PR is 404 `EXPLANATION_NOT_FOUND`.
- *
- * Not registered in `mocks/handlers.ts` yet: UI-9 adds `...explainHandlers` there when it builds the panel.
  */
 export const EXPLAIN_MOCK_PR = DIFF_MOCK_PR
 export const EXPLAIN_MOCK_NO_PLAN_PR = 18301
 export const EXPLAIN_MOCK_BROKE_PR = 18302
 export const HOSTILE_EXPLAIN_MARK = 'window.__explainXss'
 export const HOSTILE_SUMMARY = `Archives each experiment <img src=x onerror="${HOSTILE_EXPLAIN_MARK}=true"> nightly, now per org.`
+
+/** Where `ExperimentService#save` calls the guard: its file and a line inside it, the first finding's anchor. */
+export const SAVE_SITE = {
+  path: diffMockFindings[0].anchors[0].path,
+  line: diffMockFindings[0].anchors[0].lines.start,
+}
+
+/**
+ * The citations the texts make as `[[n]]` (REF-4), each a ref Skeptic built at the explanation's head: a symbol, lines
+ * of a file, and a call edge. `[[4]]` names no stored ref: the agent cited something that did not resolve, so it reads
+ * "(reference dropped)" and `refsDropped` counts it.
+ */
+export const CITATIONS: NonNullable<Explanation['refs']> = [
+  { n: 1, ref: codeRef(DIFF_MOCK_HEAD, 'HEAD', { symbol: FLOW.guard }) },
+  {
+    n: 2,
+    ref: codeRef(DIFF_MOCK_HEAD, 'HEAD', {
+      path: SAVE_SITE.path,
+      lines: [SAVE_SITE.line, SAVE_SITE.line + 2],
+    }),
+  },
+  {
+    n: 3,
+    ref: codeRef(DIFF_MOCK_HEAD, 'HEAD', {
+      path: SAVE_SITE.path,
+      lines: [SAVE_SITE.line, SAVE_SITE.line],
+      symbol: FLOW.save,
+      callee: FLOW.guard,
+    }),
+  },
+]
 
 const EXPLAIN_JOB: Job = {
   id: '01JF5Q7A00000000000000EXJ1',
@@ -69,7 +101,8 @@ export const EXPLAIN_MOCK: Explanation = {
       story: 'S1',
       flowSummary:
         'The saveExperiment mutation reaches ExperimentService#save through the CommonFetchers#sync wrapper. ' +
-        'The PR makes save take the caller’s org and check it with OrgGuard before the experiment is stored.',
+        'The PR makes save take the caller’s org and check it with OrgGuard [[1]] before the experiment is ' +
+        'stored [[2]].',
       stageNotes: [
         {
           symbol: FLOW.saveMutation,
@@ -81,7 +114,27 @@ export const EXPLAIN_MOCK: Explanation = {
         },
         {
           symbol: FLOW.save,
-          note: 'Now takes an OrgId and refuses an experiment of another org before saving it.',
+          note: 'Now takes an OrgId [[2]] and refuses an experiment of another org before saving it [[4]].',
+        },
+        {
+          symbol: FLOW.save,
+          note: 'Only reached once the caller’s org is known: the guard refuses a foreign experiment [[3]].',
+          edge: {
+            callee: FLOW.guard,
+            path: SAVE_SITE.path,
+            line: SAVE_SITE.line,
+            confidence: 'RESOLVED',
+          },
+        },
+        {
+          symbol: FLOW.save,
+          note: 'Stores the experiment only after the guard passed.',
+          edge: {
+            callee: FLOW.daoSave,
+            path: SAVE_SITE.path,
+            line: SAVE_SITE.line + 1,
+            confidence: 'RESOLVED',
+          },
         },
         { symbol: FLOW.guard, note: 'New: throws when the experiment’s org is not the caller’s.' },
       ],
@@ -101,6 +154,8 @@ export const EXPLAIN_MOCK: Explanation = {
   dropped: 1,
   droppedReasons: ['symbol "com.example.Missing#x()" is not in story S1\'s tree: its note dropped'],
   outOfDate: ['OVERLAY_CHANGED'],
+  refs: CITATIONS,
+  refsDropped: 1,
   overlay: [
     { module: 'core/experiments', commit: '5eed000000000000000000000000000000000001' },
     { module: 'graphql' },
@@ -117,10 +172,54 @@ function problem(status: number, title: string, detail: string, code?: string) {
 }
 
 let requested: Explanation | undefined
+/** How many times `GET` has answered the requested explanation: it runs on the second, and is written on the third. */
+let polls = 0
 
 /** Back to the stored explanation, for tests. */
 export function resetExplainMock() {
   requested = undefined
+  polls = 0
+}
+
+/**
+ * The requested explanation as its job moves on, as the app answers it while the job is claimed, runs and succeeds:
+ * REQUESTED, then RUNNING with its cost so far, then SUCCEEDED with the stored explanation's stories and citations,
+ * current (nothing out of date).
+ */
+function progressed(at: Explanation): Explanation {
+  polls += 1
+  if (polls < 2) return at
+  const job = at.job!
+  if (polls < 3) {
+    return {
+      ...at,
+      status: 'RUNNING',
+      startedAt: job.createdAt,
+      costUsd: 0.42,
+      job: { ...job, status: 'RUNNING', startedAt: job.createdAt, costUsd: 0.42 },
+    }
+  }
+  return {
+    ...at,
+    status: 'SUCCEEDED',
+    budgetUsd: 5,
+    startedAt: job.createdAt,
+    finishedAt: job.createdAt,
+    costUsd: 1.91,
+    job: {
+      ...job,
+      status: 'SUCCEEDED',
+      startedAt: job.createdAt,
+      finishedAt: job.createdAt,
+      costUsd: 1.91,
+    },
+    stories: EXPLAIN_MOCK.stories,
+    dropped: EXPLAIN_MOCK.dropped,
+    droppedReasons: EXPLAIN_MOCK.droppedReasons,
+    overlay: EXPLAIN_MOCK.overlay,
+    refs: EXPLAIN_MOCK.refs,
+    refsDropped: EXPLAIN_MOCK.refsDropped,
+  }
 }
 
 export const explainHandlers: HttpHandler[] = [
@@ -134,7 +233,9 @@ export const explainHandlers: HttpHandler[] = [
         'EXPLANATION_NOT_FOUND',
       )
     }
-    return HttpResponse.json(requested ?? EXPLAIN_MOCK)
+    if (!requested) return HttpResponse.json(EXPLAIN_MOCK)
+    requested = progressed(requested)
+    return HttpResponse.json(requested)
   }),
   http.post('/api/prs/:n/explain', ({ params, request }) => {
     if (!request.headers.get('X-Skeptic-Session')) {
@@ -160,7 +261,7 @@ export const explainHandlers: HttpHandler[] = [
     if (pr !== EXPLAIN_MOCK_PR) {
       return problem(404, 'Not Found', `PR ${pr} is not synced`, 'PR_NOT_SYNCED')
     }
-    if (requested) {
+    if (requested && (requested.status === 'REQUESTED' || requested.status === 'RUNNING')) {
       return problem(
         409,
         'Conflict',
@@ -178,6 +279,7 @@ export const explainHandlers: HttpHandler[] = [
       attempt: 1,
       createdAt: new Date().toISOString(),
     }
+    polls = 0
     requested = {
       id: '01JF5Q7A00000000000000EXP2',
       pr,

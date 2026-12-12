@@ -62,3 +62,31 @@ describe('the annotation filter in the URL (REF-3)', () => {
     }
   })
 })
+
+describe('Explain in the URL (UI-9)', () => {
+  it('opens the Explain tab', () => {
+    expect(validateWorkspaceSearch({ tab: 'explain' })).toEqual({ tab: 'explain' })
+  })
+
+  it('keeps the story and the node of its tree, so a link reopens the same place', () => {
+    expect(validateWorkspaceSearch({ tab: 'explain', story: 'S2', node: '3' })).toEqual({
+      tab: 'explain',
+      story: 'S2',
+      node: 3,
+    })
+    expect(validateWorkspaceSearch({ story: 'S1', node: 0 })).toEqual({ story: 'S1', node: 0 })
+  })
+
+  it('drops a malformed story, and a node without its story', () => {
+    for (const bad of [{ story: '<b>', node: 1 }, { story: 'S'.repeat(65) }, { story: 42 }]) {
+      expect(validateWorkspaceSearch(bad)).toEqual({})
+    }
+    expect(validateWorkspaceSearch({ node: 2 })).toEqual({})
+  })
+
+  it('drops a node that is no index of a tree', () => {
+    for (const node of [-1, 1.5, '1e3', '01x', 'x', 100_000, { node: 1 }]) {
+      expect(validateWorkspaceSearch({ story: 'S1', node })).toEqual({ story: 'S1' })
+    }
+  })
+})
