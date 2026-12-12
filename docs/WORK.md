@@ -109,7 +109,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | FIX-33 | THR | yes | done | 4c48cb66 | THR review: ask money and endings (T4-1 high, T4-2 to T4-6), token margin, sealed check, stale basis, confirmStale digest |
 | FIX-34 | THR | yes | done | 94b163ef | THR review: reopen and rollback text and anchors (T2-1 to T2-4, T2-6), one checked inverse-edit writer, history guards (T1-1 to T1-3, T5-1) |
 | FIX-35 | THR |  | done | 0a02311b | THR review: finding state keyed by finding (T6-1 high, T7-1), drafts kept, timeline on real data (T7-2), reveal in the focused editor (F31-1) and the rest |
-| FIX-36 | UX |  | deferred |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
+| FIX-36 | UX |  | done | 4a5913d0 (in REF-2) |  | User, 18381: a finding's Flow steps jump to their lines (diff or code screen), after FIX-35 |
 | FIX-37 | REF |  | in-progress |  | GitHub threads keep their commit and side (skill change user-approved 2026-12-11), so thread refs move or go stale correctly. After REF-1 |
 | JOB-2 | UX |  | done | 1cc325c | Jobs across sleep and network loss: detect sleep from monotonic against wall clock, run time beside wall time, timeouts on run time, a review that loses the network ends INTERRUPTED and resumable, charged once, schedules after a real wake, never keeping the Mac awake |
 | UX-11 | UX |  | done | e8f9b14 | UI for JOB-2: run time beside wall time, time asleep, INTERRUPTED reasons with resume |
@@ -230,9 +230,9 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 - Direction (user, 2026-12-11): code-flow points render as notes on methods and calls, with agent-written notes (for example "when x is true") attached to symbols and call edges. All of them are call-graph annotations in the same model.
 | REF-0 | REF |  | done | 42c1a2de | Code locator and annotations, phase 1a: `core.model.CodeRef`, `core.annotation`, shared vectors, the OpenAPI schemas and endpoints, a 40-file mock |
 | REF-1 | REF |  | done | de384eaa | Annotation providers over the existing stores, re-mapping, the symbol endpoint, thread commit kept at sync |
-| REF-2 | REF |  | in-progress |  | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
-| REF-3 | REF |  | todo |  | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
-| REF-4 | REF |  | todo |  | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
+| REF-2 | REF |  | done | 4a5913d0 | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
+| REF-3 | REF |  | in-progress |  | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
+| REF-4 | REF |  | in-progress |  | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
 | REF-5 | REF |  | todo |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
 - Decided (user, 2026-12-11): the code locator design accepted with all of §8's recommendations. REF-0 to REF-5 planned. FIX-36 is absorbed by REF-2.
 - Coordinator incident (2026-12-11): the merge-gate script ran `bin/check` after a failed rebase, because the ownership step had been changed to `;` to tolerate its warning. FIX-33's gate then failed on a half-rebased tree (a duplicated `RejectFindingProposal` key) and FIX-34's was stopped mid-run. Nothing broken reached master. The script now stops at a rebase conflict, checks `openapi.yaml` for duplicate keys first (PyYAML ignores them), and reports the merged branch's own sha.
