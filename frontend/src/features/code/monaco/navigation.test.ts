@@ -298,6 +298,22 @@ describe('code navigation on a Monaco editor', () => {
     expect(editor.actions.size).toBe(0)
   })
 
+  it('offers Add a note only when the host offers it (the user-graph-notes flag, REF-5)', () => {
+    const plain = new FakeEditor(codeModel(RESOLVER_PATH))
+    attach(plain)
+    expect(plain.actions.has('skeptic.addNote')).toBe(false)
+    const editor = new FakeEditor(codeModel(RESOLVER_PATH))
+    const { handlers } = attach(editor, { offerNote: true })
+    const entry = editor.actions.get('skeptic.addNote')!
+    expect(entry.label).toBe('Add a note')
+    expect(entry.contextMenuGroupId).toBe('navigation')
+    editor.run('skeptic.addNote')
+    expect(handlers.onAction).toHaveBeenCalledWith(
+      'note',
+      expect.objectContaining({ path: RESOLVER_PATH }),
+    )
+  })
+
   it('offers compare with base and add finding only when the host handles them', () => {
     const editor = new FakeEditor(codeModel(SERVICE_PATH))
     const onCompareWithBase = vi.fn()

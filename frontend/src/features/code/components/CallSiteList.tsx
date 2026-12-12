@@ -4,6 +4,7 @@ import { BUSY_TEXT, CodeError } from '../api'
 import { fileName } from '../location'
 import { confidenceLabel, shortSymbol, viaLabel } from '../symbols'
 import type { CallSite, CallSites } from '../types'
+import { AddNote } from '../../annotations'
 import { CodeRefLink, useRefAt } from '../../refs'
 import { IndexNotice, notReady } from './IndexNotice'
 
@@ -69,6 +70,14 @@ export function CallSiteRow({
         </span>
       )}
       {site.depth > 1 && <span className="code-depth">{site.depth} hops</span>}
+      {/* A note on this one call (REF-5): shown only in a PR's scope */}
+      {site.depth === 1 && (
+        <AddNote
+          compact
+          sha={sha}
+          target={{ caller: site.caller, callee: site.callee, line: site.line }}
+        />
+      )}
     </li>
   )
 }

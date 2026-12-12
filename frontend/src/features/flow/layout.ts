@@ -1,5 +1,5 @@
 import type { ElkNode, LayoutOptions } from 'elkjs/lib/elk-api'
-import type { FlowGraph } from './model'
+import { labelRows, labelsOf, type FlowGraph, type FlowNode } from './model'
 
 /** What the layout needs of ELK: the worker-backed instance in the app, the bundled one in tests. */
 export interface ElkLike {
@@ -15,16 +15,32 @@ export interface Point {
 
 export type Positions = Readonly<Record<string, Point>>
 
-/** Every node has one size, so the layout never depends on how a browser measures text. */
+/**
+ * Every node has one width and a height set by its rows, never by how a browser measures text: 56 px, and one more
+ * row for each note label under its name (REF-5). `flow.css` gives `.flow-node-rows-<n>` the same heights.
+ */
 export const NODE_WIDTH = 264
 export const NODE_HEIGHT = 56
+export const LABEL_ROW_HEIGHT = 20
+
+/** A node's height: its name, and its note rows. */
+export const nodeHeight = (node: Pick<FlowNode, 'marks'>) =>
+  NODE_HEIGHT + labelRows(node) * LABEL_ROW_HEIGHT
 const LAYER_GAP = 56
+/**
+ * The gap between layers when a call carries note labels (REF-5): room for a label under the middle of its edge, as
+ * wide as `.flow-edge-marks` may be, so it never covers a node.
+ */
+export const NOTED_LAYER_GAP = 216
 const NODE_GAP = 20
+
+/** The gap between layers: wider when some call shows notes on its edge. */
+export const layerGap = (graph: Pick<FlowGraph, 'edges'>) =>
+  graph.edges.some((e) => labelsOf(e.marks).length > 0) ? NOTED_LAYER_GAP : LAYER_GAP
 
 const BASE: LayoutOptions = {
   'elk.algorithm': 'layered',
   'elk.spacing.nodeNode': String(NODE_GAP),
-  'elk.layered.spacing.nodeNodeBetweenLayers': String(LAYER_GAP),
   'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
   // The order the model gives, which is the order the answers came in, breaks every tie: the same graph always
   // gives the same picture
@@ -49,6 +65,7 @@ export async function layoutGraph(
     id: 'root',
     layoutOptions: {
       ...BASE,
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(layerGap(graph)),
       'elk.direction': direction,
       ...(interactive
         ? {
@@ -61,7 +78,7 @@ export async function layoutGraph(
     children: graph.nodes.map((n) => ({
       id: n.id,
       width: NODE_WIDTH,
-      height: NODE_HEIGHT,
+      height: nodeHeight(n),
       ...seeds[n.id],
     })),
     edges: graph.edges
@@ -83,7 +100,7 @@ export async function layoutGraph(
 function seedPositions(graph: FlowGraph, previous: Positions, direction: Direction) {
   const seeds: Record<string, Point> = {}
   for (const n of graph.nodes) if (previous[n.id]) seeds[n.id] = { ...previous[n.id] }
-  const step = (direction === 'RIGHT' ? NODE_WIDTH : NODE_HEIGHT) + LAYER_GAP
+  const step = (direction === 'RIGHT' ? NODE_WIDTH : NODE_HEIGHT) + layerGap(graph)
   const across = (direction === 'RIGHT' ? NODE_HEIGHT : NODE_WIDTH) + NODE_GAP
   const taken = new Map<string, number>()
   // Repeat, so a chain of new nodes is seeded outwards from the drawn ones

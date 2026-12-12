@@ -1,3 +1,4 @@
+import type { Annotation } from '../annotations'
 import { entryKindLabel, shortSymbol } from '../code/symbols'
 import type {
   CallSite,
@@ -74,6 +75,22 @@ export interface FlowNode {
   loaded: { callers: boolean; callees: boolean }
   /** Explain's folded run of unchanged calls: the symbols this one node stands for. */
   run?: string[]
+  /** Annotations on the symbol (REF-5): graph and stage notes as labels, other kinds as chips. */
+  marks?: GraphMark[]
+}
+
+/** How the Flow view draws an annotation's kind: a chip with a count, or a label with its text. */
+export type MarkSurface = 'chip' | 'label'
+
+/**
+ * One annotation target drawn on the graph (`docs/design/code-refs-and-annotations.md` §4): a method's note on its
+ * node, a call's note on its edge. The annotation's title is untrusted: the canvas renders it as text only.
+ */
+export interface GraphMark {
+  annotation: Annotation
+  /** The index of the target in `annotation.targets` that put it here. */
+  target: number
+  surface: MarkSurface
 }
 
 export interface FlowEdge {
@@ -86,6 +103,10 @@ export interface FlowEdge {
   refKind?: ReferenceKind
   /** For a dispatch edge, the method the source actually calls. */
   via?: string
+  /** Where the call is, when an answer named its site: the file and line in the caller. */
+  site?: { path: string; line: number }
+  /** Annotations on the call (REF-5): its graph notes and stage notes as labels. */
+  marks?: GraphMark[]
 }
 
 /** One traced path, from an entry point down to the symbol it was traced to. */
@@ -230,6 +251,7 @@ export function buildGraph(input: GraphInput): FlowGraph {
         change: 'same',
         ...(site ? { confidence: site.confidence, refKind: site.kind } : {}),
         ...(site?.via ? { via: site.via } : {}),
+        ...(site ? { site: { path: site.path, line: site.line } } : {}),
       })
     }
   }
@@ -376,6 +398,105 @@ function placeFindings(findings: readonly Finding[], nodes: Map<string, FlowNode
   }
   return elsewhere
 }
+
+// ------------------------------------------------------------------ annotations (REF-5)
+
+/** The graph with its annotations: the marks on nodes and edges, and the ones whose symbol or call is not drawn. */
+export interface MarkedGraph extends FlowGraph {
+  /** Notes on a symbol or call the graph does not draw: listed beside it, never dropped. */
+  unplaced: GraphMark[]
+}
+
+/**
+ * Puts each annotation target on the graph (§3.2, §4): one on a symbol (a method's note, a stage note, an impacted
+ * point) on its node, one on a call (`symbol` calling `callee`) on its edge, one on lines on the node whose range holds
+ * them. `surfaceOf` is the registry's drawing per kind: a kind it says is off is not drawn (findings have their own
+ * severity chips, story nodes are the nodes). A target the code moved is drawn where it is now, one gone is not, and a
+ * symbol or call not drawn is returned as unplaced. An annotation shows once per node or edge.
+ */
+export function placeAnnotations(
+  graph: FlowGraph,
+  items: readonly Annotation[],
+  surfaceOf: (kind: string) => MarkSurface | 'off',
+): MarkedGraph {
+  const nodes = new Map(graph.nodes.map((n) => [n.id, { ...n, marks: [] as GraphMark[] }]))
+  const edges = new Map(graph.edges.map((e) => [e.id, { ...e, marks: [] as GraphMark[] }]))
+  const unplaced: GraphMark[] = []
+  for (const annotation of items) {
+    const surface = surfaceOf(annotation.kind)
+    if (surface === 'off') continue
+    const placed = new Set<string>()
+    let missed: GraphMark | undefined
+    annotation.targets.forEach((target, index) => {
+      if (target.resolved.state === 'LOST') return
+      const at = target.resolved.at ?? target.ref
+      const symbol = at.symbol ?? target.ref.symbol
+      const callee = at.callee ?? target.ref.callee
+      const mark: GraphMark = { annotation, target: index, surface }
+      if (symbol !== undefined && callee !== undefined) {
+        const edge = edges.get(edgeId(symbol, callee, 'call'))
+        if (edge) {
+          if (!placed.has(edge.id)) edge.marks.push(mark)
+          placed.add(edge.id)
+        } else missed ??= mark
+        return
+      }
+      if (symbol !== undefined) {
+        const node = nodes.get(symbol)
+        if (node) {
+          if (!placed.has(node.id)) node.marks.push(mark)
+          placed.add(node.id)
+        } else missed ??= mark
+        return
+      }
+      const lines = at.lines
+      if (!at.path || !lines) return
+      for (const node of nodes.values()) {
+        const range = node.location?.lines
+        if (range && node.location!.path === at.path && overlaps(range, lines)) {
+          if (!placed.has(node.id)) node.marks.push(mark)
+          placed.add(node.id)
+        }
+      }
+    })
+    if (placed.size === 0 && missed) unplaced.push(missed)
+  }
+  return {
+    ...graph,
+    nodes: graph.nodes.map((n) => {
+      const marked = nodes.get(n.id)!
+      return marked.marks.length > 0 ? marked : n
+    }),
+    edges: graph.edges.map((e) => {
+      const marked = edges.get(e.id)!
+      return marked.marks.length > 0 ? marked : e
+    }),
+    unplaced,
+  }
+}
+
+/** The labels of a node or edge (graph and stage notes), in the order the page gave them. */
+export const labelsOf = (marks: readonly GraphMark[] | undefined) =>
+  (marks ?? []).filter((m) => m.surface === 'label')
+
+/** The chips of a node: one per kind, with how many of that kind are on it. */
+export function chipsOf(
+  marks: readonly GraphMark[] | undefined,
+): { kind: string; marks: GraphMark[] }[] {
+  const byKind = new Map<string, GraphMark[]>()
+  for (const m of marks ?? []) {
+    if (m.surface !== 'chip') continue
+    byKind.set(m.annotation.kind, [...(byKind.get(m.annotation.kind) ?? []), m])
+  }
+  return [...byKind].map(([kind, list]) => ({ kind, marks: list }))
+}
+
+/** The most label rows a node shows under its name: one or two notes, or one and "N more". */
+export const MAX_LABEL_ROWS = 2
+
+/** How many label rows a node shows: its height grows by one row each (`layout.ts`). */
+export const labelRows = (node: Pick<FlowNode, 'marks'>) =>
+  Math.min(MAX_LABEL_ROWS, labelsOf(node.marks).length)
 
 // ------------------------------------------------------------------ states
 

@@ -20,7 +20,15 @@ import { hideMonacoNavigation, MONACO_NAVIGATION_COMMANDS } from './menu'
 
 /** The panel views the context menu opens (DESIGN §11.3). */
 export type CodeAction =
-  'symbol' | 'callers' | 'hierarchy' | 'callees' | 'overrides' | 'entryPaths' | 'references'
+  | 'symbol'
+  | 'callers'
+  | 'hierarchy'
+  | 'callees'
+  | 'overrides'
+  | 'entryPaths'
+  | 'references'
+  /** "Add a note" (REF-5, Q6): the panel's Notes section, its form open on the method at the position. */
+  | 'note'
 
 export interface CodeNavigationOptions {
   /** The file and commit the editor shows. Needed when its model URI is not a code URI. */
@@ -37,6 +45,8 @@ export interface CodeNavigationOptions {
   onCompareWithBase?(): void
   /** Offered in the menu only when given, with the selected lines. */
   onAddFinding?(lines: { start: number; end: number }): void
+  /** Offers "Add a note" in the menu, which runs `onAction('note')`: behind the `user-graph-notes` flag (REF-5). */
+  offerNote?: boolean
 }
 
 export const codeUri = (sha: string, path: string) => monaco.Uri.from(codeUriParts(sha, path))
@@ -236,6 +246,8 @@ export function attachCodeNavigation(
       panel('entryPaths', 'Trace to entry points', 'entryPaths', 1.92),
       panel('references', 'Find references', 'references', 1.925),
     )
+    // A note on the method here, or from its Callees, on one call it makes (REF-5): only where the host offers it
+    if (options.offerNote) disposables.push(panel('addNote', 'Add a note', 'note', 1.945))
   }
 
   if (options.onCompareWithBase) {

@@ -327,3 +327,120 @@
 .ann-status-line[data-state='FAILED'] {
   color: var(--sk-danger);
 }
+
+/* Who wrote it: the Skeptic mark or the person, beside the kind's icon */
+.ann-source {
+  flex: none;
+}
+
+/* "Add a note" (REF-5, Q6): a button, then a one-line form in place */
+
+.ann-add-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+.ann-add-note-saved {
+  color: var(--sk-success);
+  font-size: var(--sk-text-meta);
+}
+
+.ann-note-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  padding: var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+  font-size: var(--sk-text-ui);
+}
+
+.ann-note-form-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: 0;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.ann-note-form-target code {
+  color: var(--sk-fg);
+  font-family: var(--sk-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.ann-note-form-row {
+  display: flex;
+  gap: var(--sk-space-2);
+}
+
+.ann-note-form-kind select,
+.ann-note-form-text input {
+  box-sizing: border-box;
+  height: var(--sk-control);
+  padding: 0 var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-inset);
+  color: var(--sk-fg);
+  font: inherit;
+}
+
+.ann-note-form-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ann-note-form-text input {
+  width: 100%;
+}
+
+.ann-note-form-text input[aria-invalid='true'] {
+  border-color: var(--sk-danger);
+}
+
+.ann-note-form-kind select:focus-visible,
+.ann-note-form-text input:focus-visible {
+  outline: var(--sk-focus-width) solid var(--sk-focus);
+  outline-offset: -1px;
+}
+
+.ann-note-form-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+.ann-note-form-spacer {
+  flex: 1;
+}
+
+.ann-note-form-count {
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.ann-note-form-over {
+  color: var(--sk-danger);
+}
+
+.ann-note-form-errors {
+  margin: 0;
+  padding: var(--sk-space-1) var(--sk-space-2) var(--sk-space-1) var(--sk-space-5);
+  border: var(--sk-border-width) solid var(--sk-danger);
+  border-radius: var(--sk-radius);
+  background: var(--sk-danger-subtle);
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+}
+
+.ann-note-form-off {
+  margin: 0;
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}

@@ -71,7 +71,9 @@ describe('the Activity tab', () => {
       expect(rows(list).every((r) => r.dataset.actor === 'USER')).toBe(true)
     })
     expect(rows(list)).toHaveLength(MOCK_PR_EVENTS.filter((e) => e.actor.kind === 'USER').length)
-    expect(screen.getByText('Review runs are listed only when nothing is filtered.')).toBeTruthy()
+    expect(
+      screen.getByText('Review runs and notes are listed only when nothing is filtered.'),
+    ).toBeTruthy()
     // Two actors: the parameter is repeated
     fireEvent.click(screen.getByRole('button', { name: 'Skeptic', pressed: false }))
     await waitFor(() => expect(lastRead()).toMatch(/actor=USER&actor=SYSTEM/))

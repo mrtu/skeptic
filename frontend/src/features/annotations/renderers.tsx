@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  HumanMark,
   Icon,
   OriginMark,
   RelativeTime,
@@ -371,6 +372,26 @@ function OwnerAction({ annotation }: { annotation: Annotation }) {
   )
 }
 
+/**
+ * Who wrote an annotation (UX §1.5): the Skeptic mark on the agent's (a graph note, a stage note), the person on the
+ * user's, nothing on what an analysis, the index, GitHub or the overlay produced (their kind says it).
+ */
+export function SourceMark({ annotation, size = 14 }: { annotation: Annotation; size?: number }) {
+  const { job, at } = annotation.provenance
+  if (annotation.source === 'AGENT')
+    return (
+      <SkepticMark
+        size={size}
+        tooltip={false}
+        className="ann-source"
+        detail={{ ...(job ? { job } : {}), date: at }}
+      />
+    )
+  if (annotation.source === 'USER')
+    return <HumanMark size={size} tooltip={false} className="ann-source" />
+  return null
+}
+
 /** The generic zone (§3.2): the kind's icon and word, the title, the status, the symbol it is about, the excerpt. */
 export function GenericZone({ entry, spec }: ZoneProps) {
   const { annotation } = entry
@@ -382,6 +403,7 @@ export function GenericZone({ entry, spec }: ZoneProps) {
     >
       <div className="diff-zone-head">
         <Icon name={spec.icon} size={14} className="ann-icon" />
+        <SourceMark annotation={annotation} />
         <span className="diff-zone-kind">{kindWord(annotation, spec)}</span>
         <span className="ann-title">{shown(annotation.title)}</span>
         <span className="diff-zone-status">{shown(annotation.status.state)}</span>
@@ -406,6 +428,7 @@ export function GenericRow({ annotation, spec, target = 0 }: RowProps) {
       data-annotation={annotation.id}
     >
       <Icon name={spec.icon} size={12} className="ann-icon" />
+      {!finding && <SourceMark annotation={annotation} size={12} />}
       <span className="ann-row-kind">{kindWord(annotation, spec)}</span>
       {finding ? (
         <button
@@ -483,6 +506,8 @@ interface Options {
   surfaces: KindSpec['surfaces']
   defaultSurface: KindSpec['defaultSurface']
   inDiff?: boolean
+  /** The Flow view's drawing: a chip unless said. */
+  flow?: KindSpec['flow']
   order: number
   Zone?: KindSpec['renderers']['Zone']
   TreeBadge?: KindSpec['renderers']['TreeBadge']
@@ -498,6 +523,7 @@ export function spec(o: Options): KindSpec {
     surfaces: o.surfaces,
     defaultSurface: o.defaultSurface,
     inDiff: o.inDiff ?? true,
+    flow: o.flow ?? 'chip',
     order: o.order,
     known: true,
     renderers: {
@@ -519,6 +545,7 @@ const GUTTER = ['off', 'gutter'] as const
 export const KINDS: readonly KindSpec[] = [
   spec({
     kind: 'finding',
+    flow: 'off',
     label: 'Finding',
     plural: 'Findings',
     icon: 'alert',
@@ -541,6 +568,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'github-thread',
+    flow: 'off',
     label: 'GitHub thread',
     plural: 'GitHub threads',
     icon: 'comment-discussion',
@@ -552,6 +580,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'graph-note',
+    flow: 'label',
     label: 'Graph note',
     plural: 'Graph notes',
     icon: 'workflow',
@@ -572,6 +601,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'stage-note',
+    flow: 'label',
     label: 'Stage note',
     plural: 'Stage notes',
     icon: 'list',
@@ -581,6 +611,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'signal',
+    flow: 'off',
     label: 'Signal',
     plural: 'Signals',
     icon: 'info',
@@ -590,6 +621,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'overlay-note',
+    flow: 'off',
     label: 'Overlay note',
     plural: 'Overlay notes',
     icon: 'pencil',
@@ -618,6 +650,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'proposal-evidence',
+    flow: 'off',
     label: 'Proposal evidence',
     plural: 'Proposal evidence',
     icon: 'search',
@@ -627,6 +660,7 @@ export const KINDS: readonly KindSpec[] = [
   }),
   spec({
     kind: 'story-node',
+    flow: 'off',
     label: 'Story node',
     plural: 'Story nodes',
     icon: 'workflow',
@@ -648,6 +682,7 @@ export function genericSpec(kind: string): KindSpec {
     surfaces: ZONE,
     defaultSurface: 'gutter',
     inDiff: true,
+    flow: 'chip',
     order: 100,
     known: false,
     renderers: { Zone: GenericZone, mark: toneMark('dot'), Row: GenericRow },

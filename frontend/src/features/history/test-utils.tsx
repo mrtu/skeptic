@@ -37,6 +37,10 @@ export function useHistoryServer() {
       ...sessionHandlers,
       ...prsHandlers,
       ...findingsHandlers,
+      // A note's link looks its symbol up (REF-5): the index of these tests declares none
+      http.get('/api/code/:sha/symbol', ({ params }) =>
+        HttpResponse.json({ index: { commit: String(params.sha), state: 'READY' } }),
+      ),
     )
   }
 

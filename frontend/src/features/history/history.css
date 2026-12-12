@@ -448,3 +448,30 @@
   font-family: var(--sk-font-mono);
   font-size: var(--sk-text-meta);
 }
+
+/* ---- Graph notes and stage notes on the time lines (REF-5) */
+.hist-annotation-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+}
+
+.hist-annotation-icon {
+  color: var(--sk-fg-muted);
+}
+
+.hist-annotation-ref {
+  font-size: var(--sk-text-meta);
+}
+
+.hist-annotation-text {
+  margin: 0;
+  padding-left: calc(52px + var(--sk-space-2));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Written before the last push, or before the overlay changed: shown as it was, dimmed */
+.hist-annotation-dimmed {
+  opacity: 0.72;
+}

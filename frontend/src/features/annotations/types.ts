@@ -26,6 +26,9 @@ export type ReviewThread = Schemas['ReviewThread']
  */
 export type Surface = 'off' | 'gutter' | 'zone'
 
+/** How the Flow view draws a kind on a node or an edge. */
+export type FlowSurface = 'off' | 'chip' | 'label'
+
 /** One target of an annotation, placed for the diff: the zone's `data-zone` id, and how its ref was carried here. */
 export interface PlacedAnnotation {
   /** The zone's id, as `data-zone` names it and a reveal asks for: `finding:<key>:<n>`, `hint:<id>`, `thread:<id>`. */
@@ -107,6 +110,11 @@ export interface KindSpec {
   defaultSurface: Surface
   /** Shown in the diff at all: a kind with none (story nodes) is drawn by the Flow view only, and the filter omits it. */
   inDiff: boolean
+  /**
+   * How the Flow view draws it on a node or an edge (§3.2): a chip with a count, a label with its text (graph and stage
+   * notes), or not at all (findings have their own severity chips there, story nodes are the nodes themselves).
+   */
+  flow: FlowSurface
   /** Its order in zones, marks, badges and the filter. */
   order: number
   /** Whether it was registered, or is an unknown kind drawn by the generic renderers. */

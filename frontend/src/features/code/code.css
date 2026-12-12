@@ -379,3 +379,56 @@
   color: var(--sk-fg-muted);
   text-decoration: line-through;
 }
+
+/* A PR's annotations on the file (REF-5): a line above the editor, then zones and gutter marks in it */
+
+.code-ann-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-1);
+  margin: 0 0 var(--sk-space-2);
+  padding: var(--sk-space-1) var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border-muted);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg-subtle);
+  color: var(--sk-fg-muted);
+  font-size: var(--sk-text-meta);
+}
+
+.code-ann-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  margin: 0;
+}
+
+.code-ann-error {
+  border-color: var(--sk-danger);
+  color: var(--sk-danger);
+}
+
+.code-zone-host {
+  padding-right: var(--sk-space-4);
+  font-family: var(--sk-font-ui);
+  font-size: var(--sk-text-ui);
+}
+
+/* The panel's notes and the call rows' "Add a note" */
+
+.code-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.code-notes-section > .ann-add-note {
+  align-self: flex-start;
+}
+
+.code-site .ann-add-note {
+  margin-left: auto;
+}
+
+.code-site .ann-note-form {
+  flex-basis: 100%;
+}

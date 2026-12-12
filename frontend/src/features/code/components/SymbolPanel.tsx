@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  AddNote,
+  kindSpec,
+  useFileAnnotations,
+  useNoteScope,
+  type Annotation,
+} from '../../annotations'
 import {
   useCallees,
   useCallers,
@@ -26,6 +33,8 @@ export type PanelSection =
   | 'tests'
   | 'entryPaths'
   | 'references'
+  /** The PR's notes on the method and its calls, and "Add a note" (REF-5). */
+  | 'note'
 
 /** A request to show a section, again even when it is the same one: `nonce` tells repeats apart. */
 export interface PanelFocus {
@@ -48,6 +57,79 @@ const OPEN_FIRST: Record<PanelSection, boolean> = {
   hierarchy: false,
   entryPaths: false,
   references: false,
+  note: true,
+}
+
+const NOTE_KINDS_SHOWN = new Set(['graph-note', 'stage-note'])
+
+/**
+ * The PR's graph and stage notes on a method and on the calls it makes (REF-5), as rows with their links, from the
+ * page of the method's file. Then "Add a note" on the method: the context menu's "Add a note" opens it at once, and
+ * each call in Callees and Callers takes its own.
+ */
+function NotesSection({
+  pr,
+  sha,
+  symbol,
+  adding,
+}: {
+  pr: number
+  sha: string
+  symbol: CodeSymbol
+  /** Changes on each "Add a note" from the menu: the form opens again. */
+  adding: number | undefined
+}) {
+  const file = useFileAnnotations(pr, symbol.path)
+  const rows = useMemo(() => {
+    const out: { annotation: Annotation; target: number; call: boolean }[] = []
+    for (const a of file.page?.items ?? []) {
+      if (!NOTE_KINDS_SHOWN.has(a.kind)) continue
+      a.targets.forEach((t, target) => {
+        const at = t.resolved.at ?? t.ref
+        if ((at.symbol ?? t.ref.symbol) !== symbol.id) return
+        out.push({ annotation: a, target, call: (at.callee ?? t.ref.callee) !== undefined })
+      })
+    }
+    return out
+  }, [file.page, symbol.id])
+  const method = rows.filter((r) => !r.call)
+  const calls = rows.filter((r) => r.call)
+  const list = (items: typeof rows, label: string) =>
+    items.length > 0 && (
+      <ul className="ann-rows code-notes" aria-label={label}>
+        {items.map(({ annotation, target }) => {
+          const spec = kindSpec(annotation.kind)
+          const Row = spec.renderers.Row
+          return (
+            <Row
+              key={`${annotation.id}:${target}`}
+              annotation={annotation}
+              spec={spec}
+              target={target}
+            />
+          )
+        })}
+      </ul>
+    )
+  return (
+    <div className="code-notes-section">
+      {file.isError && (
+        <p className="code-note" role="status">
+          The notes of PR #{pr} could not be loaded.
+        </p>
+      )}
+      {file.page && rows.length === 0 && <p className="code-empty">No notes on this method yet.</p>}
+      {list(method, 'Notes on the method')}
+      {list(calls, 'Notes on the calls it makes')}
+      <AddNote
+        key={adding ?? 'idle'}
+        sha={sha}
+        pr={pr}
+        target={{ symbol: symbol.id }}
+        open={adding !== undefined}
+      />
+    </div>
+  )
 }
 
 function Section({
@@ -391,6 +473,7 @@ function ReferencesView({
  * rendered as text.
  */
 export function SymbolPanel({ target, focus }: SymbolPanelProps) {
+  const scope = useNoteScope()
   const [open, setOpen] = useState(OPEN_FIRST)
   const sections = useRef(new Map<PanelSection, HTMLDetailsElement>())
   const definition = useDefinition(target)
@@ -460,6 +543,17 @@ export function SymbolPanel({ target, focus }: SymbolPanelProps) {
         {definitionNotice}
         <IndexNotice index={definition.data.index} />
         {section('symbol', 'Signature and docs', <SymbolCard symbol={symbol} sha={sha} />)}
+        {scope &&
+          section(
+            'note',
+            'Notes',
+            <NotesSection
+              pr={scope.pr}
+              sha={sha}
+              symbol={symbol}
+              adding={focus?.section === 'note' ? focus.nonce : undefined}
+            />,
+          )}
         {section(
           'callers',
           'Callers',

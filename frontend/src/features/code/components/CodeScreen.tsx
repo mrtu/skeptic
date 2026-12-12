@@ -1,4 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AnnotationRows,
+  NoteScopeContext,
+  prOfLocation,
+  useFileAnnotations,
+  useUserNotes,
+  type AnnotationPage,
+} from '../../annotations'
+import { codeAnnotations, type CodeAnnotations } from '../annotations'
+import { codeHref } from '../location'
 import { Button, Icon, Sha, Tooltip, useGithubUrl } from '../../../ui'
 import { revealBidi } from '../../review/markdown'
 import { Panes } from '../../workspace/components/Panes'
@@ -34,6 +44,66 @@ export interface CodeScreenProps {
   store?: Trail
   /** How often the file is asked for again while its commit is being indexed. */
   indexPollMs?: number
+  /**
+   * The PR whose annotations to show on the file (REF-5), and whose notes "Add a note" writes. Left out, the page's
+   * `?pr=` is read: the route does not pass it yet.
+   */
+  pr?: number
+}
+
+/**
+ * The PR's annotations on this file, above the editor: how many, whole-file ones and ones gone at the head as rows,
+ * and why there are none at a commit that is not the PR's head or merge-base. The rest are zones and gutter marks.
+ */
+function FileAnnotationsBar({
+  pr,
+  sha,
+  path,
+  page,
+  placed,
+  isError,
+}: {
+  pr: number
+  sha: string
+  path: string
+  page: AnnotationPage | undefined
+  placed: CodeAnnotations
+  isError: boolean
+}) {
+  if (isError) {
+    return (
+      <p className="code-ann-bar code-ann-error" role="status">
+        The annotations of PR #{pr} could not be loaded, so none are shown on this file.
+      </p>
+    )
+  }
+  if (!page) return null
+  if (!placed.side) {
+    return (
+      <p className="code-ann-bar" role="status">
+        PR #{pr}&apos;s annotations are placed at its head{' '}
+        <a href={`${codeHref({ sha: page.head, path })}?pr=${pr}`}>{shortSha(page.head)}</a>, so
+        none are shown at {shortSha(sha)}.
+      </p>
+    )
+  }
+  if (placed.count === 0) return null
+  return (
+    <div className="code-ann-bar" aria-label="Annotations on this file">
+      <p className="code-ann-summary">
+        <Icon name="comment-discussion" size={12} />
+        {placed.count} {placed.count === 1 ? 'annotation' : 'annotations'} from PR #{pr} on this
+        file
+        {placed.side === 'BASE' ? ', at its merge-base' : ''}
+      </p>
+      {placed.file.length > 0 && <AnnotationRows items={placed.file} label="On the whole file" />}
+      {placed.lost.length > 0 && (
+        <div className="ann-lost-list">
+          <AnnotationRows items={placed.lost} label="Gone at the head" />
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** A busy index is no answer about the file (FIX-20): it says so and offers to ask again. */
@@ -108,7 +178,17 @@ export function CodeScreen({
   onNavigate,
   store = appTrail,
   indexPollMs,
+  pr: givenPr,
 }: CodeScreenProps) {
+  const pr = givenPr ?? (typeof window === 'undefined' ? undefined : prOfLocation(window.location))
+  const annotations = useFileAnnotations(pr, path)
+  const placed = useMemo(
+    () => codeAnnotations(annotations.page, path, sha),
+    [annotations.page, path, sha],
+  )
+  const noteScope = useMemo(() => (pr === undefined ? undefined : { pr }), [pr])
+  // "Add a note" in the editor's menu: in a PR, behind its flag
+  const offerNote = useUserNotes() && pr !== undefined
   // Set once "Index again" queued a job here: the file is asked for again while that job runs (NX-3), and no
   // longer once it ends, READY or not (F23-2)
   const [reindexed, setReindexed] = useState<{ sha: string; job: string }>()
@@ -184,6 +264,16 @@ export function CodeScreen({
       <>
         {file.isError && <RefreshProblem error={file.error} retry={retry} />}
         {index && <IndexNotice index={index} />}
+        {pr !== undefined && (
+          <FileAnnotationsBar
+            pr={pr}
+            sha={sha}
+            path={path}
+            page={annotations.page}
+            placed={placed}
+            isError={annotations.isError}
+          />
+        )}
         {index?.state === 'FAILED' && (
           // A failed, cancelled or interrupted index of the commit (FIX-22, wave M3b review NX-3)
           <p className="code-index-again">
@@ -201,6 +291,9 @@ export function CodeScreen({
               line={line}
               column={column}
               reveal={reveal}
+              zones={placed.zones}
+              marks={placed.marks}
+              offerNote={offerNote}
               onNavigate={go}
               onAction={onAction}
               onCursor={follow}
@@ -221,55 +314,57 @@ export function CodeScreen({
   }
 
   return (
-    <CodeRefResolverContext.Provider value={refResolver}>
-      <div className="code-screen">
-        <header className="code-header">
-          <Icon name="file" size={16} className="code-header-icon" />
-          <Tooltip content={revealBidi(path)}>
-            <h1 className="code-path">{revealBidi(path)}</h1>
-          </Tooltip>
-          <span className="code-sha">
-            at <Sha sha={sha} githubUrl={githubUrl} />
-          </span>
-          <span className="code-header-spacer" />
-          {base && (
-            <Button
-              size="sm"
-              icon={comparing ? 'arrow-left' : 'code'}
-              aria-pressed={comparing}
-              onClick={() => setComparing(!comparing)}
-            >
-              {comparing ? 'Back to the file' : `Compare with base ${shortSha(base)}`}
-            </Button>
-          )}
-        </header>
-        <TrailBar store={store} onGo={goToTrailEntry} />
-        <Panes
-          layout={layout}
-          onLayout={setLayout}
-          leftLabel="Files"
-          left={
-            <div className="files-pane">
-              <div className="pane-toolbar">
-                <h2 className="pane-title">Files</h2>
+    <NoteScopeContext.Provider value={noteScope}>
+      <CodeRefResolverContext.Provider value={refResolver}>
+        <div className="code-screen">
+          <header className="code-header">
+            <Icon name="file" size={16} className="code-header-icon" />
+            <Tooltip content={revealBidi(path)}>
+              <h1 className="code-path">{revealBidi(path)}</h1>
+            </Tooltip>
+            <span className="code-sha">
+              at <Sha sha={sha} githubUrl={githubUrl} />
+            </span>
+            <span className="code-header-spacer" />
+            {base && (
+              <Button
+                size="sm"
+                icon={comparing ? 'arrow-left' : 'code'}
+                aria-pressed={comparing}
+                onClick={() => setComparing(!comparing)}
+              >
+                {comparing ? 'Back to the file' : `Compare with base ${shortSha(base)}`}
+              </Button>
+            )}
+          </header>
+          <TrailBar store={store} onGo={goToTrailEntry} />
+          <Panes
+            layout={layout}
+            onLayout={setLayout}
+            leftLabel="Files"
+            left={
+              <div className="files-pane">
+                <div className="pane-toolbar">
+                  <h2 className="pane-title">Files</h2>
+                </div>
+                <div className="repo-tree-scroll">
+                  <RepoTree
+                    sha={sha}
+                    selectedPath={path}
+                    label="Files"
+                    onOpen={(row) => {
+                      if (row.path !== path) go({ sha, path: row.path })
+                    }}
+                  />
+                </div>
               </div>
-              <div className="repo-tree-scroll">
-                <RepoTree
-                  sha={sha}
-                  selectedPath={path}
-                  label="Files"
-                  onOpen={(row) => {
-                    if (row.path !== path) go({ sha, path: row.path })
-                  }}
-                />
-              </div>
-            </div>
-          }
-          centre={<div className="code-main">{main}</div>}
-          rightLabel="Code details"
-          right={<SymbolPanel target={target} focus={focus} />}
-        />
-      </div>
-    </CodeRefResolverContext.Provider>
+            }
+            centre={<div className="code-main">{main}</div>}
+            rightLabel="Code details"
+            right={<SymbolPanel target={target} focus={focus} />}
+          />
+        </div>
+      </CodeRefResolverContext.Provider>
+    </NoteScopeContext.Provider>
   )
 }

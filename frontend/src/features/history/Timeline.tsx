@@ -7,7 +7,9 @@ import type { Finding, FindingEvent, RollbackApplied } from './api'
 import { groupByJob, rollbacksByTarget } from './describe'
 import { ActorLine, EventBody } from './Event'
 import { EVENTS_PAGE, useFindingEvents } from './hooks'
+import { notesOfFinding, NoteEvent } from './notes'
 import { RollbackDialog } from './RollbackDialog'
+import { useHeldAnnotationPage } from '../annotations'
 import './history.css'
 
 export interface TimelineProps {
@@ -95,6 +97,7 @@ export function Timeline({
   limit = EVENTS_PAGE,
 }: TimelineProps) {
   const events = useFindingEvents(findingKey, limit)
+  const page = useHeldAnnotationPage(pr)
   const { list, goTo } = useGoToEvent()
   const [target, setTarget] = useState<FindingEvent>()
   const [applied, setApplied] = useState<{ applied: RollbackApplied; undone: number }>()
@@ -153,6 +156,19 @@ export function Timeline({
                   />
                 </li>
               ))}
+              {/* The notes the same run left on this finding's flow (REF-5) */}
+              {group.job &&
+                notesOfFinding(page, findingKey, new Set([group.job])).map((note) => (
+                  <li
+                    key={note.id}
+                    className="hist-event"
+                    data-annotation={note.id}
+                    data-kind={note.kind}
+                    tabIndex={-1}
+                  >
+                    <NoteEvent note={note} />
+                  </li>
+                ))}
             </ol>
           </li>
         ))}

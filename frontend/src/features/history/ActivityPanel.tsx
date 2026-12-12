@@ -32,7 +32,9 @@ import {
 import { ACTOR_LABELS, OPERATION_LABELS, rollbacksByTarget } from './describe'
 import { EventBody, JobLink } from './Event'
 import { ACTIVITY_PAGE, useActivity } from './hooks'
+import { mergeActivity, NoteEvent, timelineNotes } from './notes'
 import { useGoToEvent, Timeline } from './Timeline'
+import { useHeldAnnotationPage } from '../annotations'
 import './history.css'
 
 /** The Activity tab's id in the right pane and the URL (`?tab=activity`). */
@@ -127,7 +129,7 @@ function Filters({
         ) : null}
       </div>
       {filtered && (
-        <p className="hist-note">Review runs are listed only when nothing is filtered.</p>
+        <p className="hist-note">Review runs and notes are listed only when nothing is filtered.</p>
       )}
     </div>
   )
@@ -259,6 +261,7 @@ export function ActivityPanel({
   const [filter, setFilter] = useState<ActivityFilter>(NO_FILTER)
   const [opened, setOpened] = useState<string>()
   const activity = useActivity(pr, filter, limit)
+  const page = useHeldAnnotationPage(pr)
   const { list, goTo } = useGoToEvent()
 
   if (opened) {
@@ -277,6 +280,10 @@ export function ActivityPanel({
   const events = items.flatMap((i) => (i.event ? [i.event] : []))
   const reverted = rollbacksByTarget(events)
   const byKey = new Map(findings.map((f) => [f.key, f]))
+  // Graph and stage notes join the time line, like review runs only when nothing is filtered (REF-5)
+  const filtered = filter.actor.length + filter.operation.length > 0
+  const notes = activity.data && !filtered ? timelineNotes(page) : []
+  const rows = mergeActivity(items, notes, !activity.hasNextPage)
 
   return (
     <div className="hist-activity" ref={list}>
@@ -290,17 +297,31 @@ export function ActivityPanel({
           Loading the activity…
         </p>
       )}
-      {activity.data && items.length === 0 && (
+      {activity.data && rows.length === 0 && (
         <EmptyState title="No activity" compact icon="history">
           {filter.actor.length + filter.operation.length > 0
             ? 'Nothing matches these filters. Clear them to see everything.'
             : 'No finding of this PR has changed yet, and no review has run.'}
         </EmptyState>
       )}
-      {items.length > 0 && (
+      {rows.length > 0 && (
         <ol className="hist-events hist-activity-list" aria-label="Activity">
-          {items.map((item, i) =>
-            item.type === 'EVENT' && item.event ? (
+          {rows.map((row) => {
+            if (row.type === 'note') {
+              return (
+                <li
+                  key={row.note.id}
+                  className="hist-event"
+                  data-annotation={row.note.id}
+                  data-kind={row.note.kind}
+                  tabIndex={-1}
+                >
+                  <NoteEvent note={row.note} />
+                </li>
+              )
+            }
+            const { item, index: i } = row
+            return item.type === 'EVENT' && item.event ? (
               <li
                 key={item.event.id}
                 className="hist-event"
@@ -329,8 +350,8 @@ export function ActivityPanel({
               <li key={`run-${item.run.job ?? item.at}-${i}`} className="hist-event" data-run>
                 <RunRow run={item.run} />
               </li>
-            ) : null,
-          )}
+            ) : null
+          })}
         </ol>
       )}
       {activity.hasNextPage && (

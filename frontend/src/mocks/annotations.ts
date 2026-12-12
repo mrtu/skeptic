@@ -12,7 +12,9 @@ import {
   HOSTILE_MARKDOWN,
   HOSTILE_PATH,
 } from './diff'
-import { FLOW } from './flow'
+import { FLOW, FLOW_MOCK_BASE, FLOW_MOCK_HEAD, FLOW_MOCK_PR, FLOW_PATHS } from './flow'
+import { MOCK_GITHUB_URL } from './drafts'
+import { MOCK_META } from './meta'
 import { PLAN_STORIES } from './plan'
 
 type Schemas = components['schemas']
@@ -481,6 +483,50 @@ const graphNotes: Annotation[] = withHeadLines.slice(0, 24).map((i, n) => {
   })
 })
 
+/**
+ * Notes in a file the PR does not change (REF-5), one the tree mock serves at the head: the code screen shows them
+ * there too. A method note on its one method, and a call note on the call that method makes.
+ */
+export const UNCHANGED_NOTE_PATH =
+  'polymon/src/main/java/io/netspring/polymon/experiments/ExperimentRepository.java'
+export const UNCHANGED_NOTE_SYMBOL = 'io.netspring.mock.ExperimentRepository#answer()'
+const UNCHANGED_CALLEE = 'io.netspring.mock.Answers#of(int)'
+declarations.set(UNCHANGED_NOTE_SYMBOL, { path: UNCHANGED_NOTE_PATH, lines: [5, 7] })
+export const UNCHANGED_NOTE_TITLE = 'Only called once the org is known'
+const unchangedNotes: Annotation[] = [
+  annotation({
+    nativeId: 'gn-unchanged-0',
+    source: 'AGENT',
+    targets: [target(head({ symbol: UNCHANGED_NOTE_SYMBOL }))],
+    title: UNCHANGED_NOTE_TITLE,
+    state: 'current',
+    tone: 'accent',
+    data: { kind: 'graph-note', note: 'GUARD' },
+    owner: { kind: 'graph-note', id: 'gn-unchanged-0' },
+    provenance: { job: REVIEW_JOB },
+  }),
+  annotation({
+    nativeId: 'gn-unchanged-1',
+    source: 'USER',
+    targets: [
+      target(
+        head({
+          path: UNCHANGED_NOTE_PATH,
+          lines: [6, 6],
+          symbol: UNCHANGED_NOTE_SYMBOL,
+          callee: UNCHANGED_CALLEE,
+        }),
+      ),
+    ],
+    title: 'The answer is cached per org',
+    state: 'current',
+    tone: 'accent',
+    data: { kind: 'graph-note', note: 'EFFECT', confidence: 'RESOLVED' },
+    owner: { kind: 'graph-note', id: 'gn-unchanged-1' },
+    provenance: { at: '2026-12-11T11:30:00Z' },
+  }),
+]
+
 // ------------------------------------------------------------------ stories: nodes, impacted points, stage notes
 
 const storyNodes: Annotation[] = []
@@ -694,6 +740,7 @@ export const ANNOTATION_MOCK_ITEMS: readonly Annotation[] = [
   ...hostilePath,
   ...threads,
   ...graphNotes,
+  ...unchangedNotes,
   ...impactedPoints,
   ...storyNodes,
   ...stageNotes,
@@ -712,6 +759,322 @@ const PROVIDERS: { source: string; kinds: AnnotationKind[] }[] = [
   { source: 'explanation', kinds: ['stage-note'] },
   { source: 'overlay', kinds: ['overlay-note', 'overlay-flag'] },
 ]
+
+// ------------------------------------------------------------------ the Flow mock's PR (REF-5)
+
+/** Where the Flow mock's symbols are declared at its head, for their notes' `resolved.at`. */
+const FLOW_DECLARATIONS = new Map<string, { path: string; lines: [number, number] }>([
+  [FLOW.save, { path: FLOW_PATHS.service, lines: [38, 52] }],
+  [FLOW.purge, { path: FLOW_PATHS.service, lines: [60, 72] }],
+  [FLOW.saveMutation, { path: FLOW_PATHS.fetchers, lines: [44, 55] }],
+  [FLOW.guard, { path: FLOW_PATHS.guard, lines: [8, 20] }],
+  [FLOW.importer, { path: FLOW_PATHS.importer, lines: [15, 30] }],
+  [FLOW.daoSave, { path: java('ExperimentDao'), lines: [20, 31] }],
+])
+
+function java(name: string): string {
+  return `polymon/src/main/java/io/netspring/polymon/experiments/${name}.java`
+}
+
+const flowRef = (f: RefFields) => codeRef(FLOW_MOCK_HEAD, 'HEAD', f)
+const FLOW_OLD_HEAD = 'f10e0000000000000000000000000000000000aa'
+
+/** A Flow mock ref resolved at its head: a symbol given its declaration, a call its site as it is. */
+function flowTarget(ref: CodeRef): AnnotationTarget {
+  const decl = ref.symbol && !ref.callee ? FLOW_DECLARATIONS.get(ref.symbol) : undefined
+  const at = decl
+    ? codeRef(ref.commit, ref.side, { path: decl.path, lines: decl.lines, symbol: ref.symbol })
+    : ref
+  return { ref, role: 'PRIMARY', resolved: { state: 'CURRENT', at, inDiff: false } }
+}
+
+export const FLOW_NOTE_TEXTS = {
+  method: 'When `org` is null the save is refused',
+  guardCall: 'Only when the experiment is new',
+  daoCall: 'Writes one row per org',
+  user: 'Checked again in the DAO',
+  elsewhere: 'Runs nightly, outside any request',
+  stage: 'Stage 2: the service checks the org, then saves',
+} as const
+
+const flowNote = (
+  n: number,
+  ref: CodeRef,
+  title: string,
+  note: (typeof NOTE_TYPES)[number],
+  extra: Partial<Item> = {},
+): Annotation =>
+  annotation({
+    nativeId: `fn${n}`,
+    source: 'AGENT',
+    targets: [flowTarget(ref)],
+    title,
+    state: 'current',
+    tone: 'accent',
+    data: {
+      kind: 'graph-note',
+      note,
+      ...(ref.callee ? { confidence: 'RESOLVED' as const } : {}),
+    },
+    owner: { kind: 'graph-note', id: `fn${n}` },
+    ...extra,
+    provenance: { commit: FLOW_MOCK_HEAD, job: REVIEW_JOB, ...extra.provenance },
+  })
+
+const flowStage = (
+  n: number,
+  ref: CodeRef,
+  title: string,
+  outOfDate?: 'OVERLAY_CHANGED',
+): Annotation =>
+  annotation({
+    nativeId: `${FLOW_MOCK_PR}:S1:${n}`,
+    source: 'AGENT',
+    targets: [flowTarget(ref)],
+    title,
+    excerpt: 'The explanation of this stage, in the order a reader follows it.',
+    state: outOfDate ? 'stale' : 'current',
+    tone: 'neutral',
+    data: { kind: 'stage-note', story: 'S1', order: n },
+    owner: { kind: 'explanation', id: `${FLOW_MOCK_PR}:${FLOW_MOCK_HEAD.slice(0, 10)}` },
+    provenance: {
+      commit: FLOW_MOCK_HEAD,
+      job: EXPLAIN_JOB,
+      at: EARLIER,
+      ...(outOfDate ? { outOfDate } : {}),
+    },
+  })
+
+/**
+ * The page of the Flow mock's PR (`mocks/flow.ts`): graph notes on its methods and calls, one by the user, one on a
+ * symbol the graph does not draw, one written before the last push, a hostile one; stage notes on a method and a call;
+ * an impacted point and an overlay flag, which the Flow view draws as chips.
+ */
+export const FLOW_ANNOTATION_ITEMS: readonly Annotation[] = [
+  flowNote(1, flowRef({ symbol: FLOW.save }), FLOW_NOTE_TEXTS.method, 'CONDITION'),
+  flowNote(
+    2,
+    flowRef({ path: FLOW_PATHS.service, lines: [43, 43], symbol: FLOW.save, callee: FLOW.guard }),
+    FLOW_NOTE_TEXTS.guardCall,
+    'GUARD',
+  ),
+  flowNote(
+    3,
+    flowRef({ path: FLOW_PATHS.service, lines: [45, 45], symbol: FLOW.save, callee: FLOW.daoSave }),
+    FLOW_NOTE_TEXTS.daoCall,
+    'EFFECT',
+  ),
+  flowNote(
+    4,
+    flowRef({
+      path: FLOW_PATHS.guard,
+      lines: [13, 13],
+      symbol: FLOW.guard,
+      callee: FLOW.violation,
+    }),
+    HOSTILE_TITLE,
+    'CONDITION',
+  ),
+  flowNote(5, flowRef({ symbol: FLOW.guard }), FLOW_NOTE_TEXTS.user, 'NOTE', {
+    source: 'USER',
+    provenance: { at: '2026-12-11T10:00:00Z' },
+  }),
+  flowNote(6, flowRef({ symbol: FLOW.purge }), FLOW_NOTE_TEXTS.elsewhere, 'NOTE'),
+  annotation({
+    nativeId: 'fn7',
+    source: 'AGENT',
+    targets: [
+      {
+        ref: codeRef(FLOW_OLD_HEAD, 'HEAD', { symbol: FLOW.importer }),
+        role: 'PRIMARY',
+        resolved: {
+          state: 'MOVED',
+          at: flowRef({
+            symbol: FLOW.importer,
+            path: FLOW_PATHS.importer,
+            lines: [15, 30],
+          }),
+          inDiff: false,
+          reason: `Written at ${FLOW_OLD_HEAD.slice(0, 7)}`,
+        },
+      },
+    ],
+    title: 'Matched by name: may not be this importer',
+    state: 'stale',
+    tone: 'neutral',
+    data: { kind: 'graph-note', note: 'NOTE' },
+    owner: { kind: 'graph-note', id: 'fn7' },
+    provenance: {
+      commit: FLOW_OLD_HEAD,
+      at: EARLIER,
+      job: REVIEW_JOB,
+      outOfDate: 'HEAD_CHANGED',
+    },
+  }),
+  flowStage(1, flowRef({ symbol: FLOW.saveMutation }), 'Stage 1: the mutation takes the request'),
+  flowStage(2, flowRef({ symbol: FLOW.save }), FLOW_NOTE_TEXTS.stage),
+  flowStage(
+    3,
+    flowRef({ path: FLOW_PATHS.service, lines: [45, 45], symbol: FLOW.save, callee: FLOW.daoSave }),
+    'Stage 3: the row is written',
+    'OVERLAY_CHANGED',
+  ),
+  annotation({
+    nativeId: `${FLOW_MOCK_PR}:S1:2`,
+    source: 'ANALYSIS',
+    targets: [flowTarget(flowRef({ symbol: FLOW.save }))],
+    title: 'ExperimentService.save changed',
+    state: 'changed',
+    tone: 'attention',
+    data: { kind: 'impacted-point', story: 'S1', changeKinds: ['BODY'] },
+    owner: { kind: 'plan', id: `${FLOW_MOCK_PR}:S1` },
+    provenance: { commit: FLOW_MOCK_HEAD },
+  }),
+  annotation({
+    nativeId: 'polymon:flow-f0',
+    source: 'OVERLAY',
+    targets: [flowTarget(flowRef({ symbol: FLOW.guard }))],
+    title: 'Security boundary',
+    state: 'flagged',
+    tone: 'danger',
+    data: { kind: 'overlay-flag', module: 'polymon', flag: 'security' },
+    owner: { kind: 'overlay-note', id: 'polymon:flow-f0' },
+    provenance: { commit: FLOW_MOCK_HEAD },
+  }),
+]
+
+// ------------------------------------------------------------------ user-written graph notes (REF-5, Q6)
+
+/**
+ * The notes the user wrote through `POST /api/prs/{n}/graph-notes`, by PR: the endpoint a later package adds, answered
+ * here as `features/annotations/notes.ts` sends it. Kept for the session (the browser mocks) or until `resetUserNotes`.
+ */
+const userNotes = new Map<number, Annotation[]>()
+let userNoteSeq = 0
+
+export function resetUserNotes() {
+  userNotes.clear()
+  userNoteSeq = 0
+}
+
+export function userNotesOf(pr: number): readonly Annotation[] {
+  return userNotes.get(pr) ?? []
+}
+
+/** The commits a PR's notes may be written at: its head and merge-base, for the PRs these mocks know. */
+const NOTE_COMMITS: Record<number, { HEAD: string; BASE: string }> = {
+  [DIFF_MOCK_PR]: { HEAD: DIFF_MOCK_HEAD, BASE: DIFF_MOCK_BASE },
+  [FLOW_MOCK_PR]: { HEAD: FLOW_MOCK_HEAD, BASE: FLOW_MOCK_BASE },
+}
+
+const KNOWN_SYMBOLS = new Set<string>([
+  ...declarations.keys(),
+  ...FLOW_DECLARATIONS.keys(),
+  ...Object.values(FLOW),
+])
+
+const NOTE_WORDS = new Set<string>(NOTE_TYPES)
+const SYMBOL_TEXT = /^[^\s\p{Cc}]{1,2048}$/u
+
+interface NoteBody {
+  commit?: unknown
+  side?: unknown
+  target?: { symbol?: unknown; caller?: unknown; callee?: unknown; line?: unknown }
+  note?: unknown
+  text?: unknown
+}
+
+/** The app's checks of a new note, as fix-it sentences: what `submit_graph_note` checks, plus the commit and side. */
+export function noteBodyErrors(pr: number, body: NoteBody): string[] {
+  const errors: string[] = []
+  const side = body.side === 'HEAD' || body.side === 'BASE' ? body.side : undefined
+  if (!side) errors.push('side must be HEAD or BASE')
+  const commit = typeof body.commit === 'string' ? body.commit : ''
+  if (!/^[0-9a-f]{40}$/.test(commit)) errors.push('commit must be a full 40-character sha')
+  else if (side && NOTE_COMMITS[pr] && NOTE_COMMITS[pr][side] !== commit) {
+    errors.push(
+      `The note is on the ${side === 'HEAD' ? 'head' : 'merge-base'} side, but ${commit.slice(0, 7)} is not the PR's ${side === 'HEAD' ? 'head' : 'merge-base'}: reload the PR and try again`,
+    )
+  }
+  if (typeof body.note !== 'string' || !NOTE_WORDS.has(body.note))
+    errors.push('note must be CONDITION, GUARD, EFFECT or NOTE')
+  const text = typeof body.text === 'string' ? body.text : ''
+  if (text.trim() === '' || [...text].length > 300) errors.push('The note is 1 to 300 characters')
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(text)) errors.push('The note is one line of plain text')
+  const t = body.target ?? {}
+  const symbolOk = (s: unknown): s is string => typeof s === 'string' && SYMBOL_TEXT.test(s)
+  const known = (s: string) => KNOWN_SYMBOLS.has(s) || !NOTE_COMMITS[pr]
+  if (t.symbol !== undefined) {
+    if (t.caller !== undefined || t.callee !== undefined)
+      errors.push('target is either {symbol} or {caller, callee}, not both')
+    else if (!symbolOk(t.symbol)) errors.push('target.symbol is not a symbol id')
+    else if (!known(t.symbol))
+      errors.push(`The index has no symbol ${t.symbol} at this commit: pick a method it knows`)
+  } else if (symbolOk(t.caller) && symbolOk(t.callee)) {
+    if (!known(t.caller) || !known(t.callee))
+      errors.push('The index has no call between these two methods at this commit')
+    if (
+      t.line !== undefined &&
+      !(typeof t.line === 'number' && Number.isInteger(t.line) && t.line >= 1)
+    )
+      errors.push('target.line is a line number from 1')
+  } else {
+    errors.push('target needs {symbol}, or {caller, callee} with an optional line')
+  }
+  return errors
+}
+
+/** The new note as the page serves it: source USER, its target resolved at the commit it was written at. */
+function userNote(pr: number, body: Required<NoteBody>): Annotation {
+  const n = ++userNoteSeq
+  const side = body.side as Side
+  const commit = body.commit as string
+  const t = body.target
+  const decls = pr === FLOW_MOCK_PR ? FLOW_DECLARATIONS : declarations
+  const ref =
+    typeof t.symbol === 'string'
+      ? codeRef(commit, side, { symbol: t.symbol })
+      : (() => {
+          const caller = t.caller as string
+          const at = decls.get(caller)
+          const line = typeof t.line === 'number' ? t.line : undefined
+          return codeRef(commit, side, {
+            ...(at && line ? { path: at.path, lines: [line, line] as [number, number] } : {}),
+            symbol: caller,
+            callee: t.callee as string,
+          })
+        })()
+  const decl = ref.symbol && !ref.callee ? decls.get(ref.symbol) : undefined
+  const at = decl
+    ? codeRef(commit, side, { path: decl.path, lines: decl.lines, symbol: ref.symbol })
+    : ref
+  return annotation({
+    nativeId: `user-${n}`,
+    source: 'USER',
+    targets: [
+      {
+        ref,
+        role: 'PRIMARY',
+        resolved: {
+          state: 'CURRENT',
+          at,
+          inDiff: !!at.path && changedPaths.has(at.path) && pr === DIFF_MOCK_PR,
+        },
+      },
+    ],
+    title: (body.text as string).trim(),
+    state: 'current',
+    tone: 'accent',
+    data: {
+      kind: 'graph-note',
+      note: body.note as (typeof NOTE_TYPES)[number],
+      ...(ref.callee ? { confidence: 'RESOLVED' as const } : {}),
+    },
+    owner: { kind: 'graph-note', id: `user-${n}` },
+    provenance: { commit, at: new Date().toISOString(), by: 'you' },
+  })
+}
 
 // ------------------------------------------------------------------ the mock's own rules
 
@@ -767,6 +1130,19 @@ function checkRef(ref: CodeRef, where: string) {
 
 /** Throws when the mock breaks the contract's rules or misses a kind. */
 export function checkAnnotationMocks(items: readonly Annotation[] = ANNOTATION_MOCK_ITEMS) {
+  const { files, kinds, stale } = checkItems(items)
+  const missing = Object.keys(REGISTRY).filter((k) => !kinds.has(k))
+  if (missing.length) throw new Error(`annotation mocks miss kinds: ${missing.join(', ')}`)
+  if (files.size < 30) throw new Error(`annotation mocks touch only ${files.size} files`)
+  if (stale < 5) throw new Error('annotation mocks need stale targets')
+}
+
+/** The Flow mock PR's page and any user note keep the same per-item rules. */
+export function checkItemMocks(items: readonly Annotation[]) {
+  checkItems(items)
+}
+
+function checkItems(items: readonly Annotation[]) {
   const ids = new Set<string>()
   const files = new Set<string>()
   const kinds = new Set<string>()
@@ -798,10 +1174,7 @@ export function checkAnnotationMocks(items: readonly Annotation[] = ANNOTATION_M
       if (at.path && changedPaths.has(at.path)) files.add(at.path)
     }
   }
-  const missing = Object.keys(REGISTRY).filter((k) => !kinds.has(k))
-  if (missing.length) throw new Error(`annotation mocks miss kinds: ${missing.join(', ')}`)
-  if (files.size < 30) throw new Error(`annotation mocks touch only ${files.size} files`)
-  if (stale < 5) throw new Error('annotation mocks need stale targets')
+  return { files, kinds, stale }
 }
 
 // ------------------------------------------------------------------ handlers
@@ -829,9 +1202,13 @@ export function annotationPage(pr: number, url: URL): AnnotationPage {
           ? { ...p, state: 'NOT_RUN', detail: 'Nothing at this head yet' }
           : { ...p, state: 'OK' },
   )
+  const all =
+    pr === FLOW_MOCK_PR
+      ? [...FLOW_ANNOTATION_ITEMS, ...userNotesOf(pr)]
+      : [...ANNOTATION_MOCK_ITEMS, ...userNotesOf(pr)]
   const items = analysing
     ? threads.slice(0, 2)
-    : ANNOTATION_MOCK_ITEMS.filter(
+    : all.filter(
         (a) =>
           (kinds.length === 0 || kinds.includes(a.kind)) &&
           (sources.length === 0 || sources.includes(a.source)) &&
@@ -841,10 +1218,11 @@ export function annotationPage(pr: number, url: URL): AnnotationPage {
               return p !== undefined && paths.includes(p)
             })),
       )
+  const flow = pr === FLOW_MOCK_PR
   return {
     pr,
-    head: DIFF_MOCK_HEAD,
-    mergeBase: DIFF_MOCK_BASE,
+    head: flow ? FLOW_MOCK_HEAD : DIFF_MOCK_HEAD,
+    mergeBase: flow ? FLOW_MOCK_BASE : DIFF_MOCK_BASE,
     items: [...items],
     sources: states,
     cut: {},
@@ -978,6 +1356,7 @@ export async function pageFromKindEndpoints(
         },
       }),
     ),
+    ...userNotesOf(pr),
   ]
   const answered = (list: unknown) => (list === undefined ? 'FAILED' : 'OK')
   return {
@@ -1017,11 +1396,25 @@ export async function pageFromKindEndpoints(
   }
 }
 
+/**
+ * `/api/meta` with "Add a note" turned on (`user-graph-notes`, REF-5) for the mocked app and its e2e: the mock serves
+ * the endpoint the real app does not yet. The rest is `mocks/meta.ts`'s, as the app sends it. It belongs in that file
+ * (the coordinator's): kept here until it moves.
+ */
+export const USER_NOTES_META = {
+  ...MOCK_META,
+  // As the drafts mock serves it, which this handler goes before
+  githubUrl: MOCK_GITHUB_URL,
+  features: { ...MOCK_META.features, 'user-graph-notes': true },
+}
+export const userNotesMetaHandler = http.get('/api/meta', () => HttpResponse.json(USER_NOTES_META))
+
 export const annotationHandlers = [
+  userNotesMetaHandler,
   http.get('/api/prs/:n/annotations', async ({ params, request }) => {
     const pr = Number(params.n)
     const url = new URL(request.url)
-    if (pr !== ANNOTATION_MOCK_PR && pr !== ANNOTATION_ANALYSING_PR) {
+    if (pr !== ANNOTATION_MOCK_PR && pr !== ANNOTATION_ANALYSING_PR && pr !== FLOW_MOCK_PR) {
       if (!Number.isSafeInteger(pr) || pr < 1) return undefined
       const page = await pageFromKindEndpoints(pr, url)
       if (!page) return new HttpResponse(null, { status: 404 })
@@ -1040,18 +1433,48 @@ export const annotationHandlers = [
         { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
       )
     }
-    const etag = `"ann-${pr}-v1-${url.search.length}"`
+    // A note the user adds changes the page: its ETag with it
+    const etag = `"ann-${pr}-v1-${url.search.length}-${userNotesOf(pr).length}"`
     if (request.headers.get('If-None-Match') === etag) {
-      return new HttpResponse(null, { status: 304, headers: { ETag: etag } })
+      return new HttpResponse(null, {
+        status: 304,
+        headers: { ETag: etag },
+      })
     }
-    return HttpResponse.json(annotationPage(pr, url), { headers: { ETag: etag } })
+    return HttpResponse.json(annotationPage(pr, url), {
+      headers: { ETag: etag },
+    })
+  }),
+
+  // A user-written graph note (Q6): not in the contract yet, answered as the app will (features/annotations/notes.ts)
+  http.post('/api/prs/:n/graph-notes', async ({ params, request }) => {
+    const pr = Number(params.n)
+    if (!Number.isSafeInteger(pr) || pr < 1) return new HttpResponse(null, { status: 404 })
+    if (!request.headers.get('X-Skeptic-Session')) {
+      return HttpResponse.json(
+        { type: 'about:blank', title: 'Forbidden', status: 403 },
+        { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+      )
+    }
+    const body = (await request.json().catch(() => ({}))) as NoteBody
+    const errors = noteBodyErrors(pr, body ?? {})
+    if (errors.length > 0) {
+      return HttpResponse.json(
+        { type: 'about:blank', title: 'The note was refused', status: 400, errors },
+        { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+      )
+    }
+    const note = userNote(pr, body as Required<NoteBody>)
+    userNotes.set(pr, [...userNotesOf(pr), note])
+    return HttpResponse.json(note, { status: 201 })
   }),
 
   http.get('/api/code/:sha/symbol', ({ params, request }) => {
-    if (params.sha !== DIFF_MOCK_HEAD) return undefined
+    const flow = params.sha === FLOW_MOCK_HEAD
+    if (params.sha !== DIFF_MOCK_HEAD && !flow) return undefined
     const id = new URL(request.url).searchParams.get('symbol') ?? ''
-    const decl = declarations.get(id)
-    const index = { commit: DIFF_MOCK_HEAD, state: 'READY' as const }
+    const decl = (flow ? FLOW_DECLARATIONS : declarations).get(id)
+    const index = { commit: flow ? FLOW_MOCK_HEAD : DIFF_MOCK_HEAD, state: 'READY' as const }
     const answer: Definition = decl
       ? {
           index,

@@ -381,6 +381,173 @@
   background: transparent;
 }
 
+/* -------------------------------------------------------------- annotations on the graph (REF-5) */
+
+/* A node grows by one 20 px row per note label, as layout.ts measures it: never by its text */
+.flow-node-rows-1 {
+  height: 76px;
+}
+
+.flow-node-rows-2 {
+  height: 96px;
+}
+
+.flow-node-rows-1 .flow-node-main,
+.flow-node-rows-2 .flow-node-main {
+  height: 56px;
+}
+
+.flow-node-rows-1 .flow-expand.sk-button,
+.flow-node-rows-2 .flow-expand.sk-button {
+  top: 28px;
+}
+
+.flow-node-marks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 var(--sk-space-2) 0 var(--sk-space-4);
+  list-style: none;
+}
+
+.flow-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  height: 20px;
+  min-width: 0;
+  color: var(--sk-fg);
+  font-size: var(--sk-text-meta);
+  line-height: 16px;
+}
+
+.flow-mark-icon {
+  flex: none;
+  color: var(--sk-tone, var(--sk-fg-muted));
+}
+
+.flow-mark .sk-mark {
+  flex: none;
+}
+
+.flow-mark-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-mark-more {
+  color: var(--sk-fg-muted);
+}
+
+/* Written at an older head, or by an overlay that changed: shown as it was, dimmed */
+.flow-mark-dimmed {
+  opacity: 0.72;
+}
+
+.flow-ann-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  padding: 0 var(--sk-space-1);
+  border: var(--sk-border-width) solid var(--sk-tone);
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg);
+  color: var(--sk-tone);
+  font-size: var(--sk-text-meta);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* A call's notes, under the middle of its edge. The position comes from script as two CSS variables */
+.flow-edge-marks {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 196px;
+  pointer-events: all;
+  transform: translate(-50%, var(--sk-space-2)) translate(var(--flow-label-x), var(--flow-label-y));
+}
+
+.flow-edge-mark {
+  box-sizing: border-box;
+  max-width: 196px;
+  padding: 0 var(--sk-space-1);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-left: 3px solid var(--sk-tone, var(--sk-border));
+  border-radius: var(--sk-radius-chip);
+  background: var(--sk-bg);
+  font: inherit;
+  font-size: var(--sk-text-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-edge-mark:hover {
+  background: var(--sk-bg-hover);
+}
+
+.flow-edge-mark:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.flow-edge-selected .react-flow__edge-path {
+  stroke: var(--sk-accent);
+  stroke-width: 2.5;
+}
+
+.flow-mark-rows {
+  flex-basis: 100%;
+}
+
+.flow-details .ann-note-form,
+.flow-details .ann-add-note {
+  flex-basis: 100%;
+}
+
+.flow-noted-calls {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: var(--sk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-noted-call {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sk-space-1);
+  height: var(--sk-control-sm);
+  padding: 0 var(--sk-space-2);
+  border: var(--sk-border-width) solid var(--sk-border);
+  border-radius: var(--sk-radius);
+  background: var(--sk-bg);
+  color: var(--sk-fg);
+  font: inherit;
+  font-family: var(--sk-font-mono);
+  font-size: var(--sk-text-meta);
+  cursor: pointer;
+}
+
+.flow-noted-call:hover {
+  background: var(--sk-bg-hover);
+}
+
+.flow-noted-call:focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 1px;
+}
+
+.flow-unplaced .flow-mark-rows {
+  padding: var(--sk-space-1) var(--sk-space-2);
+}
+
 /* -------------------------------------------------------------- the details and the paths */
 
 .flow-details {

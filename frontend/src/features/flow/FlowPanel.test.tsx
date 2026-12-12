@@ -20,13 +20,19 @@ import {
   flowHandlers,
   proposedFlows,
 } from '../../mocks/flow'
+import { annotationHandlers } from '../../mocks/annotations'
 import { MOCK_META, metaHandlers } from '../../mocks/meta'
 import { sessionHandlers } from '../../mocks/session'
 import { TooltipProvider } from '../../ui'
 import type { FlowHandle } from './FlowCanvas'
 import { FlowPanel, type FlowPanelProps } from './FlowPanel'
 
-const server = setupServer(...flowHandlers, ...metaHandlers, ...sessionHandlers)
+const server = setupServer(
+  ...flowHandlers,
+  ...annotationHandlers,
+  ...metaHandlers,
+  ...sessionHandlers,
+)
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => {
   server.resetHandlers()
