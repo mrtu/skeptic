@@ -18,6 +18,8 @@ owns:
   - "modules/workflows/src/*/java/dev/joao/skeptic/workflows/annotation/**"
   - "modules/workflows/src/*/java/dev/joao/skeptic/workflows/internal/annotation/**"
   - "fixtures/**"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/ask/AskToolsTest.java"
+  - "modules/mcp/src/test/java/dev/joao/skeptic/mcp/explain/ExplainToolsTest.java"
 sec: true
 status: ready
 ---

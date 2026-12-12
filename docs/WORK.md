@@ -232,7 +232,7 @@ One row per work package (IMPLEMENTATION §6). Status: todo, ready, in-progress,
 | REF-0 | REF |  | done | 42c1a2de | Code locator and annotations, phase 1a: `core.model.CodeRef`, `core.annotation`, shared vectors, the OpenAPI schemas and endpoints, a 40-file mock |
 | REF-1 | REF |  | done | de384eaa | Annotation providers over the existing stores, re-mapping, the symbol endpoint, thread commit kept at sync |
 | REF-2 | REF |  | done | 4a5913d0 | `<CodeRefLink>` on every rendered reference (absorbs FIX-36) |
-| REF-3 | REF |  | in-progress |  | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
+| REF-3 | REF |  | done | f2150987 | The annotation registry in the diff: zones, gutter marks, tree badges, one filter (after UX-14 and FIX-35) |
 | REF-4 | REF |  | done | 3b97efcc | Graph notes (`submit_graph_note`) and the Explain refs and edges (after AI-9) |
 | REF-5 | REF |  | todo |  | Flow view, code screen, timeline, Explain citations and labels, user-written graph notes |
 - Decided (user, 2026-12-11): the code locator design accepted with all of §8's recommendations. REF-0 to REF-5 planned. FIX-36 is absorbed by REF-2.
